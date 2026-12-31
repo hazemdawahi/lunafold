@@ -292,7 +292,9 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 	if back.Setup.All > 0 {
 		f.Agents = []string{agentName(n.Adapter.Kind())}
 	}
+	var refused []string
 	for _, p := range projects {
+		refused = append(refused, p.Refused...)
 		f.Projects.Left += p.Left
 		here := p.Here >= p.Files && p.Left <= 0
 		if p.Path == "" { // files outside every project are none, but they are his work too
@@ -304,6 +306,14 @@ func (b *comeback) facts(ctx context.Context, now time.Time, before restore.View
 		f.Projects.All++
 		if here {
 			f.Projects.Here++
+		}
+	}
+
+	if len(refused) > 2 {
+		f.Cannot = append(f.Cannot, restore.Cannot{What: strconv.Itoa(len(refused)) + " files", Why: "the disk of this computer cannot hold them (`lunafold status` names them)"})
+	} else {
+		for _, p := range refused {
+			f.Cannot = append(f.Cannot, restore.Cannot{What: p, Why: "the disk of this computer cannot hold it"})
 		}
 	}
 

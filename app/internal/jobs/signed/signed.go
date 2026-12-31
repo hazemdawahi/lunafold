@@ -96,7 +96,7 @@ func Start(ctx context.Context, b Book, s *contract.Signed, jobID string) (by co
 		return by, t, err
 	}
 	// The folder, the space and the command are looked at with the start itself: what is wrong there gets a signed answer.
-	if t.Job != jobID || !contract.IsJobID(t.Job) || t.To != b.Me() || t.Seq < 0 || utf8.RuneCountInString(t.Agent) > agentMax ||
+	if t.Job != jobID || !contract.IsJobID(t.Job) || t.To != b.Me() || t.Seq < 0 || utf8.RuneCountInString(t.Agent) > agentMax || len(t.Results) > contract.RunResultsMax ||
 		t.At < 0 || t.Until < t.At || t.Until-t.At > contract.OrderValidMs {
 		return by, t, Unsigned
 	}

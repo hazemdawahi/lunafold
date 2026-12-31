@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type Router struct {
 	hellos  []*contract.DeviceHelloMsg
 	greeted []*contract.DeviceHelloMsg // the hellos whose welcome was written
 	tokens  []string
+	dead    []string
 	conn    *websocket.Conn
 	wmu     sync.Mutex
 	notify  chan struct{}
@@ -57,6 +59,13 @@ func (r *Router) SetWelcome(fn func(*contract.DeviceWelcomeMsg)) {
 	r.mu.Lock()
 	r.welcome = fn
 	r.mu.Unlock()
+}
+
+// End makes token count for nothing: an open socket goes on, as at the hub, and no other one opens with it.
+func (r *Router) End(token string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dead = append(r.dead, token)
 }
 
 // Refuse answers a hello for which fn returns a message with that in place of a welcome, and closes the socket
@@ -180,7 +189,10 @@ func (r *Router) serveWS(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	r.tokens = append(r.tokens, token)
 	r.mu.Unlock()
-	if !strings.HasPrefix(token, contract.TokenPrefixDevice) {
+	r.mu.Lock()
+	dead := slices.Contains(r.dead, token)
+	r.mu.Unlock()
+	if dead || !strings.HasPrefix(token, contract.TokenPrefixDevice) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"bad token","retryable":false}}`))

@@ -4,6 +4,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,6 +132,9 @@ type Config struct {
 	Components Components
 	// DeviceID is the configured device id (laptop config.json); the welcome's id wins.
 	DeviceID string
+	// Book has this machine's keys and the signed list of machines (trust.md §3): the file sync takes and sends nothing without it.
+	// nil: nothing is signed, as before there was a list.
+	Book contract.ChangeBook
 	// Token returns the device token for every request and upgrade.
 	Token func(ctx context.Context) (string, error)
 	// OnUnauthorized runs on an upgrade 401 or close 4401; true retries at once.
@@ -317,6 +321,12 @@ func New(cfg Config) (*Node, error) {
 	if err := checkComponents(cfg); err != nil {
 		return nil, err
 	}
+	if cfg.BackgroundOnly && cfg.Book == nil {
+		return nil, errors.New("node: the list of machines is missing, and without it every file of the hub would count")
+	}
+	if !cfg.BackgroundOnly && cfg.Book != nil && cfg.Book.Me() == "" {
+		cfg.Book = nil // sessions of our own are asleep, and the workspaces of their tests have no list
+	}
 	if !cfg.Sleeping.Awake(contract.FeatureAgentState) {
 		cfg.Components.AgentSync, cfg.Components.Hooks = agentstate.Asleep, nil
 	}
@@ -342,6 +352,11 @@ func New(cfg Config) (*Node, error) {
 	}
 	n.WS = wsclient.New(wsCfg)
 	n.API = &routerapi.Client{BaseURL: cfg.RouterURL, UserAgent: ua, HTTP: cfg.HTTPClient, Token: cfg.Token}
+	if cfg.OnUnauthorized != nil && cfg.Book != nil {
+		f := &refusedToken{token: cfg.Token, reconnect: n.WS.Reconnect, clock: cfg.Clock}
+		n.API.HTTP = f.client(*n.API.HTTPClient())
+		cfg.HTTPClient = f.client(*cmp.Or(cfg.HTTPClient, &http.Client{})) // no time limit of its own: a big file takes long
+	}
 	var keptHere func() *int
 	if cfg.KeepHere != nil {
 		n.keeps = newKeeper(n, *cfg.KeepHere)
@@ -385,7 +400,7 @@ func New(cfg Config) (*Node, error) {
 	syncData, bigFiles := n.data()
 	if n.Syncer, err = cfg.Components.Syncer(contract.SyncDeps{Storage: n.Storage, Router: n.WS, Clock: cfg.Clock, Leases: n.Leases,
 		Role: cfg.Role, StateDir: cfg.StateDir, Settings: n.Settings, Spaces: n.laptopSpaces, Overrides: cfg.Overrides, Owner: cfg.Owner,
-		Runs: cfg.Runs, Rules: rules, Data: syncData, InUse: filesInUse(cfg.Owner), Held: cfg.Held, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
+		Runs: cfg.Runs, Rules: rules, Book: cfg.Book, Data: syncData, InUse: filesInUse(cfg.Owner), Held: cfg.Held, Logger: componentLog(cfg.Logger, "sync"), OnStatus: n.syncChanged,
 		OnlyUsed: contract.ServerProjectLists && cfg.BackgroundOnly && cfg.Role == contract.DeviceMachine}); err != nil {
 		return nil, wrap("syncer", err)
 	}
@@ -416,6 +431,7 @@ func New(cfg Config) (*Node, error) {
 		n.WS.Handle(contract.TypeJobStop, h.Take)
 	}
 	n.WS.Handle(contract.TypeSettingsChanged, n.onSettingsChanged)
+	n.WS.Handle(contract.TypeStateCompare, n.onCompare)
 	if cfg.BackgroundOnly {
 		n.WS.Handle(contract.TypeAgentSignIn, engine.RefuseOrder)
 		n.WS.Handle(contract.TypeAgentSignInCancel, engine.RefuseOrder)

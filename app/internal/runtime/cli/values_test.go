@@ -19,21 +19,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
-func writeIn(t *testing.T, dir, rel, text string, mode os.FileMode) string {
-	t.Helper()
-	p := filepath.Join(dir, rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(text), mode); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p, mode); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 // values.md §7: `values send` says per file how many values it has, per machine what happened, what was left out and why,
 // and never a value.
 func TestValuesSend(t *testing.T) {
@@ -101,8 +86,11 @@ your hub cannot read what is sealed
 	}
 
 	// What the owner lets sync may stand readable at the hub all the same.
-	if code, _, errOut := r.run(t, "", "spaces", "allow-secret", "work", "shop/web/", "--yes"); code != 0 {
-		t.Fatalf("allow-secret: %d %q", code, errOut)
+	const words = "four words are good"
+	aPassword(t, world, words)
+	if said, err := hereYes(t, r, world, contract.HereAsk{Kind: contract.HereSecret, SpaceID: r.spaceID, Pattern: "shop/web/"}, "1", words); err != nil ||
+		!strings.Contains(said, "Now: shop/web/.env.local.") || !strings.Contains(said, `allowed "shop/web/" in work`) {
+		t.Fatalf("allow-secret: %v %q", err, said)
 	}
 	if code, out, _ := r.run(t, "", "values", "send", filepath.Join(work, "shop")); code != 0 || strings.Count(out, "your hub can read it") != 1 ||
 		!strings.Contains(out, "web/.env.local: 1 value\n    your recovery code: sealed and sent\n    gpu-box: sealed and sent\n    you let it sync (") {
@@ -119,7 +107,10 @@ your hub cannot read what is sealed
 		forgot = append(forgot, q.URL.RawQuery)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	if code, out, errOut := r.run(t, "", "values", "forget", filepath.Join(work, "shop/web")); code != 0 || !strings.HasPrefix(out, "shop/web: your hub forgot") ||
+	if code, out, _ := r.run(t, "n\n", "values", "forget", filepath.Join(work, "shop/web")); code != 0 || out != "Nothing was changed.\n" || len(forgot) != 0 {
+		t.Errorf("a no: %d %q, asked %q", code, out, forgot)
+	}
+	if code, out, errOut := r.run(t, "y\n", "values", "forget", filepath.Join(work, "shop/web")); code != 0 || !strings.Contains(errOut, "also the copies that only your recovery code opens") || !strings.HasPrefix(out, "shop/web: your hub forgot") ||
 		len(forgot) != 1 || !strings.HasPrefix(forgot[0], "recovery=1&root=shop%2Fweb&spaceId=spc_") {
 		t.Errorf("forget: %d %q %q, asked %q", code, out, errOut, forgot)
 	}
@@ -286,11 +277,11 @@ func real(t *testing.T, p string) string {
 	return r
 }
 
-// The owner needs none of these commands: they work, and the help does not name them.
-func TestValuesAreNotInTheHelp(t *testing.T) {
+// The help names the one that a person needs, and what is wrong with a line is answered with how each of them is written.
+func TestValuesUsage(t *testing.T) {
 	r := newRig(t, true)
-	if _, out, errOut := r.run(t, "", "help"); strings.Contains(out+errOut, "values") {
-		t.Errorf("the help names them: %q", errOut)
+	if _, out, errOut := r.run(t, "", "help"); strings.Count(out+errOut, "lunafold values ") != 1 || !strings.Contains(errOut, "lunafold values allow <server>") {
+		t.Errorf("the help: %q", errOut)
 	}
 	for _, args := range [][]string{{}, {"nonsense"}, {"send", "a", "b"}, {"send", "--to", "x"}, {"trust", "--ssh", "box"}, {"allow"}, {"allow", "--all"}, {"take-back", "a", "b", "c"}, {"make"}, {"make", "A", "--stdin"}, {"make", "A", "--file"}} {
 		if code, _, errOut := r.run(t, "", append([]string{"values"}, args...)...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold values send") {

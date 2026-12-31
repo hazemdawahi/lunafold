@@ -3,6 +3,7 @@
 package starts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,8 +19,8 @@ import (
 )
 
 // home is a file sync to which the results go at once. calls counts how often it was asked.
-func home(calls *atomic.Int64) func([]string, int64) (contract.SentResults, error) {
-	return func([]string, int64) (contract.SentResults, error) {
+func home(calls *atomic.Int64) func([]string, contract.ResultsEnd) (contract.SentResults, error) {
+	return func([]string, contract.ResultsEnd) (contract.SentResults, error) {
 		calls.Add(1)
 		return contract.SentResults{Named: []string{"search-model/outputs/"}, Files: 2, Bytes: 40, Seq: 12}, nil
 	}
@@ -56,21 +57,31 @@ func (w *world) shows(id string, files int64, stays ...contract.JobResultWhy) {
 	}
 }
 
-// What a start names goes once its command is over, however it ended, and not before.
+// What a start names goes once its command is over, however it ended, and not before. While the command can go on without its keeper it
+// goes again and again, as long as the note is there.
 func TestResultsGoAtTheEnd(t *testing.T) {
 	for name, c := range map[string]struct {
 		state  contract.JobState // "" for a job whose folder is gone
 		reboot bool
 		endSeq int64
+		goesOn bool
 	}{
-		"it ended":                             {contract.JobEnded, false, 12},
-		"its keeper was killed":                {contract.JobLost, false, 0},
-		"its folder went":                      {"", false, 0},
-		"it was cut off with the whole system": {contract.JobLost, true, 12},
+		"it ended":                             {contract.JobEnded, false, 12, false},
+		"its keeper was killed":                {contract.JobLost, false, 0, true},
+		"its folder went":                      {"", false, 0, true},
+		"it was cut off with the whole system": {contract.JobLost, true, 12, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int64
-			in(t, func(w *world) { w.send = home(&calls) }, func(t *testing.T, w *world) {
+			in(t, func(w *world) {
+				goes := home(&calls)
+				w.send = func(p []string, end contract.ResultsEnd) (contract.SentResults, error) {
+					if end.On != c.goesOn || !end.Bad || end.At == 0 { // no exit code
+						t.Errorf("the end is %+v", end)
+					}
+					return goes(p, end)
+				}
+			}, func(t *testing.T, w *world) {
 				id := w.names("search-model/outputs")
 				w.lists(contract.JobRunning, id)
 				after(time.Hour)
@@ -98,8 +109,15 @@ func TestResultsGoAtTheEnd(t *testing.T) {
 				asked := calls.Load()
 				w.again()
 				after(time.Hour)
-				if w.shows(id, 2); calls.Load() != asked {
+				if w.shows(id, 2); c.goesOn != (calls.Load() >= asked+20) || !c.goesOn && calls.Load() != asked {
 					t.Fatalf("they went %d times again", calls.Load()-asked)
+				}
+				after(keepFor + time.Hour)
+				if asked = calls.Load(); w.note(id).JobID != "" {
+					t.Fatal("the note stays for good")
+				}
+				if after(time.Hour); calls.Load() != asked {
+					t.Fatal("they go on after the note went")
 				}
 			})
 		})
@@ -110,7 +128,7 @@ func TestResultsGoAtTheEnd(t *testing.T) {
 func TestResultsWaitForRoom(t *testing.T) {
 	for name, state := range map[string]contract.JobState{"it ended": contract.JobEnded, "it is lost": contract.JobLost} {
 		t.Run(name, func(t *testing.T) {
-			full := func([]string, int64) (contract.SentResults, error) {
+			full := func([]string, contract.ResultsEnd) (contract.SentResults, error) {
 				return contract.SentResults{Named: []string{"search-model/outputs/"}, Files: 1, Bytes: 4, Waits: true,
 					Stays: []contract.JobResultFile{{Path: "search-model/outputs/big.pt", Why: contract.JobResultNoRoom}}}, nil
 			}
@@ -145,14 +163,14 @@ func TestResultsWaitForRoom(t *testing.T) {
 func TestResultsThatDoNotGoYet(t *testing.T) {
 	var calls atomic.Int64
 	in(t, nil, func(t *testing.T, w *world) {
-		set(w, &w.send, func(p []string, ended int64) (contract.SentResults, error) {
+		set(w, &w.send, func(p []string, end contract.ResultsEnd) (contract.SentResults, error) {
 			switch calls.Add(1) {
 			case 1:
 				return contract.SentResults{}, errors.New("no connection")
 			case 2, 3:
 				return contract.SentResults{Named: p, Waits: true}, nil
 			}
-			return home(new(atomic.Int64))(p, ended)
+			return home(new(atomic.Int64))(p, end)
 		})
 		id := w.names("search-model/outputs")
 		w.lists(contract.JobEnded, id)
@@ -166,7 +184,7 @@ func TestResultsThatDoNotGoYet(t *testing.T) {
 // A space that this device has no more gives no result, so its note goes by its age.
 func TestResultsOfASpaceThatIsGone(t *testing.T) {
 	in(t, func(w *world) {
-		w.send = func([]string, int64) (contract.SentResults, error) {
+		w.send = func([]string, contract.ResultsEnd) (contract.SentResults, error) {
 			return contract.SentResults{}, errors.New("no such space")
 		}
 	}, func(t *testing.T, w *world) {
@@ -244,8 +262,8 @@ func TestResultsThatAreNone(t *testing.T) {
 			if r := w.ask(m); r.State != contract.JobStartRefused || r.Why != contract.JobStartResults || r.Results {
 				t.Errorf("%q: %+v", p, r)
 			}
-			if _, err := os.Stat(filepath.Join(w.notes, m.JobID+".json")); err == nil || w.note(m.JobID).JobID != "" {
-				t.Errorf("%q left a note", p)
+			if n := w.note(m.JobID); n.State != refused || n.Why != string(contract.JobStartResults) || n.Command != "" || len(n.Results) != 0 {
+				t.Errorf("%q: the refusal is noted, and nothing else (jobs.md §15.3): %+v", p, n)
 			}
 		}
 		w.names("search-model/busy")
@@ -285,6 +303,140 @@ func TestResultsAfterAKill(t *testing.T) {
 			if b, _ := os.ReadFile(w.log); strings.Count(string(b), "\n") != 1 {
 				t.Errorf("the command ran %d times", strings.Count(string(b), "\n"))
 			}
+		})
+	}
+}
+
+// What git does not ignore below a named folder goes with the ordinary files, so it is counted after those, and a file of those that does
+// not go holds no result back. An end with exit code 0 leaves no half of a file, and another command there can be in the middle of one.
+func TestResultsAreCountedAfterTheOthers(t *testing.T) {
+	in(t, nil, func(t *testing.T, w *world) {
+		var order []string
+		set(w, &w.flush, func() (int64, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if order = append(order, "others"); len(order) < 3 {
+				return 0, errors.New("one of them does not go")
+			}
+			return 7, nil
+		})
+		var ends []contract.ResultsEnd
+		set(w, &w.send, func(p []string, end contract.ResultsEnd) (contract.SentResults, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			order, ends = append(order, "results"), append(ends, end)
+			return contract.SentResults{Named: p, Seq: 12}, nil
+		})
+		id, second := w.names("search-model/outputs"), w.msg()
+		second.Command = "another"
+		w.ask(second)
+		w.lists(contract.JobRunning, id, second.JobID) // both have begun before the first one ends
+		after(time.Second)
+		zero := int64(0)
+		done := contract.Job{JobRecord: contract.JobRecord{JobID: id}, State: contract.JobEnded, End: &contract.JobEnd{EndedAt: time.Now().UnixMilli(), ExitCode: &zero}}
+		runs := contract.Job{JobRecord: contract.JobRecord{JobID: second.JobID}, State: contract.JobRunning}
+		set(w, &w.list, []contract.Job{done, runs})
+		after(time.Minute)
+		w.mu.Lock()
+		if got := strings.Join(order, " "); got != "others results others results" {
+			t.Errorf("the order is %s", got)
+		}
+		if len(ends) == 0 || ends[0].Bad || !ends[0].On {
+			t.Errorf("the ends are %+v", ends)
+		}
+		w.mu.Unlock()
+		if n := w.note(id); n.EndSeq != 12 {
+			t.Errorf("no proof: %+v", n)
+		}
+	})
+}
+
+// A second start of the same command reads the note of the first one while that one goes on with its steps (with -race). The first one
+// begins after that: the list of this world does not know a command that has begun, as a real one does.
+func TestTheSameCommandRightAfter(t *testing.T) {
+	for range 20 {
+		var asked chan struct{}
+		in(t, func(w *world) {
+			asked = make(chan struct{})
+			w.setup = func(ctx context.Context, _ Start, _ func(State)) ([]string, error) {
+				select {
+				case <-asked:
+				case <-ctx.Done():
+				}
+				return nil, ctx.Err()
+			}
+		}, func(t *testing.T, w *world) {
+			id := w.starts()
+			r := w.ask(w.msg())
+			close(asked)
+			if r.Why != contract.JobStartSame || r.JobID != id {
+				t.Fatalf("the answer is %+v", r)
+			}
+		})
+	}
+}
+
+// After a cut line the end is proved soon, and a line that stays away is asked for ever more rarely.
+func TestTheProofAfterACutLine(t *testing.T) {
+	in(t, nil, func(t *testing.T, w *world) {
+		var tries atomic.Int64
+		cut := func() (int64, error) { tries.Add(1); return 0, errors.New("no connection") }
+		set(w, &w.flush, cut)
+		id := w.names("search-model/outputs")
+		w.lists(contract.JobEnded, id)
+		after(20 * time.Second)
+		set(w, &w.flush, func() (int64, error) { return 9, nil })
+		if after(30 * time.Second); w.note(id).EndSeq != 9 {
+			t.Fatalf("the line is back for 30 s, and there is no proof: %+v", w.note(id))
+		}
+		set(w, &w.flush, cut)
+		id = w.names("search-model/outputs")
+		w.lists(contract.JobEnded, id)
+		after(24 * time.Hour)
+		if n := tries.Load(); n > 24*60*60*1000/contract.DataSettleMs+20 {
+			t.Fatalf("a day without a line had %d tries", n)
+		}
+	})
+}
+
+// A command reads the newest results of another one. When they cannot come, or do not move any more, it begins and its output says so.
+func TestAStartWaitsForResults(t *testing.T) {
+	coming := contract.MissingResults{Count: 2, Coming: 2, Path: "search-model/outputs/model.pt", Size: 5}
+	for name, c := range map[string]struct {
+		is    contract.MissingResults
+		moves bool
+		waits bool
+		says  string
+	}{
+		"they come":                     {coming, true, true, ""},
+		"they stand still":              {coming, false, true, "[Lunafold: the newest results of another command, such as outputs/model.pt, are not on gpu-box yet.]"},
+		"a command runs in the project": {contract.MissingResults{Count: 1, Path: "search-model/outputs/model.pt", Rule: contract.ResultBusy}, false, false, "[Lunafold: the newest outputs/model.pt of another command is not on gpu-box yet.]"},
+		"one was deleted here":          {contract.MissingResults{Count: 1, Path: "search-model/outputs/model.pt", Rule: contract.ResultDeleted}, false, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var first string
+			in(t, func(w *world) { w.coming, w.first = c.is, &first }, func(t *testing.T, w *world) {
+				id := w.starts()
+				w.lists(contract.JobRunning, id)
+				for range 9 {
+					after(time.Minute)
+					if c.moves {
+						set(w, &w.loaded, get(w, &w.loaded)+1)
+					}
+				}
+				if c.waits {
+					w.waits(id, files, "waiting for the results of another command", false)
+				}
+				if after(2 * time.Minute); c.moves {
+					w.waits(id, files, "waiting for the results of another command", false)
+					set(w, &w.coming, contract.MissingResults{Here: 2})
+					after(time.Minute)
+				}
+				w.began(id)
+				if !strings.Contains(first, c.says) || c.says == "" && strings.Contains(first, "another command") {
+					t.Fatalf("its output begins with %q", first)
+				}
+			})
 		})
 	}
 }

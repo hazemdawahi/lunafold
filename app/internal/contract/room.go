@@ -137,7 +137,7 @@ func (s *DeploymentStatus) FirstRoom() (free int64, known bool) {
 	if s.Storage == nil || s.Settings.StorageBudgetBytes <= 0 {
 		return 0, false
 	}
-	if free = s.Limit() - s.Storage.UsedBytes; s.ownRoom() {
+	if free = s.Limit() - max(s.Storage.UsedBytes, 0); s.ownRoom() {
 		free -= DoRoomReserveBytes
 	}
 	if s.Storage.Full {

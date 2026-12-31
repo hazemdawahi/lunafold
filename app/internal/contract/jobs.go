@@ -186,8 +186,9 @@ var JobNotStartedWhys = []string{"files", "env", "setup", "data", "unknown", "ta
 
 // JobNotes are what a person should know of a job (jobs.json JobNote), in the schema's order: the first three of one on a
 // computer, left once it ended, since some files that it wrote stay there, and changes: while it runs, something that changed
-// elsewhere in its project waits there; after the end, something did when it began, for another command (jobs.md §13.11).
-var JobNotes = []string{"sleeps", "packages", "env", "left", "changes"}
+// elsewhere in its project waits there; after the end, something did when it began, for another command (jobs.md §13.11); deletes once it
+// ended, since many files of its project are gone there and nowhere else, until the owner says yes (jobs.md §13.9).
+var JobNotes = []string{"sleeps", "packages", "env", "left", "changes", "deletes"}
 
 // JobRef is what the router knows of a job by itself (jobs.md §10): its short name, but never its command or its output.
 // EndedAt is nil while it waits or runs, and for a lost job the time it was last heard of. Read: an agent of the
@@ -218,7 +219,10 @@ type JobRef struct {
 	// Notes are for the person (JobNotes).
 	Notes []string `json:"notes,omitempty"`
 	// NotStarted is why it ended without a command (JobNotStartedWhys); Failed is set then.
-	NotStarted string   `json:"notStarted,omitempty"`
+	NotStarted string `json:"notStarted,omitempty"`
+	// OlderFiles, with NotStarted: newer files of its project wait there for another command, or many are gone there and nowhere else, and a
+	// start with OlderFiles would run without them.
+	OlderFiles bool     `json:"olderFiles,omitempty"`
 	From       *JobFrom `json:"from,omitempty"`
 	// EndSeq is the device's last commit of the job's space after the end, nil until the router was told every result.
 	EndSeq *int64 `json:"endSeq,omitempty"`
@@ -256,14 +260,17 @@ const (
 	JobResultTooLarge   JobResultWhy = "too_large"
 	JobResultPrivate    JobResultWhy = "private" // it never syncs, since it can hold a secret
 	JobResultUnreadable JobResultWhy = "unreadable"
+	JobResultDatabase   JobResultWhy = "database"   // a SQLite database that no program closed: a part of its rows is beside it
+	JobResultTaken      JobResultWhy = "taken"      // the router has a folder where this is a file, or the other way round
 	JobResultLink       JobResultWhy = "link"       // the named path became a link, or a link in it leads out of the named paths
 	JobResultRepository JobResultWhy = "repository" // a folder that is a repository of its own
 	JobResultRule       JobResultWhy = "rule"       // a rule other than git's keeps it there
+	JobResultMissing    JobResultWhy = "missing"    // a named path at which nothing is
 )
 
 // JobResultWhys are the reasons in the schema's order.
-var JobResultWhys = []JobResultWhy{JobResultNoRoom, JobResultTooLarge, JobResultPrivate, JobResultUnreadable, JobResultLink,
-	JobResultRepository, JobResultRule}
+var JobResultWhys = []JobResultWhy{JobResultNoRoom, JobResultTooLarge, JobResultPrivate, JobResultUnreadable, JobResultDatabase,
+	JobResultTaken, JobResultLink, JobResultRepository, JobResultRule, JobResultMissing}
 
 // JobDatabases are the databases of a job's project that changed while it ran and that a program on its device still had open when
 // its results were sent (jobs.md §13.9). They come when that program closes them, and stay on this list then.
@@ -493,6 +500,9 @@ type JobRead struct {
 	From *int64
 	Find string
 	Max  int
+	// Follow, with From: one part without a hole in it, and To is where the next one begins. Else what is too long is its first
+	// half and its last one.
+	Follow bool
 }
 
 // JobOutput is a part of a job's output: Text stands for the bytes From to To of Size.

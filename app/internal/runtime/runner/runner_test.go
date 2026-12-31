@@ -18,6 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 const machineToken = "lfd_FAKE-machine-token"
@@ -69,6 +70,16 @@ func newRig(t *testing.T, edit func(*Env)) *rig {
 		},
 		TuneWS: func(c *wsclient.Config) { c.ReconnectBase, c.ReconnectMax = 5*time.Millisecond, 20*time.Millisecond }}
 	return g
+}
+
+// onList puts the server on a list, as every one is that starts without sessions: M[0] is its owner's computer and M[1] itself.
+func (g *rig) onList(t *testing.T) *signtest.World {
+	t.Helper()
+	w := signtest.New(t, contract.KindComputer, contract.KindServer)
+	if err := os.CopyFS(filepath.Join(g.data, "state"), os.DirFS(w.M[1].Dir)); err != nil {
+		t.Fatal(err)
+	}
+	return w
 }
 
 func (g *rig) run(t *testing.T) (cancel func(), done chan error) {

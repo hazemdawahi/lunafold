@@ -45,16 +45,18 @@ const (
 	PurposeJoinCommit SignedPurpose = "join-commit"
 	PurposeJoinNumber SignedPurpose = "join-number"
 	PurposeJoinReady  SignedPurpose = "join-ready"
-	// The last two never leave the computer: the owner's yes to many deletes that its own guard holds (state.md §18), and
+	// These two never leave the computer: the owner's yes to many deletes that its own guard holds (state.md §18), and
 	// the additional data of the box that locks a yes key (trust.md §13.4).
 	PurposeDeletes SignedPurpose = "deletes"
 	PurposeYesKey  SignedPurpose = "yes-key"
+	// PurposeHere is the owner's yes to one thing on this computer (HereText). It never leaves it either.
+	PurposeHere SignedPurpose = "here"
 )
 
 // SignedPurposes are all of them, in the order of trust.md §2.2.
 var SignedPurposes = []SignedPurpose{
 	PurposeList, PurposeToken, PurposeChange, PurposeStart, PurposeStop, PurposeAnswer, PurposeJobs, PurposeValues,
-	PurposeJoinCommit, PurposeJoinNumber, PurposeJoinReady, PurposeDeletes, PurposeYesKey,
+	PurposeJoinCommit, PurposeJoinNumber, PurposeJoinReady, PurposeDeletes, PurposeYesKey, PurposeHere,
 }
 
 // SignedWith says which key of a machine signed.
@@ -131,6 +133,8 @@ type SignedChange struct {
 	BytesFrom string
 	Override  bool
 	Result    bool // Entry.Result
+	Cut       bool // Entry.Cut, only with Result
+	Wal       bool // Entry.Wal, only of a file
 }
 
 // Bytes are the signed bytes of the change, with its parts in the order of trust.md §2.3.
@@ -138,10 +142,17 @@ func (c SignedChange) Bytes(workspace string, h SignedHead) ([]byte, error) {
 	if c.Before < 0 || c.Stamp < 0 || c.MtimeMs < 0 {
 		return nil, errors.New("signed: a number below 0")
 	}
+	if c.Cut && !c.Result {
+		return nil, errors.New("signed: only a result can be cut off")
+	}
+	result := signedFlag(c.Result)
+	if c.Cut {
+		result = "2"
+	}
 	return SignedBytes(PurposeChange, workspace, h,
 		c.Namespace, c.Path, string(c.Kind), strconv.FormatInt(c.Before, 10), strconv.FormatInt(c.Stamp, 10), c.Content,
 		signedFlag(c.Exec), strconv.FormatInt(c.MtimeMs, 10), c.BytesFrom, signedFlag(c.Override),
-		signedFlag(c.Result))
+		result, signedFlag(c.Wal))
 }
 
 func signedFlag(b bool) string {
@@ -190,6 +201,9 @@ type MachineList struct {
 	Spaces   []ListSpace  `json:"spaces"`
 	Recovery RecoveryKeys `json:"recovery"`
 	Machines []Machine    `json:"machines"`
+	// Lost are the ids of the machines that this list takes off since the person lost them: what they wrote until then counts (LostSince).
+	// Only a list of the recovery code says it, and only for itself: the next one does not have it.
+	Lost []string `json:"lost,omitempty"`
 }
 
 // ListSpace is a linked folder.

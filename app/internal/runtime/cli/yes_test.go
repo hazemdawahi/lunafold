@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestTheRecoveryCodeMakesANewKeyAndTheKeyANewCode(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	others()
-	if d.List().Recovery == before.Recovery || !strings.Contains(out.String(), "Keep the old one until all your computers were on") {
+	if d.List().Recovery == before.Recovery || !strings.Contains(out.String(), "Keep both codes until this is with your hub") || !strings.Contains(out.String(), "Keep the old one until all your computers were on") {
 		t.Fatalf("%s", out)
 	}
 
@@ -93,9 +94,29 @@ func TestTheRecoveryCodeMakesANewKeyAndTheKeyANewCode(t *testing.T) {
 	}
 }
 
+// A machine that was removed here and stands on the newest list all the same is left out of the list that the code signs too.
+func TestTheCodeSignsWhileARemovedMachineIsStillListed(t *testing.T) {
+	w := signtest.New(t, contract.KindComputer, contract.KindComputer, contract.KindComputer)
+	d, gone := w.M[0].Disk, w.M[1].ID
+	drop := func(l *contract.MachineList) {
+		l.Machines = slices.DeleteFunc(l.Machines, func(m contract.Machine) bool { return m.ID == gone })
+	}
+	other := w.Next(2, func(l *contract.MachineList) { l.Machines[2].Name = "Desk" })
+	if err := errors.Join(d.Add(w.Next(0, drop)), d.Take([]contract.Signed{other})); err != nil || len(d.StillListed()) != 1 {
+		t.Fatalf("%v, %d still listed", err, len(d.StillListed()))
+	}
+	change := func(l *contract.MachineList) error { l.Machines[0].Name = "Air"; return nil }
+	if err := signByCode(t.Context(), d, w.Code, change, nil); err != nil {
+		t.Fatal(err)
+	}
+	if l := d.List(); l.N != 3 || l.Machines[0].Name != "Air" || len(d.StillListed()) != 0 {
+		t.Errorf("list %d, %d still listed", l.N, len(d.StillListed()))
+	}
+}
+
 func TestYesOnTheCommandLine(t *testing.T) {
 	r := newRig(t, true)
-	for _, args := range [][]string{{"yes", "now"}, {"yes", "--code"}, {"yes", "--new-key", "--new-code"}, {"yes", "--waiting", "--new-key"}, {"yes", "--password=x"}} {
+	for _, args := range [][]string{{"yes", "now"}, {"yes", "--code", "--waiting"}, {"yes", "--new-key", "--new-code"}, {"yes", "--waiting", "--new-key"}, {"yes", "--password=x"}} {
 		if code, out, errOut := r.run(t, "", args...); code != exitUsage || out != "" {
 			t.Errorf("%v: %d %q %q", args, code, out, errOut)
 		}

@@ -3,12 +3,14 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -832,6 +834,35 @@ func TestASlowNpmHoldsNothingUp(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(w.paths.StateDir, "tools.json"))
 	if strings.Contains(string(data), "one") {
 		t.Fatalf("a stop counts as a failure: %s", data)
+	}
+}
+
+// A name that the disk cannot hold, such as aux.c on a PC, keeps nobody waiting: the rest is everything that can come, and it is named.
+func TestAComputerIsBackWithoutWhatItsDiskCannotHold(t *testing.T) {
+	for n, want := range map[int][]string{1: {"shop/0.c"}, 2: {"shop/0.c", "shop/1.c"}, 3: {"3 files"}} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			w := newBackWorld(t)
+			w.opts.Sleeping, w.refuses = contract.SleepingIn(nil), true
+			if err := os.MkdirAll(w.folder("shop"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var refused []string
+			for i := range n {
+				refused = append(refused, fmt.Sprintf("shop/%d.c", i))
+			}
+			w.projects = []contract.ProjectRestore{{SpaceID: w.spaceID, Path: "shop", Files: 10, Here: 4, Left: 600}, {SpaceID: w.spaceID, Refused: refused}}
+			_, c, _ := w.run(nil)
+			b := w.until(c, func(b control.Back) bool { return in(contract.RestoreComing)(b) && b.Restore.Projects != nil })
+			var got []string
+			for _, x := range b.Facts.Cannot {
+				got = append(got, x.What)
+			}
+			if !slices.Equal(got, want) || !b.Restore.Cannot || b.Restore.Projects.All != 1 {
+				t.Errorf("cannot %q, want %q: %+v", got, want, b.Restore)
+			}
+			w.change(func() { w.projects[0].Here, w.projects[0].Left = 10, 0 })
+			w.until(c, in(contract.RestoreEverything))
+		})
 	}
 }
 

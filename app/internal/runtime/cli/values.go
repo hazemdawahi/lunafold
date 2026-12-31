@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,13 +21,13 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/restore"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 	"github.com/hazemdawahi/lunafold/app/internal/signing"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
-// runValues is `lunafold values send|forget|bring|allow|take-back|make` (values.md §7). None of them prints a value, and none is in the help:
-// the daemon and setup do by themselves what an owner needs.
+// runValues is `lunafold values send|forget|bring|allow|take-back|make` (values.md §7). None of them prints a value.
 func runValues(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -44,7 +45,7 @@ func runValues(ctx context.Context, e *Env, args []string) error {
 			return runValuesMake(e, args[1:])
 		}
 	}
-	return usageError{"expected send, forget, bring, allow, take-back or make"}
+	return usageError{"say what to do with your .env values, for example: lunafold values allow gpu-box shop"}
 }
 
 // leftOut says why an environment file is not sent, or stays as it is when values came for it, beside restore.Stays.
@@ -55,6 +56,7 @@ var leftOut = map[string]string{
 	values.WhyOpenText: "a quote in the file on the other computer never ends",
 	values.WhyInTheWay: "something that is no file stands there",
 	values.WhyReadOnly: "you may not change it",
+	values.WhyEmpty:    "no name in it has a value",
 }
 
 func whyLeft(why string) string {
@@ -65,6 +67,7 @@ var outcomes = map[values.Outcome]string{
 	values.Sent:    "sealed and sent",
 	values.Same:    "sealed for it already",
 	values.Other:   "it has the file of another computer; change the one here to send it",
+	values.Held:    "it has another text, which stays. To bring it: lunafold yes --code",
 	values.There:   "it has this file",
 	values.Refused: "not taken, since something changed just now: run this again",
 }
@@ -123,9 +126,16 @@ func runValuesSend(ctx context.Context, e *Env, args []string) error {
 		e.printf("  %s: %s\n", f.Name, count(f.Values, "value"))
 		for _, m := range slices.Concat([]values.MachineReport{{DeviceID: contract.ToRecovery, Name: "your recovery code"}}, rep.Machines, rep.Computers) {
 			if o, ok := f.Outcomes[m.DeviceID]; ok {
-				e.printf("    %s: %s\n", m.Name, outcomes[o])
+				said := outcomes[o]
+				if o == values.Refused && f.Ahead > 0 {
+					said = "not taken yet: the last one is from a computer whose clock is " + count(int(math.Ceil(f.Ahead.Hours())), "hour") + " ahead. Run this again after that time"
+				}
+				e.printf("    %s: %s\n", m.Name, said)
 				sealed = true
 			}
+		}
+		if of, ok := values.Beside(f.Name); ok {
+			e.printf("    it goes to no machine. Take over into %s what you need, then delete it\n", of)
 		}
 		if lfsync.Allowed(space.NeverSyncOverrides, path.Join(rep.Project.Root, f.Name)) {
 			e.printf("    you let it sync (`lunafold spaces allow-secret`): your hub can read it, unless a .gitignore leaves it out\n")
@@ -177,10 +187,19 @@ func runValuesForget(ctx context.Context, e *Env, args []string) error {
 	if stays := node.Stays(space, folder); stays != "" {
 		return errors.New(stays)
 	}
+	name := cmp.Or(folder, space.Name)
+	answer, err := e.ask("Your hub deletes what it has of the .env files of " + name + ", also the copies that only your recovery code opens. Go on? [y/N] ")
+	if err != nil {
+		return err
+	}
+	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		e.printf("Nothing was changed.\n")
+		return nil
+	}
 	if err := c.Forget(ctx, contract.ValuesProject{SpaceID: space.SpaceID, Root: folder}); err != nil {
 		return err
 	}
-	e.printf("%s: your hub forgot its environment files, and servers take the values out\n", cmp.Or(folder, space.Name))
+	e.printf("%s: your hub forgot its environment files. They go up again while one of your computers has them. A server that has the values keeps them until you type: lunafold values take-back <server>\n", name)
 	return nil
 }
 
@@ -204,6 +223,11 @@ func spaceOf(spaces []contract.LocalSpace, folder string) (contract.LocalSpace, 
 	if st, err := os.Stat(at); err != nil || !st.IsDir() {
 		return contract.LocalSpace{}, "", errors.New("not a folder")
 	}
+	var tops []string
+	home, _ := os.UserHomeDir()
+	for _, s := range spaces {
+		tops = append(tops, statustext.Words{Home: home}.Folder(s.Path))
+	}
 	for in := ""; ; at = filepath.Dir(at) {
 		st, err := os.Stat(at)
 		if err != nil {
@@ -215,7 +239,7 @@ func spaceOf(spaces []contract.LocalSpace, folder string) (contract.LocalSpace, 
 			}
 		}
 		if at == filepath.Dir(at) {
-			return contract.LocalSpace{}, "", errors.New("this folder is not in your workspace")
+			return contract.LocalSpace{}, "", errors.New("this folder is not in your workspace, which is " + strings.Join(tops, " and "))
 		}
 		in = path.Join(filepath.Base(at), in)
 	}

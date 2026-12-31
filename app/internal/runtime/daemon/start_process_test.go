@@ -449,13 +449,17 @@ func TestTheSwitchAndADaemon(t *testing.T) {
 	}
 	f.write("applied", "5")
 	takes(true)
-	f.ask(jobB, longRun)
-	f.is(jobB, "started")
+	const jobC = "job_01jzx5k8q2w3e4r5t6y7v8b9n3"
+	if r := f.ask(jobB, longRun); r.State != contract.JobStartRefused || r.Why != contract.JobStartOffHere {
+		t.Fatalf("an id that was refused runs later: %+v", r)
+	}
+	f.ask(jobC, longRun)
+	f.is(jobC, "started")
 	takes(false)
 	time.Sleep(2500 * time.Millisecond) // two looks
 	f.write("work/shop/go", "")
 	f.wait("the end of the one that ran", func() bool { return strings.HasSuffix(f.lines(), "over\n") })
-	if ids := f.ids(); f.lines() != "began\nover\n" || !slices.Equal(ids, []string{jobB}) {
+	if ids := f.ids(); f.lines() != "began\nover\n" || !slices.Equal(ids, []string{jobC}) {
 		t.Fatalf("%q, jobs %v", f.lines(), ids)
 	}
 }

@@ -386,6 +386,7 @@ var registry = map[string]func() any{
 	"trust/Signed":            ctor[Signed](),
 	"trust/ChangeSigned":      ctor[ChangeSigned](),
 	"trust/HeldDeletesText":   ctor[HeldDeletesText](),
+	"trust/HereText":          ctor[HereText](),
 	"trust/CompareRequest":    ctor[CompareRequest](),
 	"trust/CompareAnswer":     ctor[CompareAnswer](),
 	"trust/MachineList":       ctor[MachineList](),

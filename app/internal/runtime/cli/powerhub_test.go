@@ -239,7 +239,7 @@ func TestStopAndStartThatCannot(t *testing.T) {
 		asked  int
 	}{
 		"the tool is missing": {&whoseDaemon{err: noTool}, nil, []string{"start"}, 1, "This computer needs the aws tool. Install it, sign in, then try again.\n", 0},
-		"no daemon":           {nil, nil, []string{"start"}, 1, "lunafold: the daemon is not running (start it with `lunafold daemon start`)\n", 0},
+		"no daemon":           {nil, nil, []string{"start"}, 1, "lunafold: " + notRunning + "\n", 0},
 		"the hub refuses":     {&whoseDaemon{}, contract.NewError(contract.CodeMachineAlwaysOn, "no"), []string{"start"}, 1, "Lunafold cannot start gpu-box. Start it at AWS.\n", 1},
 		"a wrong flag":        {nil, nil, []string{"start", "--now"}, 2, "lunafold: unknown flag --now\nusage: lunafold start [name]\n", 0},
 	} {

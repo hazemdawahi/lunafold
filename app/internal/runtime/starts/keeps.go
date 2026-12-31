@@ -4,10 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // This file has the part of the starts in the files that a command keeps (jobs.md §13.11, state.md §8.4). The notes are the one
@@ -42,7 +45,7 @@ func (j *one) keepsNow() bool {
 // hold has the project stand still for the command, which is about to begin, and says in its first line what it does not see.
 func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 	s.mu.Lock()
-	id, space, cwd, keeps := j.JobID, j.SpaceID, j.Cwd, j.Keeps
+	id, space, cwd, keeps, upTo := j.JobID, j.SpaceID, j.Cwd, j.Keeps, j.upTo
 	s.mu.Unlock()
 	before := s.behind(id, space, cwd)
 	sync, can := s.o.Sync.(contract.SyncerHold)
@@ -56,7 +59,7 @@ func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 		s.mu.Unlock()
 		s.at(id, "hold")
 		over := false // Hold answered: a begin that comes later puts nothing on the list
-		err := sync.Hold(ctx, space, cwd, func() {
+		read, err := sync.Hold(ctx, space, cwd, upTo, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !over && ctx.Err() == nil && j.State == waits {
@@ -64,7 +67,7 @@ func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 			}
 		})
 		s.mu.Lock()
-		over = true
+		over, j.upTo = true, read
 		held := err == nil && ctx.Err() == nil && j.holds
 		if j.whole = j.whole || !held; held {
 			j.asks = ""
@@ -88,6 +91,9 @@ func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 	case name == "" && before == anotherCommand && s.waitsIn(space, cwd) != "": // for one in a worktree of this repository
 		name = before
 	}
+	if err := s.older(j, name); err != nil {
+		return err
+	}
 	var notes []string
 	if name != "" {
 		b.first = strings.TrimSuffix("[Lunafold: this runs without the changes that wait here until "+name+" ends.]\n"+b.first, "\n")
@@ -103,7 +109,7 @@ func (s *Starts) hold(ctx context.Context, j *one, b *begin) error {
 
 // letGo: the start waits again, and one that waits keeps nothing. The caller holds Starts.mu.
 func (j *one) letGo() {
-	j.holds = false
+	j.holds, j.upTo = false, 0
 	j.setBegin(nil)
 }
 
@@ -130,25 +136,34 @@ func (s *Starts) behind(id, space, cwd string) string {
 
 // keeper is the name of the oldest command besides the start id that keeps the files of the project around a folder; "": none.
 func (s *Starts) keeper(id, space, cwd string) string {
-	type command struct{ cwd, name string }
+	if name, job := s.Keeper(id, space, cwd); job != "" {
+		return cmp.Or(name, anotherCommand)
+	}
+	return ""
+}
+
+// Keeper is the oldest command that keeps the files of the project around a path, but for the start id: its name, which can be empty, and
+// its job, "" with none.
+func (s *Starts) Keeper(id, space, path string) (name, job string) {
+	type command struct{ cwd, name, job string }
 	var all []command
 	s.mu.Lock()
 	for _, j := range s.sorted() {
 		if j.JobID != id && j.SpaceID == space && j.keepsNow() {
-			all = append(all, command{j.Cwd, j.Name})
+			all = append(all, command{j.Cwd, j.Name, j.JobID})
 		}
 	}
 	s.mu.Unlock()
 	if len(all) == 0 {
-		return ""
+		return "", ""
 	}
-	root := s.around(space, cwd)
+	root := s.around(space, path)
 	for _, c := range all {
 		if r := s.around(space, c.cwd); r == root || r == "" || root == "" {
-			return cmp.Or(c.name, anotherCommand)
+			return c.name, c.job
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // around is the folder that stands still for a command in cwd (state.md §8.4): the outermost one with a .git around it, the linked
@@ -181,16 +196,70 @@ func (s *Starts) waitsIn(space, folder string) string {
 	return ""
 }
 
-// Changes is a sentence for a start whose folder is not here, with a space in front: what is missing can wait for a command. ""
-// when nothing does.
-func (s *Starts) Changes(st Start) string {
-	if s == nil {
-		return ""
+// older ends a start for which newer files of its project wait here for another command, or are gone here alone, unless its caller takes
+// what is here. name is that command, "" when nobody looked yet. That one can have ended a moment ago, so a look at the jobs comes first.
+func (s *Starts) older(j *one, name string) error {
+	s.mu.Lock()
+	id, space, cwd, takes, told := j.JobID, j.SpaceID, j.Cwd, j.TakesOlder, j.told
+	s.mu.Unlock()
+	if takes {
+		return nil
 	}
+	if gone := s.deleted(s.start(j)); gone != "" {
+		return &Ended{Why: files, Older: true, Text: gone}
+	}
+	if name == "" {
+		name = s.keeper(id, space, cwd)
+	}
+	if name == "" || s.waitsIn(space, cwd) == "" {
+		return nil
+	}
+	if !told {
+		s.mu.Lock()
+		j.told = true
+		j.letGo()
+		s.mu.Unlock()
+		s.look()
+		return errNews
+	}
+	if name == anotherCommand {
+		name = "Another command"
+	}
+	return &Ended{Why: files, Older: true, Text: fmt.Sprintf("%s runs on %s and keeps the files that it started with, so your newest %s.",
+		name, s.Name(), s.edits(s.start(j)))}
+}
+
+// edits says what waits for a command in the project of a start.
+func (s *Starts) edits(st Start) string {
+	all := []string{s.waitsIn(st.SpaceID, st.Cwd)}
+	if sync, ok := s.o.Sync.(contract.SyncerWaiting); ok {
+		all = sync.WaitingIn(st.SpaceID, st.Cwd)
+	}
+	var names []string
+	for _, p := range all {
+		if !strings.Contains("/"+p+"/", "/.git/") {
+			names = append(names, inProject(p, st.Project))
+		}
+	}
+	if len(names) == 0 { // a commit alone
+		return "commits wait there"
+	}
+	return "edits wait there: " + statustext.List(names)
+}
+
+// NoFolder is why a start ends whose folder is not here. What is missing can wait for a command, or have a name that this system cannot
+// hold. T is this device's name.
+func (s *Starts) NoFolder(st Start, T string) string {
+	for _, n := range s.neverHere(st) {
+		if n.Path == st.Cwd || isBelow(st.Cwd, n.Path) {
+			return statustext.NotHere([]string{n.Path}, "on "+T, n.Rule, n.Link)
+		}
+	}
+	text := "The folder " + path.Base(st.Cwd) + " is not on " + T + "."
 	if name := s.behind(st.JobID, st.SpaceID, st.Cwd); name != "" {
-		return " Changes wait there until " + name + " ends."
+		text += " Changes wait there until " + name + " ends."
 	}
-	return ""
+	return text
 }
 
 // AppliedPast is how far a start has to wait: AppliedIn without what waits for a command.

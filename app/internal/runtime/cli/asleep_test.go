@@ -22,8 +22,9 @@ import (
 // These tests knock at the doors of what this version does not have (contracts/launch.md), as people get Lunafold: nothing in
 // the environment wakes anything.
 
-// asPeople is what an environment can say without waking anything: LUNAFOLD_AWAKE counts only in a test.
-var asPeople = map[string][]string{"nothing": nil, "a test that wakes none": {"LUNAFOLD_TEST_HOOKS=1"}, "no test": {"LUNAFOLD_AWAKE=all"}}
+// asPeople is what an environment can say without waking anything: LUNAFOLD_AWAKE and LUNAFOLD_SESSIONS count only in a test.
+var asPeople = map[string][]string{"nothing": nil, "a test that wakes none": {"LUNAFOLD_TEST_HOOKS=1"}, "no test": {"LUNAFOLD_AWAKE=all"},
+	"sessions, and no test": {"LUNAFOLD_SESSIONS=on"}}
 
 func TestTheCommandsOfWhatSleeps(t *testing.T) {
 	r := newRig(t, true)
@@ -69,7 +70,7 @@ func (u unread) Read([]byte) (int, error) {
 func TestNoHelpNamesWhatSleeps(t *testing.T) {
 	r := newRig(t, true)
 	for name, environ := range asPeople {
-		for _, line := range []string{"", "help", "no-such-command", "back --nonsense", "hooks nonsense"} {
+		for _, line := range []string{"", "help", "help --all", "no-such-command", "back --nonsense", "hooks nonsense"} {
 			e, out, errOut := r.env("", strings.Fields(line)...)
 			e.Environ = environ
 			Run(t.Context(), e)
@@ -80,7 +81,7 @@ func TestNoHelpNamesWhatSleeps(t *testing.T) {
 					t.Errorf("%s: %q names %q:\n%s", name, line, word, said)
 				}
 			}
-			if line == "help" && !(strings.Contains(said, "\n  lunafold stop <job id>\n") && strings.Contains(said, "\n  lunafold hooks uninstall\n") && strings.Contains(said, "\n  lunafold run ")) {
+			if line == "help --all" && !(strings.Contains(said, "\n  lunafold stop <job id>\n") && strings.Contains(said, "\n  lunafold hooks uninstall\n") && strings.Contains(said, "\n  lunafold run ")) {
 				t.Errorf("%s: the help leaves out what is here:\n%s", name, said)
 			}
 		}
@@ -265,5 +266,19 @@ func knockAtTheSocket(t *testing.T, r *rig) {
 		if _, e := ask(route, ""); e.Details["reason"] != nil {
 			t.Errorf("%s is in this version: %+v", route, e)
 		}
+	}
+}
+
+// `lunafold back --off` of an earlier version is still in config.json: `lunafold back` names no way back that sleeps.
+func TestBackNamesNoOptionThatSleeps(t *testing.T) {
+	r := newRig(t, true)
+	r.backDaemon(t, nil)
+	if code, _, _ := r.run(t, "", "back", "--off"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	e, out, errOut := r.env("", "back")
+	e.Environ = nil
+	if code := Run(t.Context(), e); code != 0 || out.String() != nothingBack+"\n" {
+		t.Errorf("exit %d, %q, %q", code, out, errOut)
 	}
 }

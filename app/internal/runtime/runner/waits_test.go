@@ -29,7 +29,9 @@ func TestAServerWaitsForTheYes(t *testing.T) {
 	made := filepath.Join(s.shop, "made-here.txt")
 	writeTestFile(t, made, "nobody has it yet\n")
 	g.run(t)
-	eventually(t, "a status", func() bool { return len(fakews.OfType[*contract.DeviceStatusMsg](g.router)) > 0 })
+	eventually(t, "a status", func() bool {
+		return len(fakews.OfType[*contract.DeviceStatusMsg](g.router)) > 0 && g.health(t).RouterConnected // the file is written now and then
+	})
 	var said contract.AnswerText
 	var r contract.JobStartResult
 	a, err := s.r.commands.starts.Handle(context.Background(), s.by.Start(*s.msg()))

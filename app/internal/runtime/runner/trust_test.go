@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -62,6 +63,10 @@ func TestAServerOfTheListGetsItsTokenAndItsLists(t *testing.T) {
 				lists = append(lists, *l)
 			}
 			sayJSON(rw, 200, map[string]any{"lists": lists})
+		})
+		g.router.Handle("POST /v1/devices/{id}/rotate-token", func(rw http.ResponseWriter, _ *http.Request) {
+			t.Error("a server with a key of the list asked for a token in exchange for its own")
+			sayJSON(rw, 403, refusal(map[string]any{"reason": "list"}))
 		})
 		one := w.Change(0, func(l *contract.MachineList) { l.Machines[0].Name = "a" })
 		newest.Store(&one)
@@ -130,5 +135,42 @@ func TestOnlyASignedListEndsAServer(t *testing.T) {
 				t.Errorf("token: %v, key: %v, removed %v", noToken, noKey, book.Removed())
 			}
 		})
+	}
+}
+
+// trust.md §17: a server got new keys and a list with them while it runs, since a computer had removed it. It never goes on
+// under its new id with what it began as the old one: it starts again.
+func TestAServerThatWasAddedAnewStartsAgain(t *testing.T) {
+	g, w, book, _ := listed(t)
+	state := filepath.Join(g.data, "state")
+	const id = "dev_01kdq00000000000000000new1"
+	var once sync.Once
+	g.router.Handle("POST /v1/trust/token", func(rw http.ResponseWriter, _ *http.Request) {
+		once.Do(func() {
+			keys, err := signing.RenewKeys(state)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			l := w.Next(0, func(l *contract.MachineList) {
+				m := l.Machines[1]
+				m.ID, m.Day, m.Seal = id, keys.Day(), keys.Seal()
+				l.Machines[1] = m
+			})
+			if err := signing.Open(state).Begin(signtest.Workspace, l); err != nil {
+				t.Error(err)
+			}
+		})
+		sayJSON(rw, 201, map[string]any{"token": machineToken})
+	})
+	cancel, done := g.run(t)
+	defer cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrStopped) || errors.Is(err, ErrGone) || book.Me() != id {
+			t.Errorf("it ended with %v, and is %q", err, book.Me())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it goes on with two ids")
 	}
 }

@@ -23,7 +23,7 @@ mentions it as something that Lunafold does ("Writing rules for docs" below).
 | `machine/`, `deploy/` | The server image, `compose.yaml` and the installer `install.sh` |
 | `setup/` | The npm package `lunafold`: it sets up a computer, adds a server and uninstalls |
 | `contracts/` | The specification: one Markdown file per topic, `schema/`, `examples/`, `ts/` and `DECISIONS.md` |
-| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), one day of a PC and the launch with a Linux server beside it on GitHub's Windows machines (`windows/`), the scripts for real machines (`real/`), and `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`) |
+| `e2e/` | The end to end harness (`src/`, `test/`), the chaos suite (`chaos/`, and the storm in `stress/`), the lanes of the nightly run (`lanes/`), one day of a PC and the launch with a Linux server beside it on GitHub's Windows machines (`windows/`), a command while launchd or systemd restarts Lunafold on GitHub's (`service/`), the scripts for real machines (`real/`), `codex/`: the published Codex with a scripted model, every night at GitHub (`.github/workflows/codex.yml`), and `agents/`: Lunafold's tools in the published Claude Code and Codex (`agent-tools.yml`; it starts nothing on a person's computer) |
 | `docs/` | `guide/` (the user docs), `DESIGN.md`, and reports in `build/`, `integration/`, `chaos/` |
 | `site/` | The website: plain static files, deployed as they are. `index.html` and `page.css` are its page, and `site/docs/` is generated |
 | `tools/docs/` | The script that builds the website's docs from `docs/guide/` |

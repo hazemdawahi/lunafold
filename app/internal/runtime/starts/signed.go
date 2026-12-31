@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // signer is who signed a start: the machine, the list that it knew, and from when until when the start may be taken by its clock.
@@ -34,10 +37,23 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 	if err != nil {
 		return contract.SignedAnswer{}, s.o.Refusals.Note(err, s.now())
 	}
-	start := &contract.JobStartMsg{JobID: t.Job, SpaceID: t.SpaceID, Cwd: t.Cwd, Command: t.Command, Seq: t.Seq, WithoutEnv: t.WithoutEnv, Live: t.Live, Results: t.Results, Git: t.Git,
+	start := &contract.JobStartMsg{JobID: t.Job, SpaceID: t.SpaceID, Cwd: t.Cwd, Command: t.Command, Seq: t.Seq, WithoutEnv: t.WithoutEnv, Live: t.Live,
+		OlderFiles: t.OlderFiles, Results: t.Results, Stays: staysThere(t.Stays), Git: t.Git,
 		From: contract.JobFrom{DeviceID: by.ID, Agent: t.Agent}}
 	r, err := s.take(ctx, start, signer{by.ID, m.Signed.List, t.At, t.Until})
 	return signed.Answer(s.o.Book, contract.AnswerText{Ask: m.Ask, Of: contract.OfStart, Job: t.Job, At: s.now().UnixMilli()}, r, err)
+}
+
+// staysThere are the entries that this device can say of what never leaves the caller. One that breaks the rules is left out.
+func staysThere(said []contract.HomeFiles) (good []contract.HomeFiles) {
+	for _, h := range said[:min(len(said), len(contract.HomeWhys))] {
+		h.Files = slices.DeleteFunc(slices.Clone(h.Files), func(p string) bool { return !lfsync.ValidPath(strings.TrimSuffix(p, "/")) })
+		h.Files = h.Files[:min(len(h.Files), contract.FlushPendingMax)]
+		if h.Count = max(h.Count, int64(len(h.Files))); len(h.Files) > 0 && slices.Contains(contract.HomeWhys, h.Why) {
+			good = append(good, h)
+		}
+	}
+	return good
 }
 
 // refuse notes a refusal before it is said: without the note a hub could keep the start, and deliver it once its reason is gone,

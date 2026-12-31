@@ -91,13 +91,13 @@ func goodStart(r *contract.JobStartResult, job string) bool {
 		(r.State == contract.JobStartRuns || r.State == contract.JobStartWaits && r.Waits != "")
 }
 
-// goodPart: a part that was asked for from a byte on begins there, or says what is gone in between. Where the output is shorter
-// than that by now, it was emptied.
+// goodPart: a part that was asked for from a byte on begins where the line of that byte begins, or says what is gone in between.
+// Where the output is shorter than that by now, it was emptied.
 func goodPart(r *contract.JobReadResult, from *int64) bool {
 	if r.From < 0 || r.From > r.To || r.To > r.Size {
 		return false
 	}
-	if from == nil || r.From == *from || r.Size < *from {
+	if from == nil || r.From <= *from || r.Size < *from {
 		return true
 	}
 	return r.Gone != nil && r.Gone.From <= *from && r.Gone.To >= r.From
@@ -186,6 +186,7 @@ func Job(j contract.JobRef) (contract.JobRef, bool) {
 			j.NotStarted = ""
 		}
 	}
+	j.OlderFiles = j.OlderFiles && j.NotStarted != ""
 	if d := j.Databases; d != nil {
 		files := slices.DeleteFunc(slices.Clone(d.Files), func(p string) bool { return !path(strings.TrimSuffix(p, "/")) })
 		if files = files[:min(len(files), contract.FlushPendingMax)]; j.EndSeq == nil || len(files) == 0 || d.Count < int64(len(files)) {
@@ -195,5 +196,31 @@ func Job(j contract.JobRef) (contract.JobRef, bool) {
 				Unfinished: slices.DeleteFunc(slices.Clone(d.Unfinished), func(p string) bool { return !slices.Contains(files, p) })}
 		}
 	}
+	j.Results = goodResults(j.Results, j.EndedAt != nil)
 	return j, true
+}
+
+// goodResults are the named results of a job with the fields that are right (jobs.md §13.12), nil when no name is; ended: its job is over.
+func goodResults(r *contract.JobResults, ended bool) *contract.JobResults {
+	if r == nil {
+		return nil
+	}
+	bad := func(p string) bool { return !lfsync.ValidPath(strings.TrimSuffix(p, "/")) }
+	out := &contract.JobResults{Named: slices.DeleteFunc(slices.Clone(r.Named[:min(len(r.Named), contract.RunResultsMax)]), bad)}
+	if len(out.Named) == 0 {
+		return nil
+	}
+	if !ended || r.Files == nil || r.Bytes == nil || *r.Files < 0 || *r.Bytes < 0 {
+		return out
+	}
+	out.Files, out.Bytes = r.Files, r.Bytes
+	if s := r.Stays; s != nil {
+		files := slices.DeleteFunc(slices.Clone(s.Files[:min(len(s.Files), contract.FlushPendingMax)]), func(f contract.JobResultFile) bool {
+			return bad(f.Path) || !slices.Contains(contract.JobResultWhys, f.Why) || f.Size != nil && *f.Size < 0
+		})
+		if len(files) > 0 && s.Count >= int64(len(files)) {
+			out.Stays = &contract.JobResultStays{Count: s.Count, Files: files}
+		}
+	}
+	return out
 }

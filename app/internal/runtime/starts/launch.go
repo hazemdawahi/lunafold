@@ -128,8 +128,8 @@ func (s *Starts) started(j *one, at int64) {
 	s.at(j.JobID, started)
 	s.mu.Lock()
 	j.State, j.StartedAt = started, at
-	j.Command, j.Git = "", nil
-	j.EndedAt, j.Why, j.Text, j.StoppedBy, j.EndSeq = 0, "", "", "", 0
+	j.Command, j.Git, j.Stays = "", nil, nil
+	j.EndedAt, j.Why, j.Text, j.Older, j.StoppedBy, j.EndSeq = 0, "", "", false, "", 0
 	s.changed()
 	s.mu.Unlock()
 	s.keep(j)

@@ -85,6 +85,11 @@ func (r *runner) serve(ctx context.Context) error {
 		defer loops.Done()
 		r.watchPower(runCtx)
 	}()
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		r.watchBringBack(runCtx)
+	}()
 	r.setUp(runCtx, ctx)
 	if ctx.Err() != nil {
 		return r.stop(stopNode, nodeDone, "shutdown")
@@ -158,7 +163,7 @@ func (r *runner) startNode(ctx context.Context) (stop context.CancelFunc, done c
 // ctx until the node stops. The token rotation runs under stop, which SIGTERM ends, so a stop never waits behind it
 // (D-135); a runner that is stopping does not rotate its token.
 func (r *runner) setUp(ctx, stop context.Context) {
-	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
+	if err := r.makeDirs(); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
 		r.log.Debug("mirror paths not created", "error", err.Error())
 	}
@@ -175,7 +180,9 @@ func (r *runner) setUp(ctx, stop context.Context) {
 	if stop.Err() != nil {
 		return
 	}
-	r.rotateToken(stop)
+	if r.book.Me() == "" { // else its key gets it a token, and the hub gives none in exchange (trust.md §10.2)
+		r.rotateToken(stop)
+	}
 	r.n.Engine.RefreshStatus()
 }
 

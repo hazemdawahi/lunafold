@@ -272,7 +272,11 @@ func TestAThiefHandsACopyToAComputer(t *testing.T) {
 			if v.hub.fetched == before {
 				t.Error("the copy was not even looked at: this test says nothing")
 			}
-			if said := v.c.Unused(); c != nil && !strings.Contains(said, "shop/.env were not used") || strings.Contains(said, "s3cret") {
+			want := "shop/.env were not used"
+			if what == "a copy by a computer that was removed" {
+				want = "shop/.env was sent by computer-"
+			}
+			if said := v.c.Unused(); c != nil && !strings.Contains(said, want) || strings.Contains(said, "s3cret") {
 				t.Errorf("lunafold status says %q", said)
 			}
 			v.start()
@@ -449,7 +453,7 @@ func TestWithoutAListNoValueMoves(t *testing.T) {
 	if _, err := v.c.Recover(t.Context(), "x"); !errors.Is(err, ErrNoList) {
 		t.Errorf("recover: %v", err)
 	}
-	if err := v.c.KeepOf(t.Context(), v.M[mac].ID); !errors.Is(err, ErrNoList) {
+	if _, err := v.c.KeepOf(t.Context(), v.M[mac].ID); !errors.Is(err, ErrNoList) {
 		t.Errorf("keep: %v", err)
 	}
 }
@@ -531,10 +535,10 @@ func TestTheCodeBringsTheValuesBack(t *testing.T) {
 	v.hub.pages = whole
 	v.start()
 	came, err := v.c.Recover(t.Context(), private)
-	if err != nil || came.Files != 2 || came.Projects != 2 || came.Newest != 1798600000001 || len(came.Failed) != len(bad) {
+	if err != nil || came.Files != 2 || came.Projects != 2 || came.Newest != 1798600000001 || came.Unsigned != 2 || len(came.Failed) != len(bad)-2 {
 		t.Fatalf("%+v %v", came, err)
 	}
-	for i, root := range []string{"a", "c", "../d", "e", "b"} {
+	for i, root := range []string{"../d", "e", "b"} { // those of a stranger and of a server are only counted: their places are words of the router
 		if f := came.Failed[i]; f.Root != root || f.Why == "" {
 			t.Errorf("%d: %+v, want one of %s", i, f, root)
 		}
@@ -592,7 +596,8 @@ func TestTheCodeBringsTheValuesBack(t *testing.T) {
 		}
 	}
 
-	// A file that is here is the person's: what the code brings is added to it.
+	// A file that is here is the person's: what the code brings is added to it. The value that differs was dropped once, and this
+	// computer then sealed its own text over the only copy that had it. Now the whole text lies beside the file before that.
 	third, at := filepath.Join(v.dev, "third/.env"), time.Now().Add(-time.Hour)
 	if err := errors.Join(os.Mkdir(filepath.Dir(third), 0o755), os.WriteFile(third, []byte("T=s3cret-mine\n"), 0o600), os.Chtimes(third, at, at)); err != nil {
 		t.Fatal(err)
@@ -604,6 +609,9 @@ func TestTheCodeBringsTheValuesBack(t *testing.T) {
 	v.takes()
 	if text, err := os.ReadFile(third); err != nil || string(text) != "T=s3cret-mine\n# From computer-1 (Lunafold)\nU=s3cret-u\n" || len(v.kept()) != 0 {
 		t.Errorf("with a file of his own: %q %v, kept %q", text, err, v.kept())
+	}
+	if text, err := os.ReadFile(third + ".from-computer-1"); err != nil || string(text) != "T=s3cret-old\nU=s3cret-u\n" {
+		t.Errorf("beside it: %q %v", text, err)
 	}
 
 	// A router that never comes to an end holds nobody up for good.
@@ -641,7 +649,8 @@ func TestWhatOnlyARemovedComputerHadStays(t *testing.T) {
 		}
 		return contract.PutValuesFileResponse{Copies: []contract.CopyResult{{To: contract.ToRecovery, Status: status}}}
 	}
-	if err := v.c.KeepOf(t.Context(), v.M[mac].ID); err != nil {
+	// Those that did not check out stay as they are, and the person hears of them. The removal goes on (joining.Remove).
+	if _, err := v.c.KeepOf(t.Context(), v.M[mac].ID); err == nil || err.Error() != "3 of them have no signature that counts, so they stay as they are" {
 		t.Fatal(err)
 	}
 	if len(v.hub.puts) != 2 || len(v.hub.puts[1].Copies) != 1 {
@@ -655,7 +664,7 @@ func TestWhatOnlyARemovedComputerHadStays(t *testing.T) {
 
 	v.Change(air, func(l *contract.MachineList) { l.Machines = slices.Delete(l.Machines, mac, mac+1) })
 	v.hub.pages = onePage(his)
-	if came, err := v.c.Recover(t.Context(), private); err != nil || came.Files != 0 || len(came.Failed) != 1 {
+	if came, err := v.c.Recover(t.Context(), private); err != nil || came.Files != 0 || len(came.Failed) != 1 || came.Failed[0].Why != "computer-1 signed it, which you removed before" {
 		t.Errorf("the copy as the removed one signed it: %+v %v", came, err)
 	}
 	v.hub.pages = onePage(*again.Signed)
@@ -673,7 +682,7 @@ func TestWhatOnlyARemovedComputerHadStays(t *testing.T) {
 	// Removed again later, the first name stays.
 	v.hub.puts, v.hub.put = nil, nil
 	v.hub.pages = onePage(*again.Signed)
-	if err := v.c.KeepOf(t.Context(), v.M[air].ID); err != nil || len(v.hub.puts) != 1 || textOf(v.hub.puts[0].Copies[0].Signed).Was != v.M[mac].ID {
+	if _, err := v.c.KeepOf(t.Context(), v.M[air].ID); err != nil || len(v.hub.puts) != 1 || textOf(v.hub.puts[0].Copies[0].Signed).Was != v.M[mac].ID {
 		t.Errorf("signed once more: %+v %v", v.hub.puts, err)
 	}
 }

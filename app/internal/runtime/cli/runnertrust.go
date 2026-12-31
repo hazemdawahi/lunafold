@@ -14,8 +14,9 @@ import (
 )
 
 // runRunnerTrust is `lunafold runner keys` and `lunafold runner trust`, which the owner's computer runs over its own SSH
-// (trust.md §17). Each answers one line of JSON; nothing in it is a secret.
-func runRunnerTrust(e *Env, what string) error {
+// (trust.md §17). Each answers one line of JSON; nothing in it is a secret. again is `runner keys --new`: that computer removed
+// this server, which has not heard of it.
+func runRunnerTrust(e *Env, what string, again bool) error {
 	data := e.getenv(runner.EnvData)
 	if data == "" {
 		data = "/data"
@@ -23,7 +24,11 @@ func runRunnerTrust(e *Env, what string) error {
 	state := filepath.Join(data, "state")
 	d := signing.Open(state)
 	if what == "keys" {
-		keys, err := signing.ServerKeys(state) // also those of a server that was removed: new ones
+		of := signing.ServerKeys // also those of a server that was removed: new ones
+		if again {
+			of = signing.RenewKeys
+		}
+		keys, err := of(state)
 		if err != nil {
 			return err
 		}
@@ -40,6 +45,12 @@ func runRunnerTrust(e *Env, what string) error {
 	text, err := io.ReadAll(io.LimitReader(e.Stdin, contract.TrustAnswerMaxBytes))
 	if err == nil {
 		err = joining.TakeList(state, text)
+	}
+	if no := new(signing.DroppedError); errors.As(err, &no) {
+		if err := e.printLine(contract.RunnerTrustAnswer{Reason: "dropped", Name: no.Name}); err != nil {
+			return err
+		}
+		return exitStatus(exitError)
 	}
 	if errors.Is(err, joining.ErrNotMe) || errors.Is(err, joining.ErrForm) || errors.Is(err, joining.ErrOlder) {
 		if err := e.printLine(contract.RunnerTrustAnswer{Reason: err.Error()}); err != nil {

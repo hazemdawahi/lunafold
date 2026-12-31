@@ -19,11 +19,14 @@ type HeldDeletesText struct {
 }
 
 // HeldDeletes are the deletes of one space that wait on this device for its owner (GET /v1/sync/deletes of the control socket,
-// config.md §3): the text that he says yes to, the folder that all of them are in, "" for the whole space, and some of the paths.
+// config.md §3): the text that he says yes to, the folder that all of the files are in, "" for more than one, and some of the paths.
 type HeldDeletes struct {
 	Text  HeldDeletesText `json:"text"`
 	Place string          `json:"place"`
-	Paths []string        `json:"paths"`
+	// Folders are the first two folders right in the space that have some, and FolderCount says of how many: without a Place.
+	Folders     []string `json:"folders,omitempty"`
+	FolderCount int64    `json:"folderCount,omitempty"`
+	Paths       []string `json:"paths"`
 }
 
 // HeldDeletesResponse has one for each space where some wait.
@@ -50,6 +53,17 @@ type DeletesHolder interface {
 	RejectDeletes(ctx context.Context, ns string) (files int64, err error)
 }
 
+// ChangeReader is a Syncer that can read what the hub has without the pieces: what checks out counts here from then on, also when
+// its machine leaves the list (state.md §18.8, 1). An error: not all of it was read.
+type ChangeReader interface {
+	ReadChanges(ctx context.Context, ns string) error
+}
+
+// Seer is a Syncer that keeps a file which a change took from the folder until the person has seen the line about it (state.md §18.5).
+type Seer interface {
+	Seen()
+}
+
 // Comparer is a Syncer that answers another machine's question which stamps it knows (state.md §18.10).
 type Comparer interface {
 	CompareAnswer(q CompareRequest) (Signed, error)
@@ -61,6 +75,10 @@ type ListsFollower interface{ ListsChanged() }
 // BringBackFile is the request of `lunafold sync reject` on a server, where home is that of its commands: an empty file, gone once
 // the runner, which looks every bringBackLookMs, has brought back what waited.
 func BringBackFile(home string) string { return filepath.Join(home, ".lunafold", "bring-back") }
+
+// RecoveredFile says that the person took over what lies in the cloud copy (trust.md §16.4): it has the hash of the first list of the
+// new chain, and `--recover` writes it before that list. stateDir is SyncDeps.StateDir.
+func RecoveredFile(stateDir string) string { return filepath.Join(stateDir, "recovered") }
 
 // OfCompare says that an answer belongs to the question of state.md §18.10. The answer has no job.
 const OfCompare = "compare"

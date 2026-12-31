@@ -52,7 +52,7 @@ func device() bool {
 		}
 	}
 	if os.Getenv(resultsEnv) != "" {
-		w.send = func([]string, int64) (contract.SentResults, error) {
+		w.send = func([]string, contract.ResultsEnd) (contract.SentResults, error) {
 			return contract.SentResults{Named: []string{"search-model/outputs/"}, Files: 1, Bytes: 4, Seq: 11}, nil
 		}
 	}

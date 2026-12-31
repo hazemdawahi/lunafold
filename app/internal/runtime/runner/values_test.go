@@ -282,7 +282,8 @@ func TestAFileThatCannotBeWrittenIsAWarning(t *testing.T) {
 }
 
 // The space gets another folder while the runner serves (machine.md §1.3). Sessions still run in the old one until file sync
-// has moved, so no environment file is touched before that; then the values are in the new folder and not in the old one.
+// has moved, so no environment file is touched before that. Then the values are in the new folder, and in the old one too: only the hub says that
+// the space moved, and its word takes no value out of a file (values.md §12.5).
 func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
 	g, h, shop, _ := valuesRig(t)
 	var dav atomic.Value
@@ -319,8 +320,8 @@ func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
 	}
 	move()
 	eventually(t, "the file in the new folder", fileIs(next, "A=s3cret-1\n"))
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("the values stay in the old folder: %v", err)
+	if !fileIs(old, "A=s3cret-1\n")() {
+		t.Error("the file in the old folder is not as it was")
 	}
 }
 

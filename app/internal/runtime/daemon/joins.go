@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 type joins struct {
 	c    *joining.Computer
 	mu   sync.Mutex
+	open []contract.JoinRequest // those that ask to come in, as of the last look
 	busy bool
 	more bool // something came meanwhile: look once more
 }
@@ -38,7 +40,12 @@ func (d *Daemon) askJoins() {
 	go func() {
 		for again := true; again; {
 			ctx, cancel := context.WithTimeout(context.Background(), contract.SetupHttpTimeoutMs*time.Millisecond)
-			if err := j.c.Answer(ctx); err != nil {
+			waits, err := j.c.Waiting(ctx)
+			if err == nil {
+				d.joinsOpen(waits)
+				err = j.c.AnswerOf(ctx, waits)
+			}
+			if err != nil {
 				d.log.Warn("a computer that wants to join has no answer yet", "error", err.Error())
 			}
 			cancel()
@@ -48,4 +55,20 @@ func (d *Daemon) askJoins() {
 			j.mu.Unlock()
 		}
 	}()
+}
+
+// joinsOpen keeps who asks to come in, for the status. One that nobody answers ends in silence, so the hub is asked again then.
+func (d *Daemon) joinsOpen(waits []contract.JoinRequest) {
+	j := &d.joins
+	j.mu.Lock()
+	same := slices.EqualFunc(j.open, waits, func(a, b contract.JoinRequest) bool { return a.RequestID == b.RequestID })
+	j.open = waits
+	j.mu.Unlock()
+	if same {
+		return
+	}
+	if len(waits) > 0 {
+		time.AfterFunc((contract.JoinRequestTtlMs+contract.JoinPollMs)*time.Millisecond, d.askJoins)
+	}
+	d.waitsChanged()
 }

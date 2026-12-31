@@ -27,7 +27,9 @@ type played struct {
 	half  func()        // between two files of a round
 	lock  bool          // git's lock: nothing can be written
 	still map[string]bool
-	asked int // Hold
+	never []contract.NotHere
+	gone  []string // deleted here alone (contract.SyncerDeletes)
+	asked int      // Hold
 }
 
 func (w *world) plays() *played {
@@ -96,23 +98,23 @@ func (p *played) aRound() {
 	p.round()
 }
 
-func (p *played) Hold(ctx context.Context, _, folder string, begin func()) error {
+func (p *played) Hold(ctx context.Context, _, folder string, upTo int64, begin func()) (int64, error) {
 	p.turn <- struct{}{}
 	defer func() { <-p.turn }()
 	set(p.world, &p.asked, get(p.world, &p.asked)+1)
 	if err := ctx.Err(); err != nil {
-		return err
+		return upTo, err
 	}
 	if all := p.newest(); !p.stands(folder) {
 		for path := range all {
 			if projectIn(path) == projectIn(folder) && p.has(path) != all[path] {
 				p.round()
-				return contract.NewError(contract.CodeUnavailable, "something of the project comes")
+				return upTo, contract.NewError(contract.CodeUnavailable, "something of the project comes")
 			}
 		}
 	}
 	begin()
-	return nil
+	return upTo, nil
 }
 
 func (p *played) AppliedPast(ns, folder string) (int64, string) {
@@ -127,13 +129,23 @@ func (p *played) AppliedPast(ns, folder string) (int64, string) {
 	return seq, holds
 }
 
-func (p *played) WaitsIn(_, folder string) string {
+func (p *played) WaitsIn(ns, folder string) string {
+	return append(p.WaitingIn(ns, folder), "")[0]
+}
+
+func (p *played) WaitingIn(_, folder string) (all []string) {
 	for _, path := range slices.Sorted(maps.Keys(get(p.world, &p.still))) {
 		if folder == "" || projectIn(path) == projectIn(folder) {
-			return path
+			all = append(all, path)
 		}
 	}
-	return ""
+	return all
+}
+
+func (p *played) NotHereIn(string, string) []contract.NotHere { return get(p.world, &p.never) }
+
+func (p *played) DeletedHere(_, folder string) []string {
+	return slices.DeleteFunc(slices.Clone(get(p.world, &p.gone)), func(f string) bool { return folder != "" && projectIn(f) != projectIn(folder) })
 }
 
 func (p *played) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
@@ -163,6 +175,12 @@ func (w *world) startsAs(change func(*contract.JobStartMsg)) string {
 		w.t.Fatalf("the answer is %+v", r)
 	}
 	return m.JobID
+}
+
+// takesOlder is a start whose caller takes the older files.
+func (w *world) takesOlder(command string) string {
+	w.t.Helper()
+	return w.startsAs(func(m *contract.JobStartMsg) { m.Command, m.OlderFiles = command, true })
 }
 
 // typed is a start of this command.
@@ -323,7 +341,8 @@ func TestWhoKeepsNothing(t *testing.T) {
 	})
 }
 
-// The second command in a project starts at once with the files that are there, and says so in its first line and after its end.
+// The second command in a project starts at once with the files that are there. When newer ones wait, its caller took the older ones, and it
+// says so in its first line and after its end.
 func TestTheSecondCommand(t *testing.T) {
 	const line = "[Lunafold: this runs without the changes that wait here until python train.py ends.]"
 	inPlay(t, nil, func(t *testing.T, p *played) {
@@ -348,11 +367,17 @@ func TestTheSecondCommand(t *testing.T) {
 		if p.began(live); *p.first != line {
 			t.Fatalf("the live one begins with %q", *p.first)
 		}
+		if name, job := p.s.Keeper("", space, conf); name != "python train.py" || job != a {
+			t.Fatalf("the files are kept by %q, %q", name, job)
+		}
+		if name, job := p.s.Keeper("", space, "blog/.mcp.json"); job != "" {
+			t.Fatalf("another project is kept by %q, %q", name, job)
+		}
 		p.elsewhere(map[string]string{conf: "2", "search-model/new-model/run.py": "2"})
 		p.aRound()
 
 		*p.first = ""
-		c := p.typed("python test.py")
+		c := p.takesOlder("python test.py")
 		p.lists(contract.JobRunning, a, b, live, c)
 		after(5 * time.Second)
 		if p.began(c); *p.first != line {
@@ -479,8 +504,8 @@ func TestAFileThatHoldsTheBeginning(t *testing.T) {
 
 type noHold struct{ *played }
 
-func (n noHold) Hold(ctx context.Context, _, _ string, _ func()) error {
-	return contract.NewError(contract.CodeUnavailable, "never")
+func (n noHold) Hold(_ context.Context, _, _ string, upTo int64, _ func()) (int64, error) {
+	return upTo, contract.NewError(contract.CodeUnavailable, "never")
 }
 
 // A file sync that never says yes: nothing moves, so the start ends after a day. It is no other start each second.
@@ -495,15 +520,47 @@ func TestTheClockWhileNothingCanBeHeld(t *testing.T) {
 	})
 }
 
+// busyHold is a file sync that has news of another project at each question: it says yes once it has read what was at the hub at the first one.
+type busyHold struct {
+	*played
+	head  int64
+	upTos []int64
+}
+
+func (b *busyHold) Hold(ctx context.Context, ns, folder string, upTo int64, begin func()) (int64, error) {
+	read := b.head
+	b.head++
+	if b.upTos = append(b.upTos, upTo); upTo == 0 {
+		upTo = b.head
+	}
+	if read < upTo {
+		return upTo, contract.NewError(contract.CodeUnavailable, "not read yet")
+	}
+	return b.played.Hold(ctx, ns, folder, upTo, begin)
+}
+
+// A start keeps what the file sync said at its first question, so another project that syncs all day holds it up for one round only.
+func TestAStartBesideAProjectThatSyncsAllDay(t *testing.T) {
+	var b *busyHold
+	inPlay(t, func(p *played) { b = &busyHold{played: p, head: 7}; p.o.Sync = b }, func(t *testing.T, p *played) {
+		id := p.starts()
+		after(5 * time.Second)
+		p.began(id)
+		if !slices.Equal(b.upTos, []int64{0, 8}) {
+			t.Fatalf("Hold was asked for %v", b.upTos)
+		}
+	})
+}
+
 type lateHold struct {
 	*played
 	begin func()
 }
 
-func (l *lateHold) Hold(ctx context.Context, _, _ string, begin func()) error {
+func (l *lateHold) Hold(ctx context.Context, _, _ string, upTo int64, begin func()) (int64, error) {
 	l.begin = begin
 	<-ctx.Done()
-	return ctx.Err()
+	return upTo, ctx.Err()
 }
 
 // The start was stopped while it waited for the file sync, and that comes to it later.
@@ -544,7 +601,7 @@ func TestAStartThatWaitsAgainKeepsNothing(t *testing.T) {
 				once.Do(func() { writes = noNoteIsWritten(p.world, of) })
 			}
 		}
-		id = p.typed("python eval.py")
+		id = p.takesOlder("python eval.py")
 		after(3 * time.Second)
 		p.heldAre("search-model") // of the first one alone
 		if n := p.note(id); n.State != waits || len(n.Notes["begin"]) != 0 {

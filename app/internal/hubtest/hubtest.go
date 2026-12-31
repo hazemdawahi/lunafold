@@ -209,7 +209,7 @@ func orAbsent(b *contract.Base) *contract.Base {
 
 // EntryOf is what a change makes of its path, as its signature covers it.
 func EntryOf(c contract.Change) contract.Entry {
-	e := contract.Entry{Path: c.Path, Kind: c.Kind, ContentID: c.ContentID, Target: c.Target, BytesFrom: c.BytesFrom, NeverSyncOverride: c.NeverSyncOverride, Chunks: c.Chunks}
+	e := contract.Entry{Path: c.Path, Kind: c.Kind, ContentID: c.ContentID, Target: c.Target, BytesFrom: c.BytesFrom, NeverSyncOverride: c.NeverSyncOverride, Result: c.Result, Cut: c.Cut, Wal: c.Wal, Chunks: c.Chunks}
 	switch c.Op {
 	case contract.OpMkdir:
 		e.Kind = contract.EntryDir

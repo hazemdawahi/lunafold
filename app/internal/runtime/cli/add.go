@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // runAdd is `lunafold add <[user@]host>`, which starts the package's `add`, and the four answers that the package asks
@@ -142,12 +143,16 @@ func (e *Env) addFailure(err error) *contract.AddFailureError {
 	if !errors.As(err, &ce) {
 		return &contract.AddFailureError{Code: contract.AddErrNoHub, Message: err.Error()}
 	}
-	f := &contract.AddFailureError{Code: string(ce.Code), Message: ce.Message}
+	f := &contract.AddFailureError{Code: string(ce.Code), Message: statustext.Safe(ce.Message)}
 	switch ce.Code {
 	case contract.CodeUnauthorized: // the owner removed this computer
 		f.Code = contract.AddErrNotSetUp
 	case contract.CodeForbidden: // a hub from before gives no code to a computer
 		f.Code = contract.AddErrHubTooOld
+	case contract.CodeInvalidState:
+		if ce.Details["state"] == "too_many" {
+			f.Message = fmt.Sprintf("it has %d servers. Remove one first", contract.MachinesMax)
+		}
 	case contract.CodePlatformQuotaExceeded: // setup puts it behind "Your hub did not take this server:"
 		body := ce.Body()
 		f.Message = strings.TrimSuffix(e.words().Limit(&body), onItsOwn)

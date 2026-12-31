@@ -75,9 +75,10 @@ type world struct {
 	unsure  bool // Unsent did not look at everything
 	values  Step
 	setup   Step
-	list    []contract.Job                                                       // of memory
-	check   func(project, path string, dir bool) (contract.ResultRefusal, error) // nil: each path is a result
-	send    func(paths []string, ended int64) (contract.SentResults, error)      // nil: they are not there
+	list    []contract.Job                                                              // of memory
+	check   func(project, path string, dir bool) (contract.ResultRefusal, error)        // nil: each path is a result
+	send    func(paths []string, end contract.ResultsEnd) (contract.SentResults, error) // nil: they are not there
+	coming  contract.MissingResults                                                     // what ResultsIn says
 
 	first *string // what the output of the command begins with, in memory
 
@@ -229,13 +230,13 @@ func (w *world) CheckResult(_ context.Context, _, project, path string, dir bool
 	}
 	return "", nil
 }
-func (w *world) SendResults(_ context.Context, _ string, paths []string, ended int64) (contract.SentResults, error) {
+func (w *world) SendResults(_ context.Context, _ string, paths []string, end contract.ResultsEnd) (contract.SentResults, error) {
 	if f := get(w, &w.send); f != nil {
-		return f(paths, ended)
+		return f(paths, end)
 	}
 	return contract.SentResults{Named: paths}, nil
 }
-func (w *world) ResultsIn(string, []string) contract.MissingResults { return contract.MissingResults{} }
+func (w *world) ResultsIn(string, []string, bool) contract.MissingResults { return get(w, &w.coming) }
 
 type hub struct{ w *world }
 
@@ -326,7 +327,7 @@ func (w *world) sign(m *contract.JobStartMsg) *contract.JobStartMsg {
 	}
 	at := now().UnixMilli()
 	return w.signText(contract.StartText{Job: m.JobID, To: here, SpaceID: m.SpaceID, Cwd: m.Cwd, Command: m.Command, Seq: m.Seq,
-		WithoutEnv: m.WithoutEnv, Git: m.Git, Agent: m.From.Agent, At: at, Until: at + contract.OrderValidMs}, m.From.DeviceID)
+		WithoutEnv: m.WithoutEnv, Live: m.Live, OlderFiles: m.OlderFiles, Results: m.Results, Stays: m.Stays, Git: m.Git, Agent: m.From.Agent, At: at, Until: at + contract.OrderValidMs}, m.From.DeviceID)
 }
 
 func (w *world) signText(t contract.StartText, by string) *contract.JobStartMsg {

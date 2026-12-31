@@ -8,14 +8,16 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/yes"
 	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 // Removal is what goes with taking a machine off the list, done by other parts. nil: nothing of it.
 type Removal struct {
-	// Keep signs again what only that machine had sealed for the recovery code.
-	Keep func(ctx context.Context, id string) error
+	// Keep signs again what only that computer had sealed for the recovery code. others are the files that it had with another text
+	// than this computer.
+	Keep func(ctx context.Context, id string) (others []string, err error)
 	// Projects are those whose .env values the machine had, by name.
 	Projects func(ctx context.Context, m contract.Machine) []string
 	// SignAgain signs what the machine wrote and this computer has taken.
@@ -31,15 +33,18 @@ func (c *Computer) Remove(ctx context.Context, name string, r Removal) (err erro
 	if me == "" {
 		return signing.ErrNoList
 	}
-	i := slices.IndexFunc(l.Machines, func(m contract.Machine) bool { return strings.EqualFold(m.Name, name) || m.ID == name })
+	// One that was removed here and stands on the newest list all the same can be removed there too (trust.md §11.3).
+	still := c.Disk.StillListed()
+	all := slices.Concat(l.Machines, still)
+	i := slices.IndexFunc(all, func(m contract.Machine) bool { return strings.EqualFold(m.Name, name) || m.ID == name })
 	if i < 0 {
 		var names []string
-		for _, m := range l.Machines {
+		for _, m := range all {
 			names = append(names, m.Name)
 		}
 		return &Stop{"unknown", "You have no machine with that name. Nothing was changed.", "one of these: " + strings.Join(names, ", ")}
 	}
-	m := l.Machines[i]
+	m, again := all[i], i >= len(l.Machines)
 	if m.ID == me {
 		var others []string
 		for _, o := range l.Machines {
@@ -53,17 +58,22 @@ func (c *Computer) Remove(ctx context.Context, name string, r Removal) (err erro
 		return &Stop{"self", "This computer cannot take itself off the list.", "do this on " + strings.Join(others, " or ")}
 	}
 	lines := []string{"Files that it had not sent stay only there."}
-	if line := c.pull(ctx, m.Name); line != "" {
+	if again {
+		lines = append(lines, "It is still on the list of your other machines: another computer changed it at the same moment. Here it counts for nothing already.")
+	} else if line := c.pull(ctx, m.Name); line != "" {
 		lines = append(lines, line)
 	}
-	if r.Keep != nil {
-		if err := r.Keep(ctx, m.ID); err != nil {
-			c.Say("Some .env values are only under " + m.Name + "'s name for your recovery code: " + err.Error())
+	var others, projects []string
+	if r.Keep != nil && m.Kind == contract.KindComputer {
+		var err error
+		if others, err = r.Keep(ctx, m.ID); err != nil {
+			lines = append(lines, "Some .env values are only under "+m.Name+"'s name for your recovery code. After your yes the code does not bring them back. Stop, and try again when your cloud account answers. The reason: "+statustext.Why(err))
 		}
 	}
-	var projects []string
 	if r.Projects != nil && (m.Values.All || len(m.Values.Only) > 0) {
-		projects = r.Projects(ctx, m)
+		if projects = r.Projects(ctx, m); m.Kind == contract.KindServer {
+			lines = append(lines, "Your .env values go out of its files. A command that still runs there can fail then.")
+		}
 	}
 	if err := c.Ask.Change(ctx, c.Disk, yes.Question{Lines: lines}, func(l *contract.MachineList) error {
 		n := len(l.Machines)
@@ -80,10 +90,13 @@ func (c *Computer) Remove(ctx context.Context, name string, r Removal) (err erro
 	}
 	if r.SignAgain != nil {
 		if err := r.SignAgain(ctx, m.ID); err != nil {
-			c.Say("Files that " + m.Name + " wrote are not signed again yet: " + err.Error())
+			c.Say("Files that " + m.Name + " wrote are not signed again yet: " + statustext.Why(err))
 		}
 	}
 	c.Ask.Tell(stillHas(m, projects))
+	if len(others) > 0 {
+		c.Ask.Tell(m.Name + " had another " + strings.Join(others, ", ") + " than this computer. To bring it: lunafold yes --code")
+	}
 	return nil
 }
 
@@ -96,6 +109,9 @@ func (c *Computer) pull(ctx context.Context, name string) string {
 	defer cancel()
 	if c.Pull(ctx) == nil {
 		return ""
+	}
+	if ctx.Err() != nil {
+		return "This computer has not heard of everything that " + name + " wrote yet. Wait until it is in sync, or go on: what is missing then is kept and named."
 	}
 	return "Your cloud account does not answer, so what " + name + " wrote last is not here yet."
 }

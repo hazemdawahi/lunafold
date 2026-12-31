@@ -14,6 +14,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // runAgentLogin is `lunafold agent login claude` (agents.md §3.10, D-355). In a server's container it opens Claude's own
@@ -88,7 +89,7 @@ func (e *Env) loginHere(ctx context.Context, as string, ifNeeded bool) error {
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) && ce.Code == contract.CodeAgentAuthMissing {
-		return fmt.Errorf("Claude did not sign in on %s: %s", name, ce.Message)
+		return fmt.Errorf("Claude did not sign in on %s: %s", name, statustext.Safe(ce.Message))
 	}
 	if err != nil {
 		return err

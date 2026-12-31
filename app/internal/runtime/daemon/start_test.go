@@ -315,6 +315,59 @@ func TestValuesOfAStart(t *testing.T) {
 	}
 }
 
+// An older value never runs in silence: the start waits while the hub is away, and the first line names a file that keeps its own value.
+func TestOlderValuesOfAStart(t *testing.T) {
+	var bring error
+	var own []contract.ValuesFileRef
+	h := startHere(t, startOptions{Bring: func(context.Context, string, string) error { return bring }, Own: func() []contract.ValuesFileRef { return own }})
+	shop := contract.ValuesProject{SpaceID: h.spaceID, Root: "shop"}
+	ref := func(name string) contract.ValuesFileRef {
+		return contract.ValuesFileRef{ValuesProject: shop, Name: name}
+	}
+	at := func(ms int64) *int64 { return &ms }
+	files := []contract.ValuesFile{{ValuesFileRef: ref(".env"), Names: []string{"A"}}}
+	h.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.ValuesView{Files: files})
+	})
+	h.write(t, "shop/.env", "A=1\n")
+	first := func(want string) {
+		t.Helper()
+		s := h.start("shop")
+		if _, err := h.d.commands.values(t.Context(), s, func(starts.State) {}); err != nil {
+			t.Fatal(err)
+		}
+		if _, got, err := h.d.commands.env(t.Context(), s); err != nil || got != want {
+			t.Errorf("it begins with %q, %v; want %q", got, err, want)
+		}
+		if _, got, _ := h.d.commands.env(t.Context(), h.start("shop")); got != "" {
+			t.Errorf("the next command begins with %q", got)
+		}
+	}
+	first("")
+	own = []contract.ValuesFileRef{{ValuesProject: contract.ValuesProject{SpaceID: h.spaceID, Root: "blog"}, Name: ".env"}}
+	first("") // of another project
+	own = append(own, ref(".env"))
+	first("[Lunafold: .env on Test Mac keeps values of its own, which can be older than yours. Change them there.]")
+	own = nil
+	files[0].By, files[0].Edited = "dev_air", at(20)
+	files[0].On = []contract.ValuesOn{{DeviceID: h.d.Node.DeviceID(), At: 10}}
+	first("[Lunafold: .env on Test Mac keeps values of its own, which can be older than yours. Change them there.]")
+	files[0].On[0].At = 30
+	first("")
+	files[0].On[0].Edited = at(17) // it took that text, and the clock over there is behind the one here
+	first("[Lunafold: .env on Test Mac keeps values of its own, which can be older than yours. Change them there.]")
+	files[0].On[0].Edited = at(20)
+	first("")
+	bring = errors.New("a disk that does not answer")
+	first("[Lunafold: Nobody knows whether the .env values on Test Mac are the newest.]")
+
+	bring = contract.NewError(contract.CodeUnavailable, "the hub is away")
+	said := ""
+	if _, err := h.d.commands.values(t.Context(), h.start("shop"), func(s starts.State) { said = s.Text }); !contract.IsCode(err, contract.CodeUnavailable) || said != "waiting for the .env values" {
+		t.Errorf("without the hub it says %q and ends with %v", said, err)
+	}
+}
+
 // comes are big files on their way here, by project.
 type comes struct {
 	node.BigFiles

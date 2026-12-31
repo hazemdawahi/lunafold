@@ -77,7 +77,7 @@ func (c *Client) EnrollServer(ctx context.Context, req contract.EnrollRequest) (
 // it. Where the hub names a time to wait, such as the end of a day whose quota is used up, its answer comes back at once: a
 // person waits for it.
 func (c *Client) ask(ctx context.Context, req Request, out any) (status int, at time.Time, err error) {
-	client, call, sleep := *c.httpClient(), *c, c.Sleep
+	client, call, sleep := *c.HTTPClient(), *c, c.Sleep
 	hub := &hubOnly{next: client.Transport, silent: out == nil}
 	client.Transport, call.HTTP = hub, &client
 	if sleep == nil {

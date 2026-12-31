@@ -13,7 +13,7 @@ import (
 // hereCommands are in this version, whole or in part. `data-link` has the switch of big files (data-moves.md).
 var hereCommands = []string{"daemon", "runner", "status", "back", "machines", "stop", "projects", "hooks", "doctor", "first-look", "keychain",
 	"join-check", "review", "spaces", "claude", "run", "jobs", "__running", "mcp", "tray", "sync", "devices", "data-link", "values", "setup",
-	"startup", "add", "version"}
+	"startup", "add", "yes", "open", "trust", "remove", "history", "restore", "version"}
 
 // A command that nobody sorted is a door that nobody thought of (launch.md §7).
 func TestEachCommandStandsInOneList(t *testing.T) {

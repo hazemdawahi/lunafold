@@ -40,9 +40,8 @@ func runValuesBring(ctx context.Context, e *Env, args []string) error {
 			return err
 		}
 		err = askToBring(ctx, c, d, a)
-		a.Close()
 		if err != nil {
-			return yesFailed(e, err)
+			return yesFailed(e, err, "values", "bring")
 		}
 	}
 	cfg, err := e.loadConfig()
@@ -85,16 +84,11 @@ func runValuesBring(ctx context.Context, e *Env, args []string) error {
 // askToBring asks for the owner's word that the values may come to this computer all the same. Where the list gives it none yet
 // that is a new list.
 func askToBring(ctx context.Context, c *values.Computer, d *signing.Disk, a *yes.Asker) error {
-	const question = "Others can read what is on this computer. Bring your .env values all the same?"
 	if me, _ := machineOf(d.List(), d.Me()); me.Values.All {
-		i, err := a.Show(ctx, yes.Screen{Title: question, Buttons: []string{"Bring them", "No"}})
-		if err == nil && i != 0 {
-			err = yes.ErrNo
-		}
-		if err != nil {
+		if err := askHere(ctx, a, contract.HereValues); err != nil {
 			return err
 		}
-	} else if err := a.Change(ctx, d, yes.Question{Lines: []string{question}}, func(l *contract.MachineList) error {
+	} else if err := a.Change(ctx, d, yes.Question{Lines: []string{"Others can read what is on this computer. Bring your .env values all the same?"}}, func(l *contract.MachineList) error {
 		for i := range l.Machines {
 			if l.Machines[i].ID == d.Me() {
 				l.Machines[i].Values = contract.ValuesScope{All: true}
@@ -117,9 +111,14 @@ func machineOf(l contract.MachineList, id string) (contract.Machine, bool) {
 }
 
 // yesFailed is the end of a command that got no yes: without a person there it was called at the wrong place.
-func yesFailed(e *Env, err error) error {
+// It names the very command: nothing waits for it at the icon (trust.md §12).
+func yesFailed(e *Env, err error, command ...string) error {
 	if errors.Is(err, yes.ErrNoTerminal) {
-		fmt.Fprintf(e.Stderr, "lunafold: %s\n", err)
+		for i, w := range command {
+			command[i] = shellWord(w)
+		}
+		fmt.Fprintf(e.Stderr, "lunafold: this needs your yes. Run it in a terminal of your own: lunafold %s\n", strings.Join(command, " "))
+		e.agentsShell()
 		return exitStatus(exitUsage)
 	}
 	return err
@@ -145,10 +144,16 @@ func (e *Env) takeValues(ctx context.Context, c *values.Computer, api *routerapi
 // printKept names what did not come as it is on another computer: names whose value here is another one, which stays, and
 // files that were left as they were. This terminal is the only place that says those names.
 func (e *Env) printKept(c *values.Computer, spaces []contract.LocalSpace) {
+	for _, line := range keptLines(c, spaces) {
+		e.printf("%s\n", line)
+	}
+}
+
+func keptLines(c *values.Computer, spaces []contract.LocalSpace) (lines []string) {
 	for _, f := range c.Kept(spaces) {
 		at := valuesPlace(spaces, f.ValuesFileRef)
 		if f.Why != "" {
-			e.printf("%s stays as it is: %s\n", at, whyLeft(f.Why))
+			lines = append(lines, at+" stays as it is: "+whyLeft(f.Why))
 			continue
 		}
 		what := "values that differ"
@@ -156,8 +161,9 @@ func (e *Env) printKept(c *values.Computer, spaces []contract.LocalSpace) {
 			what = "value that differs"
 		}
 		from := cmp.Or(restore.Clean(f.From), "another computer")
-		e.printf("%s keeps %d %s on %s: %s\n", at, len(f.Differ), what, from, strings.Join(f.Differ, ", "))
+		lines = append(lines, fmt.Sprintf("%s keeps %d %s on %s: %s", at, len(f.Differ), what, from, strings.Join(f.Differ, ", ")))
 	}
+	return lines
 }
 
 // keptHere is printKept for a command that does not speak to the hub.
@@ -194,10 +200,9 @@ func runValuesMay(ctx context.Context, e *Env, args []string, give bool) error {
 	if err != nil {
 		return err
 	}
-	defer a.Close()
 	said, err := changeMay(ctx, c, d, a, cfg.Spaces, args, give)
 	if err != nil {
-		return yesFailed(e, err)
+		return yesFailed(e, err, append([]string{"values", map[bool]string{true: "allow", false: "take-back"}[give]}, args...)...)
 	}
 	e.printf("%s\n", said)
 	return nil
@@ -224,6 +229,12 @@ func changeMay(ctx context.Context, c *values.Computer, d *signing.Disk, a *yes.
 		}
 		project = &p
 	}
+	return mayUse(ctx, d, a, server, project, give, yes.Question{})
+}
+
+// mayUse asks for the list in which server may use the values of project, or of all without one, or may not any more. said is
+// what is true then.
+func mayUse(ctx context.Context, d *signing.Disk, a *yes.Asker, server contract.Machine, project *contract.ValuesProject, give bool, q yes.Question) (said string, err error) {
 	n := restore.Clean(server.Name)
 	if give {
 		said = n + " may use them from now on. They go there by themselves."
@@ -231,7 +242,7 @@ func changeMay(ctx context.Context, c *values.Computer, d *signing.Disk, a *yes.
 		said = n + " may not use them any more. It takes out what it was given as soon as it is on."
 	}
 	errSame := errors.New("nothing to change")
-	err = a.Change(ctx, d, yes.Question{}, func(l *contract.MachineList) error {
+	err = a.Change(ctx, d, q, func(l *contract.MachineList) error {
 		i := slices.IndexFunc(l.Machines, func(m contract.Machine) bool { return m.ID == server.ID })
 		if i < 0 {
 			return fmt.Errorf("%s is off your list of machines by now", n)

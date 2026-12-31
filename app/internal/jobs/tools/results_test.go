@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,18 +22,19 @@ func TestAStartNamesItsResults(t *testing.T) {
 		}
 	}
 	const outside = "name a file or a folder inside of model for the results, such as outputs/."
+	disk := filepath.VolumeName(t.TempDir()) // "C:" on Windows
 	for name, c := range map[string]struct {
 		named []string
 		check func(contract.SyncResultsRequest) (contract.SyncResultsResponse, error)
 		sent  []string // space paths; nil: nothing was started
 		says  string
 	}{
-		"a folder":                        {[]string{"outputs/"}, nil, []string{"model/src/outputs"}, "outputs/ comes to your folder when the command has ended."},
-		"a folder and a file, one twice":  {[]string{"outputs/", "./model.pt", "outputs"}, nil, []string{"model/src/outputs", "model/src/model.pt"}, "outputs/ and model.pt come to your folder when the command has ended."},
+		"a folder":                        {[]string{"outputs/"}, nil, []string{"model/src/outputs"}, "outputs/ comes to your folder when the command has ended. What you wrote there yourself stays beside it."},
+		"a folder and a file, one twice":  {[]string{"outputs/", "./model.pt", "outputs"}, nil, []string{"model/src/outputs", "model/src/model.pt"}, "outputs/ and model.pt come to your folder when the command has ended. What you wrote there yourself stays beside them."},
 		"five":                            {[]string{"a", "b", "c", "d", "e"}, nil, []string{"model/src/a", "model/src/b", "model/src/c", "model/src/d", "model/src/e"}, "a, b, c and 2 more come to your folder"},
 		"above the folder":                {[]string{"../runs/"}, nil, []string{"model/runs"}, "../runs/ comes to your folder"},
-		"from the root of the disk":       {[]string{"/dev/model/src/out/"}, nil, []string{"model/src/out"}, "out/ comes to your folder"},
-		"from the root, above the folder": {[]string{"/dev/model/runs"}, nil, []string{"model/runs"}, "../runs comes to your folder"},
+		"from the root of the disk":       {[]string{disk + "/dev/model/src/out/"}, nil, []string{"model/src/out"}, "out/ comes to your folder"},
+		"from the root, above the folder": {[]string{disk + "/dev/model/runs"}, nil, []string{"model/runs"}, "../runs comes to your folder"},
 		"the folder of the command":       {[]string{"."}, nil, []string{"model/src"}, "./ comes to your folder"},
 		"nobody can look": {[]string{"out"}, func(contract.SyncResultsRequest) (contract.SyncResultsResponse, error) {
 			return contract.SyncResultsResponse{}, errors.New("busy")
@@ -40,16 +42,17 @@ func TestAStartNamesItsResults(t *testing.T) {
 		"the project":                {[]string{".."}, nil, nil, outside},
 		"out of the project":         {[]string{"../../other/out"}, nil, nil, outside},
 		"a neighbour of a like name": {[]string{"../../model2"}, nil, nil, outside},
-		"another folder of the disk": {[]string{"/etc"}, nil, nil, outside},
+		"another folder of the disk": {[]string{disk + "/etc"}, nil, nil, outside},
 		"nothing":                    {[]string{" "}, nil, nil, outside},
 		"a pattern":                  {[]string{"out/*.pt"}, nil, nil, "results are files or folders without * and ?. Write them into one folder and name that, such as outputs/."},
 		"too many":                   {[]string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, nil, nil, "a command brings at most 8 results. Write them into one folder and name that."},
 		"a secret":                   {[]string{".env"}, refused(contract.ResultPrivate), nil, ".env can hold a secret, so it does not travel as a result."},
-		"git":                        {[]string{"../.git"}, refused(contract.ResultGit), nil, "../.git goes by itself with the project and is no result."},
+		"git":                        {[]string{"../.git/"}, refused(contract.ResultGit), nil, "../.git goes by itself with the project and is no result."},
 		"a built-in exclusion":       {[]string{"node_modules/"}, refused(contract.ResultBuiltin), nil, "node_modules/ is made anew on each machine, so it does not travel as a result."},
 		"a line of the owner":        {[]string{"runs/"}, refused(contract.ResultRule), nil, "runs/ stays on its machine: a line in .lunafoldignore says so."},
 		"settings":                   {[]string{".claude/settings.json"}, refused(contract.ResultProtected), nil, ".claude/settings.json holds settings that a program follows, so it does not travel as a result."},
 		"a link":                     {[]string{"outputs/"}, refused(contract.ResultLink), nil, "outputs is a link to another place, so nothing of it can come."},
+		"a repository":               {[]string{"tools/"}, refused(contract.ResultRepo), nil, "tools/ is a git repository of its own, so it does not travel as a result. Name the files in it that you need."},
 		"another name on this disk":  {[]string{"OUT"}, refused(contract.ResultOutside), nil, outside},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -61,7 +64,7 @@ func TestAStartNamesItsResults(t *testing.T) {
 				}
 				there := thereOf(t, w, nil)
 				ask := trainAsk
-				ask.Folder, ask.Results = "/dev/model/src", c.named
+				ask.Folder, ask.Results = disk+"/dev/model/src", c.named
 				text := mustRun(t, there, ask)
 				if c.sent == nil {
 					if text != "NO: Nothing was started: "+c.says || len(w.puts) != 0 || len(w.flushes) != 0 {
@@ -92,10 +95,10 @@ func TestWhatTheMachineSaysOfTheResults(t *testing.T) {
 			`outputs/ and a "b".pt will stay on My PC: update Lunafold on My PC and your hub. After that this brings them: call run again with results ["outputs/","a \"b\".pt"] and the command echo`},
 		"passed over, a person": {contract.JobStartResult{State: contract.JobStartRuns}, true,
 			`lunafold run My PC --results outputs/ --results "a \"b\".pt" -- echo`},
-		"no result there": {contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartResults}, false,
+		"no result there": {contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartResults, Results: true}, false,
 			`Nothing was started: My PC cannot send all of these results back: a link is in the way there, or a rule keeps one of them there.`},
 		"the same": {contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartSame, JobID: "job_01m9z998r0ffa39t9h8rma8j9r"}, false,
-			"It runs already (job_01m9z998r0ffa39t9h8rma8j9r). Of what git ignores only what that start named comes back."},
+			"It runs already (job_01m9z998r0ffa39t9h8rma8j9r). For edits that it does not see, stop it and run it again. Of what git ignores only what that start named comes back."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -123,6 +126,9 @@ func TestWhatTheMachineSaysOfTheResults(t *testing.T) {
 					says = strings.Replace(says, `a "b".pt will`, `"a \"b\".pt" will`, 1)
 				}
 				holds(t, text+strings.Join(said, "\n"), says)
+				if text += strings.Join(said, "\n"); c.answer.State == contract.JobStartRefused && strings.Contains(text, "when the command has ended") {
+					t.Errorf("results come from a command that did not start:\n%s", text)
+				}
 			})
 		})
 	}
@@ -133,7 +139,10 @@ func TestTheWordsOfResults(t *testing.T) {
 	pc := Machine{ID: devPC, Name: "My PC", State: "online"}
 	away := pc
 	away.State = "offline"
-	here := arrived{applied: true, ignored: true, looked: true}
+	typed := pc
+	typed.typed = true
+	here := arrived{applied: true, ignored: true, looked: true, here: 3}
+	some := func(n int) arrived { a := here; a.here = n; return a }
 	lacks := func(count int, rule string) arrived {
 		a := here
 		a.lacks = &contract.MissingResults{Count: count, Path: "search-model/outputs/a.pt", Size: 2 << 30, Rule: rule}
@@ -151,8 +160,16 @@ func TestTheWordsOfResults(t *testing.T) {
 	is := of(3, 412<<20, 0)
 	two := of(3, 412<<20, 0)
 	two.Named = append(two.Named, "search-model/model.pt")
-	file := of(0, 0, 0)
+	none := func(p string) stay { return stay{Path: "search-model/" + p, Why: contract.JobResultMissing} }
+	file := of(0, 0, 0, none("model.pt"))
 	file.Named = []string{"search-model/model.pt"}
+	one := of(1, 5, 0, none("model.pt"))
+	one.Named = two.Named
+	empty := of(0, 0, 0, none("model.pt"))
+	empty.Named = two.Named
+	wrong := of(3, 412<<20, 2, none("a"), none("b"), none("c"))
+	wrong.Named = append(wrong.Named, "search-model/a", "search-model/b", "search-model/c", "search-model/d", "search-model/e")
+	base := stay{Path: "search-model/outputs/study.db", Size: num(5), Why: contract.JobResultDatabase}
 	room := stay{Path: "search-model/outputs/ckpt9.pt", Size: num(2 << 30), Why: contract.JobResultNoRoom}
 	secret := stay{Path: "search-model/outputs/.env", Why: contract.JobResultPrivate}
 	for _, c := range []struct {
@@ -165,15 +182,27 @@ func TestTheWordsOfResults(t *testing.T) {
 	}{
 		{"all is here", contract.JobRef{EndSeq: num(9), Results: is}, pc, here, "outputs/ is here: 3 files, 412 MB." + rest, true},
 		{"all of two is here", contract.JobRef{EndSeq: num(9), Results: two}, pc, here, "outputs/ and model.pt are here: 3 files, 412 MB." + rest, true},
+		{"all of a server is here, by the numbers of the hub", contract.JobRef{EndSeq: num(9), Results: is}, Machine{Name: "gpu-box", Kind: contract.DeviceMachine, State: "online"}, here,
+			"outputs/ is here: 3 files, 412 MB. Your hub says that the results that git does not ignore are in your folder. Everything else that git ignores stays on gpu-box.", true},
 		{"it failed, and what it left is here", contract.JobRef{EndSeq: num(9), Failed: true, Results: is}, pc, here, "outputs/ is here: 3 files, 412 MB." + rest, true},
-		{"with the way for very large files", contract.JobRef{EndSeq: num(9), Results: is}, pc, arrived{applied: true, looked: true, missing: &contract.DataMissing{}},
+		{"with the way for very large files", contract.JobRef{EndSeq: num(9), Results: is}, pc, arrived{applied: true, looked: true, here: 3, missing: &contract.DataMissing{}},
 			"outputs/ is here: 3 files, 412 MB. The results that git does not ignore are in your folder. Everything else that git ignores outside of checkpoints/, outputs/, results/ and runs/ stays on My PC.", true},
-		{"a computer without that way", contract.JobRef{EndSeq: num(9), Results: is}, pc, arrived{applied: true, looked: true, plain: true},
+		{"a computer without that way", contract.JobRef{EndSeq: num(9), Results: is}, pc, arrived{applied: true, looked: true, here: 3, plain: true},
 			"outputs/ is here: 3 files, 412 MB. The results that git does not ignore are in your folder. Files that git ignores, such as data/, do not go from this PC. Everything else that git ignores stays on My PC.", true},
 		{"nothing in a folder", contract.JobRef{EndSeq: num(9), Results: of(0, 0, 0)}, pc, here, "My PC has nothing in outputs/, so nothing came." + rest, true},
 		{"no file", contract.JobRef{EndSeq: num(9), Results: file}, pc, here, "My PC has no model.pt, so nothing came." + rest, true},
+		{"one of two names is nowhere", contract.JobRef{EndSeq: num(9), Results: one}, pc, here, "outputs/ is here: 1 file, 5 B. My PC has no model.pt." + rest, true},
+		{"one is empty and the other is nowhere", contract.JobRef{EndSeq: num(9), Results: empty}, pc, here, "Nothing of outputs/ came. My PC has no model.pt." + rest, true},
+		{"more names are nowhere than are listed", contract.JobRef{EndSeq: num(9), Results: wrong}, pc, here, "What My PC has of them is here: 3 files, 412 MB. My PC has no a, b, c and 2 more." + rest, true},
+		{"some were deleted at the hub", contract.JobRef{EndSeq: num(9), Results: is}, pc, some(1), "2 of the 3 files of outputs/ are not here: they were moved or deleted since." + rest, false},
+		{"the only one was", contract.JobRef{EndSeq: num(9), Results: of(1, 5, 0)}, pc, some(0), "The file of outputs/ is not here: it was moved or deleted since." + rest, false},
+		{"one was deleted here", contract.JobRef{EndSeq: num(9), Results: is}, pc, lacks(1, "deleted"), `outputs/a.pt was deleted here after it came. To have it again, call run again with results ["outputs/"] and the command echo.` + rest, false},
+		{"two were, and a person asks", contract.JobRef{EndSeq: num(9), Results: is}, typed, lacks(2, "deleted"), "outputs/a.pt and 1 more were deleted here after they came. `lunafold run My PC --results outputs/ -- echo` brings them again." + rest, false},
+		{"a database that nobody closed", contract.JobRef{EndSeq: num(9), Results: of(3, 412<<20, 0, base)}, pc, here, "outputs/ is here: 3 files, 412 MB. outputs/study.db stays on My PC: it was not closed, so a part of it is still in a file beside it. It comes when a program there has opened and closed it and you ask again." + rest, true},
+		{"another kind in the hub", contract.JobRef{EndSeq: num(9), Results: of(3, 412<<20, 0, stay{Path: "search-model/outputs/last/", Why: contract.JobResultTaken})}, pc, here,
+			"outputs/ is here: 3 files, 412 MB. outputs/last/ stays on My PC: your hub has a file where My PC has a folder, or the other way round. Let the command use another name." + rest, true},
 		{"nothing that can come", contract.JobRef{EndSeq: num(9), Results: of(0, 0, 0, secret)}, pc, here, "Nothing of outputs/ came. outputs/.env stays on My PC: it can hold a secret." + rest, true},
-		{"before the end is proved", contract.JobRef{Results: is}, pc, here, "outputs/ (412 MB) is still on its way. Keep My PC on.", false},
+		{"before the end is proved", contract.JobRef{Results: is}, pc, here, "outputs/ is still on its way. Keep My PC on.", false},
 		{"before anybody looked", contract.JobRef{Results: &contract.JobResults{Named: is.Named}}, pc, here, "outputs/ is still on its way. Keep My PC on.", false},
 		{"before the end is proved, and it went away", contract.JobRef{Results: two}, away, here, "Some of outputs/ and model.pt can be only on My PC. They come when My PC is back.", false},
 		{"nobody saw the end", contract.JobRef{Lost: true, Failed: true, Results: is}, pc, here, "What it wrote comes into your folder while My PC is on, but nobody can say when all of it is here.", false},
@@ -191,7 +220,7 @@ func TestTheWordsOfResults(t *testing.T) {
 			stay{Path: "search-model/outputs/tools/", Why: contract.JobResultRepository}, stay{Path: "search-model/outputs/node_modules/", Why: contract.JobResultRule})}, pc, here,
 			"outputs/ is here: 3 files, 412 MB. outputs/big.pt (6 GB) stays on My PC: a file can have at most 5 GB. outputs/tools/ stays on My PC: it is a repository of its own. outputs/node_modules/ stays on My PC: a rule there keeps it out of the sync." + rest, true},
 		{"links, a file that cannot be read, and two that have no name here", contract.JobRef{EndSeq: num(9), Results: of(3, 412<<20, 2, stay{Path: "search-model/outputs/last", Why: contract.JobResultLink}, stay{Path: "search-model/outputs/x.bin", Why: contract.JobResultUnreadable})}, pc, here,
-			"outputs/ is here: 3 files, 412 MB. outputs/x.bin stays on My PC: it cannot be read there, or its name does not sync. outputs/last stays on My PC: it is a link to another place. 2 more stay on My PC." + rest, true},
+			"outputs/ is here: 3 files, 412 MB. outputs/x.bin stays on My PC: it cannot be read there, its name does not sync, or a program still writes it. outputs/last is a link: what it points to stays on My PC. 2 more stay on My PC." + rest, true},
 		{"a machine that was removed", contract.JobRef{EndSeq: num(9), Results: is}, Machine{Name: "My PC", State: removed}, here, "My PC was removed, so nobody can say whether all results are here.", false},
 	} {
 		c.j.Cwd = "search-model"
@@ -223,7 +252,7 @@ func TestJobsLooksForTheResults(t *testing.T) {
 			if waits {
 				return contract.SyncResultsResponse{Missing: &contract.MissingResults{Count: 1, Path: "model/outputs/a.pt"}}, nil
 			}
-			return contract.SyncResultsResponse{}, nil
+			return contract.SyncResultsResponse{Here: new(1)}, nil
 		}
 		there := thereOf(t, w, func(o *ThereOptions) { o.BigFiles = false })
 		read := func() string {

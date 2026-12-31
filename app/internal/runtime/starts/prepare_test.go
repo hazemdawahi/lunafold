@@ -618,6 +618,7 @@ func TestAFileBesideTheFolder(t *testing.T) {
 		"it may not be written":         {"no_permission", true, "gpu-box may not write common/lib.py, so it has an older one. Repair its rights there, then run it again."},
 		"a new one may not be written":  {"no_permission", false, "gpu-box may not write common/lib.py, so it does not have it. Repair its rights there, then run it again."},
 		"it cannot be written":          {"write_failed", true, "gpu-box could not write common/lib.py, so it has an older one. Repair that there, then run it again."},
+		"a program has it open":         {"in_use", true, "gpu-box could not write common/lib.py, so it has an older one. A program there has it open. Close that, then run it again."},
 		"a new one that was not loaded": {"blob_missing", false, "gpu-box could not write common/lib.py, so it does not have it. Repair that there, then run it again."},
 		"it has one that git ignores":   {"kept_local", true, "gpu-box keeps its own common/lib.py, which git ignores there. Rename that one, then run it again."},
 	} {

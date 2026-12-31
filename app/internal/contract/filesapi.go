@@ -908,6 +908,8 @@ type DeploymentStatus struct {
 	AgentSessions bool `json:"agentSessions,omitempty"`
 	// Awake is what a test woke beside sessions of our own; nil in this version (launch.md §2). Only the page follows it.
 	Awake []Feature `json:"awake,omitempty"`
+	// List is the number of the newest signed list of machines (trust.md §3); 0 while the hub has none. Only the page follows it.
+	List int64 `json:"list,omitempty"`
 	// Jobs are what waits or runs on the devices, or ended lately (jobs.md §10).
 	Jobs []JobView `json:"jobs,omitempty"`
 	// Folder is what a server gets with the person's yes. Nil: a hub from before, which asks for none (whole-folder.md §1).

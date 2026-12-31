@@ -130,7 +130,7 @@ func TestRunNeedsConfigAndToken(t *testing.T) {
 	}
 	_ = e.secrets.Delete(context.Background(), contract.KeychainDeviceToken)
 	err := Run(context.Background(), e.opts)
-	if err == nil || !strings.Contains(err.Error(), "lunafold keychain set device-token") {
+	if err == nil || !strings.Contains(err.Error(), "run "+contract.SetupCommand("")) {
 		t.Fatalf("no token: %v", err)
 	}
 }
@@ -336,6 +336,9 @@ type stubReview struct{ got []control.ReviewDecision }
 
 func (s *stubReview) Reviews(context.Context) ([]control.ReviewItem, error) {
 	return []control.ReviewItem{{Namespace: "spc_x", Path: "CLAUDE.md", Kind: "protected"}}, nil
+}
+func (s *stubReview) Change(context.Context, string, string) (control.ReviewChange, error) {
+	return control.ReviewChange{}, nil
 }
 func (s *stubReview) Decide(_ context.Context, d control.ReviewDecision) error {
 	s.got = append(s.got, d)

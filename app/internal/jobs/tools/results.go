@@ -77,7 +77,7 @@ func (t *There) named(ctx context.Context, f Folder, a RunAsk) (paths, shown []s
 	case contract.ResultPrivate:
 		return nil, nil, name + " can hold a secret, so it does not travel as a result."
 	case contract.ResultGit:
-		return nil, nil, name + " goes by itself with the project and is no result."
+		return nil, nil, strings.TrimSuffix(name, "/") + " goes by itself with the project and is no result."
 	case contract.ResultBuiltin:
 		return nil, nil, name + " is made anew on each machine, so it does not travel as a result."
 	case contract.ResultRule:
@@ -86,6 +86,8 @@ func (t *There) named(ctx context.Context, f Folder, a RunAsk) (paths, shown []s
 		return nil, nil, name + " holds settings that a program follows, so it does not travel as a result."
 	case contract.ResultLink:
 		return nil, nil, strings.TrimSuffix(name, "/") + " is a link to another place, so nothing of it can come."
+	case contract.ResultRepo:
+		return nil, nil, name + " is a git repository of its own, so it does not travel as a result. Name the files in it that you need."
 	}
 	return nil, nil, inside
 }
@@ -121,7 +123,7 @@ func (s *start) come(m Machine, res contract.JobStartResult) {
 	}
 	n, what := int64(len(s.names)), listed(s.names)
 	if res.Results {
-		s.mention(what + many(n, " comes", " come") + " to your folder when the command has ended.")
+		s.mention(what + many(n, " comes", " come") + " to your folder when the command has ended. What you wrote there yourself stays beside " + many(n, "it", "them") + ".")
 		return
 	}
 	s.mention(what + " will stay on " + m.Name + ": update Lunafold on " + m.Name + " and your hub. After that this brings " + many(n, "it", "them") + ": " + m.brings(s.names))
@@ -143,15 +145,35 @@ func (m Machine) brings(names []string) string {
 	return text + " -- echo"
 }
 
+// again is brings as a sentence.
+func (m Machine) again(names []string, them string) string {
+	if m.typed {
+		return "`" + m.brings(names) + "` brings " + them + " again."
+	}
+	return "To have " + them + " again, " + m.brings(names) + "."
+}
+
 // broughtHome says where the results are that a start named, and whether all of them that can come are here.
 func broughtHome(j contract.JobView, m Machine, project Folder, a arrived) (text string, home bool) {
 	T, r := m.Name, j.Results
 	seen := func(p string) string { return resultName(fromFolder(j.Cwd, p)) }
-	var names []string
+	var names, none []string
 	for _, p := range r.Named {
-		names = append(names, fromFolder(j.Cwd, p))
+		if name := fromFolder(j.Cwd, p); r.Stays != nil && slices.ContainsFunc(r.Stays.Files, func(f contract.JobResultFile) bool {
+			return f.Why == contract.JobResultMissing && f.Path == strings.TrimSuffix(p, "/")
+		}) {
+			none = append(none, name)
+		} else {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		names = none
 	}
 	n, what, stays := int64(len(names)), listed(names), staysThere(r.Stays, T, seen)
+	if len(none) > 0 && r.Stays.Count > int64(len(r.Stays.Files)) { // not every name with nothing behind it is listed
+		n, what = 1, "What "+T+" has of them"
+	}
 	sized, files := what, int64(-1)
 	if r.Files != nil && r.Bytes != nil {
 		if files = *r.Files; files > 0 {
@@ -167,7 +189,7 @@ func broughtHome(j contract.JobView, m Machine, project Folder, a arrived) (text
 	case j.EndSeq == nil && j.Lost:
 		return line("What it wrote comes into your folder while "+T+" is on, but nobody can say when all of it is here.", stays), false
 	case j.EndSeq == nil:
-		return line(sized+many(n, " is", " are")+" still on "+many(n, "its", "their")+" way. Keep "+T+" on.", stays), false
+		return line(what+many(n, " is", " are")+" still on "+many(n, "its", "their")+" way. Keep "+T+" on.", stays), false
 	case !a.looked:
 		return line("Nobody can say now if "+what+many(n, " is", " are")+" here. Ask again in a minute.", stays), false
 	case a.lacks != nil:
@@ -182,6 +204,8 @@ func broughtHome(j contract.JobView, m Machine, project Folder, a arrived) (text
 			text = sized + many(n, " is", " are") + " in your hub and on " + many(n, "its", "their") + " way here. " + T + " is not needed."
 		case contract.ResultBusy:
 			text = first + more + many(here, " waits", " wait") + " in your hub until the command that runs in " + nameOf(project.Name) + " here has ended."
+		case contract.ResultDeleted:
+			text = first + more + many(here, " was", " were") + " deleted here after " + many(here, "it", "they") + " came. " + m.again(names, many(here, "it", "them"))
 		case string(contract.ResultRule):
 			text = first + more + many(here, " stays", " stay") + " in your hub: a rule on this computer keeps " + many(here, "it", "them") + " out of the sync."
 		case "disk_full":
@@ -194,16 +218,19 @@ func broughtHome(j contract.JobView, m Machine, project Folder, a arrived) (text
 		return line(text, stays), false
 	case !a.applied:
 		return line(sized+many(n, " is", " are")+" in your hub and on "+many(n, "its", "their")+" way here. "+T+" is not needed.", stays), false
+	case files == 0 && len(none) == len(r.Named):
+		return T + " has no " + what + ", so nothing came.", true
+	case files == 0 && stays == "":
+		return T + " has nothing in " + what + ", so nothing came.", true
 	case files == 0:
-		has := " has nothing in "
-		if !slices.ContainsFunc(names, func(n string) bool { return strings.HasSuffix(n, "/") }) {
-			has = " has no "
-		}
-		if stays == "" {
-			stays = "so nothing came."
-			return T + has + what + ", " + stays, true
-		}
 		return "Nothing of " + what + " came. " + stays, true
+	case int64(a.here) < files:
+		gone := files - int64(a.here)
+		text = fmt.Sprintf("%d of the %d files of %s", gone, files, what)
+		if files == 1 {
+			text = "The file of " + what
+		}
+		return line(text+many(gone, " is not here: it was", " are not here: they were")+" moved or deleted since.", stays), false
 	}
 	of := ""
 	if files > 0 {
@@ -247,13 +274,20 @@ func staysThere(s *contract.JobResultStays, T string, seen func(string) string) 
 		case contract.JobResultPrivate:
 			text = line(text, what+stay+many(n, "it", "they")+" can hold a secret.")
 		case contract.JobResultLink:
-			text = line(text, what+stay+many(n, "it is a link", "they are links")+" to another place.")
+			text = line(text, what+many(n, " is a link: what it points to", " are links: what they point to")+" stays on "+T+".")
+		case contract.JobResultDatabase:
+			text = line(text, what+stay+many(n, "it was not closed, so a part of it is still in a file beside it. It comes", "they were not closed, so a part of them is still in files beside them. They come")+
+				" when a program there has opened and closed "+many(n, "it", "them")+" and you ask again.")
+		case contract.JobResultTaken:
+			text = line(text, what+stay+"your hub has a file where "+T+" has a folder, or the other way round. Let the command use another name.")
+		case contract.JobResultMissing:
+			text = line(text, T+" has no "+what+".")
 		case contract.JobResultRepository:
 			text = line(text, what+stay+many(n, "it is a repository of its own.", "they are repositories of their own."))
 		case contract.JobResultRule:
 			text = line(text, what+stay+"a rule there keeps "+many(n, "it", "them")+" out of the sync.")
 		default:
-			text = line(text, what+stay+many(n, "it cannot be read there, or its name does not sync.", "they cannot be read there, or their names do not sync."))
+			text = line(text, what+stay+many(n, "it cannot be read there, its name does not sync, or a program still writes it.", "they cannot be read there, their names do not sync, or a program still writes them."))
 		}
 	}
 	if more > 0 {

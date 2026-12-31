@@ -3,6 +3,7 @@ package joining
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -36,9 +37,15 @@ func TestFirstComputer(t *testing.T) {
 	if code == "" || c.Disk.Me() != b.DeviceID {
 		t.Fatal("list 1 is not on the disk")
 	}
+	if last := p.last(); !strings.Contains(last, "did not take the list") {
+		t.Errorf("the page ends with %q", last)
+	}
 	h.down, h.put = false, nil
 	if err := c.First(t.Context(), b); err != nil || p.shown != code || p.keys != 1 || len(h.lists) != 1 {
 		t.Fatalf("again: %v, %d keys, %d lists", err, p.keys, len(h.lists))
+	}
+	if last := p.last(); last != "This computer is in your list of machines." {
+		t.Errorf("the page ends with %q", last)
 	}
 	if err := c.First(t.Context(), b); err != nil || h.fresh != 1 {
 		t.Errorf("a third time: %v, %d lists", err, h.fresh)
@@ -94,6 +101,44 @@ func here(t *testing.T, kinds ...contract.MachineKind) (*Computer, *person, *fak
 	return &Computer{API: h.client(w.M[0].ID), Dir: w.M[0].Dir, Disk: w.M[0].Disk, Ask: p, Say: func(string) {}, clock: fast(0)}, p, h, w
 }
 
+// A server that was removed here while it was off still has its old keys: they never come back. With new ones it is let in
+// (trust.md §17).
+func TestAddServerThatWasRemovedHere(t *testing.T) {
+	c, p, h, w := here(t, contract.KindComputer)
+	dir := t.TempDir()
+	keysOf := func(of func(string) (*signing.Keys, error)) contract.RunnerKeys {
+		t.Helper()
+		k, err := of(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contract.RunnerKeys{V: 1, Day: k.Day(), Seal: k.Seal(), Hostname: "gpu-box"}
+	}
+	first, err := c.AddServer(t.Context(), keysOf(signing.ServerKeys), "", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TakeList(dir, []byte(jsonOf(first.Send))); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Disk.Add(w.Next(0, func(l *contract.MachineList) { l.Machines = l.Machines[:1] })); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(p.saw)
+	_, err = c.AddServer(t.Context(), keysOf(signing.ServerKeys), "", nil, 0)
+	stopIs(t, err, CodeDropped, "gpu-box was removed here and has not heard of it yet.")
+	if len(p.saw) != asked || len(c.Disk.List().Machines) != 1 {
+		t.Error("somebody was asked about a key that was taken off")
+	}
+	again, err := c.AddServer(t.Context(), keysOf(signing.RenewKeys), "", nil, 0)
+	if err != nil || again.DeviceID == first.DeviceID || h.fresh == 0 {
+		t.Fatalf("with new keys: %v, %+v", err, again)
+	}
+	if err := TakeList(dir, []byte(jsonOf(again.Send))); err != nil || signing.Open(dir).Me() != again.DeviceID {
+		t.Errorf("runner trust: %v, it is %q", err, signing.Open(dir).Me())
+	}
+}
+
 func TestAddServer(t *testing.T) {
 	c, p, h, w := here(t, contract.KindComputer)
 	dir := t.TempDir()
@@ -135,12 +180,18 @@ func TestAddServer(t *testing.T) {
 		t.Errorf("again: %v, %+v, %d lists", err, again, h.fresh)
 	}
 
-	// The server takes that one, and nothing that does not name its own key.
-	if err := TakeList(dir, []byte(jsonOf(s.Send))); err != nil || signing.Open(dir).Me() != s.DeviceID {
-		t.Errorf("runner trust: %v, it is %q", err, signing.Open(dir).Me())
+	// The server takes that one, and nothing that does not name its own key. A refused one starts again by Told: after each list
+	// that it took, the same one too.
+	told := Told(dir)
+	if err := TakeList(dir, []byte(jsonOf(s.Send))); err != nil || signing.Open(dir).Me() != s.DeviceID || told != "" || Told(dir) == "" {
+		t.Errorf("runner trust: %v, it is %q, told %q, then %q", err, signing.Open(dir).Me(), told, Told(dir))
 	}
-	if err := TakeList(dir, []byte("{")); !errors.Is(err, ErrForm) {
-		t.Errorf("half a text: %v", err)
+	told = Told(dir)
+	if err := TakeList(dir, []byte("{")); !errors.Is(err, ErrForm) || Told(dir) != told {
+		t.Errorf("half a text: %v, told %q, then %q", err, told, Told(dir))
+	}
+	if err := TakeList(dir, []byte(jsonOf(s.Send))); err != nil || Told(dir) == told {
+		t.Errorf("the same list once more: %v, told %q", err, Told(dir))
 	}
 	if same, err := signing.ServerKeys(dir); err != nil || same.Day() != k.Day {
 		t.Errorf("a server of the list has other keys now: %v", err)
@@ -169,6 +220,42 @@ func TestAddServer(t *testing.T) {
 	}
 }
 
+// A server that is on the list without the folder: to add it again is the way to give it, and asks for that (whole-folder.md §2).
+func TestAddServerThatGetsNoFiles(t *testing.T) {
+	c, p, _, w := here(t, contract.KindComputer)
+	keys, err := signing.ServerKeys(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := contract.RunnerKeys{V: 1, Day: keys.Day(), Seal: keys.Seal(), Hostname: "gpu-box"}
+	free := int64(120e9)
+	s, err := c.AddServer(t.Context(), k, "", &free, 48e9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Disk.Add(w.Next(0, func(l *contract.MachineList) { l.Machines[1].Files = "" })); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(p.saw)
+	_, err = c.AddServer(t.Context(), k, "", &free, 200e9)
+	stopIs(t, err, CodeRoom, "gpu-box has 120 GB free, and your folder needs 200 GB. It gets none of your files.")
+	if len(p.saw) != asked {
+		t.Error("somebody was asked although there is no room")
+	}
+	p.no = true
+	_, err = c.AddServer(t.Context(), k, "", &free, 48e9)
+	stopIs(t, err, CodeNo, "Nothing was changed")
+	p.no = false
+	again, err := c.AddServer(t.Context(), k, "another", &free, 48e9)
+	l := c.Disk.List().Machines
+	if err != nil || !again.Files || again.DeviceID != s.DeviceID || again.Name != "gpu-box" || len(l) != 2 || l[1].Files != contract.FilesAll {
+		t.Errorf("%v, files %v as %s, %d machines", err, again.Files, again.Name, len(l))
+	}
+	if !strings.Contains(strings.Join(p.saw[asked:], "\n"), "Your folder is 48.0 GB. gpu-box has 120 GB free.") {
+		t.Errorf("it showed %q", p.saw[asked:])
+	}
+}
+
 // TestRemoveWhenTheHubRefuses: the owner removes a machine, and a hacked hub neither takes the list nor passes it on. On this
 // computer the machine counts for nothing from that moment, and the list goes out as soon as it can.
 func TestRemoveWhenTheHubRefuses(t *testing.T) {
@@ -177,9 +264,9 @@ func TestRemoveWhenTheHubRefuses(t *testing.T) {
 	h.put = func(contract.Signed) *contract.Error { return &contract.Error{Code: contract.CodeForbidden} }
 	var order []string
 	r := Removal{
-		Keep: func(_ context.Context, id string) error {
+		Keep: func(_ context.Context, id string) ([]string, error) {
 			order = append(order, "keep "+jsonOf(c.Disk.List().N))
-			return nil
+			return []string{"shop/.env"}, errors.New("no answer")
 		},
 		Projects: func(context.Context, contract.Machine) []string { return []string{"demo", "search-model"} },
 		SignAgain: func(_ context.Context, id string) error {
@@ -206,7 +293,8 @@ func TestRemoveWhenTheHubRefuses(t *testing.T) {
 	}
 	saw := p.sawAll()
 	for _, want := range []string{"so what computer-2 wrote last is not here yet.", "It counts on this computer. Your other machines hear of it when your cloud account answers.",
-		"The files that it has stay on it.", "the .env values of 2 projects: demo, search-model.", "change those keys"} {
+		"The files that it has stay on it.", "the .env values of 2 projects: demo, search-model.", "change those keys", "After your yes the code does not bring them back. Stop, and try again when your cloud account answers.",
+		"computer-2 had another shop/.env than this computer. To bring it: lunafold yes --code"} {
 		if !strings.Contains(saw, want) {
 			t.Errorf("nobody said %q in %q", want, saw)
 		}
@@ -257,6 +345,9 @@ func TestNewWithoutAnything(t *testing.T) {
 	}
 	if c.Disk.List().N != 1 || c.Disk.Unsent() || p.shown == "" || h.lists[0].Text == old.Text || len(h.lists) != 1 {
 		t.Errorf("list %d, %d at the hub", c.Disk.List().N, len(h.lists))
+	}
+	if hash, err := os.ReadFile(contract.RecoveredFile(c.Dir)); err != nil || strings.TrimSpace(string(hash)) != c.Disk.Since(0, "")[0].Hash {
+		t.Errorf("the file sync does not hear that the files are taken: %q, %v", hash, err)
 	}
 	if !strings.Contains(p.sawAll(), "Nobody can prove") {
 		t.Error("it did not say what these files are")

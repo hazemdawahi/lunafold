@@ -465,6 +465,28 @@ func TestReadWaits(t *testing.T) {
 	})
 }
 
+// A long output comes part by part, and whoever asks from the end of the last one gets all of it, once.
+func TestReadPartByPart(t *testing.T) {
+	each(t, func(t *testing.T, d *device) {
+		text := strings.Repeat("a line of the output\n", 4000)
+		id := storetest.Put(t, d.dir, contract.JobRecord{Command: "npm test", Cwd: d.space}, text, storetest.Ended(time.Now(), 0))
+		d.run()
+		eventually(t, "the list", func() bool { _, ok := d.last(id); return ok })
+		var all strings.Builder
+		for at := int64(0); at < int64(len(text)); {
+			r, err := d.read(contract.JobReadMsg{JobID: id, From: &at})
+			if err != nil || r.From != at || r.To <= at || r.To > at+contract.JobToolChars || r.Size != int64(len(text)) {
+				t.Fatalf("from %d: %d to %d of %d, %v", at, r.From, r.To, r.Size, err)
+			}
+			all.WriteString(r.Text)
+			at = r.To
+		}
+		if all.String() != text {
+			t.Errorf("%d bytes of %d", all.Len(), len(text))
+		}
+	})
+}
+
 // No order of reads gives a secret in two pieces.
 func TestASecretAcrossTheCut(t *testing.T) {
 	each(t, func(t *testing.T, d *device) {

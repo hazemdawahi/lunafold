@@ -14,6 +14,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
 // backend serves the control socket (config.md §3).
@@ -31,6 +32,7 @@ var _ control.Backend = (*backend)(nil)
 func (b *backend) Status(context.Context) contract.DaemonStatus {
 	st := b.d.Node.Status()
 	st.Staying = b.d.found.staying()
+	st.Yes = b.d.waits(st.Warnings)
 	return st
 }
 
@@ -109,7 +111,7 @@ func (b *backend) Flush(ctx context.Context, r contract.FlushRequest) (contract.
 	}
 	out := contract.FlushResponse{Heads: map[string]int64{}, Applied: map[string]int64{}}
 	if r.Folder != nil {
-		err = b.flushProject(contract.WithFlushFor(ctx, r.For), *r.Namespace, *r.Folder, r.Data, &out)
+		err = b.flushProject(contract.WithFlushFor(ctx, r.For), *r.Namespace, *r.Folder, r, &out)
 		return out, err
 	}
 	for _, id := range ids {
@@ -130,7 +132,7 @@ func (b *backend) flush(ctx context.Context, id string, out *contract.FlushRespo
 }
 
 // flushProject sends the project of a folder and says in out what of it the router does not have as it is here (config.md §3).
-func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool, out *contract.FlushResponse) error {
+func (b *backend) flushProject(ctx context.Context, ns, folder string, r contract.FlushRequest, out *contract.FlushResponse) error {
 	b.mu.Lock()
 	before := b.answers
 	b.mu.Unlock()
@@ -144,15 +146,21 @@ func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool
 		return contract.NewError(contract.CodeBadRequest, "no such folder here")
 	}
 	// A folder that waits as a whole can stand above the project, and ends in "/".
-	in := func(p string) bool {
-		return root == "" || p == root || strings.HasPrefix(p, root+"/") || strings.HasSuffix(p, "/") && strings.HasPrefix(root+"/", p)
+	var git []string // of a linked worktree and a submodule, whose branches and HEAD are in the repository beside it
+	for _, r := range lfsync.ProjectRoots(space.Name(), root) {
+		if r != root {
+			git = append(git, strings.TrimPrefix(r+"/.git/", "/"))
+		}
 	}
-	files, dbs, open, err := b.stays(ctx, ns, root, data, space, in, out)
+	in := func(p string) bool {
+		return slices.ContainsFunc(git, func(dir string) bool { return strings.HasPrefix(p, dir) }) || root == "" || p == root || strings.HasPrefix(p, root+"/") || strings.HasSuffix(p, "/") && strings.HasPrefix(root+"/", p)
+	}
+	files, dbs, open, err := b.stays(ctx, ns, root, r.Data, space, in, out)
 	if err == nil && open {
 		// Somebody who has just stopped the dev server starts the tests at once. Its database still closes then, or ends a change, and a
 		// moment later it goes along. So only what is open after that is named.
 		if err = b.wait(ctx, contract.RunFollowMs*time.Millisecond); err == nil {
-			files, dbs, _, err = b.stays(ctx, ns, root, data, space, in, out)
+			files, dbs, _, err = b.stays(ctx, ns, root, r.Data, space, in, out)
 		}
 	}
 	if err != nil {
@@ -171,8 +179,32 @@ func (b *backend) flushProject(ctx context.Context, ns, folder string, data bool
 		return cmp.Or(cmp.Compare(kind(a), kind(b)), cmp.Compare(a.Path, b.Path))
 	})
 	out.Pending, out.Databases = firstOf(files), firstOf(dbs)
-	out.Conflicts = b.conflicts(ns, before, space, in) // the last, since what an answer named is not named again
+	if s, ok := b.d.Node.Syncer.(contract.SyncerHome); ok {
+		out.Stays = slices.DeleteFunc(s.AtHome(ns, root), func(h contract.HomeFiles) bool { return h.Why == contract.HomeServer }) // Databases has them
+	}
+	if r.For != "" {
+		b.values(ctx, ns, root, r.For, out)
+	}
+	out.Conflicts, out.ConflictsMore = b.conflicts(ns, before, space, in) // the last, since what an answer named is not named again
 	return nil
+}
+
+// values sends the environment files of the project at root as they are now, for the device on which a command starts next.
+func (b *backend) values(ctx context.Context, ns, root, device string, out *contract.FlushResponse) {
+	spaces := b.d.spaces()
+	i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == ns })
+	if i < 0 {
+		return
+	}
+	behind, left, gone := b.d.values.ForStart(ctx, spaces[i], root, device)
+	out.Values, out.ValuesGone = behind[:min(len(behind), contract.FlushPendingMax)], gone[:min(len(gone), contract.FlushPendingMax)]
+	if n := len(left); n > 0 {
+		at := slices.IndexFunc(out.Stays, func(h contract.HomeFiles) bool { return h.Why != contract.HomePrivate })
+		if at < 0 {
+			at = len(out.Stays)
+		}
+		out.Stays = slices.Insert(out.Stays, at, contract.HomeFiles{Why: contract.HomeValues, Count: int64(n), Files: left[:min(n, contract.FlushPendingMax)]})
+	}
 }
 
 // wait lets d go by.
@@ -320,16 +352,16 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
 	}
 }
 
-// conflicts are the files of a project whose version from here has lost its name to another machine's. An answer names each one
-// once, so that the next start goes on. before: the answers there were when this flush began, since two that wait together both
-// have to hear it.
-func (b *backend) conflicts(ns string, before int, space *os.Root, in func(string) bool) (out []contract.FlushConflict) {
+// conflicts are the files of a project whose version from here has lost its name to another machine's, and how many more there are. An
+// answer tells each one once, so that the next start goes on. before: the answers there were when this flush began, since two that wait
+// together both have to hear it.
+func (b *backend) conflicts(ns string, before int, space *os.Root, in func(string) bool) (out []contract.FlushConflict, more int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.answers++
 	s, ok := b.d.Node.Syncer.(contract.SyncerConflicts)
 	if !ok {
-		return nil
+		return nil, 0
 	}
 	for _, c := range s.Conflicts(ns) {
 		n, told := b.told[ns+"/"+c.Copy]
@@ -345,11 +377,19 @@ func (b *backend) conflicts(ns string, before int, space *os.Root, in func(strin
 			}
 			b.told[ns+"/"+c.Copy] = b.answers
 		}
-		if len(out) < contract.FlushPendingMax {
-			out = append(out, c)
-		}
+		out = append(out, c)
 	}
-	return out
+	slices.SortStableFunc(out, func(a, b contract.FlushConflict) int { // a start ends only for one that is not kept, so none of these is only counted
+		switch {
+		case a.Kept == b.Kept:
+			return 0
+		case b.Kept:
+			return -1
+		}
+		return 1
+	})
+	n := min(len(out), contract.FlushPendingMax)
+	return out[:n], int64(len(out) - n)
 }
 
 // project is the space path of the project of a folder; the folder itself when it is not here.
@@ -377,12 +417,13 @@ func (b *backend) Results(ctx context.Context, r contract.SyncResultsRequest) (o
 	if !ok {
 		return out, contract.NewError(contract.CodeNotSupported, "this file sync knows no results")
 	}
+	var paths []string
+	for _, p := range r.Paths {
+		paths = append(paths, strings.TrimSuffix(p, "/"))
+	}
 	if !r.Check {
-		var paths []string
-		for _, p := range r.Paths {
-			paths = append(paths, strings.TrimSuffix(p, "/"))
-		}
-		if m := s.ResultsIn(r.Namespace, paths); m.Count > 0 {
+		m := s.ResultsIn(r.Namespace, paths, false)
+		if out.Here = &m.Here; m.Count > 0 {
 			out.Missing = &m
 		}
 		return out, nil
@@ -395,9 +436,10 @@ func (b *backend) Results(ctx context.Context, r contract.SyncResultsRequest) (o
 		}
 		if why != "" {
 			out.Refused = &contract.RefusedResult{Path: name, Why: why}
-			break
+			return out, nil
 		}
 	}
+	s.ResultsIn(r.Namespace, paths, true)
 	return out, nil
 }
 
@@ -463,6 +505,30 @@ func (b *backend) Rescan(ctx context.Context, id *string) error {
 		if err := b.d.Node.Syncer.Rescan(ctx, s); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (b *backend) ReadChanges(ctx context.Context, id *string) error {
+	ids, err := b.targets(id)
+	if err != nil {
+		return err
+	}
+	r, ok := b.d.Node.Syncer.(contract.ChangeReader)
+	if !ok {
+		return contract.NewError(contract.CodeNotSupported, "this computer checks no signed changes")
+	}
+	for _, s := range ids {
+		if err := r.ReadChanges(ctx, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *backend) Seen(context.Context) error {
+	if s, ok := b.d.Node.Syncer.(contract.Seer); ok {
+		s.Seen()
 	}
 	return nil
 }

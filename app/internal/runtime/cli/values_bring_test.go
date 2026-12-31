@@ -22,6 +22,21 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
+func writeIn(t *testing.T, dir, rel, text string, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // valuesRig is a rig whose computer is on a signed list with machines of these kinds, itself the first.
 func valuesRig(t *testing.T, kinds ...contract.MachineKind) (*rig, *signtest.World) {
 	t.Helper()
@@ -299,11 +314,13 @@ func TestValuesAllowAndTakeBack(t *testing.T) {
 func TestValuesAllowWithoutAPerson(t *testing.T) {
 	r, w := valuesRig(t, contract.KindComputer, contract.KindServer)
 	before := w.M[0].Disk.List().N
-	for _, args := range [][]string{{"allow", "server-2"}, {"take-back", "server-2"}} {
-		e, out, errOut := r.env("", append([]string{"values"}, args...)...)
+	for _, args := range [][]string{{"values", "allow", "server-2"}, {"values", "take-back", "server-2"}, {"remove", "server-2"}} {
+		e, out, errOut := r.env("", args...)
 		e.Environ = append(e.Environ, "CLAUDECODE=1")
-		if code := Run(t.Context(), e); args[0] == "allow" && code == 0 || w.M[0].Disk.List().N != before {
+		if code := Run(t.Context(), e); args[1] == "allow" && code == 0 || w.M[0].Disk.List().N != before {
 			t.Errorf("%q: %d %q %q", args, code, out, errOut)
+		} else if says := "Run it in a terminal of your own: lunafold " + strings.Join(args, " ") + "\nThis looks like an agent's shell (CLAUDECODE is set)."; args[1] != "take-back" && (code != exitUsage || !strings.Contains(errOut.String(), says)) {
+			t.Errorf("%q names another command: %d %q", args, code, errOut)
 		}
 	}
 }
@@ -330,5 +347,110 @@ func TestValuesBringAsks(t *testing.T) {
 	if err := askToBring(t.Context(), c, d, a); err != nil || !c.Wanted() || !d.List().Machines[0].Values.All ||
 		!strings.Contains(out.String(), "Others can read what is on this computer. Bring your .env values all the same?") {
 		t.Errorf("a yes: %v\n%s", err, out)
+	}
+
+	// The list gives them already: a click is not enough there either, since an agent can click.
+	if c, err = e.valuesComputer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(c.Dir, "state", "values-here.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, says := range [][]string{{"2"}, {"1", "not these words", "nor these", "or these"}} {
+		if a, out = theYesOf(t, w, d, says...); askToBring(t.Context(), c, d, a) == nil || c.Wanted() {
+			t.Errorf("%q brought them\n%s", says, out)
+		}
+	}
+	a, out = theYesOf(t, w, d, "1", words)
+	if err := askToBring(t.Context(), c, d, a); err != nil || !c.Wanted() || !strings.Contains(out.String(), "Bring your .env values to this computer?") {
+		t.Errorf("with the password: %v\n%s", err, out)
+	}
+}
+
+// values.md §12.3: after a join that was cut there, `lunafold yes --code` goes on, with the code of today and with an older one.
+func TestYesWithTheCodeOpensTheValues(t *testing.T) {
+	r, w := valuesRig(t, contract.KindComputer, contract.KindComputer)
+	copies, ref := []contract.Signed{}, contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: r.spaceID, Root: "shop"}, Name: ".env"}
+	r.router.Handle("GET /v1/values/recovery", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.RecoveryCopies{Copies: copies})
+	})
+	d := w.M[0].Disk
+	kept := filepath.Join(w.M[0].Dir, "values", "recovered")
+	// next gives the list another code and the hub a copy for it.
+	next := func(signer signing.RecoveryKey, edited int64) (signing.Code, signing.RecoveryKey) {
+		t.Helper()
+		code := signing.NewCode()
+		key, err := code.Keys(signtest.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last, err := d.Newest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := signer.SignNext(signtest.Workspace, last, 1798600000000+edited, func(l *contract.MachineList) { l.Recovery = key.Public() })
+		if err == nil {
+			list, err = key.Cosign(signtest.Workspace, list)
+		}
+		if err = errors.Join(err, d.Take([]contract.Signed{list}), w.M[1].Disk.Take([]contract.Signed{list})); err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := contract.Seal(key.Public().Seal, contract.EnvSealContext(signtest.Workspace, contract.ToRecovery, ref, edited), []byte("OWN=s3cret-own\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := contract.Marshal(contract.ValuesText{To: contract.ToRecovery, ValuesFileRef: ref, Version: edited, Edited: edited, Sealed: sealed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := w.M[1].Sign(contract.PurposeValues, string(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copies = []contract.Signed{s}
+		return code, key
+	}
+	e, _, _ := r.env("")
+	e.Now = time.Now
+	open := func(says ...string) string {
+		t.Helper()
+		a, out := theYesOf(t, w, d, says...)
+		if err := e.openValues(t.Context(), d, a); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, secret := range append(says, "s3cret-own") {
+			if strings.Contains(out.String(), secret) {
+				t.Error("it said the code or a value")
+			}
+		}
+		return out.String()
+	}
+	first, key := next(w.Code, 1)
+	if out := open(signing.NewCode().Text(), first.Text()); !strings.Contains(out, "This is not the recovery code that counts now.") || !strings.Contains(out, "Your code opened the .env values of 1 project.") {
+		t.Fatalf("%s", out)
+	}
+	if files, err := os.ReadDir(kept); err != nil || len(files) != 1 {
+		t.Fatalf("%v %v", files, err)
+	}
+	if err := os.RemoveAll(kept); err != nil {
+		t.Fatal(err)
+	}
+
+	// The file has a copy for the first code alone: that code opens it, though another one counts now.
+	old := copies
+	second, _ := next(key, 2)
+	copies = old
+	if out := open(second.Text()); !strings.Contains(out, "shop/.env did not come back: it does not open with this code.") {
+		t.Fatalf("%s", out)
+	}
+	if out := open(first.Text()); !strings.Contains(out, "Your code opened the .env values of 1 project.") {
+		t.Fatalf("%s", out)
+	}
+	if files, err := os.ReadDir(kept); err != nil || len(files) != 1 {
+		t.Fatalf("%v %v", files, err)
+	}
+	copies = []contract.Signed{}
+	if out := open(first.Text()); !strings.Contains(out, "no .env values for this code") {
+		t.Fatalf("%s", out)
 	}
 }

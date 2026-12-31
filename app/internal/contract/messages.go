@@ -288,9 +288,9 @@ type ErrorMsg struct {
 	Details      map[string]any `json:"details,omitzero"`
 }
 
-// Err converts the frame to an *Error.
+// Err converts the frame of the hub to an *Error.
 func (m *ErrorMsg) Err() *Error {
-	return ErrorFromBody(ErrorBody{Code: m.Code, Message: m.Message, Retryable: m.Retryable,
+	return HubError(ErrorBody{Code: m.Code, Message: m.Message, Retryable: m.Retryable,
 		RetryAfterMs: m.RetryAfterMs, Details: m.Details}, 0)
 }
 

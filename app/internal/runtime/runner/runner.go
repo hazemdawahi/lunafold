@@ -101,6 +101,7 @@ type runner struct {
 	tok      *tokens
 	book     *signing.Disk   // the list of machines, and this server's key (trust.go)
 	trust    *signing.Keeper // keeps both at work
+	me       string          // this server's id in the list when it started
 	unsigned signed.Refusals // commands that none of the owner's computers signed (jobs.md §15.8)
 	versions *claudeVersions
 	agents   *manager.Manager // nil without sessions of our own (machine.md §1.10)
@@ -228,7 +229,7 @@ func Run(ctx context.Context, o Options) error {
 	r.makeTrust(*api)
 	r.projects = r.makeProjects()
 	defer r.projects.Stop()
-	r.health = &healthFile{path: r.healthPath(), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet, sync: r.syncNow}
+	r.health = &healthFile{path: r.healthPath(), open: StatusFile(r.data), version: o.Version, clock: r.clock, probe: r.probe, quiet: r.quiet, sync: r.syncNow}
 	r.gpu = r.newCard()
 	r.newPorts()
 	r.jobs = r.newJobs()
@@ -596,6 +597,7 @@ func (r *runner) build(ctx context.Context, tok *tokens) error {
 		Values:  engine.Values{Ready: r.values.Ready, Missing: r.values.Missing},
 		Prepare: r.versions.Prepare, AcceptWelcome: func(w contract.DeviceWelcomeMsg) bool { return r.acceptWelcome(n, w) },
 		SpaceCheck: func(id string) error { r.waitMove(); return spaceTooLarge(n, id) }, Warnings: r.warnings, AgentWarnings: r.agentWarnings,
+		Book:  r.book, // no file syncs that nobody of the list signed (state.md §18)
 		Hints: hints, Clock: r.clock, Logger: r.log, HTTPClient: o.HTTPClient, Timing: o.Timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -848,7 +850,7 @@ func (r *runner) restartSync(profile contract.PathProfile, mode contract.PathMod
 		close(moved)
 		r.values.Changed() // it waited for the new folders
 	}()
-	if err := makeDirs(r.layoutNow(), r.pathRoot(), r.owner()); err != nil {
+	if err := r.makeDirs(); err != nil {
 		r.log.Error("mirror paths not created", "error", logsafe.Err(err))
 		r.log.Debug("mirror paths not created", "error", err.Error())
 	}

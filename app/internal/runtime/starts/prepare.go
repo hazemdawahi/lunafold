@@ -3,7 +3,6 @@ package starts
 import (
 	"context"
 	"errors"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,6 +70,9 @@ func (s *Starts) prepare(life context.Context, j *one) error {
 	defer func() { stop(nil); <-looked }()
 
 	if err := s.step(ctx, j, files, s.files); err != nil {
+		return err
+	}
+	if err := s.older(j, ""); err != nil { // before anything is installed for it
 		return err
 	}
 	big := make(chan error, 1)
@@ -148,15 +150,20 @@ func (s *Starts) last(ctx context.Context, j *one) (b begin, err error) {
 	s.mu.Unlock()
 	st, tell := s.start(j), func(text string) {
 		if text != "" {
-			b.first = strings.TrimPrefix(b.first+"\n[Lunafold: "+s.line(j, text)+".]", "\n")
+			b.first = strings.TrimPrefix(b.first+"\n[Lunafold: "+strings.TrimSuffix(s.line(j, text), ".")+".]", "\n")
 		}
 	}
 	if m != nil {
 		tell(s.elsewhere(*m, st.Project, "did not come here"))
 	}
-	for _, text := range s.inUse(ctx, st) {
+	for _, text := range append(s.inUse(ctx, st), s.notHere(st)...) {
 		tell(text)
 	}
+	for _, h := range st.Stays {
+		h.Files = h.Files[:min(len(h.Files), contract.FlushPendingMax)]
+		tell(statustext.AtHome(h, s.name(st.From.DeviceID), func(p string) string { return inProject(p, st.Project) }))
+	}
+	tell(s.olderResults(st))
 	return b, nil
 }
 
@@ -167,7 +174,7 @@ func (s *Starts) start(j *one) Start {
 	s.mu.Unlock()
 	st := Start{Dir: n.Dir, AskedAt: time.UnixMilli(n.AskedAt)}
 	st.JobID, st.SpaceID, st.Cwd, st.Command, st.Seq = n.JobID, n.SpaceID, n.Cwd, n.Command, n.Seq
-	st.WithoutEnv, st.Git, st.From, st.Live = n.WithoutEnv, n.Git, n.From, !n.Keeps
+	st.WithoutEnv, st.Git, st.From, st.Live, st.Stays = n.WithoutEnv, n.Git, n.From, !n.Keeps, n.Stays
 	st.Project = s.project(n.SpaceID, n.Cwd)
 	if path, ok := s.space(n.SpaceID); ok {
 		st.Cwd = s.spelled(path, n.Cwd)
@@ -310,6 +317,7 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 	var holdWas string
 	tried := false
 	stood, last := time.Duration(0), s.now()
+	loaded, came := int64(-1), s.now() // how much of the results of other commands is here, and since when
 	for {
 		seq, err := s.o.Place.Files(ctx, st)
 		if err != nil {
@@ -329,7 +337,20 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 				return s.notThere(st)
 			}
 			end := s.refused(st)
-			if end == nil || tried {
+			if end == nil {
+				if n := s.o.Sync.DownloadedBytes(st.SpaceID); n != loaded {
+					loaded, came = n, s.now()
+				}
+				if !s.resultsCome(st) || s.now().Sub(came).Abs() >= contract.GitLockMaxWaitMs*time.Millisecond {
+					return nil
+				}
+				say(State{Text: "waiting for the results of another command"})
+				if !s.wait(ctx, lookEvery) {
+					return ctx.Err()
+				}
+				continue
+			}
+			if tried {
 				return end
 			}
 			tried = true
@@ -355,6 +376,13 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// resultsCome reports whether the result of another command is on its way into the project. No applied position waits for one (state.md
+// §10.5), and this command would read the one before.
+func (s *Starts) resultsCome(st Start) bool {
+	files, ok := s.o.Sync.(contract.SyncerResults)
+	return ok && files.ResultsIn(st.SpaceID, []string{st.Project}, false).Coming > 0
 }
 
 // waitFor notes the commit that a start waits for now: until then the files that come are its own movement.
@@ -407,7 +435,7 @@ func (s *Starts) notThere(st Start) error {
 	if st.Cwd == "" {
 		return &Ended{Why: files, Text: "The workspace is not on " + s.Name() + "."}
 	}
-	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.Name() + "." + s.Changes(st)}
+	return &Ended{Why: files, Text: s.NoFolder(st, s.Name())}
 }
 
 // ---------------------------------------------------------------------------------------------

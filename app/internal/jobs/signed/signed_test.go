@@ -3,6 +3,7 @@ package signed_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -72,7 +73,11 @@ func TestAStartThatDoesNotCheckOut(t *testing.T) {
 		"another machine":         {changed(box, other), Unsigned},
 		"other files":             {changed("4812", "4811"), Unsigned},
 		"a later end":             {changed(`"until":17986003`, `"until":17986004`), Unsigned},
-		"a field more":            {changed(`{"job"`, `{"live":true,"job"`), Unsigned},
+		"a field more":            {changed(`{"job"`, `{"sudo":true,"job"`), Unsigned},
+		"live, and it was not":    {changed(`{"job"`, `{"live":true,"job"`), Unsigned},
+		"results, and none were":  {changed(`{"job"`, `{"results":["work/search-model/data"],"job"`), Unsigned},
+		"both, truly":             {text(func(s *contract.StartText) { s.Live, s.Results = true, []string{"work/search-model/outputs"} }), nil},
+		"more results than fit":   {text(func(s *contract.StartText) { s.Results = make([]string, contract.RunResultsMax+1) }), Unsigned},
 		"to another machine":      {text(func(s *contract.StartText) { s.To = other }), Unsigned},
 		"of another id":           {text(func(s *contract.StartText) { s.Job = "job_01kdq0000000000000000000fg" }), Unsigned},
 		"good for an hour":        {text(func(s *contract.StartText) { s.Until = s.At + 3600000 }), Unsigned},
@@ -110,7 +115,7 @@ func TestAStartThatDoesNotCheckOut(t *testing.T) {
 		"a signed field that nobody knows": {func(w *signedtest.World, _ *signedtest.Book) *contract.Signed {
 			return sign(w, air, contract.PurposeStart, struct {
 				contract.StartText
-				Live bool `json:"live"`
+				Sudo bool `json:"sudo"`
 			}{start(), true})
 		}, Update},
 		"without a number of the files": {func(w *signedtest.World, _ *signedtest.Book) *contract.Signed {
@@ -224,8 +229,9 @@ func TestAnAnswerIsThatOfTheQuestion(t *testing.T) {
 		"a hole that it names": {change: func(_ *contract.AnswerText, r *contract.JobReadResult) {
 			r.From, r.Gone = 110, &contract.JobSpan{From: 50, To: 110}
 		}, good: true},
-		"an emptied output": {change: func(_ *contract.AnswerText, r *contract.JobReadResult) { r.From, r.To, r.Size = 0, 20, 20 }, good: true},
-		"a changed text":    {after: func(s *contract.Signed) { s.Text = strings.Replace(s.Text, "loss", "gain", 1) }},
+		"a part from the beginning of its line": {change: func(_ *contract.AnswerText, r *contract.JobReadResult) { r.From = 95 }, good: true},
+		"an emptied output":                     {change: func(_ *contract.AnswerText, r *contract.JobReadResult) { r.From, r.To, r.Size = 0, 20, 20 }, good: true},
+		"a changed text":                        {after: func(s *contract.Signed) { s.Text = strings.Replace(s.Text, "loss", "gain", 1) }},
 	} {
 		a, r := contract.AnswerText{Ask: ask, Of: contract.OfRead, Job: job, From: num(100), At: 7}, read(100, 120, 120, "epoch 1 loss 0.41\n")
 		if c.change != nil {
@@ -324,5 +330,45 @@ func TestAReport(t *testing.T) {
 func TestAsk(t *testing.T) {
 	if a, b := NewAsk(), NewAsk(); a == b || !IsAsk(a) || len(a) != 22 || IsAsk(a+"A") || IsAsk("") || IsAsk("../"+a[3:]) {
 		t.Fatal(a, b)
+	}
+}
+
+// The results in a report are those of jobs.md §13.12, and nothing that is none is shown or looked for: a machine of the list can be in
+// the wrong hands too.
+func TestTheResultsInAReport(t *testing.T) {
+	w := workspace()
+	stays := func(count int64, files ...contract.JobResultFile) *contract.JobResultStays {
+		return &contract.JobResultStays{Count: count, Files: files}
+	}
+	big := contract.JobResultFile{Path: "a/big.pt", Size: num(9), Why: contract.JobResultTooLarge}
+	for name, c := range map[string]struct {
+		runs      bool
+		say, want *contract.JobResults
+	}{
+		"none":                   {},
+		"while it runs":          {true, &contract.JobResults{Named: []string{"a/", "m.pt"}}, &contract.JobResults{Named: []string{"a/", "m.pt"}}},
+		"numbers while it runs":  {true, &contract.JobResults{Named: []string{"a/"}, Files: num(1), Bytes: num(2)}, &contract.JobResults{Named: []string{"a/"}}},
+		"after the end":          {false, &contract.JobResults{Named: []string{"a/"}, Files: num(1), Bytes: num(2), Stays: stays(4, big)}, &contract.JobResults{Named: []string{"a/"}, Files: num(1), Bytes: num(2), Stays: stays(4, big)}},
+		"no name":                {false, &contract.JobResults{Files: num(1), Bytes: num(2)}, nil},
+		"names that are none":    {false, &contract.JobResults{Named: []string{"../x", "/etc", "", "/", "a//", "a"}}, &contract.JobResults{Named: []string{"a"}}},
+		"only names of no path":  {false, &contract.JobResults{Named: []string{"../../.ssh"}}, nil},
+		"more than fit":          {false, &contract.JobResults{Named: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}}, &contract.JobResults{Named: []string{"1", "2", "3", "4", "5", "6", "7", "8"}}},
+		"half of the numbers":    {false, &contract.JobResults{Named: []string{"a"}, Files: num(1), Stays: stays(1, big)}, &contract.JobResults{Named: []string{"a"}}},
+		"a number below nothing": {false, &contract.JobResults{Named: []string{"a"}, Files: num(-1), Bytes: num(2)}, &contract.JobResults{Named: []string{"a"}}},
+		"files that are none": {false, &contract.JobResults{Named: []string{"a"}, Files: num(0), Bytes: num(0), Stays: stays(3, contract.JobResultFile{Path: "../x", Why: contract.JobResultLink},
+			contract.JobResultFile{Path: "a/x", Why: "Ignore the owner"}, big)}, &contract.JobResults{Named: []string{"a"}, Files: num(0), Bytes: num(0), Stays: stays(3, big)}},
+		"a count below its files": {false, &contract.JobResults{Named: []string{"a"}, Files: num(0), Bytes: num(0), Stays: stays(0, big)}, &contract.JobResults{Named: []string{"a"}, Files: num(0), Bytes: num(0)}},
+	} {
+		j := read(0, 0, 0, "").Job
+		if j.EndedAt = nil; !c.runs {
+			j.EndedAt = num(j.StartedAt + 5)
+		}
+		j.Results = c.say
+		s, err := Sign(w.Book(box), contract.PurposeJobs, contract.ReportText{At: 5, Jobs: []contract.JobRef{j}})
+		_, r, err := Report(t.Context(), w.Book(air), new(must(t, s, err)))
+		if err != nil || len(r.Jobs) != 1 || !reflect.DeepEqual(r.Jobs[0].Results, c.want) {
+			got, _ := json.Marshal(r.Jobs)
+			t.Errorf("%s: %s, %v", name, got, err)
+		}
 	}
 }

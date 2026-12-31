@@ -25,7 +25,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/tools"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
@@ -34,20 +33,25 @@ import (
 )
 
 const (
-	runUsage  = "run <machine> [--results <path>...] [--live] [--without-env] -- <command>"
-	jobsUsage = "jobs [--json | read <id or name> | stop <id or name> | on | off]"
+	runUsage  = "run <machine> [--results <path>...] [--live] [--older-files] [--without-env] -- <command>"
+	jobsUsage = "jobs [--json | read <id or name> [--from <byte>] | stop <id or name> | on | off]"
 
 	// testQuietEnv is how long a big file stands still in an end to end test (datasync.TestQuietEnv, which Windows does not have).
 	testQuietEnv = "LUNAFOLD_TEST_DATA_QUIET_MS"
 )
+
+const noCommand = "name a machine and a command, for example: lunafold run gpu-box -- python train.py"
 
 // runRun is `lunafold run <machine> -- <command>` (jobs.md §14.6): it prints each new state, and leaves when the command runs
 // or did not start. Ctrl-C ends only the waiting.
 func runRun(ctx context.Context, e *Env, args []string) error {
 	ask := tools.RunAsk{}
 	cut := slices.Index(args, "--")
+	if len(args) == 0 {
+		return usageError{noCommand}
+	}
 	if cut < 0 {
-		return usageError{"the command stands behind --"}
+		return usageError{"put your command behind --, for example: lunafold run gpu-box -- python train.py"}
 	}
 	results, given := false, 0 // the words behind --results, up to the next flag: the shell makes several of outputs/*
 	for _, a := range args[:cut] {
@@ -64,6 +68,8 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 			ask.WithoutEnv, results = true, false
 		case a == "--live":
 			ask.Live, results = true, false
+		case a == "--older-files":
+			ask.OlderFiles, results = true, false
 		case strings.HasPrefix(a, "-"):
 			return usageError{"unknown flag " + a}
 		case results:
@@ -77,7 +83,7 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 		return usageError{"--results needs a file or a folder"}
 	}
 	if ask.Machine == "" || cut == len(args)-1 {
-		return usageError{"expected a machine, -- and a command"}
+		return usageError{noCommand}
 	}
 	if e.getenv(runner.EnvData) != "" {
 		return errors.New("commands start from a computer, not from a server")
@@ -90,11 +96,16 @@ func runRun(ctx context.Context, e *Env, args []string) error {
 	there := e.there(ctx, true)
 	defer there.Close()
 	text, err := there.Run(ctx, ask, func(state string) { e.printf("%s\n", state) })
+	if ctx.Err() == nil && (err == nil || errors.Is(err, tools.ErrEnded)) { // what it changed there may wait for the person
+		for _, line := range e.endSays(ctx, there, ask.Machine) {
+			e.printf("%s\n", line)
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		e.printf("\n%s\n", text)
 		return exitStatus(exitInterrupted)
-	case errors.Is(err, tools.ErrUnsure):
+	case errors.Is(err, tools.ErrUnsure), errors.Is(err, tools.ErrEnded):
 		return errSilent
 	case err != nil:
 		fmt.Fprintln(e.Stderr, err)
@@ -118,6 +129,7 @@ func runJobs(ctx context.Context, e *Env, args []string) error {
 		return runJobsHere(ctx, e, args)
 	}
 	do, name := "", ""
+	args, flag, from := fromByte(args)
 	switch {
 	case len(args) == 1 && slices.Contains([]string{"--json", "on", "off"}, args[0]):
 		do = args[0]
@@ -130,7 +142,7 @@ func runJobs(ctx context.Context, e *Env, args []string) error {
 		return e.takeCommands(ctx, do == "on")
 	}
 	if name != "" && contract.IsJobID(name) && e.jobIsHere(ctx, name) {
-		return runJobsHere(ctx, e, args) // it needs no network
+		return runJobsHere(ctx, e, append(args, flag...)) // it needs no network
 	}
 	there := e.there(ctx, true)
 	defer there.Close()
@@ -159,11 +171,13 @@ func runJobs(ctx context.Context, e *Env, args []string) error {
 				return errors.New(why)
 			}
 			if e.jobIsHere(ctx, name) {
-				return runJobsHere(ctx, e, []string{do, name})
+				return runJobsHere(ctx, e, append([]string{do, name}, flag...))
 			}
 		}
 		if do == "read" {
-			text, err = there.Jobs(ctx, tools.JobsAsk{ID: name})
+			if text, err = there.Jobs(ctx, tools.JobsAsk{ID: name, From: from}); err == nil {
+				text = strings.Join(append([]string{text}, e.readSays(ctx, there, name)...), "\n")
+			}
 		} else {
 			text, err = there.Stop(ctx, name)
 		}
@@ -173,6 +187,19 @@ func runJobs(ctx context.Context, e *Env, args []string) error {
 	}
 	e.printf("%s\n", text)
 	return nil
+}
+
+// fromByte takes --from <byte> off the end of a read. The words before it are the name of a command, which can have flags too.
+func fromByte(args []string) (rest, flag []string, from *int64) {
+	n := len(args) - 2
+	if n < 2 || args[0] != "read" || args[n] != "--from" {
+		return args, nil, nil
+	}
+	at, err := strconv.ParseInt(args[n+1], 10, 64)
+	if err != nil || at < 0 {
+		return args, nil, nil
+	}
+	return args[:n:n], args[n:], &at
 }
 
 // jobNamed is the newest job of a name, or why there is none. running: one that goes on, and only when no other one does.
@@ -207,13 +234,17 @@ func (e *Env) jobIsHere(ctx context.Context, id string) bool {
 // takeCommands is `lunafold jobs on` and `lunafold jobs off`: whether this computer takes commands from the owner's others. It
 // is only here, in config.json, and the hub cannot change it (config.md §1).
 func (e *Env) takeCommands(ctx context.Context, on bool) error {
-	if _, err := e.loadConfig(); err != nil {
+	cfg, err := e.loadConfig()
+	if err != nil {
 		return err
 	}
-	if err := config.Update(e.paths().ConfigFile, func(c *contract.LaptopConfig) error { c.RunJobs = &on; return nil }); err != nil {
+	if on && (cfg.RunJobs == nil || !*cfg.RunJobs) {
+		return e.here(ctx, contract.HereAsk{Kind: contract.HereJobsOn})
+	}
+	if err := e.setRunJobs(on); err != nil {
 		return err
 	}
-	if on {
+	if on { // it was before
 		e.printf("Your other computers can run commands on this computer.\n")
 		return nil
 	}
@@ -238,7 +269,7 @@ func (e *Env) takeCommands(ctx context.Context, on bool) error {
 // there are the tools of this computer. person: for one in a terminal, who waits as long as it takes and reads words of his own.
 func (e *Env) there(ctx context.Context, person bool) *tools.There {
 	c := newCaller(e)
-	o := tools.ThereOptions{Hub: c.signed, Here: c, StateDir: e.paths().StateDir, BigFiles: e.bigFiles(), Patient: person, Sleeping: e.sleeping()}
+	o := tools.ThereOptions{Hub: c.signed, Here: c, StateDir: e.paths().StateDir, BigFiles: e.bigFiles(), Awake: tools.Awake, Patient: person, Sleeping: e.sleeping(), NoIcon: !e.hasIcon()}
 	if e.getenv(control.TestHooksEnv) == "1" {
 		if ms, err := strconv.Atoi(e.getenv(testQuietEnv)); err == nil {
 			o.Settle = time.Duration(ms) * time.Millisecond
@@ -255,8 +286,11 @@ type caller struct {
 	book   *signing.Disk // the list of machines, and the key of this computer
 	signed *tools.Signed // the hub, as far as it can be believed
 
-	mu  sync.Mutex
-	api *routerapi.Client
+	noted sync.Map // by job, the starts that noteAsked looked at
+
+	mu   sync.Mutex
+	api  *routerapi.Client
+	jobs routerapi.JobList // the last one, so that a look that finds nothing new costs almost nothing
 }
 
 var (
@@ -282,7 +316,7 @@ func (c *caller) hub(ctx context.Context) (*routerapi.Client, error) {
 	}
 	api, _, err := c.e.api(ctx)
 	if errors.Is(err, errNoToken) {
-		return nil, tools.Trouble("this computer is not in your workspace any more. To add it again: npx lunafold join")
+		return nil, tools.Trouble("the key of this computer is gone. To get a new one, the owner types: " + contract.SetupCommand(""))
 	} else if err != nil {
 		return nil, tools.Trouble("the key of this computer cannot be read: " + contract.OneLine(err.Error(), contract.JobToolChars/20))
 	}
@@ -319,6 +353,7 @@ func (c *caller) StartJob(ctx context.Context, deviceID, jobID string, r contrac
 	if err != nil {
 		return contract.SignedAnswer{}, err
 	}
+	c.noteAsked(ctx, r.Signed)
 	return api.StartJob(ctx, deviceID, jobID, r)
 }
 
@@ -327,15 +362,28 @@ func (c *caller) Jobs(ctx context.Context) (contract.JobsResponse, error) {
 	if err != nil {
 		return contract.JobsResponse{}, err
 	}
-	return api.Jobs(ctx)
+	c.mu.Lock()
+	last := c.jobs
+	c.mu.Unlock()
+	next, err := api.JobsAfter(ctx, last)
+	if err != nil {
+		return contract.JobsResponse{}, err
+	}
+	list, err := next.Jobs()
+	if err == nil {
+		c.mu.Lock()
+		c.jobs = next
+		c.mu.Unlock()
+	}
+	return list, err
 }
 
-func (c *caller) JobOutput(ctx context.Context, deviceID, jobID, ask string, tail int64, wait time.Duration) (contract.SignedAnswer, error) {
+func (c *caller) JobOutput(ctx context.Context, deviceID, jobID, ask string, part contract.JobRead, wait time.Duration) (contract.SignedAnswer, error) {
 	api, err := c.hub(ctx)
 	if err != nil {
 		return contract.SignedAnswer{}, err
 	}
-	return api.JobOutput(ctx, deviceID, jobID, ask, tail, wait)
+	return api.JobOutput(ctx, deviceID, jobID, ask, part, wait)
 }
 
 func (c *caller) StopJob(ctx context.Context, deviceID, jobID string, r contract.SignedAsk) (contract.SignedAnswer, error) {
@@ -366,7 +414,7 @@ func (c *caller) Machines(ctx context.Context) ([]tools.Machine, error) {
 		if err := c.book.Problem(); err != nil && !errors.Is(err, signing.ErrNoList) {
 			return nil, tools.Trouble("the list of your machines cannot be read here. See why: lunafold status")
 		}
-		return nil, tools.Trouble("this computer is not connected yet. Type here: npx lunafold")
+		return nil, tools.Trouble("this computer is not connected yet. Type here: " + contract.SetupCommand(""))
 	}
 	var raw json.RawMessage
 	if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &raw); err != nil {
@@ -445,9 +493,9 @@ func (c *caller) Machines(ctx context.Context) ([]tools.Machine, error) {
 	return out, nil
 }
 
-// standstills are the commands for whose end changes wait on their machine, a line each (jobs.md §13.11); none when the hub does not
-// answer soon.
-func (e *Env) standstills(ctx context.Context) (lines []string) {
+// standstills are the commands for whose end changes wait on their machine, a line for each project (jobs.md §13.11); none when the hub does
+// not answer soon.
+func (e *Env) standstills(ctx context.Context) []string {
 	ctx, stop := context.WithTimeout(ctx, contract.RunSmallAskMs*time.Millisecond)
 	defer stop()
 	c := newCaller(e)
@@ -462,13 +510,11 @@ func (e *Env) standstills(ctx context.Context) (lines []string) {
 	if err != nil {
 		return nil
 	}
-	for _, j := range list {
-		if i := slices.IndexFunc(machines, func(m tools.Machine) bool { return m.ID == j.DeviceID }); i >= 0 && wait(j) {
-			id, _ := jobNamed(list, j.Name, true)
-			lines = append(lines, tools.Standstill(j, machines[i], id == j.JobID))
-		}
-	}
-	return lines
+	waiting := slices.DeleteFunc(slices.Clone(list), func(j contract.JobView) bool { return !wait(j) })
+	return tools.Standstills(waiting, machines, c.Place, func(j contract.JobView) bool {
+		id, _ := jobNamed(list, j.Name, true)
+		return id == j.JobID
+	})
 }
 
 // machineHas is what a machine said that it has (jobs.md §14.1).
@@ -548,7 +594,7 @@ func (c *caller) Folder(dir string) (tools.Folder, error) {
 		}
 	}
 	if len(linked) == 0 {
-		return tools.Folder{}, tools.Trouble("no folder of this computer is linked yet. To link one: npx lunafold init")
+		return tools.Folder{}, tools.Trouble("no folder of this computer is linked yet. To link one: " + contract.SetupCommand(""))
 	}
 	return tools.Folder{}, tools.Trouble("Only folders in " + strings.Join(linked, " and ") + " can run there.")
 }

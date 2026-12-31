@@ -19,12 +19,18 @@ var asleepWords = []struct {
 	{contract.FeaturePower, " A server that is off can cost money when it starts: ask first.", ""},
 }
 
+// onlyUsed is true of a server that holds only the projects used on it, and none does in this version (contract.ServerProjectLists).
+const onlyUsed = ` A server has only the projects that ran there: when this one needs another folder beside it, first run \"true\" in that folder there.`
+
 // inThisVersion is text without what sleeps.
 func inThisVersion(s contract.Sleeping, text string) string {
 	for _, w := range asleepWords {
 		if !s.Awake(w.of) {
 			text = strings.ReplaceAll(text, w.says, w.now)
 		}
+	}
+	if !contract.ServerProjectLists {
+		text = strings.Replace(text, onlyUsed, "", 1)
 	}
 	return text
 }

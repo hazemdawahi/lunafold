@@ -45,14 +45,14 @@ You train on the PC at home, from your laptop:
 
 ```console
 $ lunafold run "My PC" --results checkpoints/ -- python train.py
-python train.py runs on My PC since 22:14. You can close this computer.
+"python train.py" runs on My PC since 22:14. You can close this computer.
 ```
 
 The next morning:
 
 ```console
 $ lunafold jobs
-python train.py on My PC: ended after 3 h 12 min, done.
+"python train.py" on My PC: ended after 3 h 12 min, done.
 checkpoints/ is here: 3 files, 412 MB.
 ```
 
@@ -102,8 +102,9 @@ submodules come along.
 </details>
 <details><summary><b>Which agents work?</b></summary>
 
-Any agent that can use MCP tools, such as Claude Code or Codex, and any agent that can type a command. You start your agent
-as you do now. Its settings, sign-in and conversations stay on each computer.
+Any agent that can use MCP tools, such as Claude Code or Codex, also in T3 Code: you
+[add them with one line](https://lunafold-snowy.vercel.app/docs/your-agent). An agent that can type a command works too. You
+start your agent as you do now. Its settings, sign-in and conversations stay on each computer.
 </details>
 <details><summary><b>What stays on its machine?</b></summary>
 

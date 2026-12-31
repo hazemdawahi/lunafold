@@ -44,6 +44,7 @@
 1 app/internal/runtime/wrapper/pty_windows.go
 2 app/internal/runtime/wrapper/session.go
 13 app/internal/runtime/wrapper/wrapper.go
+3 app/internal/runtime/yes/claude.go
 1 app/internal/sync/conflict.go
 2 app/internal/sync/secrets.go
 5 contracts/ts/src/agent-profiles.ts
@@ -77,14 +78,15 @@
 2 setup/scripts/package-assets.mjs
 1 setup/src/args.ts
 1 setup/src/context.ts
+1 setup/src/io/agents.ts
 3 setup/src/io/dry-run.ts
 1 setup/src/io/tools.ts
 3 setup/src/lib/adapter.ts
 7 setup/src/lib/laptop-config.ts
 3 setup/src/lib/remote-script.ts
 3 setup/src/steps/fly.ts
+1 setup/src/steps/hub-care.ts
 4 setup/src/steps/laptop.ts
 6 setup/src/steps/machine-choice.ts
 6 setup/src/steps/own-machine.ts
-1 setup/src/steps/start.ts
 3 setup/src/steps/uninstall.ts

@@ -20,6 +20,7 @@ type hacked struct {
 	mine    contract.MyValuesResponse
 	copy    *contract.Signed // for every file that is asked for; nil: 404
 	err     error            // the answer to everything
+	noLists error            // the answer to a request for the lists
 	lists   []contract.Signed
 	fetched int
 }
@@ -37,6 +38,9 @@ func (h *hacked) MyValuesCopy(context.Context, contract.ValuesFileRef) (contract
 }
 
 func (h *hacked) Lists(_ context.Context, after int64) (out []contract.Signed, more bool, err error) {
+	if h.noLists != nil {
+		return nil, false, h.noLists
+	}
 	for _, l := range h.lists {
 		if l.List > after {
 			out = append(out, l)
@@ -306,7 +310,11 @@ func TestAHackedRouterHandsOutACopy(t *testing.T) {
 			s.is("handed out", stageFile)
 			s.look()
 			s.is("looked at once more", stageFile)
-			if said := s.m.Unused(); c != nil && !strings.Contains(said, "shop/.env were not used") {
+			want := "shop/.env were not used"
+			if what == "a copy by a computer that was removed" {
+				want = "shop/.env was sent by computer-"
+			}
+			if said := s.m.Unused(); c != nil && !strings.Contains(said, want) {
 				t.Errorf("lunafold status says %q", said)
 			}
 			s.hub.lists = nil

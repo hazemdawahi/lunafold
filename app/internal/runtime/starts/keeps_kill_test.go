@@ -3,7 +3,6 @@
 package starts
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -46,7 +45,7 @@ func keepsDevice() bool {
 	w.begin()
 	m := w.msg()
 	m.JobID, m.Command = theStart, readsTwice
-	if _, err := w.s.Handle(context.Background(), m); err != nil {
+	if _, err := w.handle(m); err != nil {
 		inProcess{}.Fatal(err)
 	}
 	for end, rounds := time.Now().Add(time.Minute), 0; ; time.Sleep(20 * time.Millisecond) {

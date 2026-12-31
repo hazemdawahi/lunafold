@@ -111,8 +111,12 @@ type State struct {
 	Asks bool
 }
 
-// Ended ends a start: Why is one of contract.JobNotStartedWhys, Text what the person reads behind "Nothing was started: ".
-type Ended struct{ Why, Text string }
+// Ended ends a start: Why is one of contract.JobNotStartedWhys, Text what the person reads behind "Nothing was started: ". Older:
+// one with OlderFiles would run.
+type Ended struct {
+	Why, Text string
+	Older     bool
+}
 
 func (e *Ended) Error() string { return e.Text }
 
@@ -177,8 +181,10 @@ type one struct {
 	looked  bool                  // Place.Look was here
 	// Of the files that the command keeps (keeps.go): holds, the file sync put it on the list and its command did not begin yet;
 	// asks, what it says while it waits for that; whole, the file sync said no once; waiting, something waits for the command that runs.
-	holds, whole, waiting bool
-	asks                  string
+	// told, a look at the jobs was asked for before the start ends for one that keeps its files; upTo, what Hold said that it reads.
+	holds, whole, waiting, told bool
+	asks                        string
+	upTo                        int64
 	// project is the one of its folder: for good, or looked up at projectAt and kept for lookEvery.
 	project   *string
 	projectAt time.Time
@@ -345,8 +351,8 @@ func (s *Starts) take(ctx context.Context, m *contract.JobStartMsg, by signer) (
 	}
 
 	now := s.now().UnixMilli()
-	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, Keeps: !m.Live, WithoutEnv: m.WithoutEnv,
-		From: m.From, By: by.id, List: by.list, ValidUntil: by.until, AskedAt: now, MovedAt: now, BootID: s.o.BootID, State: waits, Results: named}
+	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, Keeps: !m.Live, TakesOlder: m.OlderFiles, WithoutEnv: m.WithoutEnv,
+		From: m.From, By: by.id, List: by.list, ValidUntil: by.until, Stays: m.Stays, AskedAt: now, MovedAt: now, BootID: s.o.BootID, State: waits, Results: named}
 	n.Name = nameOf(s.masked(dir, m.Command))
 	if s.o.Server && m.Git != nil && m.Git.Valid() {
 		n.Git = m.Git
@@ -434,8 +440,9 @@ func (s *Starts) others(ctx context.Context, m *contract.JobStartMsg, dir string
 		}
 		waiting++
 		if j.SpaceID == m.SpaceID && j.Cwd == m.Cwd && j.Command == m.Command {
+			same = contract.JobStartResult{JobID: j.JobID, Waits: j.waitsFor()}
 			s.mu.Unlock()
-			return contract.JobStartResult{JobID: j.JobID, Waits: j.waitsFor()}, false, nil
+			return same, false, nil
 		}
 	}
 	s.mu.Unlock()
@@ -597,7 +604,7 @@ func (s *Starts) List() []contract.JobRef {
 		case j.State == waits, j.State == launching:
 			r.Waits, r.CanClose = j.waitsFor(), j.canClose()
 		case j.State == ended:
-			r.EndedAt, r.Failed, r.NotStarted, r.StoppedBy, r.Results = &at, true, j.Why, j.StoppedBy, nil
+			r.EndedAt, r.Failed, r.NotStarted, r.OlderFiles, r.StoppedBy, r.Results = &at, true, j.Why, j.Older, j.StoppedBy, nil
 		case j.Gone, j.Lost && s.folderGone(j.JobID): // the store has a lost one for as long as its folder is there
 			r.StartedAt, r.EndedAt, r.Lost = j.StartedAt, &at, true
 		default:
@@ -719,8 +726,8 @@ func (s *Starts) end(j *one, from string, e *Ended, by contract.JobStopper) bool
 		s.mu.Unlock()
 		return false
 	}
-	j.State, j.EndedAt, j.Why, j.Text, j.StoppedBy = ended, s.now().UnixMilli(), e.Why, text, by
-	j.Command, j.Git, j.Notes, j.StartedAt = "", nil, nil, 0
+	j.State, j.EndedAt, j.Why, j.Text, j.Older, j.StoppedBy = ended, s.now().UnixMilli(), e.Why, text, e.Older, by
+	j.Command, j.Git, j.Stays, j.Notes, j.StartedAt = "", nil, nil, nil, 0
 	if j.stop != nil {
 		j.stop(e)
 	}

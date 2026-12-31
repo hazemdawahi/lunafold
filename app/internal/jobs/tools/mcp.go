@@ -227,6 +227,7 @@ type arguments struct {
 	Results    []string `json:"results"`
 	WithoutEnv bool     `json:"without_env"`
 	Live       bool     `json:"live"`
+	OlderFiles bool     `json:"older_files"`
 	Wait       bool     `json:"wait"`
 }
 
@@ -250,7 +251,7 @@ func (s *server) call(m message) {
 	fits := "id and find are texts, from is a whole number."
 	switch {
 	case s.There != nil:
-		fits = "machine, command, folder and id are texts, results is a list of texts, without_env, live and wait are true or false."
+		fits = "machine, command, folder and id are texts, results is a list of texts, without_env, live, older_files and wait are true or false, from is a whole number."
 		tool = s.thereTool(p.Name, p.Arguments, p.Meta.ProgressToken)
 	case p.Name == "jobs_list":
 		tool = s.list

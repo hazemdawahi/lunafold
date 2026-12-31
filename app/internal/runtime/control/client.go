@@ -231,7 +231,7 @@ func (c *Client) Pause(ctx context.Context, spaceID *string, length time.Duratio
 	return c.Do(ctx, http.MethodPost, "/v1/sync/pause", contract.SyncPauseRequest{SpaceID: spaceID, ForMs: &ms}, nil)
 }
 
-// SyncControl is POST /v1/sync/{pause,resume,rescan}. A pause has the contract's time then.
+// SyncControl is POST /v1/sync/{pause,resume,rescan,read,seen}. A pause has the contract's time then.
 func (c *Client) SyncControl(ctx context.Context, action string, spaceID *string) error {
 	return c.Do(ctx, http.MethodPost, "/v1/sync/"+action, contract.SpaceScopeRequest{SpaceID: spaceID}, nil)
 }
@@ -241,6 +241,20 @@ func (c *Client) RejectGuard(ctx context.Context, confirmationID string) (contra
 	var res contract.GuardRejectResponse
 	err := c.Do(ctx, http.MethodPost, "/v1/sync/reject", contract.GuardRejectRequest{ConfirmationID: confirmationID}, &res)
 	return res.Guard, err
+}
+
+// HeldDeletes is GET /v1/sync/deletes.
+func (c *Client) HeldDeletes(ctx context.Context) ([]contract.HeldDeletes, error) {
+	var res contract.HeldDeletesResponse
+	err := c.Do(ctx, http.MethodGet, "/v1/sync/deletes", nil, &res)
+	return res.Deletes, err
+}
+
+// AnswerDeletes is POST /v1/sync/deletes.
+func (c *Client) AnswerDeletes(ctx context.Context, a contract.HeldDeletesAnswer) (contract.HeldDeletesDone, error) {
+	var res contract.HeldDeletesDone
+	err := c.Do(ctx, http.MethodPost, "/v1/sync/deletes", a, &res)
+	return res, err
 }
 
 // Ports is GET /v1/ports.
@@ -307,6 +321,11 @@ func (c *Client) SyncAgain(ctx context.Context, r contract.LocalProjectRequest) 
 	return c.Do(ctx, http.MethodPost, "/v1/projects/sync-again", r, nil)
 }
 
+// BringIcon is POST /v1/icon.
+func (c *Client) BringIcon(ctx context.Context) error {
+	return c.Do(ctx, http.MethodPost, "/v1/icon", nil, nil)
+}
+
 // Shutdown is POST /v1/shutdown.
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Do(ctx, http.MethodPost, "/v1/shutdown", nil, nil)
@@ -345,7 +364,30 @@ func (c *Client) Reviews(ctx context.Context) ([]ReviewItem, error) {
 	return out.Items, err
 }
 
+// ReviewChange is GET /v1/review/change.
+func (c *Client) ReviewChange(ctx context.Context, namespace, path string) (out ReviewChange, err error) {
+	err = c.Do(ctx, http.MethodGet, "/v1/review/change?"+url.Values{"namespace": {namespace}, "path": {path}}.Encode(), nil, &out)
+	return out, err
+}
+
 // Decide is POST /v1/review.
 func (c *Client) Decide(ctx context.Context, d ReviewDecision) error {
 	return c.Do(ctx, http.MethodPost, "/v1/review", d, nil)
+}
+
+// AskHere is POST /v1/here, HereWaits GET /v1/here and NoHere POST /v1/here/no.
+func (c *Client) AskHere(ctx context.Context, a contract.HereAsk) (string, error) {
+	var q contract.HereQuestion
+	err := c.Do(ctx, http.MethodPost, "/v1/here", a, &q)
+	return q.Text, err
+}
+
+func (c *Client) HereWaits(ctx context.Context) ([]contract.HereText, error) {
+	var w contract.HereWaits
+	err := c.Do(ctx, http.MethodGet, "/v1/here", nil, &w)
+	return w.Waits, err
+}
+
+func (c *Client) NoHere(ctx context.Context, a contract.HereAsk) error {
+	return c.Do(ctx, http.MethodPost, "/v1/here/no", a, nil)
 }

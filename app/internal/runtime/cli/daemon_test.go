@@ -76,7 +76,7 @@ func TestDaemonStopEndsTheSupervisor(t *testing.T) {
 			t.Fatal("the supervisor started nothing")
 		}
 	}
-	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "daemon stopped\n" {
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != stoppedHere {
 		t.Fatalf("stop: %d %q %q", code, out, errOut)
 	}
 	select {
@@ -87,7 +87,7 @@ func TestDaemonStopEndsTheSupervisor(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the supervisor runs on")
 	}
-	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "the daemon is not running\n" {
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "Lunafold did not run on this computer.\n" {
 		t.Fatalf("stop again: %d %q %q", code, out, errOut)
 	}
 }
@@ -127,7 +127,7 @@ func TestDaemonStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut := r.run(t, "", "daemon", "start")
-	if code != 0 || out != "daemon started\n" || len(asked) != 1 {
+	if code != 0 || out != "Lunafold runs on this computer now.\n" || len(asked) != 1 {
 		t.Fatalf("daemon start: exit %d, out %q, err %q, service manager asked %q", code, out, errOut, asked)
 	}
 	code, out, errOut = r.run(t, "", "daemon", "start", "--quiet")

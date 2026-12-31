@@ -61,6 +61,10 @@ type Entry struct {
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
 	// Result: a command's result that was asked for by its name. A device writes it although git ignores the path (state.md §10.5).
 	Result bool `json:"result,omitempty"`
+	// Cut, only with Result: its command was cut off soon after it wrote it, so it can be half of a file. A device keeps the one before.
+	Cut bool `json:"cut,omitempty"`
+	// Wal: this SQLite database went up with its -wal, in one commit and with one stamp. Without the two together nobody has all its rows.
+	Wal bool `json:"wal,omitempty"`
 	// BytesFrom is whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`
 	// Signed is what the machine that wrote it signed (state.md §18), and stays as it came. nil: nothing did.
@@ -159,8 +163,10 @@ type Change struct {
 	FromData *int64 `json:"fromData,omitzero"`
 	// NeverSyncOverride (put, laptops only): state.md §10.3.
 	NeverSyncOverride bool `json:"neverSyncOverride,omitempty"`
-	// Result (put, devices only): state.md §10.5.
+	// Result and Cut (put, devices only): state.md §10.5.
 	Result bool `json:"result,omitempty"`
+	Cut    bool `json:"cut,omitempty"`
+	Wal    bool `json:"wal,omitempty"` // Entry.Wal
 	// BytesFrom (put): the other writer whose bytes these are, when this device only renamed, copied or touched the
 	// file (state.md §4.1).
 	BytesFrom string `json:"bytesFrom,omitempty"`

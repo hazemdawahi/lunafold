@@ -98,7 +98,8 @@ func TestSleepingIn(t *testing.T) {
 		"two names":                {awake(hooks, "LUNAFOLD_AWAKE=ports,power"), []string{"power", "ports"}},
 		"all":                      {awake(hooks, "LUNAFOLD_AWAKE=all"), all},
 		"sessions by name":         {awake(hooks, "LUNAFOLD_AWAKE=sessions"), nil},
-		"sessions by their own":    {awake("LUNAFOLD_SESSIONS=on"), []string{"sessions"}},
+		"sessions by their own":    {awake(hooks, "LUNAFOLD_SESSIONS=on"), []string{"sessions"}},
+		"sessions, and no test":    {awake("LUNAFOLD_SESSIONS=on"), nil},
 		"the first entry counts":   {awake(hooks, "LUNAFOLD_AWAKE=", "LUNAFOLD_AWAKE=all"), nil},
 	} {
 		if !slices.Equal(c.got, c.want) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/yes"
 	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
@@ -81,13 +82,27 @@ const proofWait = time.Minute
 // Join brings this computer in: with a yes on another one, or with the recovery code. withCode: the person wants the code.
 // A run that was cut starts again. When its keys got onto the list meanwhile, nobody says yes a second time.
 func (c *Computer) Join(ctx context.Context, w Wanted, withCode bool) (came Came, err error) {
-	defer func() { err = stopOf(err) }()
-	if c.Disk.Me() != "" {
+	defer func() { err = c.ended(came.Name+" is in.", err) }()
+	// A file that cannot be read now is no missing one: new keys in its place would lose this computer its place (trust.md §10.1).
+	if err := c.Disk.Problem(); err != nil && !errors.Is(err, signing.ErrNoList) && !errors.Is(err, signing.ErrTwoLists) {
+		fix := "look at the rights of that file. Is it broken? Delete it, then: " + again
+		if errors.Is(err, signing.ErrUpdate) {
+			fix = again + "@latest"
+		}
+		return came, &Stop{"unreadable", c.Disk.Words(), fix}
+	}
+	if of := c.Disk.CopyOf(); of.ID != "" { // that one goes on, and this one takes nobody's place (trust.md §1)
+		c.Say("Another computer with this one's key is on as " + of.Name + ", and goes on as it is. This one comes in as a new computer.")
+	} else if c.Disk.Me() != "" {
 		came, err := c.token(ctx)
-		if err == nil || !contract.IsCode(err, contract.CodeUnauthorized) {
+		if err == nil {
+			_ = c.Disk.Fresh(ctx) // it can see now whether the hub has another list than this computer
+		}
+		if err == nil && !errors.Is(c.Disk.Problem(), signing.ErrTwoLists) || err != nil && !contract.IsCode(err, contract.CodeUnauthorized) {
 			return came, hubSays(err)
 		}
-		// It is on a list that this hub does not have: another workspace, or a new first list of this one.
+		// It is on a list that this hub does not have: another workspace, a new first list of this one, or a second list beside
+		// its own (trust.md §11.5).
 	}
 	keys, err := signing.NewKeys(c.Dir)
 	if err != nil {
@@ -108,7 +123,6 @@ func (c *Computer) Join(ctx context.Context, w Wanted, withCode bool) (came Came
 		n.r.end(ctx, why)
 		return came, err
 	}
-	signing.JoinDone(c.Dir)
 	if came, err = c.token(ctx); err != nil {
 		return came, hubSays(err)
 	}
@@ -137,7 +151,7 @@ func (c *Computer) open(ctx context.Context, w Wanted, claim string) (o opened, 
 	}
 	if contract.IsCode(err, contract.CodeInvalidRequest) || contract.IsCode(err, contract.CodeNotFound) { // it knows no request without a number
 		return o, &Stop{"older", "The hub in your Cloudflare account is from an older Lunafold and cannot be taken over. Your files stay where they are.",
-			"set up a new one: npx lunafold uninstall on each computer, then npx lunafold init --new on this one. Delete the old hub when you have looked at your files"}
+			"set up a new one: npx lunafold uninstall on each computer, then " + again + " init --new on this one. Delete the old hub when you have looked at your files"}
 	}
 	var e *contract.Error
 	if err == nil && o.DeviceID != deviceOf(o.RequestID) {
@@ -148,7 +162,7 @@ func (c *Computer) open(ctx context.Context, w Wanted, claim string) (o opened, 
 		case "no_list":
 			return o, &Stop{"no_list", "This workspace has no list of machines yet.", "run npx lunafold on the computer that you began with"}
 		case "disk_too_small":
-			return o, &Stop{"disk_too_small", "Your files do not fit on this computer's disk. Nothing was changed.", "make room, then run npx lunafold again"}
+			return o, &Stop{"disk_too_small", "Your files do not fit on this computer's disk. Nothing was changed.", "make room, then run " + again + " again"}
 		}
 	}
 	return o, hubSays(err)
@@ -178,7 +192,7 @@ func hubSays(err error) error {
 	}
 	var e *contract.Error
 	if contract.IsCode(err, contract.CodePlatformQuotaExceeded) {
-		return &Stop{CodeHub, "Your hub rests: Cloudflare's limit for today is reached.", "after 00:00 UTC, run npx lunafold again"}
+		return &Stop{CodeHub, "Your hub rests: Cloudflare's limit for today is reached.", "after 00:00 UTC, run " + again + " again"}
 	}
 	if routerapi.Unreachable(err) {
 		return &Stop{CodeHub, "Your cloud account does not answer. Nothing was changed.", "try again in a moment: " + again}
@@ -191,18 +205,14 @@ func hubSays(err error) error {
 
 // token gets the device token with this computer's own key (trust.md §10.2), and says what came of the join.
 func (c *Computer) token(ctx context.Context) (Came, error) {
-	token, err := signing.Token(ctx, c.API, c.Disk, hostOf(c.API.BaseURL), c.clocks().now().UnixMilli())
-	if err != nil {
-		return Came{}, err
-	}
-	if err := c.KeepToken(ctx, token); err != nil {
+	if err := signing.Renew(ctx, c.API, c.Disk, HostOf(c.API.BaseURL), c.clocks().now().UnixMilli(), c.KeepToken); err != nil {
 		return Came{}, err
 	}
 	return c.came(), nil
 }
 
-// hostOf is the hub's host as it knows itself, with a port that is not the usual one.
-func hostOf(address string) string {
+// HostOf is the hub's host as it knows itself, with a port that is not the usual one.
+func HostOf(address string) string {
 	u, err := url.Parse(address)
 	if err != nil {
 		return ""
@@ -253,10 +263,43 @@ type newcomer struct {
 	differ bool
 }
 
-const differ = "try once more: npx lunafold. If it happens again, change the password of your Cloudflare account"
+// sayYesOn says what to do on a computer that is on. icon are those where Lunafold's icon can be, by the hub's word: the command
+// works on each of them.
+func sayYesOn(on, icon []string) string {
+	where := "On " + strings.Join(on, " or ") + ": "
+	if slices.ContainsFunc(on, func(name string) bool { return !slices.Contains(icon, name) }) {
+		return where + "type lunafold yes"
+	}
+	return where + "click Lunafold's icon, or type: lunafold yes"
+}
+
+// names are those that can be a computer's on a list: the hub says them, and they stand on the page that alone counts.
+func names(said []string) (out []string) {
+	for _, n := range said {
+		if len(out) < 5 && plainName(n) == n {
+			out = append(out, yes.Name(n))
+		}
+	}
+	if len(said) > 0 && len(out) == 0 {
+		return []string{"your other computer"}
+	}
+	return out
+}
+
+var differ = "try once more: " + again + ". If it happens again, change the password of your Cloudflare account"
 
 func (n *newcomer) side() signing.JoinSide {
 	return signing.JoinSide{Day: n.keys.Day(), Seal: n.keys.Seal(), Name: n.w.Name}
+}
+
+// others are the computers that the hub calls on, without this one: before its key was gone it was one of them itself, and nobody can
+// say yes on a computer to itself. A copy has the name of another one, which can.
+func (n *newcomer) others(on []string) []string {
+	if n.Disk.CopyOf().ID != "" {
+		return on
+	}
+	own := n.Disk.Name()
+	return slices.DeleteFunc(slices.Clone(on), func(name string) bool { return own != "" && name == own })
 }
 
 func (n *newcomer) run(ctx context.Context, withCode bool) error {
@@ -286,18 +329,18 @@ func (n *newcomer) run(ctx context.Context, withCode bool) error {
 	// The code is the second choice, and the first one only when no computer is on (trust.md §15.3).
 	var asked, watched error
 	var person bool
-	if len(first.On) == 0 {
+	if len(n.others(first.On)) == 0 {
 		var code signing.RecoveryKey
 		var lists []contract.Signed
 		asked, watched, person = beside(ctx, func(ctx context.Context) (err error) {
-			code, lists, err = n.code(ctx, "No computer of yours is on.")
+			code, lists, err = n.code(ctx, "Your hub says that no computer of yours is on.", "Is one on? Open Lunafold there: that is the safer way.")
 			return err
 		}, watch)
 		if person && asked == nil {
 			return n.withCode(ctx, code, lists)
 		}
 	} else {
-		title := "Open Lunafold on a computer that is on: " + strings.Join(first.On, ", ")
+		title := sayYesOn(names(n.others(first.On)), names(first.Icon))
 		asked, watched, person = beside(ctx, func(ctx context.Context) error {
 			_, err := n.Ask.Show(ctx, yes.Screen{Title: title, Lines: []string{"It asks there whether " + n.w.Name + " may join."}, Buttons: []string{"No computer is on? Use your recovery code"}})
 			return err
@@ -322,23 +365,29 @@ func (n *newcomer) byNumber(ctx context.Context, v view, nonce string) error {
 	if err != nil {
 		return fmt.Errorf("the other computer's list of machines: %w", err)
 	}
-	if err := n.r.put(ctx, "open", joinOpen{Nonce: nonce}); err != nil {
-		return hubSays(err)
-	}
 	other := "your other computer"
 	if i := slices.IndexFunc(list.Machines, func(m contract.Machine) bool { return m.ID == v.AnsweredBy }); i >= 0 {
 		other = list.Machines[i].Name // the number says whether this list is true
+	}
+	// A join never brings back whom this computer took off (trust.md §11.5).
+	if off, err := n.Disk.Dropped(list); err != nil {
+		return err
+	} else if len(off) > 0 {
+		return &Stop{CodeNo, off[0].Name + " is on the list of " + other + ", and you removed it here.", "remove it on " + other + " first, then type once more: " + again}
+	}
+	if err := n.r.put(ctx, "open", joinOpen{Nonce: nonce}); err != nil {
+		return hubSays(err)
 	}
 	// It is on that list already: a run before this one was cut after the yes.
 	here := slices.ContainsFunc(list.Machines, func(m contract.Machine) bool { return m.Day == n.keys.Day() && m.Seal == n.keys.Seal() })
 	ready := readyText{Folders: map[string]string{}}
 	if !here {
-		key, err := n.Ask.MakeKey(ctx, yes.Who{Workspace: n.o.DeploymentID, ID: n.o.DeviceID, Name: n.w.Name})
+		key, err := n.Ask.MakeKey(ctx, yes.Who{Workspace: n.o.DeploymentID, ID: n.o.DeviceID, Name: n.w.Name, Space: spaceName(list.Spaces)})
 		if err != nil {
 			return err
 		}
 		ready.Yes = &key
-		ready.Was = n.Disk.Was()
+		ready.Was = n.Disk.Was(list)
 		if n.Apart != nil {
 			ready.Apart = n.Apart(ctx)
 		}
@@ -347,7 +396,7 @@ func (n *newcomer) byNumber(ctx context.Context, v view, nonce string) error {
 	if err != nil {
 		return err
 	}
-	word, err := n.Disk.SignJoin(n.o.DeploymentID, n.o.RequestID, string(text))
+	word, err := n.keys.SignJoin(n.o.DeploymentID, n.o.RequestID, string(text))
 	if err != nil {
 		return err
 	}
@@ -373,7 +422,8 @@ func (n *newcomer) byNumber(ctx context.Context, v view, nonce string) error {
 	}
 	button := 0
 	asked, watched, person := beside(ctx, func(ctx context.Context) (err error) {
-		button, err = n.Ask.Show(ctx, yes.Screen{Title: number, Lines: []string{"Look on " + other + ": does it show the same number? Say yes there, and here."},
+		button, err = n.Ask.Show(ctx, yes.Screen{Title: number, Lines: []string{sayYesOn([]string{other}, v.Icon), "Does it show the same number? Say yes there, and here.",
+			"Only its own window counts: the address begins with localhost, and it asks for your finger or password. A number on any other page is false."},
 			Buttons: []string{"The same", "Not the same"}})
 		return err
 	}, func(ctx context.Context) error {
@@ -427,7 +477,7 @@ func (n *newcomer) take(ctx context.Context, first contract.Signed, key contract
 }
 
 func (n *newcomer) byCode(ctx context.Context) error {
-	code, lists, err := n.code(ctx, "Your recovery code lets this computer in.")
+	code, lists, err := n.code(ctx, "Your recovery code lets this computer in.", "Or open Lunafold on another computer of yours and say yes there.")
 	if err != nil {
 		return err
 	}
@@ -435,9 +485,9 @@ func (n *newcomer) byCode(ctx context.Context) error {
 }
 
 // code asks for the recovery code until it is the one that vouches for the lists of the hub.
-func (n *newcomer) code(ctx context.Context, title string) (key signing.RecoveryKey, lists []contract.Signed, err error) {
+func (n *newcomer) code(ctx context.Context, title, safer string) (key signing.RecoveryKey, lists []contract.Signed, err error) {
 	var down error
-	err = n.Ask.Code(ctx, title, []string{"Paste your recovery code here, and nowhere else.", "Or open Lunafold on another computer of yours and say yes there."}, func(text string) error {
+	err = n.Ask.Code(ctx, title, []string{"Paste your recovery code here, and nowhere else.", safer, "No code and no other computer? " + contract.SetupCommand("--recover")}, func(text string) error {
 		down = nil
 		code, err := signing.ParseCode(text)
 		if err != nil {
@@ -460,15 +510,20 @@ func (n *newcomer) code(ctx context.Context, title string) (key signing.Recovery
 // withCode adds this computer to the newest list, signed by the code (trust.md §16.1).
 func (n *newcomer) withCode(ctx context.Context, code signing.RecoveryKey, lists []contract.Signed) error {
 	var key *contract.MachineYes
+	who := chosen{seen: map[string]bool{}, out: map[string]bool{}, lost: map[string]bool{}}
 	for range contract.TrustRetriesMax {
 		last, _, err := signing.ReadList(n.o.DeploymentID, lists[len(lists)-1])
 		if err != nil {
 			return err
 		}
+		was := n.Disk.Was(last)
 		// A run before this one was cut after the hub had its list.
 		if !slices.ContainsFunc(last.Machines, func(m contract.Machine) bool { return m.Day == n.keys.Day() && m.Seal == n.keys.Seal() }) {
+			if err := n.whoComes(ctx, last, who); err != nil {
+				return err
+			}
 			if key == nil {
-				k, err := n.Ask.MakeKey(ctx, yes.Who{Workspace: n.o.DeploymentID, ID: n.o.DeviceID, Name: n.w.Name})
+				k, err := n.Ask.MakeKey(ctx, yes.Who{Workspace: n.o.DeploymentID, ID: n.o.DeviceID, Name: n.w.Name, Space: spaceName(last.Spaces)})
 				if err != nil {
 					return err
 				}
@@ -479,7 +534,20 @@ func (n *newcomer) withCode(ctx context.Context, code signing.RecoveryKey, lists
 			if n.Apart != nil {
 				ready.Apart = n.Apart(ctx)
 			}
-			next, err := code.SignNext(n.o.DeploymentID, lists[len(lists)-1], now, func(l *contract.MachineList) { letIn(l, n.o.DeviceID, n.side(), ready, now, "") })
+			next, err := code.SignNext(n.o.DeploymentID, lists[len(lists)-1], now, func(l *contract.MachineList) {
+				for _, m := range l.Machines {
+					if who.lost[m.ID] {
+						l.Lost = append(l.Lost, m.ID)
+					}
+				}
+				l.Machines = slices.DeleteFunc(l.Machines, func(m contract.Machine) bool { return who.out[m.ID] })
+				for i := range l.Machines {
+					if m := &l.Machines[i]; m.Kind == contract.KindServer { // an older list can name a right that he took back since
+						m.Values = contract.ValuesScope{Only: []contract.ValuesProject{}}
+					}
+				}
+				letIn(l, n.o.DeviceID, n.side(), ready, now, "")
+			})
 			if err != nil {
 				return err
 			}
@@ -498,12 +566,8 @@ func (n *newcomer) withCode(ctx context.Context, code signing.RecoveryKey, lists
 			lists = append(slices.Clone(lists), next)
 		}
 		old := ""
-		if was := n.Disk.Was(); was != "" {
-			for _, m := range last.Machines {
-				if m.ID == was {
-					old = m.Name
-				}
-			}
+		if i := slices.IndexFunc(last.Machines, func(m contract.Machine) bool { return m.ID == was }); i >= 0 {
+			old = last.Machines[i].Name
 		}
 		if err := n.Disk.Begin(n.o.DeploymentID, lists...); err != nil {
 			return err
@@ -515,6 +579,79 @@ func (n *newcomer) withCode(ctx context.Context, code signing.RecoveryKey, lists
 		return n.openValues(ctx, code)
 	}
 	return signing.ErrMoved
+}
+
+const takeOut = "Take out "
+
+// chosen is what the person said about the machines of the hub's list, by their ids: whom he has seen, who is out, and which of these he lost.
+type chosen struct{ seen, out, lost map[string]bool }
+
+// day is the day of ms, with its year when that is another one.
+func (c *Computer) day(ms int64) string {
+	at := time.UnixMilli(ms)
+	if at.Year() != c.clocks().now().Year() {
+		return at.Format("January 2, 2006")
+	}
+	return at.Format("January 2")
+}
+
+// whoComes shows who comes along, since the hub can show an older list, with a machine on it that he removed since
+// (trust.md §16.1). A name that he has seen is not asked about again. Whom this computer took off is out before he looks.
+//
+// Whoever is taken out was lost or was removed before, and only the person knows which. What a lost one wrote is his: it comes. What one wrote
+// that he removed can be of whoever had it then, and an old list of the hub would bring it back.
+func (n *newcomer) whoComes(ctx context.Context, l contract.MachineList, who chosen) error {
+	off, err := n.Disk.Dropped(l)
+	if err != nil {
+		return err
+	}
+	for _, m := range off {
+		if !who.out[m.ID] {
+			who.out[m.ID] = true
+			n.Say(m.Name + " was removed here, so it does not come along.")
+		}
+	}
+	was := n.Disk.Was(l)
+	for {
+		// The computer that this one was stays until this one has its files, so it has no button.
+		var names, buttons, ids []string
+		asked := true
+		for _, m := range l.Machines {
+			if who.out[m.ID] {
+				continue
+			}
+			names = append(names, m.Name+", since "+n.day(m.Since))
+			if m.ID != was {
+				asked = asked && who.seen[m.ID]
+				buttons, ids = append(buttons, takeOut+m.Name), append(ids, m.ID)
+			}
+		}
+		if asked {
+			return nil
+		}
+		i, err := n.Ask.Show(ctx, yes.Screen{Title: "Who comes along?", Lines: []string{"These machines come along: " + strings.Join(names, "; ") + ".",
+			"Did you remove one of them, or lose it? Take it out here."}, Buttons: append(buttons, "All of these are mine")})
+		if err != nil {
+			return err
+		}
+		if i < len(ids) {
+			name := strings.TrimPrefix(buttons[i], takeOut)
+			why, err := n.Ask.Show(ctx, yes.Screen{Title: takeOut + name, Lines: []string{
+				"Did you lose " + name + ", or did it break? Then what it wrote until now comes to this computer, and it gets nothing any more.",
+				"Did you remove it before? Then your cloud account shows an old list, and what only it wrote is not used."},
+				Buttons: []string{"I lost it, or it broke", "I removed it before", "Back"}})
+			if err != nil {
+				return err
+			}
+			if why < 2 {
+				who.out[ids[i]], who.lost[ids[i]] = true, why == 0
+			}
+			continue
+		}
+		for _, id := range ids {
+			who.seen[id] = true
+		}
+	}
 }
 
 // openValues does not hold the join up: this computer is in, and the copies stay at the hub.
@@ -530,7 +667,7 @@ func (n *newcomer) openValues(ctx context.Context, code signing.RecoveryKey) err
 		}
 	}
 	if err != nil {
-		n.Say("Your .env values did not come back yet: " + err.Error() + ". Keep your recovery code. They also come by themselves when another computer of yours is on.")
+		n.Say("Your .env values did not come back yet: " + statustext.Why(err) + ". Try again: lunafold yes --code. They also come by themselves when another computer of yours is on. Keep your recovery code.")
 	}
 	return nil
 }

@@ -27,6 +27,8 @@ import (
 )
 
 type fakeBackend struct {
+	held      []contract.HeldDeletes
+	answers   []contract.HeldDeletesAnswer
 	mu        sync.Mutex
 	status    contract.DaemonStatus
 	watchers  map[int]func()
@@ -199,6 +201,18 @@ func (b *fakeBackend) Rescan(_ context.Context, id *string) error {
 	return b.scope("rescan", id)
 }
 
+func (b *fakeBackend) Seen(context.Context) error { return nil }
+
+func (b *fakeBackend) ReadChanges(_ context.Context, id *string) error { return b.scope("read", id) }
+
+func (b *fakeBackend) HeldDeletes(context.Context) ([]contract.HeldDeletes, error) {
+	return b.held, nil
+}
+func (b *fakeBackend) AnswerDeletes(_ context.Context, a contract.HeldDeletesAnswer) (contract.HeldDeletesDone, error) {
+	b.answers = append(b.answers, a)
+	return contract.HeldDeletesDone{Files: 3}, nil
+}
+
 func (b *fakeBackend) RejectGuard(_ context.Context, id string) (contract.GuardConfirmation, error) {
 	if id != "gc_1" {
 		return contract.GuardConfirmation{}, contract.NewError(contract.CodeNotFound, "no such guard")
@@ -227,6 +241,28 @@ func TestSyncPauseRoute(t *testing.T) {
 		if rec.Code != http.StatusNoContent || b.pausedTo.Before(before.Add(length)) || b.pausedTo.After(time.Now().Add(length)) {
 			t.Errorf("%s: %d %s, paused for %v", body, rec.Code, rec.Body, b.pausedTo.Sub(before))
 		}
+	}
+}
+
+// config.md §3: /v1/sync/deletes names the deletes that wait, and takes the owner's yes or his no.
+func TestSyncDeletesRoute(t *testing.T) {
+	b := &fakeBackend{watchers: map[int]func(){}, wr: newRegistry(), held: []contract.HeldDeletes{}}
+	h := (&Server{Backend: b}).Handler()
+	do := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/v1/sync/deletes", strings.NewReader(body)))
+		return rec
+	}
+	if rec := do(http.MethodGet, ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"deletes":[]}` {
+		t.Fatalf("none: %d %s", rec.Code, rec.Body)
+	}
+	b.held = []contract.HeldDeletes{{Text: contract.HeldDeletesText{SpaceID: "spc_1", Count: 60, SHA256: "ab"}}}
+	var all contract.HeldDeletesResponse
+	if rec := do(http.MethodGet, ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &all) != nil || len(all.Deletes) != 1 || all.Deletes[0].Text != b.held[0].Text {
+		t.Fatalf("one: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodPost, `{"spaceId":"spc_1"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"files":3`) || len(b.answers) != 1 || b.answers[0].Yes != nil {
+		t.Fatalf("no: %d %s %+v", rec.Code, rec.Body, b.answers)
 	}
 }
 
@@ -550,6 +586,9 @@ func TestRoutes(t *testing.T) {
 	if err != nil || st.Version != "1" {
 		t.Fatalf("status %+v %v", st, err)
 	}
+	if err := e.client.BringIcon(ctx); !contract.IsCode(err, contract.CodeNotSupported) {
+		t.Fatalf("no icon: %v", err)
+	}
 	res, err := e.client.SetMode(ctx, contract.ModeCloud)
 	if err != nil || res.Mode != contract.ModeCloud || res.ChangedAt != 1234 {
 		t.Fatalf("mode %+v %v", res, err)
@@ -616,7 +655,7 @@ func TestRoutes(t *testing.T) {
 	if _, err := e.client.Results(ctx, ask); !contract.IsCode(err, contract.CodeBadRequest) {
 		t.Fatalf("results of no path: %v", err)
 	}
-	for _, a := range []string{"pause", "resume", "rescan"} {
+	for _, a := range []string{"pause", "resume", "rescan", "read"} {
 		if err := e.client.SyncControl(ctx, a, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -628,7 +667,7 @@ func TestRoutes(t *testing.T) {
 	e.b.mu.Lock()
 	scopes := strings.Join(e.b.scopes, ",")
 	e.b.mu.Unlock()
-	if scopes != "pause:all,resume:all,rescan:all" {
+	if scopes != "pause:all,resume:all,rescan:all,read:all" {
 		t.Fatalf("scopes %s", scopes)
 	}
 	if came, err := e.client.BringValues(ctx); err != nil || len(came.Files) != 1 || came.Files[0].Root != "shop" || came.Files[0].Name != ".env" {
@@ -824,6 +863,13 @@ func (f *fakeReview) Reviews(context.Context) ([]ReviewItem, error) {
 	return []ReviewItem{{Namespace: "spc_1", Path: ".gitignore", Kind: "rules", Writer: "dev_m", Seq: 4}}, nil
 }
 
+func (f *fakeReview) Change(_ context.Context, namespace, path string) (ReviewChange, error) {
+	if path != "shop/a b&c.json" {
+		return ReviewChange{}, contract.NewError(contract.CodeNotFound, "no held change")
+	}
+	return ReviewChange{ReviewItem: ReviewItem{Namespace: namespace, Path: path, ContentID: "c", Stamp: 5}, Old: []byte("a\xff"), New: []byte("b"), Size: 1, Whole: true}, nil
+}
+
 func (f *fakeReview) Decide(_ context.Context, d ReviewDecision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -851,6 +897,12 @@ func TestReviewRoutes(t *testing.T) {
 	var list ReviewList
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].Kind != "rules" {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/review/change?namespace=spc_1&path=shop%2Fa+b%26c.json", nil))
+	var change ReviewChange
+	if json.Unmarshal(rec.Body.Bytes(), &change) != nil || change.Namespace != "spc_1" || change.Stamp != 5 || string(change.Old) != "a\xff" || string(change.New) != "b" || !change.Whole {
+		t.Fatalf("the change: %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(h, http.MethodPost, `{"namespace":"spc_1","path":".gitignore","accept":true}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("accept: %d %s", rec.Code, rec.Body)

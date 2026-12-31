@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
@@ -50,6 +53,8 @@ type DoctorInput struct {
 	DaemonUp   bool
 	// RouterErr is nil when the router is reachable with the Lunafold User-Agent.
 	RouterErr error
+	// Machine is why this computer has no place in the workspace (NoPlace); "" when it has one.
+	Machine string
 	// SpaceFS says why linked folders are not synced: they are on a refused file system (D-190).
 	SpaceFS []string
 	// SpaceWarn are the warnings about folders that are synced (D-426).
@@ -75,12 +80,15 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		out = append(out, c)
 	}
 	if in.ConfigErr != nil {
-		add("config", false, "error", "config.json: "+in.ConfigErr.Error(), "re-run the Lunafold setup")
+		add("config", false, "error", "Lunafold's settings cannot be used: "+in.ConfigErr.Error(), contract.SetupCommand(""))
 	} else {
-		add("config", true, "info", "config.json is valid", "")
+		add("config", true, "info", "Lunafold's settings are in order", "")
 	}
 	for _, w := range in.ConfigWarn {
 		add("config.overrides", false, "warn", w, "")
+	}
+	if in.Machine != "" {
+		add("machine", false, "error", in.Machine, "")
 	}
 	for _, msg := range in.SpaceFS {
 		add("space_fs", false, "error", msg, "")
@@ -96,19 +104,21 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	switch _, err := in.Secrets.Get(ctx, contract.KeychainDeviceToken); {
 	case errors.As(err, &exposed):
 		// D-189: a token another user could open counts as leaked; a chmod does not undo a copy.
-		add("keychain", false, "error", exposed.Error(), "revoke this device in Lunafold (Devices), then set this computer up again")
+		add("keychain", false, "error", exposed.What(), exposed.WayOut())
 	case errors.Is(err, secrets.ErrNoCredentials):
 		add("keychain", false, "warn", err.Error(), "")
-	case err != nil && named:
-		add("keychain", false, "error", "the device token is missing or unreadable in "+place, "lunafold keychain set device-token")
+	case errors.Is(err, contract.ErrSecretNotFound):
+		add("keychain", false, "error", "the key of this computer is not in "+place+" any more", contract.SetupCommand(""))
+	case err != nil && !named:
+		add("keychain", false, "error", "the Keychain does not give Lunafold the key of this computer. It is locked, or this window came over SSH", "unlock it on the Mac itself, then try again")
 	case err != nil:
-		add("keychain", false, "error", "the device-token Keychain item is missing or unreadable", "lunafold keychain set device-token")
+		add("keychain", false, "error", "the key of this computer cannot be read in "+place+": "+err.Error(), "")
 	case private:
-		add("keychain", true, "info", "the device token is in "+place+", readable only by you", "")
+		add("keychain", true, "info", "the key of this computer is in "+place+", and only you can read it", "")
 	case named:
-		add("keychain", true, "info", "the device token is in "+place, "")
+		add("keychain", true, "info", "the key of this computer is in "+place, "")
 	default:
-		add("keychain", true, "info", "the device-token Keychain item is present", "")
+		add("keychain", true, "info", "the key of this computer is in the Keychain", "")
 	}
 	if in.Sleeping.Awake(contract.FeatureAgentState) {
 		out = append(out, agentChecks(ctx, in)...)
@@ -139,9 +149,9 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 		}
 	}
 	if in.DaemonUp {
-		add("daemon", true, "info", "the daemon is running", "")
+		add("daemon", true, "info", "Lunafold runs on this computer", "")
 	} else {
-		add("daemon", false, "error", "the daemon is not running", "lunafold daemon start")
+		add("daemon", false, "error", "Lunafold does not run on this computer", "lunafold daemon start")
 	}
 	if in.Power != "" {
 		add("power", false, "error", in.Power, "run lunafold daemon stop, then lunafold daemon start")
@@ -149,16 +159,20 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	out = append(out, in.PC.checks()...)
 	now := time.Now()
 	if rests, day := restsLine(in.RouterErr, now); rests != "" {
+		severity := "warn"
 		if day {
 			rests += " There is nothing to do."
+		} else if hubGone(in.RouterErr) {
+			severity = "error"
 		}
-		add("router", false, "warn", rests, "")
+		add("router", false, severity, rests, "")
 	} else if clockWrong(in.RouterErr, now) {
 		add("router", false, "error", "this computer's clock looks wrong, so its secure connection to the hub fails", "set the clock")
 	} else if in.RouterErr != nil {
-		add("router", false, "error", "router unreachable: "+in.RouterErr.Error(), "check the network and routerUrl in ~/.lunafold/config.json")
+		msg, fix := noHub(in.RouterErr)
+		add("router", false, "error", msg, fix)
 	} else {
-		add("router", true, "info", "the router is reachable", "")
+		add("router", true, "info", "your hub answers", "")
 	}
 	for _, g := range in.GPUs {
 		if g = contract.TakeGPU(g); g == nil {
@@ -170,7 +184,31 @@ func Doctor(ctx context.Context, in DoctorInput) []contract.DoctorCheck {
 	return out
 }
 
-// restsLine says that Cloudflare stopped the hub, when err is that, and whether it is for the day: then it goes on by itself.
+// noHub says why the hub was not reached, and what to do.
+func noHub(err error) (msg, fix string) {
+	if _, bad := errors.AsType[*tls.CertificateVerificationError](err); bad {
+		return "something between this computer and your hub breaks the secure connection, such as the network of a company", "try another network"
+	}
+	if routerapi.Unreachable(err) || errors.Is(err, context.DeadlineExceeded) || contract.IsCode(err, contract.CodeUnavailable) {
+		return "this computer has no connection to your hub", "check its internet connection, then look again"
+	}
+	if contract.IsCode(err, contract.CodeUnauthorized) {
+		return statustext.TakenOff, ""
+	}
+	return "your hub was not reached: " + err.Error(), ""
+}
+
+func hubGone(err error) bool {
+	e, ok := errors.AsType[*contract.Error](err)
+	if !ok {
+		return false
+	}
+	body := e.Body()
+	return statustext.HubGone(&body)
+}
+
+// restsLine says that Cloudflare stopped the hub, or that nobody is at its address any more, when err is that, and whether it is
+// for the day: then it goes on by itself.
 func restsLine(err error, now time.Time) (line string, day bool) {
 	var e *contract.Error
 	if !errors.As(err, &e) {
@@ -178,7 +216,7 @@ func restsLine(err error, now time.Time) (line string, day bool) {
 	}
 	w, body := statustext.Words{Now: now}, e.Body()
 	_, day = w.Rests(&body)
-	return w.RestsLine(&body), day
+	return w.NoHub(&body), day
 }
 
 // clockWrong reports whether err is a certificate of the hub that is not valid yet, or no more, at now. The dates tell: on a
@@ -335,8 +373,22 @@ func (d *Daemon) doctor(ctx context.Context) []contract.DoctorCheck {
 		_, err := d.Node.API.GetMode(pctx)
 		cancel()
 		in.RouterErr = err
+		if last := d.Node.WS.Status().LastError; err != nil && statustext.HubGone(last) { // only the connection knows since when
+			in.RouterErr = contract.ErrorFromBody(*last, 0)
+		}
 	} else {
 		in.RouterErr = stoppedForTheDay(d.Node.Status(), statustext.Words{Now: time.Now()})
+	}
+	st := d.Node.Status()
+	var stopped *contract.ErrorBody
+	if st.Router.Stopped {
+		stopped = cmp.Or(st.Router.LastError, &contract.ErrorBody{Code: contract.CodeUnauthorized})
+	}
+	in.Machine = NoPlace(d.book, stopped)
+	for _, s := range st.Spaces {
+		if s.State == contract.SyncPausedRootMissing {
+			in.SpaceFS = append(in.SpaceFS, statustext.Words{Now: time.Now(), Home: filepath.Dir(d.opts.Paths.Root)}.NoFolder(s))
+		}
 	}
 	sctx, cancel := context.WithTimeout(ctx, doctorStepTimeout)
 	defer cancel()

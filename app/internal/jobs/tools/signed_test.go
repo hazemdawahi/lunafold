@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -75,8 +78,12 @@ func (l *liar) StopJob(_ context.Context, device, id string, r contract.SignedAs
 	return l.answer(device, contract.AnswerText{Ask: r.Ask, Of: contract.OfStop, Job: id})
 }
 
-func (l *liar) JobOutput(_ context.Context, device, id, ask string, tail int64, _ time.Duration) (contract.SignedAnswer, error) {
-	return l.answer(device, contract.AnswerText{Ask: ask, Of: contract.OfRead, Job: id, Tail: &tail})
+func (l *liar) JobOutput(_ context.Context, device, id, ask string, part contract.JobRead, _ time.Duration) (contract.SignedAnswer, error) {
+	q := contract.AnswerText{Ask: ask, Of: contract.OfRead, Job: id, From: part.From, Find: part.Find}
+	if part.From == nil && part.Find == "" {
+		q.Tail = num(int64(part.Max))
+	}
+	return l.answer(device, q)
 }
 
 func (l *liar) Jobs(context.Context) (contract.JobsResponse, error) {
@@ -263,7 +270,7 @@ func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 func TestTheHubSaysThatItWasRefused(t *testing.T) {
 	for reason, want := range map[string]string{
 		"unsigned": " Your hub says that My PC did not take it. Do not start it again",
-		"update":   " Your hub says that My PC did not take it because it needs an update. Do not start it again",
+		"update":   " Your hub says that My PC did not take it because it needs an update. Update Lunafold on My PC. Do not start it again",
 		"drink me": "). Do not start it again",
 	} {
 		synctest.Test(t, func(t *testing.T) {
@@ -363,7 +370,7 @@ func TestStopOfAnUnknownId(t *testing.T) {
 		text, _ := there.Stop(t.Context(), id)
 		holds(t, text, "I do not know yet if "+id+" was started: there is no answer from gpu-box. ")
 		l.target = runsThere
-		if text, err := there.Stop(t.Context(), id); err != nil || !strings.HasPrefix(text, "python train.py ended on My PC after 0 s: stopped.") {
+		if text, err := there.Stop(t.Context(), id); err != nil || !strings.HasPrefix(text, "\"python train.py\" ended on My PC after 0 s: stopped.") {
 			t.Errorf("%q, %v", text, err)
 		}
 	})
@@ -404,10 +411,10 @@ func TestAnOutputThatWasChanged(t *testing.T) {
 				l.reports = []contract.Signed{l.report(devPC, contract.ReportText{At: time.Now().UnixMilli(), Jobs: []contract.JobRef{jobOf(id)}})}
 				there := thereOf(t, newWorld(), func(o *ThereOptions) { o.Hub = NewSigned(l, me) })
 				text, err := there.Jobs(t.Context(), JobsAsk{ID: id})
-				holds(t, text, "python train.py runs on My PC", "epoch 1\n"[:7])
+				holds(t, text, "\"python train.py\" runs on My PC", "epoch 1\n"[:7])
 				lie(l)
 				text, err = there.Jobs(t.Context(), JobsAsk{ID: id})
-				holds(t, text, "The answer about python train.py did not come from My PC as it was, so it is not shown. Look again. If this stays, "+
+				holds(t, text, "The answer about \"python train.py\" did not come from My PC as it was, so it is not shown. Look again. If this stays, "+
 					"somebody may be in your Cloudflare account. Tell the owner.")
 				if lacks(t, text, "epoch"); err != nil {
 					t.Error(err)
@@ -491,8 +498,8 @@ func TestAReportFromTheTimeToCome(t *testing.T) {
 // What the list and the machine's own report have to say first (jobs.md §15.1).
 func TestAMachineThatCannotTakeAStartYet(t *testing.T) {
 	for want, change := range map[string]func(*Machine){
-		"My PC does not have your files yet. To give them, type here: npx lunafold": func(m *Machine) { m.NoFiles = true },
-		"My PC has not said yet what system it has. Try again in a minute.":         func(m *Machine) { m.NoReport, m.OS = true, "" },
+		"My PC does not have your files yet. To give them, type here: " + contract.SetupCommand(""): func(m *Machine) { m.NoFiles = true },
+		"My PC has not said yet what system it has. Try again in a minute.":                         func(m *Machine) { m.NoReport, m.OS = true, "" },
 	} {
 		w := newWorld()
 		change(&w.machines[1])
@@ -500,4 +507,160 @@ func TestAMachineThatCannotTakeAStartYet(t *testing.T) {
 			t.Errorf("%q", text)
 		}
 	}
+}
+
+// Whatever decides with which files a command runs is in the text that this computer signs (jobs.md §15.1).
+func TestWhatIsSignedOfAStart(t *testing.T) {
+	l, me := newLiar()
+	l.target = runsThere
+	r := contract.JobStartRequest{SpaceID: realSpace, Cwd: "model", Command: "python train.py", Seq: 7, Agent: "codex", WithoutEnv: true, Live: true, OlderFiles: true,
+		Results: []string{"model/outputs"}, Stays: []contract.HomeFiles{{Why: contract.HomePrivate, Count: 3, Files: []string{"model/key.pem", "model/.aws/"}}},
+		Git: &contract.GitAuthor{Name: "Ana", Email: "ana@example.com"}}
+	id := contract.NewID(contract.IDPrefixJob, time.Now())
+	if _, err := NewSigned(l, me).StartJob(t.Context(), devPC, id, r); err != nil {
+		t.Fatal(err)
+	}
+	_, got, err := signed.Start(t.Context(), l.pc, &l.starts[0].Signed, id)
+	if got.At == 0 || got.Until != got.At+contract.OrderValidMs {
+		t.Errorf("from %d until %d", got.At, got.Until)
+	}
+	want := contract.StartText{Job: id, To: devPC, SpaceID: r.SpaceID, Cwd: r.Cwd, Command: r.Command, Seq: r.Seq, WithoutEnv: true, Live: true, OlderFiles: true,
+		Results: r.Results, Stays: r.Stays, Git: r.Git, Agent: r.Agent, At: got.At, Until: got.Until}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, %v, want %+v", got, err, want)
+	}
+}
+
+// meddler is a hub that changes the text of a start on its way. The machine behind it checks what comes as every machine does.
+type meddler struct {
+	*liar
+	change func(text string) string
+	took   []contract.StartText
+}
+
+func (m *meddler) StartJob(ctx context.Context, device, id string, r contract.SignedAsk) (contract.SignedAnswer, error) {
+	came := r.Signed
+	came.Text = m.change(came.Text)
+	_, text, err := signed.Start(ctx, m.pc, &came, id)
+	if no := signed.No(""); errors.As(err, &no) {
+		return contract.SignedAnswer{}, no.Answer()
+	}
+	m.set(func() { m.took = append(m.took, text) })
+	return m.liar.StartJob(ctx, device, id, r)
+}
+
+// What a person types and what an agent sends say both whether the command sees every edit and what comes home, and the machine takes
+// neither from the hub: a changed start runs nothing, and nobody hears that it runs (jobs.md §15.1).
+func TestLiveAndResultsGoSigned(t *testing.T) {
+	const live, named = `,"live":true`, `,"results":["model/outputs"]`
+	for name, c := range map[string]struct {
+		plain    bool // the start has neither
+		old, new string
+	}{
+		"as they were": {}, "neither, as it was": {plain: true},
+		"live added": {true, `,"at":`, live + `,"at":`}, "live taken away": {false, live, ""},
+		"results added": {true, `,"at":`, `,"results":["model/data"],"at":`}, "results taken away": {false, named, ""},
+		"another result": {false, "model/outputs", "model/data"}, "results emptied": {false, named, `,"results":[]`},
+	} {
+		for _, agent := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: ", typed", true: ", by an agent"}[agent], func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					l, me := newLiar()
+					hub := &meddler{liar: l, change: func(text string) string {
+						if c.old != "" && !strings.Contains(text, c.old) {
+							t.Errorf("%q is not in %s", c.old, text)
+						}
+						return strings.Replace(text, c.old, c.new, 1)
+					}}
+					l.target = func(of contract.SignedQuestion, id string) (any, error) {
+						if len(hub.took) == 0 {
+							return knowsNothing(of, id)
+						}
+						r, err := runsThere(of, id)
+						if s, ok := r.(contract.JobStartResult); ok {
+							s.Results = len(hub.took[0].Results) > 0
+							r = s
+						}
+						return r, err
+					}
+					there := thereOf(t, newWorld(), func(o *ThereOptions) { o.Hub, o.Patient = NewSigned(hub, me), !agent })
+					text := ""
+					if agent {
+						text = byAgent(t, there, c.plain)
+					} else {
+						ask := trainAsk
+						if !c.plain {
+							ask.Live, ask.Results = true, []string{"outputs/"}
+						}
+						var said []string
+						last, err := there.Run(t.Context(), ask, func(s string) { said = append(said, s) })
+						text = strings.Join(append(said, last), "\n")
+						if err != nil {
+							text += "\n" + err.Error()
+						}
+					}
+					if c.old != "" {
+						holds(t, text, "I do not know yet if My PC has your command (job_", "Your hub says that My PC did not take it.")
+						lacks(t, text, "runs on My PC", "comes to your folder")
+						if len(hub.took) != 0 {
+							t.Errorf("the machine took %+v", hub.took)
+						}
+						return
+					}
+					holds(t, text, "runs on My PC since")
+					if len(hub.took) != 1 || hub.took[0].Live == c.plain || slices.Equal(hub.took[0].Results, []string{"model/outputs"}) == c.plain {
+						t.Errorf("the machine took %+v", hub.took)
+					}
+					if strings.Contains(text, "outputs/ comes to your folder when the command has ended.") == c.plain {
+						t.Error(text)
+					}
+				})
+			})
+		}
+	}
+}
+
+// byAgent is what an agent hears of run through the MCP server, with live and a result unless plain.
+func byAgent(t *testing.T, there *There, plain bool) string {
+	t.Helper()
+	more := `,"live":true,"results":["outputs/"]`
+	if plain {
+		more = ""
+	}
+	var out bytes.Buffer
+	in, toServer := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Serve(t.Context(), in, &out, Options{There: there, Version: "0.1.3"}) }()
+	_, _ = io.WriteString(toServer, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"0.179.0"}}}`+"\n")
+	_, _ = io.WriteString(toServer, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"machine":"My PC","command":"python train.py","folder":"/dev/model"`+more+`}}}`+"\n")
+	time.Sleep(contract.RunAnswerMs * time.Millisecond)
+	toServer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// A machine with an older Lunafold does not know a word of a newer start. Whoever asked reads what to do, also when the machine itself
+// says later that it never had it.
+func TestAMachineThatNeedsAnUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l, me := newLiar()
+		l.err = signed.Update.Answer()
+		there := thereOf(t, newWorld(), func(o *ThereOptions) { o.Hub = NewSigned(l, me) })
+		holds(t, mustRun(t, there, trainAsk), "I do not know yet if My PC has your command (job_", "did not take it because it needs an update. Update Lunafold on My PC.")
+		l.set(func() { l.err, l.target = nil, knowsNothing })
+		id := there.starts()[0].v.id
+		time.Sleep(time.Minute)
+		text, err := there.Jobs(t.Context(), JobsAsk{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds(t, text, "It can still come until", "Update Lunafold on My PC.")
+		time.Sleep(2 * contract.OrderValidMs * time.Millisecond)
+		if text, err = there.Jobs(t.Context(), JobsAsk{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+		holds(t, text, "My PC never got it. Nothing was started. Your hub says that it needs an update. Update Lunafold on My PC, then start it again.")
+	})
 }

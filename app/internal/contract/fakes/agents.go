@@ -44,6 +44,7 @@ type Syncer struct {
 	lockChanges []contract.LockChangedMsg
 	paused      map[string]string
 	rescans     []string
+	seen        int
 	// LeaseLost records the OnLeaseLost calls (Losses), settled the SettleLoss calls (Settles). left are the losses of an
 	// earlier process (Leave).
 	LeaseLost []contract.LostLease
@@ -278,6 +279,19 @@ func (s *Syncer) Paused(ns string) string {
 }
 
 // Rescan records the namespace.
+// Seen counts how often a person saw the status; Saw says it.
+func (s *Syncer) Seen() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen++
+}
+
+func (s *Syncer) Saw() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen
+}
+
 func (s *Syncer) Rescan(_ context.Context, ns string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,117 @@ func TestNothingRunsThatNoComputerSigned(t *testing.T) {
 				t.Fatalf("it is %+v", n)
 			}
 		})
+	})
+}
+
+// Whether a command sees every edit, and what of the ignored files comes home, is what the computer signed (jobs.md §15.1). A hub that
+// puts one of them into the text, takes it out, swaps or empties it has no signed text any more. Beside the text it can write what it
+// wants: that is not read.
+func TestLiveAndResultsAreThoseThatWereSigned(t *testing.T) {
+	const live, named = `,"live":true`, `,"results":["search-model/outputs","search-model/model.pt"]`
+	both := []string{"search-model/outputs", "search-model/model.pt"}
+	for name, c := range map[string]struct {
+		live     bool
+		results  []string
+		old, new string
+	}{
+		"live added":                      {false, nil, `"seq":5`, `"seq":5` + live},
+		"live taken away":                 {true, both, live, ""},
+		"live turned off":                 {true, both, live, `,"live":false`},
+		"live emptied":                    {true, both, live, `,"live":null`},
+		"results added":                   {false, nil, `"seq":5`, `"seq":5,"results":["search-model/data"]`},
+		"results taken away":              {true, both, named, ""},
+		"results emptied":                 {true, both, named, `,"results":[]`},
+		"one result added":                {true, both, `model.pt"]`, `model.pt","search-model/data"]`},
+		"one result left out":             {true, both, `,"search-model/model.pt"]`, `]`},
+		"another result":                  {true, both, "search-model/model.pt", "search-model/data.pt"},
+		"results in another order":        {true, both, `"search-model/outputs","search-model/model.pt"`, `"search-model/model.pt","search-model/outputs"`},
+		"live twice, the last one counts": {true, both, `"seq":5`, `"seq":5,"live":false`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, nil, func(t *testing.T, w *world) {
+				s := w.startText()
+				s.Live, s.Results = c.live, c.results
+				m := w.signText(s, laptop)
+				if !strings.Contains(m.Signed.Text, c.old) {
+					t.Fatalf("%q is not in %s", c.old, m.Signed.Text)
+				}
+				m.Signed.Text = strings.Replace(m.Signed.Text, c.old, c.new, 1)
+				w.refusesWith(m, signed.Unsigned)
+			})
+		})
+	}
+	for name, c := range map[string]struct {
+		live    bool
+		results []string
+		beside  func(*contract.JobStartMsg)
+	}{
+		"both beside a text without them": {false, nil, func(m *contract.JobStartMsg) { m.Live, m.Results = true, []string{"search-model/data"} }},
+		"none beside a text with both":    {true, both, func(*contract.JobStartMsg) {}},
+		"others beside a text with both":  {true, both, func(m *contract.JobStartMsg) { m.Results = []string{"search-model/data", "search-model/outputs"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in(t, func(w *world) { w.applied = 0 }, func(t *testing.T, w *world) {
+				s := w.startText()
+				s.Live, s.Results = c.live, c.results
+				m := w.signText(s, laptop)
+				c.beside(m)
+				if r, err := w.deliver(m); err != nil || r.State != contract.JobStartWaits || r.Results != (c.results != nil) {
+					t.Fatalf("the answer is %+v, %v", r, err)
+				}
+				if n := w.note(m.JobID); n.Keeps == c.live || !slices.Equal(n.Results, c.results) {
+					t.Fatalf("it is noted with keeps %v and %q", n.Keeps, n.Results)
+				}
+				set(w, &w.applied, 9)
+				after(time.Minute)
+				w.ran(1)
+			})
+		})
+	}
+}
+
+// refusesWith gives the device what a hub made, and nothing may come of it: no command, no note and no signed word.
+func (w *world) refusesWith(m *contract.JobStartMsg, why signed.No) {
+	w.t.Helper()
+	a, err := w.s.Handle(context.Background(), m)
+	var e *contract.Error
+	if a.Answer != nil || !errors.As(err, &e) || e.Code != contract.CodeForbidden || e.Details["reason"] != string(why) {
+		w.t.Fatalf("the answer is %+v, %v", a, err)
+	}
+	after(time.Minute)
+	w.ran(0)
+	if left, _ := os.ReadDir(w.notes); len(left) != 0 || len(w.s.List()) != 0 {
+		w.t.Fatalf("something is left: %v", left)
+	}
+}
+
+// A newer Lunafold can mean more than this one can do: then nothing runs here, and it hears why. An older one says nothing of live and
+// results: its command keeps its files, and nothing that git ignores comes home.
+func TestAnOlderLunafoldBesideANewerOne(t *testing.T) {
+	in(t, nil, func(t *testing.T, w *world) {
+		s := w.startText()
+		s.Live, s.Results = true, []string{"search-model/outputs"}
+		newer, err := signed.Sign(w.books.Book(laptop), contract.PurposeStart, struct {
+			contract.StartText
+			Nice bool `json:"nice"`
+		}{s, true})
+		must(t, err)
+		w.refusesWith(&contract.JobStartMsg{JobID: s.Job, Signed: &newer, Ask: signed.NewAsk()}, signed.Update)
+		if lines := w.o.Refusals.Lines(time.Now()); len(lines) != 1 || !strings.HasPrefix(lines[0], "A command came from a newer Lunafold. Update this one.") {
+			t.Fatalf("the status says %q", lines)
+		}
+	})
+	in(t, func(w *world) { w.applied = 0 }, func(t *testing.T, w *world) {
+		m := w.signText(w.startText(), laptop)
+		if strings.Contains(m.Signed.Text, "live") || strings.Contains(m.Signed.Text, "results") {
+			t.Fatalf("a start without them says %s", m.Signed.Text)
+		}
+		if r, err := w.deliver(m); err != nil || r.State != contract.JobStartWaits || r.Results {
+			t.Fatalf("the answer is %+v, %v", r, err)
+		}
+		if n := w.note(m.JobID); !n.Keeps || n.Results != nil {
+			t.Fatalf("it is noted with keeps %v and %q", n.Keeps, n.Results)
+		}
 	})
 }
 

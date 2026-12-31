@@ -52,6 +52,8 @@ type Options struct {
 	BigFiles bool
 	// Sleeping are the features that this version does not have (launch.md); the zero value has all.
 	Sleeping contract.Sleeping
+	// Icon starts Lunafold's icon and keeps it as long as this daemon runs (icon.go): on a Mac whose person sits at its screen.
+	Icon bool
 	// Components are A1/A2's constructors (cmd/lunafold wire.go).
 	Components node.Components
 	// Secrets is the login Keychain (tests: fakes.Secrets).
@@ -110,10 +112,13 @@ type Daemon struct {
 	netSwitch  *testNet // test hooks only
 	powerFault string   // why Windows gives no notices of sleep (D-429)
 
+	iconBack chan struct{} // brings back the icon that somebody quit (icon.go)
+
 	watch    *broadcaster
 	values   *values.Watch
 	book     *signing.Disk    // the list of machines, and this computer's key (trust.go)
 	joins    joins            // computers that want to join (joins.go)
+	waiting  waitingYes       // what else waits for the person (waits.go)
 	trust    *signing.Keeper  // keeps both at work
 	unsigned signed.Refusals  // commands that none of the owner's computers signed (jobs.md §15.8)
 	agents   *manager.Manager // nil without sessions of our own
@@ -132,10 +137,13 @@ type Daemon struct {
 	kept    *keephere.Store   // the folders that are kept on one computer; every space and the profile have it
 
 	keep sync.Once // onSettings
+
+	hmu  sync.Mutex
+	here []contract.HereText // the questions for this computer alone that nobody answered yet (here.go)
 }
 
 // ErrNotSetUp means config.json is missing.
-var ErrNotSetUp = errors.New("lunafold is not set up on this laptop (no ~/.lunafold/config.json): run " + contract.SetupCommand("init"))
+var ErrNotSetUp = errors.New("Lunafold is not set up on this computer (no ~/.lunafold/config.json). To set it up: " + contract.SetupCommand(""))
 
 // Run starts the daemon and blocks until ctx ends (SIGTERM: presence.sleeping shutdown) or
 // POST /v1/shutdown (reason user); both flush and release every lease first.
@@ -176,7 +184,7 @@ func Run(ctx context.Context, opts Options) error {
 			return err
 		}
 		if signing.Open(opts.Paths.StateDir).Me() == "" { // else its key gets it one (trust.md §10.2)
-			return fmt.Errorf("no device token in %s: run `lunafold keychain set device-token`", secrets.Where(opts.Secrets))
+			return fmt.Errorf("the key of this computer is not in %s any more: run %s", secrets.Where(opts.Secrets), contract.SetupCommand(""))
 		}
 	}
 	d.token = token
@@ -188,6 +196,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err := d.build(); err != nil {
 		return err
 	}
+	defer d.keepIcon(ctx)()
 	return d.serve(ctx, ln)
 }
 
@@ -272,6 +281,7 @@ func (d *Daemon) build() error {
 		Held:       d.commands.held, // join comes later, and before Run
 		Runs:       d.commandRuns,
 		KeepHere:   d.keepHere(),
+		Book:       d.book, // no file syncs that nobody of the list signed (state.md §18)
 		HTTPClient: httpClient, OwnerIdle: ownerIdle, Timing: timing, TuneWS: o.TuneWS})
 	if err != nil {
 		return err
@@ -302,7 +312,12 @@ func (d *Daemon) build() error {
 	d.servers = newServers(d)
 	d.watch = newBroadcaster()
 	n.Engine.OnStatusChange(d.watch.notify)
-	n.WS.OnState(func(contract.ConnState) { d.watch.notify() })
+	n.WS.OnState(func(s contract.ConnState) {
+		if s == contract.ConnReady {
+			_ = d.book.SetCopy(false) // the hub took it, so it is the only one now
+		}
+		d.watch.notify()
+	})
 	d.makeFound(clock)
 	return nil
 }
@@ -360,9 +375,11 @@ func (d *Daemon) sleepBudget() time.Duration {
 func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	srv := &control.Server{Backend: &backend{d: d}, Sleeping: d.opts.Sleeping, Logger: d.log.With("component", "control")}
+	srv := &control.Server{Backend: &backend{d: d}, Here: hereDoor{d}, Icon: d.bringIcon, Sleeping: d.opts.Sleeping, Logger: d.log.With("component", "control")}
 	if d.opts.Review != nil {
-		srv.Review = d.opts.Review(d.Node.Syncer)
+		if r := d.opts.Review(d.Node.Syncer); r != nil {
+			srv.Review = guardedReview{d: d, ReviewBackend: keptReviews{r, d.commands.keeper}}
+		}
 	}
 	if d.opts.TestHooks {
 		srv.Test = testHooks{d: d}
@@ -372,6 +389,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	go func() { srvDone <- srv.Serve(runCtx, ln) }()
 	valuesDone := make(chan struct{})
 	go func() { defer close(valuesDone); d.values.Run(runCtx) }()
+	go d.followAsked(runCtx)
 	serversDone := make(chan struct{})
 	go func() {
 		if d.opts.Sleeping.Awake(contract.FeaturePower) {
@@ -405,6 +423,7 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 	}()
 	nodeDone := make(chan error, 1)
 	go func() { nodeDone <- d.Node.Run(runCtx) }()
+	go d.trust.Hand(runCtx)
 	var ports sync.WaitGroup
 	if d.opts.Sleeping.Awake(contract.FeaturePorts) {
 		ports.Go(func() { _ = d.ports.Run(runCtx) })
@@ -426,6 +445,11 @@ func (d *Daemon) serve(ctx context.Context, ln net.Listener) error {
 		case err := <-nodeDone:
 			// The router stopped this device (revoked token, another instance): keep the control
 			// socket so `lunafold status` shows why, until stopped.
+			if stop, ok := errors.AsType[*wsclient.StopError](err); ok && stop.Reason == wsclient.StopDuplicateInstance {
+				if err := d.book.SetCopy(true); err != nil { // `npx lunafold` reads it (trust.md §1)
+					d.log.Error("that this computer is a copy could not be kept", "error", err.Error())
+				}
+			}
 			d.log.Error("router connection stopped", "error", errString(err))
 			nodeDone = nil
 			d.ports.Set(contract.ForwardsChangedMsg{}) // no list comes any more: give the ports back
@@ -480,12 +504,15 @@ func (d *Daemon) currentToken(context.Context) (string, error) {
 	return d.token, nil
 }
 
-// reloadToken re-reads the Keychain after a 401/4401; a changed token is retried at once. Else a computer of the list of
+// reloadToken re-reads the Keychain after a 401/4401, as often as it takes until that is open; a changed token is retried at once. Else a computer of the list of
 // machines signs for a new one, and waits until it has it (trust.md §10.2).
 func (d *Daemon) reloadToken(ctx context.Context) bool {
 	v, err := d.opts.Secrets.Get(ctx, contract.KeychainDeviceToken)
-	if err != nil && !errors.Is(err, contract.ErrSecretNotFound) {
-		return false
+	for err != nil && !errors.Is(err, contract.ErrSecretNotFound) { // locked: it says nothing of this computer
+		if d.trust == nil || !d.trust.Wait(ctx) {
+			return false
+		}
+		v, err = d.opts.Secrets.Get(ctx, contract.KeychainDeviceToken)
 	}
 	d.tmu.Lock()
 	changed := err == nil && v != d.token

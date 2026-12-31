@@ -160,6 +160,31 @@ func TestFromAComputerToAServer(t *testing.T) {
 	s.has(t, "after an edit on both sides", "shop/.env", "DATABASE_URL=s3cret-local\nx.y=s3cret-odd2\n")
 }
 
+// A folder without git where nobody worked yet is in no list of the router. Its values reach a server that gets the yes later,
+// from the computer that sent them and from one that they came to.
+func TestAFolderThatNoListNames(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	s.mkdir(t, "notes")
+	mac := newLaptop(t, h, "dev_mac")
+	spaces := []contract.LocalSpace{{SpaceID: spc, Path: mac.space, Name: "dev"}}
+	mac.write(t, "notes/.env", "KEY=s3cret-notes\n")
+	mac.send(t, "notes")
+	h.allow("notes", "dev_box")
+	if _, err := mac.SendAll(t.Context(), nil, spaces); err != nil {
+		t.Fatal(err)
+	}
+	s.ask(t)
+	s.has(t, "after the yes", "notes/.env", "KEY=s3cret-notes\n")
+
+	if err := os.RemoveAll(filepath.Join(mac.space, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	if reports, err := mac.SendAll(t.Context(), nil, spaces); err != nil || len(reports) > 0 {
+		t.Errorf("a folder that is gone: %+v %v", reports, err)
+	}
+}
+
 // A workspace can be one project: its own folder is the root, written as "".
 func TestTheWorkspaceIsAProject(t *testing.T) {
 	h := newHub()
@@ -234,7 +259,7 @@ func TestTheLatestEditWinsAndNothingUnseenIsReplaced(t *testing.T) {
 		h.sealOf(t, "dev_box", fileRef("shop", ".env"), "V=s3cret-c2\n", &older)
 		h.first = func() { h.sealOf(t, "dev_box", fileRef("shop", ".env"), "V=s3cret-c3\n", &older) }
 	}
-	step("one came first twice", a.send(t, "shop").outcome(t, "dev_box"), Refused, 8, "V=s3cret-c3\n")
+	step("one came first twice", a.send(t, "shop").outcome(t, "dev_box"), Refused, 8, "V=s3cret-a3\n") // the older edit goes over nothing
 	step("the next time", a.send(t, "shop").outcome(t, "dev_box"), Sent, 9, "V=s3cret-a4\n")
 
 	// A file that is gone here deletes nothing.
@@ -567,8 +592,8 @@ func TestSealsForTheListAlone(t *testing.T) {
 	}
 }
 
-// What a removed computer signed counts for nothing. Each other one that has the file seals it again, also when its edit is the
-// older one (values.md §12.6).
+// What a removed computer signed counts for nothing. Each other one that has the file seals it for the machines again, also when its
+// edit is the older one. The copy for the code stays: it can be the only one with the later edit (values.md §12.6).
 func TestTheCopiesOfARemovedComputer(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
@@ -582,7 +607,7 @@ func TestTheCopiesOfARemovedComputer(t *testing.T) {
 	}
 	at := int64(1)
 	h.devices[2].RevokedAt = &at
-	if rep := mac.send(t, "shop"); rep.outcome(t, "dev_box") != Sent || rep.outcome(t, contract.ToRecovery) != Sent {
+	if rep := mac.send(t, "shop"); rep.outcome(t, "dev_box") != Sent || rep.outcome(t, contract.ToRecovery) != Held {
 		t.Errorf("after its removal: %+v", rep)
 	}
 	s.ask(t)

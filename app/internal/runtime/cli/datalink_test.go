@@ -250,7 +250,7 @@ func TestDataLinkUsage(t *testing.T) {
 			t.Errorf("data-link %q: %d, %q", args, code, out)
 		}
 	}
-	if _, _, usage := r.run(t, "", "help"); strings.Contains(usage, "data-link") {
+	if _, _, usage := r.run(t, "", "help", "--all"); strings.Contains(usage, "data-link") {
 		t.Error("the usage text names data-link")
 	}
 }

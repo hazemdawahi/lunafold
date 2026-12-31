@@ -79,7 +79,8 @@ type JoinView struct {
 	State      string    `json:"state"` // asks, in, no, ended
 	ExpiresAt  int64     `json:"expiresAt"`
 	DeviceID   string    `json:"deviceId"`
-	On         []string  `json:"on"` // the computers that are on
+	On         []string  `json:"on"`             // the computers that are on
+	Icon       []string  `json:"icon,omitempty"` // those of On that are a Mac or a Windows PC, where Lunafold's icon can be
 	AnsweredBy string    `json:"answeredBy,omitempty"`
 	Steps      JoinSteps `json:"steps"`
 	// These only with "in", as in JoinDeviceResponse.

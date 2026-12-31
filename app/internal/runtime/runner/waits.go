@@ -41,10 +41,11 @@ func (r *runner) waitForList(ctx context.Context, t *tokens) error {
 		return err
 	}
 	r.log.Info("this server waits for its owner: add it on a computer with " + contract.SetupCommand("add"))
-	tick := r.clock.NewTicker(time.Second)
+	const look = contract.RunnerToldMs * time.Millisecond
+	tick := r.clock.NewTicker(look)
 	defer tick.Stop()
 	for i := 1; r.book.Me() == ""; i++ {
-		if i%int(HealthInterval/time.Second) == 0 {
+		if i%int(HealthInterval/look) == 0 {
 			writeStarting(r.healthPath(), r.o.Version, r.clock.Now(), true)
 			empty = empty || r.emptyFiles(ctx, t)
 		}

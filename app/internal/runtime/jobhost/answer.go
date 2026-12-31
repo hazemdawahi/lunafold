@@ -97,6 +97,9 @@ func (h *Host) read(ctx context.Context, m *contract.JobReadMsg) (any, error) {
 	if m.Tail != nil {
 		part.Max = int(min(max(*m.Tail, 1), contract.JobReadMaxBytes))
 	}
+	if m.From != nil {
+		part.Max, part.Follow = contract.JobToolChars, true
+	}
 	wait := time.Duration(0)
 	if m.WaitMs != nil {
 		wait = time.Duration(min(max(*m.WaitMs, 0), contract.JobRemoteWaitMs)) * time.Millisecond

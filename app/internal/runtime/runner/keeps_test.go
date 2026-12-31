@@ -17,10 +17,10 @@ type holdSyncer struct {
 	said chan []string
 }
 
-func (h *holdSyncer) Hold(_ context.Context, ns, folder string, begin func()) error {
+func (h *holdSyncer) Hold(_ context.Context, ns, folder string, upTo int64, begin func()) (int64, error) {
 	begin()
 	h.said <- append([]string{folder}, h.held(ns)...)
-	return nil
+	return upTo, nil
 }
 func (h *holdSyncer) AppliedPast(ns, folder string) (int64, string) { return h.AppliedIn(ns, folder) }
 func (h *holdSyncer) WaitsIn(string, string) string                 { return "" }

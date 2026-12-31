@@ -19,7 +19,7 @@ import (
 type Wire interface {
 	StartJob(ctx context.Context, deviceID, jobID string, r contract.SignedAsk) (contract.SignedAnswer, error)
 	Jobs(ctx context.Context) (contract.JobsResponse, error)
-	JobOutput(ctx context.Context, deviceID, jobID, ask string, tail int64, wait time.Duration) (contract.SignedAnswer, error)
+	JobOutput(ctx context.Context, deviceID, jobID, ask string, part contract.JobRead, wait time.Duration) (contract.SignedAnswer, error)
 	StopJob(ctx context.Context, deviceID, jobID string, r contract.SignedAsk) (contract.SignedAnswer, error)
 	DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error)
 }
@@ -87,7 +87,7 @@ func (h *Signed) StartJob(ctx context.Context, deviceID, jobID string, r contrac
 		o.until = at + contract.OrderValidMs
 		var err error
 		if o.text, err = signed.Sign(h.book, contract.PurposeStart, contract.StartText{Job: jobID, To: deviceID, SpaceID: r.SpaceID, Cwd: r.Cwd,
-			Command: r.Command, Seq: r.Seq, WithoutEnv: r.WithoutEnv, Live: r.Live, Results: r.Results, Git: r.Git, Agent: r.Agent, At: at, Until: o.until}); err != nil {
+			Command: r.Command, Seq: r.Seq, WithoutEnv: r.WithoutEnv, Live: r.Live, OlderFiles: r.OlderFiles, Results: r.Results, Stays: r.Stays, Git: r.Git, Agent: r.Agent, At: at, Until: o.until}); err != nil {
 			h.mu.Unlock()
 			return res, cannotSign
 		}
@@ -133,9 +133,12 @@ func (h *Signed) read(ctx context.Context, deviceID string, q contract.AnswerTex
 }
 
 // JobOutput: a "not found" is the machine's own word, and final or a notYet when this process made the start (jobs.md §15.6).
-func (h *Signed) JobOutput(ctx context.Context, deviceID, jobID string, tail int64, wait time.Duration) (out contract.JobOutputResponse, _ error) {
-	ask := signed.NewAsk()
-	a, err := h.wire.JobOutput(ctx, deviceID, jobID, ask, tail, wait)
+func (h *Signed) JobOutput(ctx context.Context, deviceID, jobID string, part contract.JobRead, wait time.Duration) (out contract.JobOutputResponse, _ error) {
+	q := contract.AnswerText{Ask: signed.NewAsk(), Of: contract.OfRead, Job: jobID, From: part.From, Find: part.Find}
+	if part.From == nil && part.Find == "" {
+		q.Tail = new(int64(part.Max))
+	}
+	a, err := h.wire.JobOutput(ctx, deviceID, jobID, q.Ask, part, wait)
 	switch {
 	case contract.IsCode(err, contract.CodeNotFound): // the hub's word alone
 		return out, hubSays{}
@@ -147,10 +150,10 @@ func (h *Signed) JobOutput(ctx context.Context, deviceID, jobID string, tail int
 			return out, signed.ErrNoAnswer
 		}
 		return contract.JobOutputResponse{Job: contract.JobView{JobRef: r.Jobs[0], DeviceID: deviceID, AsOf: r.At}, From: r.End.From,
-			To: r.End.From + int64(len(r.End.Text)), Size: r.End.Size, Text: r.End.Text, Kept: true}, nil
+			To: r.End.Size, Size: r.End.Size, Text: r.End.Text, Kept: true}, nil
 	}
 	var r contract.JobReadResult
-	at, err := h.read(ctx, deviceID, contract.AnswerText{Ask: ask, Of: contract.OfRead, Job: jobID, Tail: &tail}, a, &r)
+	at, err := h.read(ctx, deviceID, q, a, &r)
 	if contract.IsCode(err, contract.CodeNotFound) {
 		h.mu.Lock()
 		o, mine := h.sent[jobID]

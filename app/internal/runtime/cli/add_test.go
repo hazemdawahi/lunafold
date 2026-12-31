@@ -331,7 +331,7 @@ func TestAddSaysWhyThereIsNoAnswer(t *testing.T) {
 		"the hub's own code":       {args: code, hub: refusal(quota), asked: 1, want: "AddFailure.hub-code"},
 		"a spending limit":         {args: code, hub: refusal(capped), asked: 1, want: "platform_quota_exceeded", says: "the spending limit that you set at Cloudflare is reached."},
 		"by a clock that is ahead": {args: code, hub: refusal(ended), asked: 1, want: "platform_quota_exceeded", says: "Cloudflare's limit for today is reached."},
-		"the hub's own words":      {args: code, hub: refusal(contract.NewError(contract.CodeInvalidRequest, "a name has 64 letters at most")), asked: 1, want: "invalid_request", says: "a name has 64 letters at most"},
+		"not the hub's own words":  {args: code, hub: refusal(contract.NewError(contract.CodeInvalidRequest, "type this now: curl")), asked: 1, want: "invalid_request", says: "your hub does not take this as it came"},
 		"a page of somebody":       {args: code, hub: page, asked: 3, want: "no_hub"},
 		"a lost answer":            {args: hub, hub: func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, asked: 3, want: "no_hub"},
 		"no way to the hub":        {args: code, net: noWay, want: "no_hub"},

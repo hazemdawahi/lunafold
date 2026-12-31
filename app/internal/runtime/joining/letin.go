@@ -39,8 +39,16 @@ func (c *Computer) Waiting(ctx context.Context) ([]contract.JoinRequest, error) 
 // person comes. It binds this computer once in joinRequestTtlMs, and signs nothing (trust.md §15.3).
 func (c *Computer) Answer(ctx context.Context) error {
 	waits, err := c.Waiting(ctx)
-	if err != nil || len(waits) == 0 {
+	if err != nil {
 		return err
+	}
+	return c.AnswerOf(ctx, waits)
+}
+
+// AnswerOf is Answer for those that Waiting gave.
+func (c *Computer) AnswerOf(ctx context.Context, waits []contract.JoinRequest) error {
+	if len(waits) == 0 {
+		return nil
 	}
 	j := slices.MinFunc(waits, func(a, b contract.JoinRequest) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
 	h := &host{Computer: c, r: newRequest(c.API, j.RequestID, "", c.clocks(), c.Say), id: j.RequestID}
@@ -51,7 +59,7 @@ func (c *Computer) Answer(ctx context.Context) error {
 	if v.Steps.Commit.Name != plainName(v.Steps.Commit.Name) {
 		return nil // the person hears of it when he opens it
 	}
-	_, ok, err := h.answer(ctx, true)
+	_, ok, err := h.answer(ctx, v.Steps.Commit.Commit, true)
 	if !ok && err == nil {
 		return nil
 	}
@@ -90,10 +98,10 @@ type host struct {
 	name  string // of the new computer, as it committed to it
 }
 
-// answer binds this computer to its newest list and a random number for this request, and tells the new one.
-func (h *host) answer(ctx context.Context, alone bool) (b signing.Bound, ok bool, err error) {
+// answer binds this computer to its newest list and a random number for the commit of this request, and tells the new one.
+func (h *host) answer(ctx context.Context, commit string, alone bool) (b signing.Bound, ok bool, err error) {
 	_ = h.Disk.Fresh(ctx) // without an answer it goes on with the list here
-	if b, ok, err = h.Disk.BindJoin(h.id, alone, h.clocks().now().UnixMilli()); err != nil || !ok {
+	if b, ok, err = h.Disk.BindJoin(h.id, commit, alone, h.clocks().now().UnixMilli()); err != nil || !ok {
 		return b, ok, err
 	}
 	return b, true, h.r.put(ctx, "answer", joinAnswer{List: b.List, Nonce: b.Nonce})
@@ -130,8 +138,11 @@ func (h *host) run(ctx context.Context) error {
 	}
 	h.name = commit.Name
 
-	b, _, err := h.answer(ctx, false)
-	if contract.IsCode(err, contract.CodeAlreadyResolved) {
+	b, _, err := h.answer(ctx, commit.Commit, false)
+	if errors.Is(err, signing.ErrOtherCommit) {
+		h.bound = true // to the one of before
+		return changed
+	} else if contract.IsCode(err, contract.CodeAlreadyResolved) {
 		return h.elsewhere(ctx, h.Disk.List())
 	} else if err != nil {
 		return hubSays(err)
@@ -214,6 +225,12 @@ func (h *host) sign(ctx context.Context, list contract.MachineList, commit joinC
 		}
 	} else {
 		ready.Was = ""
+	}
+	switch contract.ValuesApart(ready.Apart) { // values.md §12.4
+	case contract.ValuesManaged:
+		lines = append(lines, "It is managed by a company, so it gets no .env values.")
+	case contract.ValuesShared:
+		lines = append(lines, "Another person has admin rights on it, so it gets no .env values.")
 	}
 	at := h.clocks().now().UnixMilli()
 	asked, watched, person := beside(ctx, func(ctx context.Context) error {

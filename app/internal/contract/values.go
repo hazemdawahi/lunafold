@@ -84,6 +84,8 @@ type ValuesText struct {
 	// Out are the names that the file had there and that were taken out. Only these leave a file that came from other
 	// computers: the router's word takes no name out.
 	Out []string `json:"out,omitempty"`
+	// Found: the signer found this text and saw no edit of it. One from after the copy that is there was sealed never goes over that.
+	Found bool `json:"found,omitempty"`
 	// Was is the computer that sealed it, when that one is about to be removed and another one signs its copy again.
 	Was    string `json:"was,omitempty"`
 	Sealed string `json:"sealed"`
@@ -143,6 +145,8 @@ type ValuesCopy struct {
 	At      int64   `json:"at"`
 	// Edited is that of the request that brought it; nil from an older router or computer.
 	Edited *int64 `json:"edited,omitempty"`
+	// Was is the computer that made it, of a copy for the recovery code that another one signed again (values.md §12.6).
+	Was string `json:"was,omitempty"`
 }
 
 // ValuesFile is what the router knows of an environment file. By is the computer whose names these are; without names no

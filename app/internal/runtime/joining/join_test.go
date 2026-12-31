@@ -36,6 +36,9 @@ func TestJoinWithANumber(t *testing.T) {
 	if saw := p.onP.sawAll(); !strings.Contains(saw, "My-PC is in.") || !strings.Contains(saw, "Does My-PC show ") {
 		t.Errorf("the computer that is on showed %q", saw)
 	}
+	if last := p.newP.last(); last != "My-PC is in." {
+		t.Errorf("the page of the new computer ends with %q", last)
+	}
 	// The same call again asks nobody.
 	before := p.hub.n
 	if _, err := p.new.Join(t.Context(), Wanted{Name: "My-PC"}, false); err != nil || p.hub.n != before || p.newP.keys != 1 {
@@ -74,7 +77,7 @@ func (x thief) ready(t *testing.T, id string) contract.Signed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	word, err := x.disk.SignJoin(signtest.Workspace, id, jsonOf(readyText{Folders: map[string]string{},
+	word, err := x.keys.SignJoin(signtest.Workspace, id, jsonOf(readyText{Folders: map[string]string{},
 		Yes: &contract.MachineYes{Kind: contract.YesPassword, Key: base64.RawURLEncoding.EncodeToString(public)}}))
 	if err != nil {
 		t.Fatal(err)
@@ -476,7 +479,7 @@ func TestTheOnlyComputerAnswersOnce(t *testing.T) {
 	two.v.On = []string{"computer-1", "My PC"}
 	p.hub.reqs = map[string]*joinAt{requestID: &two}
 	p.on.Dir = p.w.M[0].Dir
-	if b, ok, err := p.on.Disk.BindJoin(requestID, false, p.on.clock.now().UnixMilli()); err != nil || !ok || b.Nonce != first.v.Steps.Answer.Nonce {
+	if b, ok, err := p.on.Disk.BindJoin(requestID, first.v.Steps.Commit.Commit, false, p.on.clock.now().UnixMilli()); err != nil || !ok || b.Nonce != first.v.Steps.Answer.Nonce {
 		t.Errorf("the person got another number than the one that was sent: %v", err)
 	}
 	if p.onP.sawAll() != "" || len(p.on.Disk.List().Machines) != 1 {
@@ -637,5 +640,21 @@ func TestReadyHasFolders(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(jsonOf(readyText{Folders: map[string]string{}})), &m); err != nil || len(m) != 1 || m["folders"] == nil {
 		t.Errorf("ready is %v", m)
+	}
+}
+
+// The computer that wants to join names the icon only where the hub says that one can be.
+func TestWhereToSayYes(t *testing.T) {
+	for _, c := range []struct {
+		on, icon []string
+		want     string
+	}{
+		{[]string{"MacBook Air"}, []string{"MacBook Air"}, "On MacBook Air: click Lunafold's icon, or type: lunafold yes"},
+		{[]string{"MacBook Air", "My PC"}, []string{"My PC", "MacBook Air"}, "On MacBook Air or My PC: click Lunafold's icon, or type: lunafold yes"},
+		{[]string{"nas-desk"}, nil, "On nas-desk: type lunafold yes"},
+	} {
+		if got := sayYesOn(c.on, c.icon); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
 	}
 }

@@ -311,8 +311,10 @@ func TestCopiesUsage(t *testing.T) {
 	}
 	r.call(1, nil, "merge fix-login", "lunafold: no copy is called \"fix-login\" here: `lunafold copies` lists them\n")
 	r.call(1, nil, "merge cpy_01ARZ3NDEKTSV4RRFFQ69G5FAV", "(not_found)")
-	if _, _, help := r.run(t, "", "help"); strings.Contains(help, "copies") {
-		t.Errorf("`lunafold help` names what is not switched on:\n%s", help)
+	for _, args := range [][]string{{"help"}, {"help", "--all"}} {
+		if _, _, help := r.run(t, "", args...); strings.Contains(help, "copies") {
+			t.Errorf("%v names what is not switched on:\n%s", args, help)
+		}
 	}
 	for text, want := range map[string]string{"a\tb é 世": "a\tb é 世", "a\x1b[2Kb\r": `a\x1b[2Kb\r`, "a\u202eb\u200b\u00a0": `a\u202eb\u200b\u00a0`, "\xff�\n": `\xff�\n`} {
 		if got := visible(text); got != want {

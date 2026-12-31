@@ -27,6 +27,7 @@ type Person interface {
 	MakeKey(ctx context.Context, who yes.Who) (contract.MachineYes, error)
 	Change(ctx context.Context, d *signing.Disk, q yes.Question, change func(*contract.MachineList) error) error
 	Tell(text string)
+	End(text string)
 }
 
 // Stop is why nothing came of it: a word for the program that called, one sentence, and one step for the person.
@@ -52,7 +53,7 @@ const (
 	CodeHub = "hub"
 )
 
-const again = "npx lunafold"
+var again = contract.SetupCommand("")
 
 // stopOf puts what the page or the terminal answers in words for the program that called.
 func stopOf(err error) error {
@@ -65,8 +66,21 @@ func stopOf(err error) error {
 	case errors.Is(err, yes.ErrClosed):
 		return &Stop{CodeNobody, "Nobody answered. Nothing was changed.", again}
 	case errors.Is(err, yes.ErrNoTerminal):
-		return &Stop{CodeScreen, "This needs you at this computer.", "run npx lunafold in a terminal of your own"}
+		return &Stop{CodeScreen, "This needs you at this computer.", "run " + again + " in a terminal of your own"}
 	}
+	return err
+}
+
+// ended is stopOf, and leaves on the page how it ended: done, or what the Stop says.
+func (c *Computer) ended(done string, err error) error {
+	err = stopOf(err)
+	var s *Stop
+	if errors.As(err, &s) {
+		done = s.What
+	} else if err != nil {
+		return err
+	}
+	c.Ask.End(done)
 	return err
 }
 
@@ -202,7 +216,7 @@ func allLists(ctx context.Context, h signing.Hub, after int64) ([]contract.Signe
 // beside runs ask, which waits for the person, and watch, which waits for the other side. The first that ends takes the other
 // one back. asked is what the person's part gave, also when both ended at once.
 func beside(ctx context.Context, ask, watch func(context.Context) error) (asked, watched error, person bool) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := yes.Until(ctx)
 	defer cancel()
 	a, w := make(chan error, 1), make(chan error, 1)
 	go func() { a <- ask(ctx) }()

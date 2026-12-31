@@ -20,10 +20,12 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/needs"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/keepawake"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -35,6 +37,8 @@ type startOptions struct {
 	Tools func(folder string) []string
 	// Bring places the .env values that wait for this computer in the project of a folder of the space; nil: nothing waits.
 	Bring func(ctx context.Context, spaceID, folder string) error
+	// Own are the environment files here that did not take all that another computer sent; nil: none.
+	Own func() []contract.ValuesFileRef
 	// Apart reports whether a company manages this computer or another person administers it; nil: nobody can tell.
 	Apart func(ctx context.Context) bool
 }
@@ -49,6 +53,12 @@ func (d *Daemon) forStarts() startOptions {
 		Bring: func(ctx context.Context, _, _ string) error {
 			_, err := d.values.Bring(ctx) // all that may come here by itself
 			return err
+		},
+		Own: func() (own []contract.ValuesFileRef) {
+			for _, f := range d.values.Computer.Kept(d.spaces()) {
+				own = append(own, f.ValuesFileRef)
+			}
+			return own
 		},
 	}
 	if d.opts.Apart != nil {
@@ -74,6 +84,7 @@ type commands struct {
 	mu      sync.Mutex // Apart is asked once a day
 	apart   bool
 	askedAt time.Time
+	older   map[string]string // by job: what its output says of the .env values here
 }
 
 // newCommands comes before the node, which join gets. Nothing keeps commands here: nil.
@@ -191,6 +202,31 @@ func (c *commands) held(ns string) []string {
 	return c.starts.Held(ns)
 }
 
+// keeper is the command that keeps the files of the project around a path (starts.Keeper).
+func (c *commands) keeper(id, space, path string) (name, job string) {
+	if c == nil || c.starts == nil {
+		return "", ""
+	}
+	return c.starts.Keeper(id, space, path)
+}
+
+// keptReviews says of each change that waits for the owner's yes which command keeps the files of its project: a yes would change nothing
+// before that one ends.
+type keptReviews struct {
+	control.ReviewBackend
+	keeper func(id, space, path string) (name, job string)
+}
+
+func (k keptReviews) Reviews(ctx context.Context) ([]control.ReviewItem, error) {
+	items, err := k.ReviewBackend.Reviews(ctx)
+	for i, it := range items {
+		if name, job := k.keeper("", it.Namespace, it.Path); job != "" && it.Kind == "protected" { // a rule file is here already
+			items[i].Waits = cmp.Or(name, "A command") + " runs here and keeps the files that it started with. Say yes when it ended, or stop it: lunafold jobs stop " + job
+		}
+	}
+	return items, err
+}
+
 // jobFolders are the folders in which commands of the owner's other computers wait or run here: a program works there, for the
 // big files.
 func (d *Daemon) jobFolders() []contract.DataProject {
@@ -291,7 +327,10 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 	}
 	if applied, _ := starts.AppliedPast(c.sync, s.SpaceID, s.Project); applied >= s.Seq {
 		if _, err := os.Stat(s.Dir); errors.Is(err, fs.ErrNotExist) {
-			return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + "." + c.starts.Changes(s))
+			if s.Cwd == "" || c.starts == nil {
+				return ended("The folder " + cmp.Or(path.Base(s.Cwd), spaces[i].Name) + " is not on " + c.name() + ".")
+			}
+			return ended(c.starts.NoFolder(s, c.name()))
 		}
 		return s.Seq, nil
 	}
@@ -307,6 +346,9 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 		case r.State == contract.SyncPaused:
 			return ended("The sync is paused on " + c.name() + ". To go on, type there: lunafold sync resume")
 		case r.State == contract.SyncPausedRootMissing:
+			if statustext.NoRight(r.LastError) != "" {
+				return ended(c.name() + " does not let Lunafold read the folder " + spaces[i].Name + ". Type there: lunafold status")
+			}
 			return ended("The folder " + spaces[i].Name + " is missing on " + c.name() + ".")
 		case slices.ContainsFunc(r.Warnings, func(w contract.Warning) bool { return w.Details["rule"] == "disk_full" }):
 			return ended("The disk of " + c.name() + " is too full for the files.")
@@ -315,42 +357,80 @@ func (c *commands) files(_ context.Context, s starts.Start) (int64, error) {
 	return s.Seq, nil
 }
 
-// values places the .env values that wait for this computer, and notes when some of the project are not here. Nothing waits for
-// them: a start on a computer is never refused because of values.
-func (c *commands) values(ctx context.Context, s starts.Start, _ func(starts.State)) (notes []string, err error) {
+// values places the .env values that wait for this computer, and notes when some of the project are not here. The start waits as long as
+// the hub does not answer. What this computer's own file keeps comes never (values.md §10.5), so the output says that instead.
+func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.State)) (notes []string, err error) {
+	unsure := false
 	hub, cancel := context.WithTimeout(ctx, contract.DataAnswerMs*time.Millisecond)
 	defer cancel()
 	if c.o.Bring != nil {
 		if err := c.o.Bring(hub, s.SpaceID, s.Cwd); err != nil {
 			c.log.Info("the values of a project were not brought", "error", logsafe.Err(err))
+			if contract.IsCode(err, contract.CodeUnavailable) || contract.IsCode(err, contract.CodeRateLimited) {
+				say(starts.State{Text: "waiting for the .env values"})
+				return nil, err
+			}
+			unsure = true
 		}
 	}
 	hub, cancel = context.WithTimeout(ctx, contract.DataAnswerMs*time.Millisecond)
 	defer cancel()
-	lack, err := c.lacksValues(hub, s)
+	lack, own, err := c.lacksValues(hub, s)
 	if err != nil {
 		c.log.Info("nobody knows whether the values of a project are here", "error", logsafe.Err(err))
 	}
+	text := ""
+	switch {
+	case len(own) > 0:
+		text = statustext.OwnValues(own, c.name())
+	case unsure || err != nil:
+		text = "Nobody knows whether the .env values on " + c.name() + " are the newest."
+	}
+	c.mu.Lock()
+	if delete(c.older, s.JobID); text != "" {
+		if c.older == nil {
+			c.older = map[string]string{}
+		}
+		c.older[s.JobID] = text
+	}
+	c.mu.Unlock()
 	if lack {
 		notes = []string{"env"}
 	}
 	return notes, ctx.Err()
 }
 
-// lacksValues reports whether the router knows a name of the project that none of its environment files has here.
-func (c *commands) lacksValues(ctx context.Context, s starts.Start) (bool, error) {
+// lacksValues reports whether the router knows a name of the project that none of its environment files has here, and which of them
+// keep values of their own although another computer has newer ones.
+func (c *commands) lacksValues(ctx context.Context, s starts.Start) (lack bool, own []string, err error) {
 	view, err := c.d.Node.API.Values(ctx)
 	if err != nil || len(view.Files) == 0 {
-		return false, err
+		return false, nil, err
 	}
 	space, root, err := c.project(s)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	defer space.Close()
 	files := slices.DeleteFunc(view.Files, func(f contract.ValuesFile) bool { return f.SpaceID != s.SpaceID || f.Root != root })
 	found, left, _, cut, err := envfile.Find(ctx, space, root)
-	return err == nil && lacksNames(files, found, left, cut), err
+	var kept []contract.ValuesFileRef
+	if c.o.Own != nil {
+		kept = c.o.Own()
+	}
+	me := c.d.Node.DeviceID()
+	for _, f := range files {
+		if slices.Contains(kept, f.ValuesFileRef) || slices.ContainsFunc(f.On, func(on contract.ValuesOn) bool { return on.DeviceID == me && isLater(f, on) }) {
+			own = append(own, f.Name)
+		}
+	}
+	return err == nil && lacksNames(files, found, left, cut), own, err
+}
+
+// isLater reports whether another computer has a text from after the last one that this computer took or compared its own file with, or
+// from after it got the file when there was none: it can be newer than what is here, and it did not come (values.md §10.5).
+func isLater(f contract.ValuesFile, here contract.ValuesOn) bool {
+	return f.By != here.DeviceID && f.Edited != nil && *f.Edited > *cmp.Or(here.Edited, &here.At)
 }
 
 // lacksNames compares what the router knows of a project with what envfile.Find found there.
@@ -521,6 +601,12 @@ func (c *commands) env(ctx context.Context, s starts.Start) (env []string, first
 	if !asked {
 		first = plainWord
 	}
+	c.mu.Lock()
+	if older := c.older[s.JobID]; older != "" {
+		first = strings.TrimPrefix(first+"\n[Lunafold: "+older+"]", "\n")
+	}
+	delete(c.older, s.JobID)
+	c.mu.Unlock()
 	if c.o.Tools != nil {
 		env = inFront(env, c.o.Tools(s.Dir))
 	}

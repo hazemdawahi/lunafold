@@ -20,6 +20,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
@@ -177,12 +178,12 @@ func (c *commands) InUseIn(ns, folder string) []string {
 }
 
 // Hold, AppliedPast and WaitsIn are contract.SyncerHold. With a file sync that has none of it every command sees each change.
-func (c *commands) Hold(ctx context.Context, ns, folder string, begin func()) error {
+func (c *commands) Hold(ctx context.Context, ns, folder string, upTo int64, begin func()) (int64, error) {
 	if s, ok := c.files().(contract.SyncerHold); ok {
-		return s.Hold(ctx, ns, folder, begin)
+		return s.Hold(ctx, ns, folder, upTo, begin)
 	}
 	begin()
-	return nil
+	return upTo, nil
 }
 
 func (c *commands) AppliedPast(ns, folder string) (int64, string) {
@@ -196,6 +197,29 @@ func (c *commands) WaitsIn(ns, folder string) string {
 	return ""
 }
 
+// NotHereIn and WaitingIn are contract.SyncerNotHere and contract.SyncerWaiting.
+func (c *commands) NotHereIn(ns, folder string) []contract.NotHere {
+	if s, ok := c.files().(contract.SyncerNotHere); ok {
+		return s.NotHereIn(ns, folder)
+	}
+	return nil
+}
+
+// DeletedHere is contract.SyncerDeletes.
+func (c *commands) DeletedHere(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerDeletes); ok {
+		return s.DeletedHere(ns, folder)
+	}
+	return nil
+}
+
+func (c *commands) WaitingIn(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerWaiting); ok {
+		return s.WaitingIn(ns, folder)
+	}
+	return nil
+}
+
 func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
 	return c.files().Flush(ctx, ns, first...)
 }
@@ -207,16 +231,16 @@ func (c *commands) CheckResult(ctx context.Context, ns, project, path string, di
 	return "", errors.ErrUnsupported
 }
 
-func (c *commands) SendResults(ctx context.Context, ns string, paths []string, ended int64) (contract.SentResults, error) {
+func (c *commands) SendResults(ctx context.Context, ns string, paths []string, end contract.ResultsEnd) (contract.SentResults, error) {
 	if s, ok := c.files().(contract.SyncerResults); ok {
-		return s.SendResults(ctx, ns, paths, ended)
+		return s.SendResults(ctx, ns, paths, end)
 	}
 	return contract.SentResults{}, errors.ErrUnsupported
 }
 
-func (c *commands) ResultsIn(ns string, paths []string) contract.MissingResults {
+func (c *commands) ResultsIn(ns string, paths []string, again bool) contract.MissingResults {
 	if s, ok := c.files().(contract.SyncerResults); ok {
-		return s.ResultsIn(ns, paths)
+		return s.ResultsIn(ns, paths, again)
 	}
 	return contract.MissingResults{}
 }
@@ -451,6 +475,8 @@ func (c *commands) env(_ context.Context, s starts.Start) (env []string, first s
 	c.mu.Lock()
 	if project := c.without[s.JobID]; project != "" {
 		first = "[Lunafold: this runs without the .env values of " + project + ".]"
+	} else if own := c.r.values.OwnIn(s.SpaceID, s.Cwd); len(own) > 0 {
+		first = "[Lunafold: " + statustext.OwnValues(own, c.starts.Name()) + "]"
 	}
 	delete(c.without, s.JobID)
 	delete(c.heads, s.JobID)

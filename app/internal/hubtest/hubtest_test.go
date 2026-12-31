@@ -138,18 +138,18 @@ func TestSignedChangesAtTheHub(t *testing.T) {
 	})
 	t.Run("the hub's own restore", func(t *testing.T) {
 		err := w.Mac.Do(http.MethodPost, w.Mac.ns("restore"), map[string]any{"idempotencyKey": "hubtest-restore-000001", "path": "k.txt", "seq": 1}, nil)
-		refused(t, err, contract.CodeForbidden, map[string]any{"reason": "unsigned"})
+		refused(t, err, contract.CodeForbidden, map[string]any{"reason": "list"})
 	})
 
-	// The server loses the files: it may not write or read any more, and what it wrote locks no path.
+	// The server loses the files: it waits as one that never had the yes (whole-folder.md §2), and what it wrote locks no path.
 	t.Run("a server without the files", func(t *testing.T) {
 		_, v := w.GPU.Put("g.txt", "of the server", nil, 0)
 		w.Relist(func(l *contract.MachineList) {
 			l.Machines[slices.IndexFunc(l.Machines, func(m contract.Machine) bool { return m.ID == w.GPU.ID })].Files = ""
 		})
 		_, err := w.GPU.Commit(w.GPU.Signed(contract.Delete("g.txt", version(v), false), 0))
-		refused(t, err, contract.CodeForbidden, map[string]any{"reason": "rights"})
-		refused(t, w.GPU.Do(http.MethodGet, w.GPU.ns("index?prefix="), nil, nil), contract.CodeForbidden, map[string]any{"reason": "rights"})
+		refused(t, err, contract.CodeForbidden, map[string]any{"reason": "waits_for_yes"})
+		refused(t, w.GPU.Do(http.MethodGet, w.GPU.ns("index?prefix="), nil, nil), contract.CodeForbidden, map[string]any{"reason": "waits_for_yes"})
 		entries, _ := w.Mac.Index("g.txt")
 		if _, err := w.Mac.Checks(entries[0]); !errors.Is(err, signing.ErrMayNot) {
 			t.Fatalf("got %v", err)

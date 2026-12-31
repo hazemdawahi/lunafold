@@ -20,8 +20,15 @@ func (r *runner) makeTrust(api routerapi.Client) {
 		host = u.Host
 	}
 	r.trust = &signing.Keeper{Disk: r.book, Tokens: &api, Host: host, Save: r.tok.keep, Clock: r.clock, Log: r.log.With("component", "trust"),
-		Changed: func(_, _ contract.MachineList) { r.values.Changed() }}
+		Changed: func(_, _ contract.MachineList) {
+			r.values.Changed()
+			if n := r.node(); n != nil { // the others see by the report that this server has the list (jobs.md §15.6)
+				n.Engine.RefreshStatus()
+				n.ListsChanged()
+			}
+		}}
 	r.trust.Start()
+	r.me = r.book.Me()
 }
 
 func (r *runner) askTrust() { r.trust.Ask(context.Background()) }
@@ -43,7 +50,7 @@ func (r *runner) trustLines() []string {
 // values go out of the files first, and the token after them. Whatever else the hub says takes nothing away (trust.md §3.5).
 func (r *runner) refused(ctx context.Context) bool {
 	if r.trust.Unauthorized(ctx) {
-		return true
+		return r.me == "" || r.book.Me() == r.me // it was added as a new machine meanwhile: the program starts again as that one
 	}
 	if !r.book.Removed() {
 		return false

@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/yes"
 	"github.com/hazemdawahi/lunafold/app/internal/signing"
@@ -22,11 +26,16 @@ type Server struct {
 }
 
 // AddServer asks whether a server gets the whole folder and signs the list with it. free is its room, nil: not known; need
-// how big the folder is, 0: not known. A server that is on the list already is asked about no second time.
+// how big the folder is, 0: not known. A server that is on the list with the folder is asked about no second time.
 func (c *Computer) AddServer(ctx context.Context, k contract.RunnerKeys, name string, free *int64, need int64) (s Server, err error) {
-	defer func() { err = stopOf(err) }()
+	asked := false
+	defer func() {
+		if err = stopOf(err); asked { // else there is no page
+			err = c.ended(s.Name+" is on your list of machines.", err)
+		}
+	}()
 	if k.V != 1 {
-		return s, &Stop{"update", "Lunafold on that server is newer or older than on this computer.", "update Lunafold here: npx lunafold@latest"}
+		return s, &Stop{"update", "Lunafold on that server is newer or older than on this computer.", "update Lunafold here: " + again + "@latest"}
 	}
 	if name == "" {
 		name = k.Hostname
@@ -37,30 +46,48 @@ func (c *Computer) AddServer(ctx context.Context, k contract.RunnerKeys, name st
 	if k.Workspace != "" && k.Workspace != ws {
 		return s, &Stop{"other_hub", name + " belongs to another workspace of Lunafold. It was not added.", "take Lunafold off that server first"}
 	}
-	find := func() (contract.Machine, bool) {
-		l := c.Disk.List()
-		i := slices.IndexFunc(l.Machines, func(m contract.Machine) bool {
+	if off, err := c.Disk.Dropped(contract.MachineList{Machines: []contract.Machine{{Day: k.Day, Seal: k.Seal}}}); err != nil {
+		return s, err
+	} else if len(off) > 0 {
+		return s, &Stop{CodeDropped, name + " was removed here and has not heard of it yet. It was not added.", "add it again when it is on"}
+	}
+	at := func(l contract.MachineList) int {
+		return slices.IndexFunc(l.Machines, func(m contract.Machine) bool {
 			return m.Kind == contract.KindServer && m.Day == k.Day && m.Seal == k.Seal
 		})
+	}
+	find := func() (contract.Machine, bool) {
+		l := c.Disk.List()
+		i := at(l)
 		if i < 0 {
 			return contract.Machine{}, false
 		}
 		return l.Machines[i], true
 	}
 	m, there := find()
-	if !there {
-		name = freeName(c.Disk.List(), name)
+	if !there || m.Files != contract.FilesAll {
+		no := "It was not added."
+		if there {
+			name, no = m.Name, "It gets none of your files."
+		} else {
+			name = freeName(c.Disk.List(), name)
+		}
 		var lines []string
 		if free != nil && need > 0 {
 			if *free < need {
-				return s, &Stop{CodeRoom, fmt.Sprintf("%s has %s free, and your folder needs %s. It was not added.", name, statustext.Size(*free), statustext.Size(need)), "make room there, then add it again"}
+				return s, &Stop{CodeRoom, fmt.Sprintf("%s has %s free, and your folder needs %s. %s", name, statustext.Size(*free), statustext.Size(need), no), "make room there, then add it again"}
 			}
 			lines = append(lines, fmt.Sprintf("Your folder is %s. %s has %s free.", statustext.Size(need), name, statustext.Size(*free)))
 		}
-		at := c.clocks().now()
-		id := contract.NewID("dev_", at)
+		now := c.clocks().now()
+		id := contract.NewID("dev_", now)
+		asked = true
 		if err := c.Ask.Change(ctx, c.Disk, yes.Question{Lines: lines}, func(l *contract.MachineList) error {
-			l.Machines = append(l.Machines, contract.Machine{ID: id, Name: freeName(*l, name), Kind: contract.KindServer, Since: at.UnixMilli(),
+			if i := at(*l); i >= 0 {
+				l.Machines[i].Files = contract.FilesAll
+				return nil
+			}
+			l.Machines = append(l.Machines, contract.Machine{ID: id, Name: freeName(*l, name), Kind: contract.KindServer, Since: now.UnixMilli(),
 				Day: k.Day, Seal: k.Seal, Files: contract.FilesAll, Values: contract.ValuesScope{Only: []contract.ValuesProject{}}})
 			return nil
 		}); err != nil {
@@ -87,6 +114,9 @@ var (
 	// ErrOlder: it has this very list and a newer one, so the computer that sent it goes by an old state.
 	ErrOlder = errors.New("older")
 )
+
+// CodeDropped: the server still has the keys with which it was removed here. `lunafold runner keys --new` makes new ones.
+const CodeDropped = "dropped"
 
 // TakeList is `lunafold runner trust`: whoever has root on this server says over SSH whom it follows. It takes no chain on
 // trust from anybody else.
@@ -117,6 +147,14 @@ func TakeList(stateDir string, text []byte) error {
 	} else if err != nil {
 		return err
 	}
-	signing.JoinDone(stateDir)
-	return nil
+	return config.WriteFileAtomic(toldPath(stateDir), []byte(time.Now().Format(time.RFC3339Nano)+"\n"), 0o600)
 }
+
+// Told is another text after each TakeList that went well, also with a list that is here already; "" before the first. A server
+// that the hub refused for good starts again by it (machine.md §1.5).
+func Told(stateDir string) string {
+	b, _ := os.ReadFile(toldPath(stateDir))
+	return string(b)
+}
+
+func toldPath(stateDir string) string { return filepath.Join(signing.Dir(stateDir), "told") }

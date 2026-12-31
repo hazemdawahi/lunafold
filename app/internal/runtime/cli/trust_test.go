@@ -106,4 +106,31 @@ func TestRunnerKeysAndTrust(t *testing.T) {
 	if _, m := run("", "runner", "keys"); m["workspace"] != signtest.Workspace || m["device"] != id {
 		t.Errorf("keys with a list: %v", m)
 	}
+
+	// A computer removed this server, which has not heard of it (trust.md §17): it forgets both keys, and what it had goes.
+	book := signing.Open(filepath.Join(data, "state"))
+	code, fresh := run("", "runner", "keys", "--new")
+	if code != 0 || fresh["day"] == k["day"] || fresh["seal"] == k["seal"] || fresh["workspace"] != nil || !book.Removed() {
+		t.Errorf("new keys: %d %v, removed %v", code, fresh, book.Removed())
+	}
+	if _, m := run("", "runner", "keys"); m["day"] != fresh["day"] || m["seal"] != fresh["seal"] {
+		t.Errorf("after the new keys it has others: %v", m)
+	}
+	// A list that still names the old one, beside the new one: it is on that computer's list although it was taken off.
+	old := k
+	k = fresh
+	l := w.Next(0, func(l *contract.MachineList) {
+		for i, k := range []map[string]any{old, fresh} {
+			l.Machines = append(l.Machines, contract.Machine{ID: []string{id, "dev_01kdq00000000000000000srv2"}[i], Name: []string{"gpu-box", "gpu-box 2"}[i],
+				Kind: contract.KindServer, Since: 1, Day: k["day"].(string), Seal: k["seal"].(string), Files: contract.FilesAll,
+				Values: contract.ValuesScope{Only: []contract.ValuesProject{}}})
+		}
+	})
+	text, _ := json.Marshal(contract.RunnerTrust{Workspace: signtest.Workspace, Device: "dev_01kdq00000000000000000srv2", List: l})
+	if code, m := run(string(text), "runner", "trust"); code != exitError || m["reason"] != "dropped" || m["name"] != "gpu-box" || book.Me() != "" {
+		t.Errorf("a list with the one that was taken off: %d %v, it is %q", code, m, book.Me())
+	}
+	if code, m := run(send(fresh["day"].(string)), "runner", "trust"); code != exitError || m["reason"] != "dropped" || book.Me() != "" {
+		t.Errorf("its old id with the new keys: %d %v", code, m)
+	}
 }

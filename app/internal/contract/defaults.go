@@ -18,6 +18,7 @@ const (
 	ReconnectBaseMs              = 1000
 	ReconnectFactor              = 2
 	ReconnectMaxMs               = 30000
+	HubGoneAfterMs               = 600000
 	ReconnectResetAfterMs        = 60000
 	ViewerSocketsMax             = 32
 	CloseReasonMaxBytes          = 123
@@ -63,6 +64,7 @@ const (
 	GuardConfirmationTtlDays     = 7
 	UploadConcurrency            = 4
 	BusyFileSyncMs               = 60000
+	GoneLookMs                   = 250
 	SyncCallGiveUpMs             = 120000
 	ToolListTimeoutMs            = 20000
 	BlobSendTries                = 3
@@ -85,6 +87,7 @@ const (
 	SyncProblemsMax              = 20
 	SyncTellIntervalMs           = 1000
 	RootLookIntervalMs           = 60000
+	TrayLookIntervalMs           = 300000
 	SyncPauseMs                  = 7200000
 	SyncPauseMaxMs               = 86400000
 	HistoryListRows              = 20
@@ -280,6 +283,7 @@ const (
 	RunAnswerMs         = 45000
 	RunSendMaxMs        = 60000
 	RunFirstLookMs      = 10000
+	RunHeldLookMs       = 5000
 	RunsWaitingMax      = 8
 	RunWaitMaxMs        = 86400000
 	RunSetupWaitMs      = 900000
@@ -345,6 +349,7 @@ const (
 	RunnerCalmMs    = 600000
 	RunnerLeaveMs   = 2000
 	RunnerAskMs     = 10000
+	RunnerToldMs    = 1000
 	JobsStopMaxMs   = 28000
 	JobReadMaxBytes = 65536
 	JobFindMaxChars = 100
@@ -506,10 +511,15 @@ const (
 	TrustClockSlackMs   = 300000
 	OrderValidMs        = 300000
 	YesPageTtlMs        = 600000
+	HereWaitsMax        = 20
+	ReviewLinesMax      = 60
+	ReviewLineMaxChars  = 200
+	ReviewAroundLines   = 2
 	YesPasswordMinChars = 8
 	YesArgonPasses      = 3
 	YesArgonMemoryKib   = 65536
 	YesArgonLanes       = 4
+	BringBackLookMs     = 2000
 	// Of the list's keeping (trust.md §10, §11).
 	TrustRetriesMax     = 3
 	TrustAnswerMaxBytes = 1048576
@@ -968,6 +978,7 @@ var Defaults = map[string]any{
 	"wsMaxInFlight":                int64(WsMaxInFlight),
 	"ackTimeoutMs":                 int64(AckTimeoutMs),
 	"reconnectBaseMs":              int64(ReconnectBaseMs),
+	"hubGoneAfterMs":               int64(HubGoneAfterMs),
 	"reconnectFactor":              int64(ReconnectFactor),
 	"reconnectMaxMs":               int64(ReconnectMaxMs),
 	"reconnectResetAfterMs":        int64(ReconnectResetAfterMs),
@@ -1017,6 +1028,7 @@ var Defaults = map[string]any{
 	"guardConfirmationTtlDays":     int64(GuardConfirmationTtlDays),
 	"uploadConcurrency":            int64(UploadConcurrency),
 	"busyFileSyncMs":               int64(BusyFileSyncMs),
+	"goneLookMs":                   int64(GoneLookMs),
 	"syncCallGiveUpMs":             int64(SyncCallGiveUpMs),
 	"toolListTimeoutMs":            int64(ToolListTimeoutMs),
 	"blobSendTries":                int64(BlobSendTries),
@@ -1039,6 +1051,7 @@ var Defaults = map[string]any{
 	"syncProblemsMax":              int64(SyncProblemsMax),
 	"syncTellIntervalMs":           int64(SyncTellIntervalMs),
 	"rootLookIntervalMs":           int64(RootLookIntervalMs),
+	"trayLookIntervalMs":           int64(TrayLookIntervalMs),
 	"syncPauseMs":                  int64(SyncPauseMs),
 	"syncPauseMaxMs":               int64(SyncPauseMaxMs),
 	"historyListRows":              int64(HistoryListRows),
@@ -1234,6 +1247,7 @@ var Defaults = map[string]any{
 	"runAnswerMs":         int64(RunAnswerMs),
 	"runSendMaxMs":        int64(RunSendMaxMs),
 	"runFirstLookMs":      int64(RunFirstLookMs),
+	"runHeldLookMs":       int64(RunHeldLookMs),
 	"runsWaitingMax":      int64(RunsWaitingMax),
 	"runWaitMaxMs":        int64(RunWaitMaxMs),
 	"runSetupWaitMs":      int64(RunSetupWaitMs),
@@ -1298,6 +1312,7 @@ var Defaults = map[string]any{
 	"runnerCalmMs":          int64(RunnerCalmMs),
 	"runnerLeaveMs":         int64(RunnerLeaveMs),
 	"runnerAskMs":           int64(RunnerAskMs),
+	"runnerToldMs":          int64(RunnerToldMs),
 	"jobsStopMaxMs":         int64(JobsStopMaxMs),
 	"jobReadMaxBytes":       int64(JobReadMaxBytes),
 	"jobFindMaxChars":       int64(JobFindMaxChars),
@@ -1449,10 +1464,15 @@ var Defaults = map[string]any{
 	"trustClockSlackMs":   int64(TrustClockSlackMs),
 	"orderValidMs":        int64(OrderValidMs),
 	"yesPageTtlMs":        int64(YesPageTtlMs),
+	"hereWaitsMax":        int64(HereWaitsMax),
+	"reviewLinesMax":      int64(ReviewLinesMax),
+	"reviewLineMaxChars":  int64(ReviewLineMaxChars),
+	"reviewAroundLines":   int64(ReviewAroundLines),
 	"yesPasswordMinChars": int64(YesPasswordMinChars),
 	"yesArgonPasses":      int64(YesArgonPasses),
 	"yesArgonMemoryKib":   int64(YesArgonMemoryKib),
 	"yesArgonLanes":       int64(YesArgonLanes),
+	"bringBackLookMs":     int64(BringBackLookMs),
 	"trustRetriesMax":     int64(TrustRetriesMax),
 	"trustAnswerMaxBytes": int64(TrustAnswerMaxBytes),
 	"trustAskAgainMs":     int64(TrustAskAgainMs),

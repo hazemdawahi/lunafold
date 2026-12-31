@@ -247,7 +247,15 @@ type LocalGuard struct {
 	Reason         string  `json:"reason"`
 	DeleteCount    int64   `json:"deleteCount"`
 	ConfirmationID *string `json:"confirmationId"`
+	// ChangeCount is that of the hub's guard, with reason mass_change alone.
+	ChangeCount *int64 `json:"changeCount,omitempty"`
 }
+
+// Who keeps a linked folder from Lunafold: details.noRight of the last error of a folder in SyncPausedRootMissing.
+const (
+	NoRightSystem = "system"
+	NoRightUser   = "user"
+)
 
 // Laptop-held LocalGuard reasons.
 const (
@@ -303,6 +311,11 @@ type DaemonSpaceStatus struct {
 	Waiting *SyncWaiting `json:"waiting,omitempty"`
 	// LastError is nil when there is none.
 	LastError *ErrorBody `json:"lastError,omitempty"`
+	// Stays are the files that never leave this computer (FlushResponse.Stays), without HomeIgnored, which the owner chose, and
+	// HomeElsewhere, of which there is a warning.
+	Stays []HomeFiles `json:"stays,omitempty"`
+	// Copies are the files of which two versions lie here (state.md §8). They keep nothing from being in sync.
+	Copies *ConflictCopies `json:"copies,omitempty"`
 	SyncDetails
 }
 
@@ -332,6 +345,8 @@ type DaemonStatus struct {
 	// Unsigned says in whole sentences what came through the hub that none of the owner's machines signed, and what is wrong with
 	// their list here: `lunafold status` shows each on a line of its own (trust.md §1). Absent: nothing.
 	Unsigned []string `json:"unsigned,omitzero"`
+	// Yes is what waits for the person at this computer, the oldest first (trust.md §12). Absent: nothing.
+	Yes []WaitingYes `json:"yes,omitzero"`
 	// Hub is how full the hub is. The daemon does not know it: `lunafold status` asks the hub, and leaves it out without an answer.
 	Hub *HubUse `json:"hub,omitempty"`
 }
@@ -362,12 +377,14 @@ type HookReply struct {
 // Lunafold's own agent fired it and does nothing (agents.md §4.3).
 const ACPAgentEnv = "LUNAFOLD_ACP"
 
-// EnvSessions turns sessions of our own on (config.md §3): exactly "on"; anything else, or none, is off.
+// EnvSessions turns sessions of our own on (config.md §3): exactly "on", and only beside EnvTestHooks; anything else is off.
 const EnvSessions = "LUNAFOLD_SESSIONS"
 
 // SessionsOn reads EnvSessions from a process's environment; the first entry of that name counts. Only the command line
 // (runtime/cli) and its wiring (cmd/lunafold) ask it.
-func SessionsOn(environ []string) bool { return firstOf(environ, EnvSessions) == "on" }
+func SessionsOn(environ []string) bool {
+	return firstOf(environ, EnvTestHooks) == "1" && firstOf(environ, EnvSessions) == "on"
+}
 
 // EnvBigFiles wakes the separate way for very large files (config.md §3): exactly "on", and only beside EnvTestHooks. Without it
 // that way is asleep, whatever a router says: a device has no data layer, and every file is an ordinary one.
@@ -513,12 +530,23 @@ type FlushResponse struct {
 	// SecretSettings are the Claude settings files of the project that hold a secret and so never leave this computer (state.md §10.3), at
 	// most pendingPathsMax. They are not in Pending, since nothing waits for them.
 	SecretSettings []string `json:"secretSettings,omitempty"`
+	// Stays are the files of the project that never leave this computer, at most one entry for each reason, in the order of HomeWhys.
+	// They are not in Pending, since nothing waits for them.
+	Stays []HomeFiles `json:"stays,omitempty"`
+	// Values are the environment files of the project whose newest text For could not be given: the router did not take it. Only with
+	// For, at most FlushPendingMax. They are not in Pending: a start without values does not need them.
+	Values []string `json:"values,omitempty"`
+	// ValuesGone are the environment files of the project that For got from this computer and that are gone here: they stay there, and a
+	// command reads them (values.md §4.4). Only with For, at most FlushPendingMax.
+	ValuesGone []string `json:"valuesGone,omitempty"`
 	// Data: this computer has big files, and Pending names those too. False: what git ignores does not leave it.
 	Data bool `json:"data,omitempty"`
 	// Conflicts are versions of this computer that lost their name to another device's and lie beside it, and those that kept it
-	// (Kept): the newest flushPendingMax of the project of Folder. Each is named once, to every flush that began before the first
-	// answer with it.
+	// (Kept): flushPendingMax of the project of Folder, those not kept first, then the newest first. Each is told once, to every flush that
+	// began before the first answer with it.
 	Conflicts []FlushConflict `json:"conflicts,omitempty"`
+	// ConflictsMore is how many there are besides those of Conflicts, 0 for none. They count as told too.
+	ConflictsMore int64 `json:"conflictsMore,omitempty"`
 }
 
 // FlushPending is what stays behind: Count files, of which Files are the first ones, at most flushPendingMax: ordinary files,
@@ -552,6 +580,15 @@ type FlushConflict struct {
 	// Kept: this computer's own version kept the name, and Copy is the other machine's: a database, of which a command that was started
 	// from here made that one (state.md §8.3).
 	Kept bool `json:"kept,omitempty"`
+
+	// The rest is only in ConflictCopies.
+
+	// With is the ending of a file beside one of the two that belongs to it: the "-wal" of a database.
+	With string `json:"with,omitempty"`
+	// Cut: the name was too long for the mark, so Path is not the whole name of the first version, and that one may be gone.
+	Cut bool `json:"cut,omitempty"`
+	// Versions is how many versions the file has when there are more than two.
+	Versions int64 `json:"versions,omitempty"`
 }
 
 // SyncerConflicts is implemented by a Syncer that remembers which files two devices changed. It is asked for by a type assertion.
@@ -560,6 +597,18 @@ type SyncerConflicts interface {
 	// databases beside which another device's version lies as one (Kept), the newest first, at most pendingPathsMax. The copy need
 	// not be there any more.
 	Conflicts(ns string) []FlushConflict
+}
+
+// ConflictCopies are the files of a folder of which two or more versions lie side by side: conflict copies beside the file that they are of.
+type ConflictCopies struct {
+	Count int64 `json:"count"` // of the files, not of the copies
+	// Files are copies of the first three files by name, at most three of each, those of one file together. Kept says nothing here.
+	Files []FlushConflict `json:"files"`
+}
+
+// SyncerCopies is implemented by a Syncer that knows them, by the names on this disk now. It is asked for by a type assertion.
+type SyncerCopies interface {
+	Copies(ns string) *ConflictCopies // nil for none
 }
 
 // AppliedResponse is GET /v1/sync/applied on the control socket (config.md §3): what has arrived here of a folder.
@@ -585,6 +634,8 @@ type SyncResultsRequest struct {
 type SyncResultsResponse struct {
 	Refused *RefusedResult  `json:"refused,omitempty"` // of a check: the first path that is no result
 	Missing *MissingResults `json:"missing,omitempty"`
+	// Here is how many files that the hub has below the paths are on this disk; nil of a check.
+	Here *int `json:"here,omitempty"`
 }
 
 // RefusedResult is a path that can be no result.
@@ -735,7 +786,7 @@ type FolderSize struct {
 }
 
 // RoomCheck is what `lunafold first-look --room` prints before the first upload (state.md §2.6): what of the linked folder goes
-// to the hub, and whether it has room there. Bytes are counted as a device counts them, with blobOverheadBytes for each file.
+// to the hub, and whether it has room there. Bytes are counted as the hub counts them, with blobOverheadBytes for each chunk.
 type RoomCheck struct {
 	Files int64 `json:"files"`
 	Bytes int64 `json:"bytes"`
@@ -744,27 +795,51 @@ type RoomCheck struct {
 	Storage   StorageKind `json:"storage,omitempty"`
 	// Fits: all of it goes. False also when nobody knows.
 	Fits bool `json:"fits"`
+	// Git: a repository is in the folder, so files can lie in it that git ignores and nobody counted.
+	Git bool `json:"git,omitempty"`
 	// Days: a free day of the hub is too short for it.
 	Days bool `json:"days,omitempty"`
 	// Projects are the largest first, at most setupKeepListMax, and More the others.
 	Projects []RoomProject `json:"projects"`
 	More     int           `json:"more"`
-	// TooLarge are the files over maxFileBytes, the largest first, at most syncProblemsMax, and TooLargeMore the others.
+	// Waiting is what has no room when all goes up in the order of the sync, the largest first: a project, a file that goes alone,
+	// or the .git of a project. At most syncProblemsMax, as in the next two lists, and WaitingMore the others.
+	Waiting     []RoomFile `json:"waiting"`
+	WaitingMore int        `json:"waitingMore"`
+	// TooLarge are the files over maxFileBytes, the largest first.
 	TooLarge     []RoomFile `json:"tooLarge"`
 	TooLargeMore int        `json:"tooLargeMore"`
+	// Left are files and folders that stay on this computer for another reason.
+	Left     []RoomLeft `json:"left"`
+	LeftMore int        `json:"leftMore"`
 }
 
-// RoomProject is what syncs as one (state.md §2.5). Path is "" for the linked folder itself. Waits: it has no room when
-// all goes up in the order of the sync.
+// RoomProject is a project (state.md §2.5) with all of its files. Path is "" for the linked folder itself. Inside counts the
+// projects below a plain folder: they stay on this computer with it.
 type RoomProject struct {
-	Path  string `json:"path"`
-	Files int64  `json:"files"`
-	Bytes int64  `json:"bytes"`
-	Waits bool   `json:"waits,omitempty"`
+	Path   string `json:"path"`
+	Files  int64  `json:"files"`
+	Bytes  int64  `json:"bytes"`
+	Inside *int   `json:"inside,omitempty"`
 }
 
-// RoomFile is a file that is too large to sync.
+// RoomFile is what waits, or a file that is too large to sync.
 type RoomFile struct {
 	Path  string `json:"path"`
 	Bytes int64  `json:"bytes"`
 }
+
+// RoomLeft is a file or a folder that cannot sync, and why.
+type RoomLeft struct {
+	Path string  `json:"path"`
+	Why  RoomWhy `json:"why"`
+}
+
+type RoomWhy string
+
+const (
+	RoomName       RoomWhy = "name"       // no name for every system
+	RoomUnreadable RoomWhy = "unreadable" // this user may not read it
+	RoomDatabase   RoomWhy = "database"   // the folder of a database server
+	RoomElsewhere  RoomWhy = "elsewhere"  // Windows: it leads to another place, or its contents are in a cloud
+)

@@ -42,6 +42,7 @@ type fakeHub struct {
 	after func(side string, lists []contract.Signed) []contract.Signed
 	put   func(l contract.Signed) *contract.Error // refuses a list
 	down  bool
+	lies  bool   // it knows no key any more
 	other string // the id that it gives a new computer, in place of the right one
 	fresh int    // how many new lists were put
 }
@@ -133,6 +134,7 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case h.down:
 		fail(http.StatusServiceUnavailable, contract.CodeInternal, nil)
 	case r.URL.Path == "/v1/join-requests":
+		h.lies = false // until then
 		h.n++
 		id := requestID[:len(requestID)-1] + strconv.Itoa(h.n)
 		h.reqs[id] = &joinAt{v: view{State: "asks", On: []string{"computer-1"}}}
@@ -146,7 +148,7 @@ func (h *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/trust/token":
 		var s contract.Signed
 		_ = json.Unmarshal(body, &s)
-		if !slices.ContainsFunc(h.newest().Machines, func(m contract.Machine) bool { return m.ID == s.By }) || !strings.Contains(s.Text, jsonOf(r.Host)) {
+		if h.lies || !slices.ContainsFunc(h.newest().Machines, func(m contract.Machine) bool { return m.ID == s.By }) || !strings.Contains(s.Text, jsonOf(r.Host)) {
 			fail(http.StatusUnauthorized, contract.CodeUnauthorized, map[string]any{"reason": "not_on_list"})
 			return
 		}
@@ -248,6 +250,8 @@ type person struct {
 	no     bool                                       // says no to the list
 	late   func(ctx context.Context) bool             // what goes before the button under a number; false: "Not the same"
 	code   string                                     // what he types as the recovery code
+	mine   func(buttons []string) int                 // his button for who comes along with the code; nil: all are his
+	why    func(title string) int                     // his button for why one is taken out; nil: he lost it
 	made   ed25519.PrivateKey
 	keys   int // how often a yes key was made
 	mu     sync.Mutex
@@ -268,8 +272,30 @@ func (p *person) sawAll() string {
 	return strings.Join(p.saw, "\n")
 }
 
+// last is what stays on the page when the program ended.
+func (p *person) last() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.saw) == 0 {
+		return ""
+	}
+	return p.saw[len(p.saw)-1]
+}
+
 func (p *person) Show(ctx context.Context, s yes.Screen) (int, error) {
 	p.see(append([]string{s.Title}, s.Lines...)...)
+	if strings.HasPrefix(s.Buttons[0], "Take out ") {
+		if p.mine != nil {
+			return p.mine(s.Buttons), nil
+		}
+		return len(s.Buttons) - 1, nil
+	}
+	if strings.HasPrefix(s.Title, "Take out ") {
+		if p.why != nil {
+			return p.why(s.Title), nil
+		}
+		return 0, nil
+	}
 	number := ""
 	if len(s.Buttons) == 2 {
 		number = s.Title
@@ -338,6 +364,7 @@ func (p *person) Change(ctx context.Context, d *signing.Disk, q yes.Question, ch
 }
 
 func (p *person) Tell(text string) { p.see(text) }
+func (p *person) End(text string)  { p.see(text) }
 
 // fast goes on without waiting; its clock moves by what it would have waited, times scale.
 func fast(scale int) clock {
@@ -460,9 +487,6 @@ func copyKeys(from, to string) error {
 	if err := os.MkdirAll(filepath.Join(to, "trust"), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(to, "trust", "joining"), nil, 0o600); err != nil {
-		return err
-	}
 	for _, name := range []string{"trust/key", "values/key"} {
 		b, err := os.ReadFile(filepath.Join(from, name))
 		if err != nil {
@@ -471,7 +495,7 @@ func copyKeys(from, to string) error {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(to, name)), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(to, name), b, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(to, name+".new"), b, 0o600); err != nil {
 			return err
 		}
 	}

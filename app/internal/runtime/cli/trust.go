@@ -27,7 +27,7 @@ import (
 
 const trustUsage = "trust first|join|code|server|new (one JSON object on stdin)"
 
-func init() { yesSources = append(yesSources, letIn) }
+func init() { yesSources[contract.WaitsJoin], yesSources[contract.WaitsAgain] = letIn, removeAgain }
 
 func runTrust(ctx context.Context, e *Env, args []string) error {
 	if len(args) != 1 {
@@ -51,7 +51,7 @@ func runTrust(ctx context.Context, e *Env, args []string) error {
 		return exitStatus(130) // Ctrl-C: the person knows why
 	}
 	if err != nil {
-		stop := &joining.Stop{Code: "failed", What: message(err), Fix: "run npx lunafold again"}
+		stop := &joining.Stop{Code: "failed", What: message(err), Fix: "run " + contract.SetupCommand("") + " again"}
 		errors.As(err, &stop)
 		if err := e.printLine(map[string]any{"ok": false, "code": stop.Code, "what": stop.What, "fix": stop.Fix}); err != nil {
 			return err
@@ -79,12 +79,16 @@ func (e *Env) computer(api *routerapi.Client, d *signing.Disk, a *yes.Asker) *jo
 	}
 	say := func(text string) { fmt.Fprintln(e.Stderr, text) }
 	return &joining.Computer{API: api, Dir: e.paths().StateDir, Disk: d, Ask: a, Say: say,
-		KeepToken: e.keepDeviceToken,
-		Apart:     func(ctx context.Context) string { return string(values.Apart(ctx)) },
-		Pull:      func(ctx context.Context) error { return e.allHere(ctx, api) },
+		KeepToken: func(ctx context.Context, token string) error {
+			api.Token = api.WithToken(token).Token // for the questions that this very call has after it
+			return e.keepDeviceToken(ctx, token)
+		},
+		Apart: func(ctx context.Context) string { return string(e.apart()(ctx)) },
+		Pull:  func(ctx context.Context) error { return e.client().SyncControl(ctx, "read", nil) },
 		Values: func(ctx context.Context, private string) error {
-			came, err := e.valuesOf(api, d).Recover(ctx, private)
-			for _, line := range recoveredLines(came, d.Since(0, ""), e.Now()) {
+			c := e.valuesOf(api, d)
+			came, err := c.Recover(ctx, private)
+			for _, line := range recoveredLines(came, e.waiting(ctx, c), d.Since(0, ""), e.Now()) {
 				say(line)
 			}
 			return err
@@ -96,12 +100,31 @@ func (e *Env) valuesOf(api *routerapi.Client, d *signing.Disk) *values.Computer 
 	return &values.Computer{API: api, Dir: e.paths().Root, DeploymentID: d.Workspace(), DeviceID: d.Me(), Now: e.Now, Book: d}
 }
 
-// recoveredLines say what the recovery code brought back (values.md §12.3). lists are all that this computer follows.
-func recoveredLines(r values.Recovered, lists []contract.TakenList, now time.Time) (lines []string) {
+// waiting says what becomes of the values that the recovery code opened and that are in no file yet; "" without one.
+func (e *Env) waiting(ctx context.Context, c *values.Computer) string {
+	switch {
+	case c.Opened() == 0:
+		return ""
+	case !c.Wanted() && e.apart()(ctx) != "":
+		return "They stay sealed here, since others can read what is on this computer. To bring them all the same: lunafold values bring"
+	}
+	return "Each comes into its folder as soon as that is here."
+}
+
+// recoveredLines say what the recovery code brought back (values.md §12.3). waits is about what is in no file yet, and lists are all
+// that this computer follows.
+func recoveredLines(r values.Recovered, waits string, lists []contract.TakenList, now time.Time) (lines []string) {
 	place := func(f contract.ValuesFileRef) string { return restore.Clean(path.Join(f.Root, f.Name)) }
 	if r.Files > 0 {
-		lines = append(lines, "The .env values of "+count(r.Projects, "project")+" came back. The newest edit among them is from "+
+		of := "The .env values of " + count(r.Projects, "project") + " came back."
+		if waits != "" {
+			of = "Your code opened the .env values of " + count(r.Projects, "project") + "."
+		}
+		lines = append(lines, of+" The newest edit among them is from "+
 			time.UnixMilli(r.Newest).In(now.Location()).Format("January 2, 2006, 15:04")+". Is that too old? Then your cloud account may hold a newer one back: compare them.")
+	}
+	if r.Files > 0 && waits != "" {
+		lines = append(lines, waits)
 	}
 	for _, id := range r.Removed {
 		name, day := "", ""
@@ -118,6 +141,12 @@ func recoveredLines(r values.Recovered, lists []contract.TakenList, now time.Tim
 	}
 	for _, f := range r.Failed {
 		lines = append(lines, place(f.ValuesFileRef)+" did not come back: "+f.Why+".")
+	}
+	if r.Unsigned > 0 {
+		lines = append(lines, "No computer of yours signed "+count(r.Unsigned, "file")+" that your cloud account gave for the code, so nothing of it was used.")
+	}
+	if len(r.Failed) > 0 {
+		lines = append(lines, "To try again: lunafold yes --code")
 	}
 	return lines
 }
@@ -216,6 +245,9 @@ func trustServer(ctx context.Context, e *Env, in []byte) (any, error) {
 		}
 	}
 	s, err := e.computer(api, d, a).AddServer(ctx, asks.Server, asks.Name, asks.FreeBytes, need)
+	if stop := (*joining.Stop)(nil); errors.As(err, &stop) && stop.Code == joining.CodeScreen {
+		return nil, &joining.Stop{Code: stop.Code, What: stop.What, Fix: "run the same command in a terminal of your own"}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +278,7 @@ func letIn(ctx context.Context, e *Env, d *signing.Disk, a *yes.Asker) (asked bo
 				text += " Next: " + stop.Fix + "."
 			}
 			a.Tell(text)
+			return asked, nil // one try for each run (trust.md §4.2): the next request comes when the person asks again
 		} else if err != nil {
 			return asked, err
 		}
@@ -264,27 +297,53 @@ func runRemove(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer a.Close()
 	api, _, err := e.api(ctx)
 	if err != nil {
 		return err
 	}
-	err = e.computer(api, d, a).Remove(ctx, args[0], joining.Removal{
-		Projects: func(ctx context.Context, m contract.Machine) []string { return projectsWithValues(ctx, api, m) },
-		Keep:     func(ctx context.Context, id string) error { return e.valuesOf(api, d).KeepOf(ctx, id) },
-	})
+	err = e.computer(api, d, a).Remove(ctx, args[0], e.removal(api, d))
 	var stop *joining.Stop
 	if errors.As(err, &stop) {
+		if stop.Code == joining.CodeScreen {
+			return yesFailed(e, yes.ErrNoTerminal, "remove", args[0])
+		}
+		a.End(stop.What)
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", stop.What)
 		if stop.Fix != "" {
 			fmt.Fprintf(e.Stderr, "Next: %s\n", stop.Fix)
 		}
-		if stop.Code == joining.CodeScreen {
-			return exitStatus(exitUsage)
-		}
 		return exitStatus(exitError)
 	}
 	return err
+}
+
+func (e *Env) removal(api *routerapi.Client, d *signing.Disk) joining.Removal {
+	return joining.Removal{
+		Projects: func(ctx context.Context, m contract.Machine) []string { return projectsWithValues(ctx, api, m) },
+		Keep:     func(ctx context.Context, id string) ([]string, error) { return e.valuesOf(api, d).KeepOf(ctx, id) },
+	}
+}
+
+// removeAgain asks about the machines that were removed here and stand on the newest list all the same (trust.md §12), for
+// `lunafold yes`.
+func removeAgain(ctx context.Context, e *Env, d *signing.Disk, a *yes.Asker) (asked bool, err error) {
+	still := d.StillListed()
+	if len(still) == 0 {
+		return false, nil
+	}
+	api, _, err := e.api(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range still {
+		var stop *joining.Stop
+		if err := e.computer(api, d, a).Remove(ctx, m.ID, e.removal(api, d)); errors.As(err, &stop) {
+			a.Tell(stop.What)
+		} else if err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 // projectsWithValues are the names of the projects whose .env values m may have: only to show.
@@ -313,29 +372,4 @@ func hubSpaces(ctx context.Context, api *routerapi.Client) ([]contract.Space, er
 	var out contract.SpacesResponse
 	_, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/spaces", Retry: true}, &out)
 	return out.Spaces, err
-}
-
-// allHere waits until this computer has taken all that the hub had at the start, or ctx ends.
-func (e *Env) allHere(ctx context.Context, api *routerapi.Client) error {
-	spaces, err := hubSpaces(ctx, api)
-	if err != nil {
-		return err
-	}
-	for _, s := range spaces {
-		for {
-			here, err := e.client().Applied(ctx, s.SpaceID, "")
-			if err != nil {
-				return err
-			}
-			if here.Seq >= s.HeadSeq {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(contract.JoinPollMs * time.Millisecond):
-			}
-		}
-	}
-	return nil
 }

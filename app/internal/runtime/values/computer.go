@@ -121,6 +121,8 @@ type FileReport struct {
 	Name     string
 	Values   int
 	Outcomes map[string]Outcome
+	// Ahead is how far the clock of the computer that sent the last copy is ahead of this one, when that is why one was refused.
+	Ahead time.Duration
 }
 
 // Outcome is what became of a file for one machine.
@@ -133,6 +135,8 @@ const (
 	Same Outcome = "same"
 	// Other: the router has a copy of another computer, and the file here was not edited later than that.
 	Other Outcome = "other"
+	// Held: the copy for the recovery code has a text that this computer does not have, and it stays until the person has it.
+	Held Outcome = "held"
 	// Refused: another copy came first twice, or the router's list is another one just now.
 	Refused Outcome = "refused"
 	// There: that computer has the file already (values.md §10.2).
@@ -145,6 +149,8 @@ const (
 	WhyInner = "inner"
 	// WhyWriting: the file is empty, or changed just now (values.md §4.5). Only SendAll says it.
 	WhyWriting = "writing"
+	// WhyEmpty: no name in it has a value.
+	WhyEmpty = "empty"
 	// WhyPast: the file is of the project that was at this place before (values.md §10.5).
 	WhyPast = "past"
 )
@@ -185,7 +191,7 @@ func (c *Computer) SendAll(ctx context.Context, projects []contract.Project, spa
 		return nil, err
 	}
 	defer l.release()
-	found, inside := c.findAll(ctx, projects, spaces)
+	found, inside := c.findAll(ctx, l.withThose(projects), spaces)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -262,7 +268,10 @@ func (c *Computer) find(ctx context.Context, space contract.LocalSpace, folder s
 			return true
 		}
 		p.Names = append(p.Names, f.Name)
-		return false
+		if len(f.Names) == 0 { // a stub or a comment: it says nothing, and takes nothing from the copies that have values
+			p.Left = append(p.Left, envfile.Left{Name: f.Name, Why: WhyEmpty})
+		}
+		return len(f.Names) == 0
 	})
 	for _, l := range p.Left {
 		if l.Why == envfile.WhyLink {
@@ -353,6 +362,24 @@ func (c *Computer) findAll(ctx context.Context, projects []contract.Project, spa
 	return all, roots
 }
 
+// withThose adds the places that the router's list lacks and whose files were sent or came here before: a folder without git,
+// where nobody worked yet, is in no list, and a server may get its values all the same (values.md §4.5).
+func (l *look) withThose(projects []contract.Project) []contract.Project {
+	projects = slices.Clone(projects)
+	add := func(at contract.ValuesProject) {
+		if !slices.ContainsFunc(projects, func(p contract.Project) bool { return p.SpaceID == at.SpaceID && p.Root == at.Root }) {
+			projects = append(projects, contract.Project{SpaceID: at.SpaceID, Root: at.Root, Kind: contract.ProjectFolder, State: contract.ProjectPresent})
+		}
+	}
+	for _, at := range l.seen.Projects {
+		add(at)
+	}
+	for _, f := range l.c.cameHere().Files {
+		add(f.ValuesProject)
+	}
+	return projects
+}
+
 // look is one look at the disk and then at the router. It holds the lock on state/values.json from before a file is read
 // until that is saved: another process would else send an older text as the newest version.
 type look struct {
@@ -398,13 +425,13 @@ func (s *seenFile) has(text []byte, at, now int64) {
 	switch {
 	case s.Text == sum:
 	case s.Comes != nil && s.Comes.Text == sum: // this computer wrote it itself, and that is no edit (values.md §10.5)
-		s.Text, s.Edited, s.Came, s.Newest, s.New, s.Comes = sum, s.Comes.Edited, s.Comes.Came, s.Comes.Newest, false, nil
+		s.Text, s.Edited, s.Came, s.Newest, s.New, s.Found, s.Comes = sum, s.Comes.Edited, s.Comes.Came, s.Comes.Newest, false, false, nil
 	case s.Text == "":
-		s.Text, s.Edited, s.New = sum, at, true
+		s.Text, s.Edited, s.New, s.Found = sum, at, true, true
 	case at <= s.Edited: // moved here with its old time, or put back: it is the text since now
-		s.Text, s.Edited, s.Came, s.Newest = sum, now, 0, 0
+		s.Text, s.Edited, s.Came, s.Newest, s.Found = sum, now, 0, 0, false
 	default:
-		s.Text, s.Edited, s.Came, s.Newest = sum, at, 0, 0
+		s.Text, s.Edited, s.Came, s.Newest, s.Found = sum, at, 0, 0, false
 	}
 }
 
@@ -463,7 +490,8 @@ func (l *look) ask(ctx context.Context) (err error) {
 }
 
 // view is what the router has. What a removed computer sent counts as nothing: its names, and its copies, which nobody takes
-// any more. One that has the file sends its own (values.md §4.4, §12.6).
+// any more. One that has the file sends its own (values.md §4.4, §12.6). A copy for the recovery code can be the only one there is:
+// Was says that a removed computer made it, and of no other one.
 func (c *Computer) view(ctx context.Context) (contract.ValuesView, error) {
 	view, err := c.API.Values(ctx)
 	computer := func(id string) bool { m, ok := onList(c.Book, id); return ok && m.Kind == contract.KindComputer }
@@ -472,8 +500,16 @@ func (c *Computer) view(ctx context.Context) (contract.ValuesView, error) {
 			view.Files[i].Names = nil
 		}
 		for j, h := range f.Copies {
-			if !computer(h.By) {
-				view.Files[i].Copies[j].SealKey = nil
+			is := &view.Files[i].Copies[j]
+			if computer(h.Was) {
+				is.Was = ""
+			}
+			switch {
+			case computer(h.By):
+			case h.To == contract.ToRecovery: // the code still opens it, on the computer that has to say so
+				is.Was = cmp.Or(is.Was, h.By)
+			default:
+				is.SealKey = nil
 			}
 		}
 	}
@@ -501,6 +537,10 @@ func (l *look) send(ctx context.Context, space contract.LocalSpace, p *project, 
 	if failed != nil && !only(failed) {
 		return failed
 	}
+	opened, err := l.c.readRecovered()
+	if err != nil {
+		return err
+	}
 	for _, f := range p.found {
 		ref := contract.ValuesFileRef{ValuesProject: p.Project, Name: f.Name}
 		if l.seen.inner(ref, l.view, inside) {
@@ -510,14 +550,21 @@ func (l *look) send(ctx context.Context, space contract.LocalSpace, p *project, 
 		if !slices.Contains(l.seen.Projects, p.Project) {
 			l.seen.Projects = append(l.seen.Projects, p.Project)
 		}
-		out, err := l.c.sendFile(ctx, &l.seen, l.view, ref, f, l.edited(ref), known)
+		count, to := len(f.Names), known
+		if _, ok := Beside(f.Name); ok { // for the code alone. Its names would have servers wait for it
+			f.Names, to = nil, known[:1]
+		}
+		if slices.ContainsFunc(opened, func(r recovered) bool { return r.ValuesFileRef == ref }) {
+			to = to[1:] // what the code opened comes into its place first: then both texts are on this disk
+		}
+		out, ahead, err := l.c.sendFile(ctx, &l.seen, l.view, ref, f, l.edited(ref), to)
 		if err != nil {
 			if failed = errors.Join(failed, err); !only(err) {
 				return err
 			}
 			continue
 		}
-		p.Files = append(p.Files, FileReport{Name: f.Name, Values: len(f.Names), Outcomes: out})
+		p.Files = append(p.Files, FileReport{Name: f.Name, Values: count, Outcomes: out, Ahead: ahead})
 	}
 	return failed
 }
@@ -538,7 +585,7 @@ func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) 
 	}
 	stays := func(name string) string {
 		i := slices.IndexFunc(p.Left, func(f envfile.Left) bool { return f.Name == name })
-		if i < 0 || !l.counted() || p.Left[i].Why == WhyWriting || p.Left[i].Why == WhyPast {
+		if i < 0 || !l.counted() || !stands(p.Left[i].Why) {
 			return ""
 		}
 		return p.Left[i].Why
@@ -575,6 +622,9 @@ func (l *look) gone(ctx context.Context, space contract.LocalSpace, p *project) 
 	}
 	return failed
 }
+
+// stands reports whether a file that is left out for this reason is one that stays here for good.
+func stands(why string) bool { return why != WhyWriting && why != WhyPast && why != WhyEmpty }
 
 // counted reports whether the router says what each of the owner's computers has (values.md §10.6), which an older one does
 // not.
@@ -801,14 +851,20 @@ func lock(ctx context.Context, file string) (release func(), err error) {
 
 // sendFile decides for each machine whether its copy is sent (the table of values.md §4.4), and once more for those where
 // another copy came first. edited is when the file got this text here.
-func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesView, ref contract.ValuesFileRef, f envfile.Found, edited int64, machines []contract.Device) (map[string]Outcome, error) {
-	text, names, out := sumOf(f.Text), envfile.Listed(f.Names), map[string]Outcome{}
-	taken := c.cameHere().of(ref).Taken
+func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesView, ref contract.ValuesFileRef, f envfile.Found, edited int64, machines []contract.Device) (out map[string]Outcome, ahead time.Duration, err error) {
+	text, names := sumOf(f.Text), envfile.Listed(f.Names)
+	out = map[string]Outcome{}
+	came := c.cameHere().of(ref)
+	taken := counts(c.Book, came.Taken, came.Far, came.By)
 	hidden := map[string]int64{} // versions that only a stale answer tells: of a file that was forgotten (values.md §4.6)
 	for again := false; ; again = true {
 		file := fileOf(view, ref) // what the router has of it
 		// The router counts what each of the owner's computers has (values.md §10.6). So it hears of a later edit, and of names in
 		// the file here that it does not know, also when nothing is sealed.
+		is := s.file(ref)
+		if is.Later = ""; file.Edited != nil && len(file.Names) > 0 && file.By != c.DeviceID && *file.Edited > max(edited, is.Newest)+contract.ValuesLookIntervalMs {
+			is.Later = file.By
+		}
 		later := file.Edited != nil && edited > *file.Edited+contract.ValuesLookIntervalMs
 		fresh := !within(names, file.Names)
 		if onOf(file, c.DeviceID) != nil {
@@ -825,6 +881,25 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				held.Version = hidden[d.DeviceID]
 			}
 			waits := held.SealKey != nil && *held.SealKey == d.SealKey
+			if d.DeviceID == contract.ToRecovery && held.SealKey != nil {
+				of := s.file(ref)
+				is, mine := of.isEdit(held, came), held.By == c.DeviceID && held.Was == ""
+				if is || mine && held.Version <= s.top(ref) {
+					of.Code = held.Version
+				}
+				if of.Held = ""; held.Was != "" || mine && of.Code != held.Version { // or its own of which a backup that was put back knows nothing
+					if of.Code != held.Version { // it can be the only one of that text
+						of.Held = cmp.Or(held.Was, held.By)
+					}
+					if out[d.DeviceID] = Other; of.Held != "" {
+						out[d.DeviceID] = Held
+					}
+					if is || of.Held != "" {
+						continue
+					}
+					waits = false // its text is known here, and this one is another
+				}
+			}
 			if !(waits && held.By == c.DeviceID) && there(file, d.DeviceID, names, edited, max(edited, s.file(ref).Newest)) { // what still waits is as the file here
 				out[d.DeviceID] = There
 				continue
@@ -850,9 +925,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 					continue
 				}
 			}
-			copied, err := c.sealFor(d, ref, version, held.Version, edited, s.file(ref).Out, f.Text)
+			copied, err := c.sealFor(d, ref, version, held.Version, edited, s.file(ref), f.Text)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			copies = append(copies, copied)
 			out[d.DeviceID] = Refused // until the router says otherwise
@@ -865,7 +940,7 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 		for _, part := range requests {
 			res, err := c.API.PutValuesFile(ctx, contract.PutValuesFileRequest{ValuesFileRef: ref, Names: names, Copies: part, Edited: &edited})
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if len(part) == 0 || slices.ContainsFunc(res.Copies, func(r contract.CopyResult) bool { return r.Status == contract.CopyStored }) {
 				s.file(ref).Told = told(names)
@@ -874,6 +949,9 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 				i := slices.IndexFunc(machines, func(d contract.Device) bool { return d.DeviceID == r.To })
 				if stale[r.To] = r.Status == contract.CopyStale; stale[r.To] {
 					hidden[r.To] = r.Version
+					if by := r.Version - version; isFar(r.Version, version) {
+						ahead = max(ahead, time.Duration(by)*time.Millisecond)
+					}
 				}
 				if r.Status == contract.CopyStored && out[r.To] == Refused && i >= 0 {
 					out[r.To] = Sent
@@ -886,11 +964,10 @@ func (c *Computer) sendFile(ctx context.Context, s *seen, view contract.ValuesVi
 			return !stale[d.DeviceID] && !(news && !later && out[d.DeviceID] == There)
 		})
 		if len(machines) == 0 || again {
-			return out, nil
+			return out, ahead, nil
 		}
-		var err error
 		if view, err = c.view(ctx); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 }
@@ -914,6 +991,24 @@ func there(file contract.ValuesFile, id string, names []string, edited, newest i
 	return on.Edited != nil && (newest > on.At || !lacks && edited <= *on.Edited+contract.ValuesLookIntervalMs)
 }
 
+// forCode is the copy of a file for the recovery code, as the router says.
+func forCode(f contract.ValuesFile) contract.ValuesCopy {
+	if i := slices.IndexFunc(f.Copies, func(c contract.ValuesCopy) bool { return c.To == contract.ToRecovery }); i >= 0 {
+		return f.Copies[i]
+	}
+	return contract.ValuesCopy{}
+}
+
+// isEdit reports whether the text here is that of the copy held, of which came is the record: written here at that time, or come from
+// there whole or with nothing that differs.
+func (s *seenFile) isEdit(held contract.ValuesCopy, came Came) bool {
+	if held.Edited == nil || len(came.Differ) > 0 {
+		return false
+	}
+	off := max(cmp.Or(s.Came, s.Edited), s.Newest) - *held.Edited
+	return max(off, -off) <= contract.ValuesLookIntervalMs
+}
+
 // within reports whether every name of a is in b.
 func within(a, b []string) bool {
 	return !slices.ContainsFunc(a, func(n string) bool { return !slices.Contains(b, n) })
@@ -926,6 +1021,8 @@ func told(names []string) string { return sumOf([]byte(strings.Join(names, "\n")
 // only makes the computer look again.
 type seen struct {
 	Version int `json:"version"` // 1
+	// DeviceID is this computer when it wrote this; "" from before it was noted.
+	DeviceID string `json:"deviceId,omitempty"`
 	// Projects are all that were ever sent. Ids of spaces and devices are never used twice, so another hub's do no harm.
 	Projects []contract.ValuesProject `json:"projects"`
 	Copies   []seenCopy               `json:"copies"`
@@ -942,6 +1039,8 @@ type seenFile struct {
 	Edited int64  `json:"edited"`
 	// New: the router was not asked about it yet.
 	New bool `json:"new,omitempty"`
+	// Found: this computer found the text and saw no edit of it (values.md §12.2).
+	Found bool `json:"found,omitempty"`
 	// Came is when another computer's text that this one wrote here was edited there, by its clock; 0: it is this
 	// computer's own (values.md §10.5).
 	Came int64 `json:"came,omitempty"`
@@ -954,6 +1053,13 @@ type seenFile struct {
 	// Names are those in the text, and Out those that were in it before and were taken out since (values.md §12.2).
 	Names []string `json:"names"`
 	Out   []string `json:"out,omitempty"`
+	// Code is the version of the copy for the recovery code whose text this computer has, or of which it said that it is of no use.
+	// Held is the computer that made another one, a removed one or this one before a backup was put back. It stays until the person
+	// has it (values.md §12.6).
+	Code int64  `json:"code,omitempty"`
+	Held string `json:"held,omitempty"`
+	// Later is the other computer that changed its file after this one, "" for none: each keeps its own.
+	Later string `json:"later,omitempty"`
 }
 
 // comes is what a seenFile becomes once the file has that text, and the mode that the file had.
@@ -986,8 +1092,14 @@ func (c *Computer) readSeen() seen {
 	var s seen
 	data, err := ownfile.Read(c.seenFile())
 	if err != nil || json.Unmarshal(data, &s) != nil || s.Version != 1 {
-		return seen{Version: 1}
+		return seen{Version: 1, DeviceID: c.DeviceID}
 	}
+	if s.DeviceID != "" && s.DeviceID != c.DeviceID {
+		for i := range s.Files { // it joined anew: nothing counts as taken out here, and the router heard nothing of it (values.md §10.5)
+			s.Files[i].Names, s.Files[i].Out, s.Files[i].Told = nil, nil, ""
+		}
+	}
+	s.DeviceID = c.DeviceID
 	return s
 }
 

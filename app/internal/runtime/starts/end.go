@@ -153,6 +153,7 @@ func (s *Starts) pass(ctx context.Context, missing map[string]missed) (run, late
 			j.EndedAt = l.End.EndedAt
 		}
 		j.Lost, j.Gone = l.End == nil, !there
+		j.Well = l.End != nil && l.End.ExitCode != nil && *l.End.ExitCode == 0
 		s.prove(j)
 		s.changed()
 		s.mu.Unlock()
@@ -178,10 +179,10 @@ func (s *Starts) setBack(j *one) {
 
 // prove looks after the endSeq of a job that ended (jobs.md §13.9), until it is there or the note goes. The caller holds mu.
 // Of a job whose keeper went away the command can still run, so nothing is proved of it before the system started anew. On a PC
-// it cannot. What the start named goes in each case.
+// it cannot. What the start named goes in each case, and of such a job again and again, as long as its note is there.
 func (s *Starts) prove(j *one) {
 	proves := s.o.PC || !j.Gone && (!j.Lost || j.BootID != s.o.BootID)
-	if j.proving || s.run == nil || !proves && !j.owes() {
+	if j.proving || s.run == nil || !proves && len(j.Results) == 0 {
 		return
 	}
 	j.proving = true
@@ -192,23 +193,30 @@ func (s *Starts) prove(j *one) {
 			j.proving = false
 			s.mu.Unlock()
 		}()
+		away := contract.RunFollowMs * time.Millisecond
 		for {
-			last, waits := s.results(ctx, j)
-			if !proves && waits == nil {
-				return
-			}
 			var seq int64
 			var stay stays
-			err := waits
+			var err error
 			if proves {
-				if seq, stay, err = s.sent(ctx, j); err == nil {
-					err = waits
-				}
+				seq, stay, err = s.sent(ctx, j)
+			}
+			last, waits := s.results(ctx, j, !proves) // behind the others, since it counts those that git does not ignore too
+			if err = errors.Join(err, waits); err == nil && !proves {
+				err = errGoesOn
 			}
 			if err == nil {
 				s.mu.Lock()
-				if j.EndSeq = max(seq, last, 1); stay.files || len(stay.dbs) > 0 {
-					j.setNotes("end", []string{"left"})
+				j.EndSeq = max(seq, last, 1)
+				var notes []string
+				if stay.files || len(stay.dbs) > 0 {
+					notes = append(notes, "left")
+				}
+				if stay.gone {
+					notes = append(notes, "deletes")
+				}
+				if len(notes) > 0 {
+					j.setNotes("end", notes)
 				}
 				if n := len(stay.dbs); n > 0 {
 					files := stay.dbs[:min(n, contract.FlushPendingMax)]
@@ -222,7 +230,9 @@ func (s *Starts) prove(j *one) {
 			}
 			s.o.Logger.Debug("the results of a job are not all sent", "job", j.JobID, "err", err)
 			pause := settle()
-			if errors.Is(err, errOpen) || errors.Is(err, errSoon) {
+			if errors.Is(err, errAway) { // mostly the line is back soon, and each try looks at the whole folder
+				pause, away = min(pause, away), min(pause, 2*away)
+			} else if errors.Is(err, errOpen) || errors.Is(err, errSoon) {
 				pause = min(pause, contract.RunFollowMs*time.Millisecond)
 			}
 			if !s.wait(ctx, pause) || !s.has(j) {
@@ -236,17 +246,18 @@ func (s *Starts) prove(j *one) {
 func (n *note) owes() bool { return n.State == started && len(n.Results) > 0 && !n.Went }
 
 // results sends what the start of a job named (jobs.md §13.12), and writes down what became of it. Without an error nothing of that
-// waits, and the router knows it up to the commit seq.
-func (s *Starts) results(ctx context.Context, j *one) (seq int64, err error) {
+// waits, and the router knows it up to the commit seq. goesOn: its command can still run.
+func (s *Starts) results(ctx context.Context, j *one, goesOn bool) (seq int64, err error) {
 	files, ok := s.o.Sync.(contract.SyncerResults)
 	if len(j.Results) == 0 || !ok {
 		return 0, nil
 	}
-	if s.o.PC && s.RunsIn(j.SpaceID, s.project(j.SpaceID, j.Cwd)) { // nothing is opened there now
+	on := s.RunsIn(j.SpaceID, s.project(j.SpaceID, j.Cwd))
+	if s.o.PC && on { // nothing is opened there now
 		return 0, errors.New("another command runs in the project")
 	}
 	s.at(j.JobID, results)
-	sent, err := files.SendResults(ctx, j.SpaceID, j.Results, j.EndedAt)
+	sent, err := files.SendResults(ctx, j.SpaceID, j.Results, contract.ResultsEnd{At: j.EndedAt, Bad: !j.Well, On: on || goesOn})
 	if err != nil {
 		return 0, err
 	}
@@ -287,11 +298,14 @@ var (
 	errOpen = errors.New("a program has a database open")
 	// errSoon: a result is held by a program, or another machine's version of it comes here first.
 	errSoon = errors.New("a result was not sent yet")
+	// errGoesOn: nobody saw the command end, so it can still write results.
+	errGoesOn = errors.New("the command can still run")
 )
 
 // stays is what changed since a job began and does not go with its results.
 type stays struct {
 	files bool // some that nobody can read, or whose name or size does not sync
+	gone  bool // the deletes of some wait here for the owner's yes, so the others still have them
 	// dbs are the databases that a program here has open, then those of killed, then the folders of database servers, which end in "/".
 	dbs []string
 	// killed are the databases that no program has open, but the command was killed in the middle of a change to them.
@@ -452,6 +466,10 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
 	}
 	for p, f := range waiting {
 		if f.Database || !concerns(p, root) {
+			continue
+		}
+		if f.Deleted {
+			stay.gone = true
 			continue
 		}
 		written, changed, err := timesOf(filepath.Join(space, filepath.FromSlash(p)))

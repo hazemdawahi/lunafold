@@ -142,11 +142,26 @@ func TestSignedChangeBytes(t *testing.T) {
 		c := SignedChange{
 			Namespace: s.Parts[0], Path: s.Parts[1], Kind: SignedChangeKind(s.Parts[2]), Before: num(3), Stamp: num(4), Content: s.Parts[5],
 			Exec: s.Parts[6] == "1", MtimeMs: num(7), BytesFrom: s.Parts[8], Override: s.Parts[9] == "1",
-			Result: s.Parts[10] == "1",
+			Result: s.Parts[10] != "0", Cut: s.Parts[10] == "2", Wal: s.Parts[11] == "1",
 		}
 		raw, err := c.Bytes(v.Workspace, s.Head)
 		if err != nil || SHA256Hex(raw) != s.Hash {
 			t.Errorf("%s: %v", s.Name, err)
+		}
+		half := c // a hub that says of a database that no -wal belongs to it would else cost its last rows
+		half.Wal = !half.Wal
+		if other, err := half.Bytes(v.Workspace, s.Head); err != nil || bytes.Equal(raw, other) {
+			t.Errorf("%s: with a -wal or without, the same bytes are signed (%v)", s.Name, err)
+		}
+		if cut := c; cut.Result && !cut.Cut { // one word of the hub about a file that can be half of one would else cost the one before it
+			cut.Cut = true
+			if other, err := cut.Bytes(v.Workspace, s.Head); err != nil || bytes.Equal(raw, other) {
+				t.Errorf("%s: cut off or not, the same bytes are signed (%v)", s.Name, err)
+			}
+			cut.Result = false
+			if _, err := cut.Bytes(v.Workspace, s.Head); err == nil {
+				t.Error("a file that is no result was cut off")
+			}
 		}
 		c.Before = -1
 		if _, err := c.Bytes(v.Workspace, s.Head); err == nil {

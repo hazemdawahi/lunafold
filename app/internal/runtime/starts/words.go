@@ -15,6 +15,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 var (
@@ -90,9 +91,19 @@ func (s *Starts) notWritten(st Start, p, rule string) string {
 	if rule == "newer_elsewhere" { // the hub has no newer one than this
 		return fmt.Sprintf("%s has an older %s, since the newer one is only on another machine. Update Lunafold there, then run it again.", T, name)
 	}
+	if rule == contract.RuleNotUsed {
+		what := "the " + name
+		if p == st.Project {
+			what = "a change of " + name
+		}
+		return fmt.Sprintf("%s could not use %s that your hub sent. Type lunafold status on %s to see why.", T, what, T)
+	}
 	may, repair := "could not write", "Repair that there"
 	if rule == "no_permission" {
 		may, repair = "may not write", "Repair its rights there"
+	}
+	if rule == "in_use" { // on Windows a program keeps others from a file that it has open
+		repair = "A program there has it open. Close that"
 	}
 	space, _ := s.space(st.SpaceID)
 	has := "does not have it"
@@ -100,6 +111,23 @@ func (s *Starts) notWritten(st Start, p, rule string) string {
 		has = "has an older one"
 	}
 	return fmt.Sprintf("%s %s %s, so it %s. %s, then run it again.", T, may, name, has, repair)
+}
+
+// olderResults says that the results of another command could not land here before this one begins, "" when all did.
+func (s *Starts) olderResults(st Start) string {
+	files, ok := s.o.Sync.(contract.SyncerResults)
+	if !ok {
+		return ""
+	}
+	m := files.ResultsIn(st.SpaceID, []string{st.Project}, false)
+	if m.Coming == 0 && slices.Contains([]string{"", contract.ResultDeleted, string(contract.ResultRule)}, m.Rule) {
+		return ""
+	}
+	name := strings.TrimPrefix(m.Path, st.Project+"/")
+	if m.Count > 1 {
+		return fmt.Sprintf("the newest results of another command, such as %s, are not on %s yet", name, s.Name())
+	}
+	return fmt.Sprintf("the newest %s of another command is not on %s yet", name, s.Name())
 }
 
 // inUse names the databases of the project that a program here has open, big ones too, and those that nobody has open and whose last
@@ -138,6 +166,54 @@ func (s *Starts) inUse(ctx context.Context, st Start) (texts []string) {
 		texts = append(texts, contract.FirstNames(killed, len(killed))+stays)
 	}
 	return texts
+}
+
+// neverHere are the files of the project that this device does not have although nothing of them is on its way.
+func (s *Starts) neverHere(st Start) []contract.NotHere {
+	if sync, ok := s.o.Sync.(contract.SyncerNotHere); ok {
+		return sync.NotHereIn(st.SpaceID, st.Project)
+	}
+	return nil
+}
+
+// notHere says which files the command does not find here, one text for each reason.
+func (s *Starts) notHere(st Start) (texts []string) {
+	type reason struct{ rule, link string }
+	var order []reason
+	names := map[reason][]string{}
+	for _, n := range s.neverHere(st) {
+		r := reason{n.Rule, inProject(n.Link, st.Project)}
+		if names[r] == nil {
+			order = append(order, r)
+		}
+		names[r] = append(names[r], inProject(n.Path, st.Project))
+	}
+	for _, r := range order {
+		texts = append(texts, statustext.NotHere(names[r], "on "+s.Name(), r.rule, r.link))
+	}
+	if gone := s.deleted(st); gone != "" {
+		texts = append(texts, gone)
+	}
+	return texts
+}
+
+// deleted says which files of the project somebody deleted here while all others still have them, "" with none: so many that the person
+// has to say yes first (state.md §18.7).
+func (s *Starts) deleted(st Start) string {
+	sync, ok := s.o.Sync.(contract.SyncerDeletes)
+	if !ok {
+		return ""
+	}
+	names := sync.DeletedHere(st.SpaceID, st.Project)
+	for i, p := range names {
+		names[i] = inProject(p, st.Project)
+	}
+	return statustext.DeletedThere(names, s.Name())
+}
+
+// inProject is a file as its project calls it, short enough that the words behind it stay on the line.
+func inProject(p, project string) string {
+	return contract.OneLine(strings.TrimPrefix(p, project+"/"), contract.JobToolChars/100)
 }
 
 func projectName(root, space string) string {

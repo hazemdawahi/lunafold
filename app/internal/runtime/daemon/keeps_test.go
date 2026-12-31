@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 )
 
@@ -60,5 +62,32 @@ func TestTheFirstRoundKnowsWhatStandsStill(t *testing.T) {
 		}
 	case <-time.After(time.Minute):
 		t.Fatal("the file sync did not start")
+	}
+}
+
+type waitingReviews struct{ stubReview }
+
+func (*waitingReviews) Reviews(context.Context) ([]control.ReviewItem, error) {
+	return []control.ReviewItem{{Namespace: "spc_x", Path: "model/.mcp.json", Kind: "protected"}, {Namespace: "spc_x", Path: "model/.gitignore", Kind: "rules"},
+		{Namespace: "spc_x", Path: "shop/.mcp.json", Kind: "protected"}}, nil
+}
+
+// A change that waits for the owner's yes names the command that keeps the files of its project: a yes would change nothing before its end. A
+// rule file is here already, and its yes counts at once.
+func TestAReviewNamesTheCommandThatKeepsTheFiles(t *testing.T) {
+	items, err := keptReviews{&waitingReviews{}, func(id, space, p string) (name, job string) {
+		if id != "" || space != "spc_x" || !strings.HasPrefix(p, "model/") {
+			return "", ""
+		}
+		return "python train.py", "job_1"
+	}}.Reviews(t.Context())
+	if err != nil || len(items) != 3 {
+		t.Fatal(items, err)
+	}
+	if want := "python train.py runs here and keeps the files that it started with. Say yes when it ended, or stop it: lunafold jobs stop job_1"; items[0].Waits != want {
+		t.Errorf("%q", items[0].Waits)
+	}
+	if items[1].Waits != "" || items[2].Waits != "" {
+		t.Errorf("%+v", items[1:])
 	}
 }

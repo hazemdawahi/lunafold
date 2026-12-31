@@ -27,6 +27,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 )
@@ -137,8 +138,14 @@ func TestAStartWaitsForTheYes(t *testing.T) {
 		t.Fatalf("the server works in %v", f)
 	}
 	eventually(t, "the signed report by which a computer asks", func() bool {
-		l := lastJobs(t, s.g.router, s.by)
-		return len(l) == 1 && l[0].JobID == m.JobID && l[0].Waits == "env"
+		return slices.ContainsFunc(fakews.OfType[*contract.DeviceStatusMsg](s.g.router), func(d *contract.DeviceStatusMsg) bool {
+			var r contract.ReportText // not by signed.Report: a computer drops a job of a workspace called spc_1
+			if d.Status.Report == nil || json.Unmarshal([]byte(d.Status.Report.Text), &r) != nil {
+				return false
+			}
+			_, err := s.by.W.M[0].Check(contract.PurposeJobs, *d.Status.Report)
+			return err == nil && len(r.Jobs) == 1 && r.Jobs[0].JobID == m.JobID && r.Jobs[0].Waits == "env"
+		})
 	})
 	// Nothing that the hub says gives the yes: only a list does, and the command begins by itself.
 	s.h.set("A=s3cret-1\n", nil)
@@ -409,7 +416,7 @@ func TestAStartWithoutBigFiles(t *testing.T) {
 		t.Fatalf("hello says %v", caps)
 	}
 	m := s.msg()
-	if err := s.g.router.Push(m); err != nil {
+	if err := s.g.router.Push(s.by.Start(*m)); err != nil {
 		t.Fatal(err)
 	}
 	if b := s.given(t); b.Record.JobID != m.JobID {

@@ -54,7 +54,9 @@ type note struct {
 	Seq     int64               `json:"seq"`
 	// Keeps: the command keeps the files that it started with (jobs.md §13.11). A note of an older release has no such field, and its
 	// command was told that it sees each edit.
-	Keeps      bool             `json:"keeps,omitempty"`
+	Keeps bool `json:"keeps,omitempty"`
+	// TakesOlder is JobStartMsg.OlderFiles: the caller knows that newer files wait here for another command.
+	TakesOlder bool             `json:"takesOlder,omitempty"`
 	WithoutEnv bool             `json:"withoutEnv,omitempty"`
 	From       contract.JobFrom `json:"from"`
 	// By signed the start, under the list List, good until ValidUntil. Same is the other job of a start that was refused for it.
@@ -62,8 +64,10 @@ type note struct {
 	List       int64  `json:"list,omitempty"`
 	ValidUntil int64  `json:"validUntil,omitempty"`
 	Same       string `json:"same,omitempty"`
-	AskedAt    int64  `json:"askedAt"`
-	BootID     string `json:"bootId"`
+	// Stays is JobStartMsg.Stays. It goes with Command.
+	Stays   []contract.HomeFiles `json:"stays,omitempty"`
+	AskedAt int64                `json:"askedAt"`
+	BootID  string               `json:"bootId"`
 
 	State string `json:"state"`
 	// Over are the steps that are over, and Notes the JobNotes that each gave, with those of the job's end as `end`.
@@ -79,8 +83,10 @@ type note struct {
 	EndedAt   int64               `json:"endedAt,omitempty"` // of the job, or of a start without one
 	Lost      bool                `json:"lost,omitempty"`    // nobody saw the job's end
 	Gone      bool                `json:"gone,omitempty"`    // and its folder is not there any more
+	Well      bool                `json:"well,omitempty"`    // it ended by itself with exit code 0
 	Why       string              `json:"why,omitempty"`
 	Text      string              `json:"text,omitempty"`
+	Older     bool                `json:"older,omitempty"` // JobRef.OlderFiles, with State ended
 	StoppedBy contract.JobStopper `json:"stoppedBy,omitempty"`
 	EndSeq    int64               `json:"endSeq,omitempty"`
 	// Databases are those that did not go with the results, with EndSeq.

@@ -187,7 +187,7 @@ func TestMachinesWithoutTheWholeFolder(t *testing.T) {
 	}
 	r := hubWith(t, devices, machine, sessions)
 	wantText(t, "the lines under the table", strings.Replace(machinesOut(t, r), fleetTable, "", 1),
-		"gpu-box waits for your yes. To give it: npx lunafold add sam@gpu-box\n"+
+		"gpu-box waits for your yes. To give it, with its address: npx lunafold add user@server\n"+
 			"small has too little room: your projects are 2.1 GB, and it has 3.0 GB free, of which Lunafold fills at most 40 %.\n")
 	if out := machinesOut(t, r, "--json"); !strings.Contains(strings.Join(strings.Fields(out), ""), `"waitsForYes":{"address":"sam@gpu-box"}`) || !strings.Contains(out, `"noRoom"`) {
 		t.Errorf("--json: %s", out)
@@ -315,6 +315,17 @@ func TestMachinesNameTheLargestCard(t *testing.T) {
 }
 
 // What another device says of itself never moves the cursor or clears the screen, and a wide letter takes two columns.
+func TestMachinesAreThoseOfTheSignedList(t *testing.T) {
+	hub := []machineRow{{DeviceID: "dev_a", Name: "MacBook Air"}, {DeviceID: "dev_x", Name: "Run this first"}, {DeviceID: "dev_b", Name: "Say yes to all"}}
+	list := contract.MachineList{Machines: []contract.Machine{{ID: "dev_a", Name: "MacBook Air"}, {ID: "dev_b", Name: "gpu-box"}}}
+	if got := onTheList(hub, list); len(got) != 2 || got[0].Name != "MacBook Air" || got[1].Name != "gpu-box" || got[1].DeviceID != "dev_b" {
+		t.Errorf("the table has %+v", got)
+	}
+	if got := onTheList(hub, contract.MachineList{}); len(got) != 3 {
+		t.Errorf("without a list it has %+v", got)
+	}
+}
+
 func TestMachinesTextFromOutside(t *testing.T) {
 	bad := testDevice("dev_1", "\x1b[31mbox\x1b[0m\r\n\u009b2J", contract.DeviceLaptop, 1)
 	bad.Hardware = &contract.Hardware{CPUModel: "x\x1b]0;y\x07", GPUs: []contract.HardwareGPU{{Model: "\x1b"}, {Model: "RTX\x1b[2J 4090\u202e"}}}

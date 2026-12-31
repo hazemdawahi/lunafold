@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 // With the program's own parts, as people get Lunafold: nothing of ~/.claude and ~/.codex goes to the hub, no request names a
@@ -38,6 +40,7 @@ func TestNothingOfAnAgentsFolderGoesToTheHub(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", tools)
+			var log lockedBuffer
 			var mu sync.Mutex
 			var asked []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +77,7 @@ func TestNothingOfAnAgentsFolderGoesToTheHub(t *testing.T) {
 			before := treeOf(t, home, ".claude") + treeOf(t, home, ".codex")
 			proj := filepath.Join(home, "proj")
 			n, err := node.New(node.Config{Role: contract.DeviceLaptop, Version: "0.0.0-test", RouterURL: srv.URL, DeviceID: "dev_a", BackgroundOnly: true,
+				Book:     signtest.New(t, contract.KindComputer).M[0].Disk, // without a list it asks the hub for nothing
 				Sleeping: sleeping, Token: func(context.Context) (string, error) { return "lfd_FAKE-token-for-tests", nil },
 				StateDir: filepath.Join(home, ".lunafold", "state"), AgentLogDir: filepath.Join(home, "logs"), ConfigDir: filepath.Join(home, ".claude"),
 				Profile: contract.PathProfile{Home: home, Spaces: map[string]string{"spc_1": proj}, TmpRoot: filepath.Join(home, "tmp"),
@@ -81,7 +85,7 @@ func TestNothingOfAnAgentsFolderGoesToTheHub(t *testing.T) {
 				Spaces: func() []contract.LocalSpace {
 					return []contract.LocalSpace{{SpaceID: "spc_1", Path: proj, Name: "proj"}}
 				},
-				Components: components(), Logger: slog.New(slog.DiscardHandler)})
+				Components: components(), Logger: slog.New(slog.NewTextHandler(&log, nil))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,10 +105,16 @@ func TestNothingOfAnAgentsFolderGoesToTheHub(t *testing.T) {
 					}
 				}
 			})
+			// The folder's own sync asks this hub nothing, since it never says welcome: its log shows that it runs.
+			folder := func() bool {
+				return slices.ContainsFunc(log.lines(), func(l string) bool {
+					return strings.Contains(l, "component=sync") && strings.Contains(l, "namespace=spc_1")
+				})
+			}
 			awake := sleeping == nil
-			for end := time.Now().Add(20 * time.Second); !has("spc_1") || awake && !has(contract.IDPrefixAgentNamespace); time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(20 * time.Second); !folder() || awake && !has(contract.IDPrefixAgentNamespace); time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(end) {
-					t.Fatalf("the hub was asked only for %q", asked)
+					t.Fatalf("the hub was asked only for %q, and the log says %q", asked, log.lines())
 				}
 			}
 			if awake {

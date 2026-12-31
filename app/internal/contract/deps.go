@@ -79,6 +79,8 @@ type ChangeBook interface {
 	SignChangeAt(ns string, e Entry, before, stamp int64) (ChangeSigned, error)
 	// CheckChange gives the machine that made a change. Its stamps are for the caller to compare.
 	CheckChange(ns string, e Entry, s ChangeSigned) (Machine, error)
+	// Ever reports whether a machine of any list that this one follows signed the change, also one that has left since.
+	Ever(ns string, e Entry, s ChangeSigned) bool
 	// Sign and Check are for texts: the comparison with another machine, and the owner's yes to many deletes.
 	Sign(purpose SignedPurpose, text string) (Signed, error)
 	Check(purpose SignedPurpose, s Signed) (Machine, error)
