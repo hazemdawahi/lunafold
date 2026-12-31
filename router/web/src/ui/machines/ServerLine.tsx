@@ -1,3 +1,5 @@
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { useState } from "react";
 import { ChevronDown, CircleHelp } from "lucide-react";
 import { agreement } from "../../../../../contracts/ts/src/server-add.ts";
@@ -11,11 +13,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { cn } from "@/lib/utils";
 
 /** What the owner agrees to with the line: nobody has pasted it yet, so it names no server (contracts/machine.md §6.8). */
-const AGREED = agreement(["docker_install", "docker_start", "gpu_driver"], null)!;
+const agreed = (driver: boolean) => agreement(["docker_install", "docker_start", ...(driver ? (["gpu_driver"] as const) : [])], null)!;
 
 /** What the agreement says, and every change of the server behind its "?". */
 function Agreed() {
   const [all, setAll] = useState(false);
+  const AGREED = agreed(useStore(app, (s) => s.status?.awake?.includes("gpu_driver") === true));
   return (
     <div>
       <div className="flex items-start gap-1">

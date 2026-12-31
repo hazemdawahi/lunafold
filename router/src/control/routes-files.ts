@@ -8,7 +8,8 @@ import { sha256Hex } from "../lib/crypto.ts";
 import type { App } from "./app.ts";
 import { guardsWhileOff } from "./background.ts";
 import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
-import { withoutChunks, type NsRow } from "./files/engine.ts";
+import { hides, withoutChunks, type NsRow } from "./files/engine.ts";
+import { checkReads, unsigned } from "./files/signed.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
 import { readWithin } from "./files/within.ts";
 import { idemLookup, idemStore } from "./idem.ts";
@@ -52,7 +53,21 @@ export function filesPrincipal(p: Principal | null): FilesPrincipal & { deviceKi
   }
 }
 
-const nsOf = (req: Req, write = false): NsRow => req.app.files.access(filesPrincipal(req.principal), req.params["ns"]!, write);
+function nsOf(req: Req, write = false): NsRow {
+  const p = filesPrincipal(req.principal);
+  const n = req.app.files.access(p, req.params["ns"]!, write);
+  checkReads(req.app.trustList(), p);
+  return n;
+}
+/** A route for pieces. */
+const pieces = (serve: (req: Req) => ReturnType<typeof reply>) => (req: Req) => {
+  if (isDevice(req.principal)) checkReads(req.app.trustList(), filesPrincipal(req.principal));
+  return serve(req);
+};
+/** The hub has no key: what it would write or delete by itself no machine takes (files-api.md §8.10). */
+const signedOnly = (app: App): void => {
+  if (app.trustList() !== null) throw unsigned();
+};
 const pathParam = (req: Req, name = "path", allowRoot = false): string => {
   const p = req.query[name] ?? "";
   validatePath(p, allowRoot);
@@ -158,11 +173,12 @@ function history(req: Req) {
   const path = pathParam(req);
   const before = queryInt(req.query, "beforeSeq", { min: 1 }) ?? Number.MAX_SAFE_INTEGER;
   const limit = pageLimit(req.query, DEFAULTS.historyPageMax);
-  return reply(200, req.app.files.log.history(n.id, path, before, limit));
+  return reply(200, hides(n, path) ? { versions: [], nextBeforeSeq: null } : req.app.files.log.history(n.id, path, before, limit));
 }
 
 async function restore(req: Req) {
   const { app, at } = req;
+  signedOnly(app);
   const p = filesPrincipal(req.principal);
   const n = nsOf(req, true);
   const b = bodyOf(req);
@@ -185,13 +201,14 @@ async function restore(req: Req) {
   const goneOf = async (entries: Entry[]) => new Set(await app.maintenance.gone(entries.flatMap((e) => (e.chunks ?? []).map((c) => c.sha256))));
   const changesOut: Change[] = [];
   if (!recursive) {
-    const e = app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
+    const e = hides(n, path) ? null : app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
     if (e === undefined || e === null || app.files.log.hidden(n.id, n.head_seq, e)) {
       throw new FilesError("not_found", "the path did not exist at that seq (or it is outside retained history)", { path });
     }
     await goneOf([e]);
     changesOut.push(restoreChange(e, to, base));
   } else {
+    if (hides(n, path)) throw new FilesError("not_found", "the path did not exist at that seq", { path });
     // state.md §7.3 (D-332): a path that is gone comes back as the delete that removed it found it. `seq` names the
     // entry that stood there, at any commit from the one that wrote it to the one before that delete. A folder's own
     // entry is written once, when the folder is made, so "as it was right after `seq`" would bring back the folder of
@@ -204,7 +221,7 @@ async function restore(req: Req) {
     });
     // Versions beyond the newest ones that are kept are gone (state.md §7.2): those paths keep their current entry.
     const state = [...app.files.log.subtreeAt(n.id, path, asOf, current).values()]
-      .filter((e) => !app.files.log.beyond(n.id, n.head_seq, e))
+      .filter((e) => !hides(n, e.path) && !app.files.log.beyond(n.id, n.head_seq, e))
       .sort((x, y) => cmpCodePoints(x.path, y.path));
     if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });
     const gone = await goneOf(state);
@@ -225,16 +242,17 @@ async function restore(req: Req) {
 
 function restoreChange(e: Entry, path: string, base: Base): Change {
   if (e.kind === "dir") return { op: "mkdir", path, base, mtimeMs: e.mtimeMs };
-  const bytesFrom = e.bytesFrom ?? e.deviceId;
-  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target!, bytesFrom } as Change;
-  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId!, bytesFrom } as Change;
+  // A result stays one (state.md §10.5): without the mark every device would leave it at the router.
+  const of = { bytesFrom: e.bytesFrom ?? e.deviceId, ...(e.result === true && { result: true as const }) };
+  if (e.kind === "symlink") return { op: "put", path, base, kind: "symlink", size: e.size, mtimeMs: e.mtimeMs, contentId: e.contentId!, target: e.target!, ...of } as Change;
+  return { op: "put", path, base, kind: "file", size: e.size, mtimeMs: e.mtimeMs, exec: e.exec, chunks: e.chunks ?? [], crc32: e.crc32!, contentId: e.contentId!, ...of } as Change;
 }
 
 function deleted(req: Req) {
   const n = nsOf(req);
   const prefix = pathParam(req, "prefix", true);
   const files = req.app.files;
-  return reply(200, files.log.deleted(n.id, prefix, (p) => files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query)));
+  return reply(200, files.log.deleted(n.id, prefix, (p) => hides(n, p) || files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query), queryBool(req.query, "chunks")));
 }
 
 function conflicts(req: Req) {
@@ -263,10 +281,10 @@ function createLock(req: Req) {
   const reason = str(b, "reason", { pattern: /^(open_in_app|uploading|agent_writing|user|editing)$/ });
   const informational = reason === "editing" ? true : (optBool(b, "informational") ?? false);
   const timeoutS = b["timeoutS"] === undefined ? DEFAULTS.fileLockDefaultTtlS : int(b, "timeoutS", { min: 1 });
-  const entryNow = path === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, path);
+  const entryNow = req.app.files.stat(n, path);
   if (entryNow === null) {
     const parent = parentOf(path);
-    const pe = parent === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, parent);
+    const pe = req.app.files.stat(n, parent);
     if (pe === null || pe.kind !== "dir") throw new FilesError("parent_missing", "the parent directory does not exist", { path });
   }
   const lockReq: LockRequest = { path, depth, scope, kind: "advisory", reason: reason as LockRequest["reason"], informational, timeoutS, owner: null };
@@ -295,7 +313,7 @@ function deleteLock(req: Req) {
 
 function listGuards(req: Req) {
   const state = req.query["state"] === "all" ? "all" : "pending";
-  const guards = req.app.data.desk.guards(req.app.guards.list(state, req.at));
+  const guards = req.app.guardsShown(state, req.at, req.principal);
   return reply(200, { guards: req.app.sessionsOn ? guards : guardsWhileOff(guards, req.principal) });
 }
 
@@ -308,12 +326,14 @@ async function confirmGuard(req: Req) {
 
 async function rejectGuard(req: Req) {
   const p = req.principal;
-  return reply(200, { guard: await req.app.rejectGuard(req.params["id"]!, req.at, isDevice(p) ? p.id : null) });
+  // With a list only computers come here, and each answers for every server (auth.md §13.2).
+  return reply(200, { guard: await req.app.rejectGuard(req.params["id"]!, req.at, isDevice(p) && req.app.trustList() === null ? p.id : null) });
 }
 
 // -- purge (files-api.md §8.9) ------------------------------------------------------------------
 
 async function purge(req: Req) {
+  signedOnly(req.app);
   requireStepUp(req);
   const p = filesPrincipal(req.principal);
   const n = nsOf(req, true);
@@ -402,7 +422,7 @@ function file(req: Req) {
 function zip(req: Req) {
   const n = nsOf(req);
   const root = pathParam(req, "path", true);
-  const top = root === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, root);
+  const top = req.app.files.stat(n, root);
   if (top === null || top.kind !== "dir") notFound("no such directory", { path: root });
   const { caps } = req.app;
   const tooBig = (limitName: string, limit: number, actual: number): never => {
@@ -412,7 +432,7 @@ function zip(req: Req) {
   const rel = (p: string) => (root === "" ? p : p.slice(root.length + 1));
   // Names inside the zipped folder only: a folder that is itself called `._x` still zips.
   const skipped = (p: string) => rel(p).split("/").some((s) => s === ".DS_Store" || s.startsWith("._"));
-  const kept = all.filter((e) => !skipped(e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
+  const kept = all.filter((e) => !skipped(e.path) && !hides(n, e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
   if (kept.length > DEFAULTS.zipMaxEntries) tooBig("zipMaxEntries", DEFAULTS.zipMaxEntries, kept.length);
   const reads = kept.reduce((s, e) => s + chunkReads(e.chunks ?? [], req.app.env, req.app.moving), 0);
   if (reads > caps.zipMaxChunkReads) tooBig("zipMaxChunkReads", caps.zipMaxChunkReads, reads);
@@ -485,11 +505,11 @@ export function filesRoutes(): Route[] {
     route("POST", "/v1/guards/{id}/confirm", ["web", "admin"], confirmGuard),
     route("POST", "/v1/guards/{id}/reject", ["web", "admin", ...dev], rejectGuard),
     route("POST", "/v1/ns/{ns}/purge", ["web"], purge),
-    route("POST", "/v1/blobs/missing", [...devWeb], blobsMissing),
-    route("PUT", "/v1/blobs/{sha256}", [...devWeb], blobPut),
-    route("POST", "/v1/blobs/batch", [...devWeb], blobBatch),
-    route("GET", "/v1/blobs/{sha256}", [...devWeb], blobGet),
-    route("POST", "/v1/blobs/batch-get", [...dev], blobBatchGet),
+    route("POST", "/v1/blobs/missing", [...devWeb], pieces(blobsMissing)),
+    route("PUT", "/v1/blobs/{sha256}", [...devWeb], pieces(blobPut)),
+    route("POST", "/v1/blobs/batch", [...devWeb], pieces(blobBatch)),
+    route("GET", "/v1/blobs/{sha256}", [...devWeb], pieces(blobGet)),
+    route("POST", "/v1/blobs/batch-get", [...dev], pieces(blobBatchGet)),
     route("GET", "/v1/ns/{ns}/file", [...devWeb], file),
     route("GET", "/v1/ns/{ns}/zip", [...devWeb], zip),
   ];

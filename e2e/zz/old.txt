@@ -1,0 +1,936 @@
+diff --git b/app/internal/contract/filesapi.go a/app/internal/contract/filesapi.go
+index 1870313c5..f901b7860 100644
+--- b/app/internal/contract/filesapi.go
++++ a/app/internal/contract/filesapi.go
+@@ -156,9 +156,6 @@ type IndexPage struct {
+ 	// Gone are the signed deletes of the paths that the page covers and that have no entry, in the order of the paths
+ 	// (state.md §18.6). A path that is in neither says nothing.
+ 	Gone []SignedGone `json:"gone,omitempty"`
+-	// Kept are the folders of this space that are kept on one computer, only for a server: nothing at or below them is in the
+-	// answer (keep-here.md §5).
+-	Kept []string `json:"kept,omitempty"`
+ }
+ 
+ // SignedGone is all that is left of a deleted path: its signed delete (files-api.md §8.10). An item of details.conflicts of a
+diff --git b/app/internal/contract/pathrules.go a/app/internal/contract/pathrules.go
+index 5cb00cabc..f1646db13 100644
+--- b/app/internal/contract/pathrules.go
++++ a/app/internal/contract/pathrules.go
+@@ -20,7 +20,7 @@ var (
+ 	// Behind the lists stands what the profiles of the agents name, the owner's sign-ins and an agent's files in a project: a
+ 	// workspace can hold such a folder.
+ 	NeverSyncedPatterns = append([]string{
+-		".env", ".env.*", ".env-*", ".env_*", ".flaskenv", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
++		".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
+ 		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials*",
+ 		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
+ 		".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
+@@ -48,11 +48,8 @@ var (
+ 		"rclone.conf", ".streamlit/secrets.toml", "client_secret.json", "client_secrets.json",
+ 		"client_secret_*.apps.googleusercontent.com.json",
+ 	}, ofAgents(func(p AgentProfile) []string { return p.Home.CredentialFiles })...)
+-	NeverSyncedExceptions = []string{
+-		".env.example", ".env.sample", ".env.template", ".env-example", ".env-sample", ".env-template", ".env_example", ".env_sample",
+-		".env_template", ".env-*.example", ".env-*.sample", ".env-*.template", ".env_*.example", ".env_*.sample", ".env_*.template",
+-	}
+-	ProtectedPatterns = append([]string{
++	NeverSyncedExceptions = []string{".env.example", ".env.sample", ".env.template"}
++	ProtectedPatterns     = append([]string{
+ 		".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
+ 	}, ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.Protect })...)
+ 	ProtectedExceptions = []string{
+@@ -99,22 +96,8 @@ func ofAgents(names func(AgentProfile) []string) (all []string) {
+ 
+ // CopyEnding is what a conflict copy (state.md §8), a file manager, a browser, an editor or a person adds
+ // to the name of a copy, before its last extension or at its end (§10.3, D-561), matched without regard to
+-// case. The name it is a copy of is groups 1 and 2. The words are those of Finder and Explorer in the languages of
+-// examples/state/CopyNames.json. A number after a word without a space is only one that is written against it: with a
+-// space too, one name could be read in many ways, and a long one would take for ever.
+-const CopyEnding = `^(.+?)(?: \([^()]*\)|\(\d+\)|(?: [-–—] |[ ._-])(?:\d+|copy|kopie|copie|copia|cópia|kopia|kopi|kopya|kopyas[ıi]|копия|bak|backup|old|orig|save)|(?: [-–—] |[ ._-])?(?:の?コピー|的?副本|的?拷[贝貝]|複製|复制|복사본)\d*|(?:\.~\d+)?~)+(\.[^.]*)?$`
+-
+-// CopyNames is examples/state/CopyNames.json: names of copies, and of files that are none, by language. Go and TypeScript run all.
+-type CopyNames struct {
+-	Cases []CopyName `json:"cases"`
+-}
+-
+-// CopyName is one of them, and whether it is never synced.
+-type CopyName struct {
+-	From        string `json:"from"`
+-	Path        string `json:"path"`
+-	NeverSynced bool   `json:"neverSynced"`
+-}
++// case. The name it is a copy of is groups 1 and 2.
++const CopyEnding = `^(.+?)(?: \([^()]*\)|\(\d+\)|(?: - |[ ._-])(?:\d+|copy|bak|backup|old|orig|save)|(?:\.~\d+)?~)+(\.[^.]*)?$`
+ 
+ // PathRules is the shape of examples/state/PathRules.json (state.json PathRules).
+ type PathRules struct {
+@@ -174,22 +157,16 @@ func WithoutCopyEnding(p string) string {
+ }
+ 
+ // mayBeCopy is false for a string that CopyEnding cannot match: every ending has a space, a "(" or a "~" in
+-// it, or starts with ".", "_" or "-" and a digit or a word's first letter, or is one of the words that need nothing before them.
++// it, or starts with ".", "_" or "-" and a digit or a word's first letter.
+ func mayBeCopy(s string) bool {
+ 	for i := range len(s) {
+ 		switch s[i] {
+ 		case ' ', '(', '~':
+ 			return true
+ 		case '.', '_', '-':
+-			if i+1 < len(s) && strings.IndexByte("0123456789bckosBCKOS\xd0", s[i+1]) >= 0 { // \xd0: the first byte of a Cyrillic к
++			if i+1 < len(s) && strings.IndexByte("0123456789bcosBCOS", s[i+1]) >= 0 {
+ 				return true
+ 			}
+-		case 0xe3, 0xe5, 0xe6, 0xe8, 0xeb: // the first bytes of these words
+-			for _, w := range [...]string{"コピー", "副本", "拷", "複製", "复制", "복사본"} {
+-				if strings.HasPrefix(s[i:], w) {
+-					return true
+-				}
+-			}
+ 		}
+ 	}
+ 	return false
+diff --git b/app/internal/contract/state.go a/app/internal/contract/state.go
+index 97d0d2932..2193dd5fb 100644
+--- b/app/internal/contract/state.go
++++ a/app/internal/contract/state.go
+@@ -310,9 +310,6 @@ type ChangesPage struct {
+ 	Changes   []ChangeRecord `json:"changes"`
+ 	NextSince int64          `json:"nextSince"`
+ 	HasMore   bool           `json:"hasMore"`
+-	// Kept are the folders of this space that are kept on one computer, only for a server: nothing at or below them is in the
+-	// answer (keep-here.md §5).
+-	Kept []string `json:"kept,omitempty"`
+ }
+ 
+ // HistoryOp (state.json HistoryOp).
+diff --git b/app/internal/runtime/cli/trust.go a/app/internal/runtime/cli/trust.go
+index f10b1ad90..c0e08bbbc 100644
+--- b/app/internal/runtime/cli/trust.go
++++ a/app/internal/runtime/cli/trust.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"net/http"
+ 	"os"
+ 	"path"
+ 	"time"
+@@ -214,7 +215,13 @@ func trustServer(ctx context.Context, e *Env, in []byte) (any, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	s, err := e.computer(api, d, a).AddServer(ctx, asks.Server, asks.Name, asks.FreeBytes, folderBytes(ctx, api))
++	var need int64
++	if spaces, err := hubSpaces(ctx, api); err == nil { // only for the words of the question
++		for _, s := range spaces {
++			need += s.TotalBytes
++		}
++	}
++	s, err := e.computer(api, d, a).AddServer(ctx, asks.Server, asks.Name, asks.FreeBytes, need)
+ 	if stop := (*joining.Stop)(nil); errors.As(err, &stop) && stop.Code == joining.CodeScreen {
+ 		return nil, &joining.Stop{Code: stop.Code, What: stop.What, Fix: "run the same command in a terminal of your own"}
+ 	}
+@@ -338,11 +345,8 @@ func projectsWithValues(ctx context.Context, api *routerapi.Client, m contract.M
+ 	return out
+ }
+ 
+-// folderBytes is what a server gets of the folder, without the private projects; below 0: the hub does not say.
+-func folderBytes(ctx context.Context, api *routerapi.Client) int64 {
+-	st, err := api.Status(ctx)
+-	if err != nil || st.Folder == nil {
+-		return -1
+-	}
+-	return st.Folder.Bytes
++func hubSpaces(ctx context.Context, api *routerapi.Client) ([]contract.Space, error) {
++	var out contract.SpacesResponse
++	_, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/spaces", Retry: true}, &out)
++	return out.Spaces, err
+ }
+diff --git b/app/internal/runtime/joining/remove.go a/app/internal/runtime/joining/remove.go
+index 447d35321..c6c65bc54 100644
+--- b/app/internal/runtime/joining/remove.go
++++ a/app/internal/runtime/joining/remove.go
+@@ -82,7 +82,7 @@ func (c *Computer) Remove(ctx context.Context, name string, r Removal) (err erro
+ 		return err
+ 	}
+ 	if c.Disk.Unsent() {
+-		c.Ask.Tell("It counts on this computer. Your other machines hear of it when your cloud account answers. Until then " + m.Name + " still gets what is new.")
++		c.Ask.Tell("It counts on this computer. Your other machines hear of it when your cloud account answers.")
+ 	}
+ 	if r.SignAgain != nil {
+ 		if err := r.SignAgain(ctx, m.ID); err != nil {
+diff --git b/app/internal/runtime/joining/server.go a/app/internal/runtime/joining/server.go
+index 9aba5ff09..d7e01c33a 100644
+--- b/app/internal/runtime/joining/server.go
++++ a/app/internal/runtime/joining/server.go
+@@ -22,7 +22,7 @@ type Server struct {
+ }
+ 
+ // AddServer asks whether a server gets the whole folder and signs the list with it. free is its room, nil: not known; need
+-// how big the folder is, below 0: the hub did not say. A server that is on the list with the folder is asked about no second time.
++// how big the folder is, 0: not known. A server that is on the list with the folder is asked about no second time.
+ func (c *Computer) AddServer(ctx context.Context, k contract.RunnerKeys, name string, free *int64, need int64) (s Server, err error) {
+ 	defer func() { err = stopOf(err) }()
+ 	if k.V != 1 {
+@@ -64,9 +64,7 @@ func (c *Computer) AddServer(ctx context.Context, k contract.RunnerKeys, name st
+ 			name = freeName(c.Disk.List(), name)
+ 		}
+ 		var lines []string
+-		if need < 0 {
+-			lines = append(lines, "The size of your folder is not known now.")
+-		} else if free != nil && need > 0 {
++		if free != nil && need > 0 {
+ 			if *free < need {
+ 				return s, &Stop{CodeRoom, fmt.Sprintf("%s has %s free, and your folder needs %s. %s", name, statustext.Size(*free), statustext.Size(need), no), "make room there, then add it again"}
+ 			}
+diff --git b/app/internal/sync/apply.go a/app/internal/sync/apply.go
+index 0bb8d5847..759a6d7fc 100644
+--- b/app/internal/sync/apply.go
++++ a/app/internal/sync/apply.go
+@@ -140,7 +140,9 @@ func (e *engine) pull(ctx context.Context) (err error) {
+ 		return e.relist(ctx, false)
+ 	}
+ 	for ; ; since = e.feedPos {
+-		page, err := e.hubChanges(ctx, since, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
++		cctx, cancel := context.WithTimeout(ctx, opTimeout)
++		page, err := e.s.deps.Storage.Changes(cctx, e.ns, since, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
++		cancel()
+ 		if contract.IsCode(err, contract.CodeFeedExpired) {
+ 			e.log.Info("change feed expired; listing the index again", "since", since)
+ 			e.compareSoon()
+@@ -418,7 +420,9 @@ func (e *engine) listAll(ctx context.Context) (out []contract.Entry, gone []cont
+ 	asOf := int64(-1)
+ 	cursor := ""
+ 	for {
+-		page, err := e.hubIndex(ctx, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax, Within: e.within()})
++		cctx, cancel := context.WithTimeout(ctx, opTimeout)
++		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax, Within: e.within()})
++		cancel()
+ 		if err != nil {
+ 			return nil, nil, 0, err
+ 		}
+diff --git b/app/internal/sync/keep.go a/app/internal/sync/keep.go
+index bbe94ab56..d5f011be1 100644
+--- b/app/internal/sync/keep.go
++++ a/app/internal/sync/keep.go
+@@ -2,7 +2,6 @@ package sync
+ 
+ import (
+ 	"bytes"
+-	"cmp"
+ 	"context"
+ 	"io"
+ 	"maps"
+@@ -982,7 +981,7 @@ func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) e
+ 		if root != l.Path && root != l.HubPath && !e.routerHad(root) {
+ 			continue // an old name that the router never heard
+ 		}
+-		if err := e.indexBelow(ctx, root, l.Still, theirs, deleted); err != nil {
++		if err := e.indexBelow(ctx, root, theirs, deleted); err != nil {
+ 			return err
+ 		}
+ 		asked = append(asked, root)
+@@ -1117,7 +1116,9 @@ func (e *engine) writerOf(ctx context.Context, seq int64, known map[int64]string
+ 	if w := known[seq]; w != "" {
+ 		return w, nil
+ 	}
+-	page, err := e.hubChanges(ctx, seq-1, contract.ChangesOptions{Limit: 1})
++	cctx, cancel := context.WithTimeout(ctx, opTimeout)
++	defer cancel()
++	page, err := e.s.deps.Storage.Changes(cctx, e.ns, seq-1, contract.ChangesOptions{Limit: 1})
+ 	if err != nil && !contract.IsCode(err, contract.CodeFeedExpired) {
+ 		return "", err
+ 	}
+@@ -1128,46 +1129,15 @@ func (e *engine) writerOf(ctx context.Context, seq int64, known map[int64]string
+ 	return known[seq], nil
+ }
+ 
+-// The index and the feed, as every part of the engine asks for them.
+-
+-func (e *engine) hubIndex(ctx context.Context, o contract.IndexOptions) (contract.IndexPage, error) {
+-	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+-	defer cancel()
+-	page, err := e.s.deps.Storage.Index(ctx, e.ns, o)
+-	return page, cmp.Or(err, e.knowsKept(page.Kept))
+-}
+-
+-func (e *engine) hubChanges(ctx context.Context, since int64, o contract.ChangesOptions) (contract.ChangesPage, error) {
+-	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+-	defer cancel()
+-	page, err := e.s.deps.Storage.Changes(ctx, e.ns, since, o)
+-	return page, cmp.Or(err, e.knowsKept(page.Kept))
+-}
+-
+-// knowsKept refuses a page that leaves out a closed folder of which this server has no entry yet (keep-here.md §6): what is missing there
+-// would look deleted, and the position would pass changes that nobody saw. The entry comes in a moment, and the page is asked for again.
+-func (e *engine) knowsKept(kept []string) error {
+-	for _, p := range kept {
+-		if e.keepOf(p, true) != contract.KeepKept {
+-			return contract.NewError(contract.CodeUnavailable, "sync: a folder is kept on one computer now, and this server's list does not have it yet")
+-		}
+-	}
+-	return nil
+-}
+-
+-// indexBelow adds the router's entries at and below root, and its signed deletes there. still: what another entry keeps, too.
+-func (e *engine) indexBelow(ctx context.Context, root string, still func(p string) bool, to map[string]*contract.Entry, gone map[string]*contract.SignedGone) error {
++// indexBelow adds the router's entries at and below root, and its signed deletes there.
++func (e *engine) indexBelow(ctx context.Context, root string, to map[string]*contract.Entry, gone map[string]*contract.SignedGone) error {
+ 	for cursor := ""; ; {
+-		page, err := e.hubIndex(ctx, contract.IndexOptions{Prefix: root, Cursor: cursor, Limit: contract.PageMax})
++		cctx, cancel := context.WithTimeout(ctx, opTimeout)
++		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: root, Cursor: cursor, Limit: contract.PageMax})
++		cancel()
+ 		if err != nil {
+ 			return err
+ 		}
+-		for _, p := range page.Kept { // the answer leaves it out, and it would look deleted
+-			at, folder := contract.WideKey(p), contract.WideKey(root)
+-			if (isUnder(folder, at) || isUnder(at, folder)) && (still == nil || !still(p)) {
+-				return contract.NewError(contract.CodeUnavailable, "sync: this folder, or one in it or around it, was closed again")
+-			}
+-		}
+ 		for i := range page.Entries {
+ 			if en := &page.Entries[i]; isUnder(en.Path, root) {
+ 				to[en.Path] = en
+diff --git b/app/internal/sync/signed_ahead.go a/app/internal/sync/signed_ahead.go
+index ba4a02f4a..b082ecef8 100644
+--- b/app/internal/sync/signed_ahead.go
++++ a/app/internal/sync/signed_ahead.go
+@@ -190,7 +190,9 @@ func (e *engine) readAhead(ctx context.Context) error {
+ 		since = min(since, last.Seq-1)
+ 	}
+ 	for more := true; more; {
+-		page, err := e.hubChanges(ctx, since, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
++		cctx, cancel := context.WithTimeout(ctx, opTimeout)
++		page, err := e.s.deps.Storage.Changes(cctx, e.ns, since, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
++		cancel()
+ 		other := false // the hub's storage went back since the last pull
+ 		if err == nil && last.Seq > 0 {
+ 			same, reached := last.in(page)
+diff --git b/app/internal/sync/signed_in.go a/app/internal/sync/signed_in.go
+index 3d01965c9..c40ed459b 100644
+--- b/app/internal/sync/signed_in.go
++++ a/app/internal/sync/signed_in.go
+@@ -698,11 +698,13 @@ func (e *engine) hubWentBack(seq int64) {
+ 
+ // indexNow is what the hub says of p now: its entry, or the signed delete of it. Nothing of it is checked.
+ func (e *engine) indexNow(ctx context.Context, p string) (*contract.Entry, *contract.SignedGone, error) {
++	cctx, cancel := context.WithTimeout(ctx, opTimeout)
++	defer cancel()
+ 	within := e.within()
+ 	if e.notHere(p, true) {
+ 		within = []string{p} // the .git file of a project that is to come (projectsOf)
+ 	}
+-	page, err := e.hubIndex(ctx, contract.IndexOptions{Prefix: p, Limit: 1, Within: within})
++	page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: p, Limit: 1, Within: within})
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+diff --git b/app/internal/sync/signed_last.go a/app/internal/sync/signed_last.go
+index 612f3b662..906fbedff 100644
+--- b/app/internal/sync/signed_last.go
++++ a/app/internal/sync/signed_last.go
+@@ -67,7 +67,9 @@ func (e *engine) recordAt(ctx context.Context, seq int64) lastRecord {
+ 	if seq <= 0 {
+ 		return lastRecord{}
+ 	}
+-	page, err := e.hubChanges(ctx, seq-1, contract.ChangesOptions{Limit: 1, Within: e.within()})
++	cctx, cancel := context.WithTimeout(ctx, opTimeout)
++	defer cancel()
++	page, err := e.s.deps.Storage.Changes(cctx, e.ns, seq-1, contract.ChangesOptions{Limit: 1, Within: e.within()})
+ 	if err != nil || len(page.Changes) == 0 || page.Changes[0].Seq != seq {
+ 		return lastRecord{}
+ 	}
+diff --git b/app/internal/sync/signed_open.go a/app/internal/sync/signed_open.go
+index 4940fd8cf..fc5a3dcbf 100644
+--- b/app/internal/sync/signed_open.go
++++ a/app/internal/sync/signed_open.go
+@@ -66,7 +66,7 @@ func (e *engine) opened(ctx context.Context, l contract.Lift, theirs map[string]
+ 	}
+ 	if theirs[p] == nil && deleted[p] == nil { // the folder is a copy, and the one that the hub had is elsewhere
+ 		theirs, deleted = maps.Clone(theirs), maps.Clone(deleted)
+-		if err := e.indexBelow(ctx, p, l.Still, theirs, deleted); err != nil {
++		if err := e.indexBelow(ctx, p, theirs, deleted); err != nil {
+ 			return err
+ 		}
+ 	}
+diff --git b/app/internal/sync/used.go a/app/internal/sync/used.go
+index d48912208..d2157a732 100644
+--- b/app/internal/sync/used.go
++++ a/app/internal/sync/used.go
+@@ -162,7 +162,9 @@ func (e *engine) setUsed(used, coming []string) error {
+ func (e *engine) readIndex(ctx context.Context, within []string, limit int, more func([]contract.Entry) bool) error {
+ 	rule, cursor := contract.NewWithin(within, e.s.id.caseInsensitive(e.ns)), ""
+ 	for {
+-		page, err := e.hubIndex(ctx, contract.IndexOptions{Cursor: cursor, Limit: limit, Within: within})
++		cctx, cancel := context.WithTimeout(ctx, opTimeout)
++		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Cursor: cursor, Limit: limit, Within: within})
++		cancel()
+ 		if err != nil {
+ 			return err
+ 		}
+diff --git b/router/src/control/app.ts a/router/src/control/app.ts
+index 35fd8cbd9..71d0e6edf 100644
+--- b/router/src/control/app.ts
++++ a/router/src/control/app.ts
+@@ -186,7 +186,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
+     this.rate = new RateLimiter(this.db, this.warnings);
+     this.auth = new Auth(this.db, this.rate, this.origin);
+     this.devices = new Devices(this.db, (deviceId) => this.hub.infoOf(deviceId), this.awake);
+-    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn, this.awake, (p, ns) => this.keep.sight(p, ns));
++    this.files = new FilesEngine(this.db, (ns, path, lock) => this.lockChanged(ns, path, lock), env.BLOBS === undefined ? undefined : DEFAULTS.doSessionVersionsMax, this.sessionsOn, this.awake);
+     this.keep = new Keep(this);
+     this.lists = new Lists(this);
+     this.projects = new Projects(this.db, this.files, this.warnings, () => this.sessions.sessions(), (ns) => this.devices.serversOf(ns), this.sessionsOn, (ns, path) => this.keep.closed(ns, path));
+@@ -783,9 +783,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
+ 
+   /** SHOULD `lock.changed` (stream.md §5) to devices. */
+   private lockChanged(ns: string, path: string, lock: Lock | null): void {
+-    const msg = { type: "lock.changed", namespace: ns, path, lock };
+-    if (this.keep.closed(ns, path)) this.hub.toLaptops(msg); // no server hears a path in there (keep-here.md §5)
+-    else this.hub.toDevices(msg);
++    this.hub.toDevices({ type: "lock.changed", namespace: ns, path, lock });
+   }
+ 
+   /**
+@@ -1020,7 +1018,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
+   }
+ 
+   /** `names`: as for `deviceView`. */
+-  status(at: number, names = false, to: Principal | null = null): DeploymentStatus {
++  status(at: number, names = false): DeploymentStatus {
+     const settings = this.settings();
+     const ownerYes = yesStatus(this, (id) => this.devices.get(id)?.revokedAt === null);
+     const newest = passkeys(this).at(-1);
+@@ -1066,7 +1064,7 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
+       ...(servers.length === 0 ? {} : { machines: servers.map((d) => this.machine.view(at, d)) }),
+       spaces: this.files.spaces(),
+       sync: { namespaces: this.files.namespaces().map((n) => ({ namespace: n.id, headSeq: n.head_seq, trackedFiles: n.tracked_files, totalBytes: n.total_bytes })) },
+-      guards: this.guardsShown("pending", at, to),
++      guards: this.guardsShown("pending", at),
+       sessions: counts,
+       warnings,
+       ...(ownerYes === null ? {} : { ownerYes }),
+@@ -1085,11 +1083,8 @@ export class App implements SessionsHost, MachineHost, NotifyHost {
+   }
+ 
+   /** The deletes that wait, without those in an agent's namespace while no device reaches one. */
+-  guardsShown(state: "all" | "pending", at: number, to: Principal | null = null): GuardConfirmation[] {
+-    const guards = this.data.guards(this.guards.list(state, at)).map((g) => {
+-      const sight = this.keep.sight(to, g.namespace);
+-      return sight === undefined ? g : { ...g, samplePaths: g.samplePaths.filter((p) => !sight.hides(p)) };
+-    });
++  guardsShown(state: "all" | "pending", at: number): GuardConfirmation[] {
++    const guards = this.data.guards(this.guards.list(state, at));
+     return this.awake("agent_state") ? guards : guards.filter((g) => !isAgentNs(g.namespace));
+   }
+ 
+diff --git b/router/src/control/files/commit.ts a/router/src/control/files/commit.ts
+index 1c92c3f9d..5549c1455 100644
+--- b/router/src/control/files/commit.ts
++++ a/router/src/control/files/commit.ts
+@@ -365,7 +365,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
+   const targets: LockTarget[] = [];
+   for (const c of changes) {
+     if (c.op === "move") targets.push({ path: c.from, recursive: true }, { path: c.to, recursive: true });
+-    else if (c.op === "copy") targets.push({ path: c.to, recursive: true }, ...(n.sight === undefined ? [] : [{ path: c.from, recursive: true }])); // a copy reads (keep-here.md §5)
++    else if (c.op === "copy") targets.push({ path: c.to, recursive: true });
+     else targets.push({ path: c.path, recursive: c.op === "delete" });
+   }
+   env.closed(ns, targets, at);
+diff --git b/router/src/control/files/engine.ts a/router/src/control/files/engine.ts
+index 27b921002..2bb64a359 100644
+--- b/router/src/control/files/engine.ts
++++ a/router/src/control/files/engine.ts
+@@ -10,17 +10,10 @@ import { CommitLog } from "./log.ts";
+ import { Locks } from "./locks.ts";
+ import { Props } from "./props.ts";
+ import { cmpCodePoints, inSubtree, joinPath, nameOf, parentOf, Tree, type Item } from "./tree.ts";
+-import { carries, within, type Sight } from "./within.ts";
++import { carries, within } from "./within.ts";
+ 
+-/** Which paths a server hears of: those of its list, if it has one, and none that is hidden from it (keep-here.md §5). */
+-function hearsOf(n: NsRow, list: readonly string[] | null): ReturnType<typeof within> {
+-  const belongs = within(list, n.case_insensitive === 1);
+-  return n.sight === undefined ? belongs : (path, folder) => !hides(n, path) && belongs(path, folder);
+-}
+-/** An entry for a server: a conflict copy names its file only where the server may hear of that (server-projects.md §2). */
++/** An entry for a server with a list: a conflict copy names its file only where the server may hear of that (server-projects.md §2). */
+ const heard = (e: Entry, belongs: ReturnType<typeof within>): Entry => (!e.conflictOf || belongs(e.conflictOf.path, false) ? e : { ...e, conflictOf: null });
+-/** Beside what was left out: a device that does not know yet that these are closed uses none of it (keep-here.md §6). */
+-const closedIn = (n: NsRow): { kept?: string[] } => (n.sight === undefined ? {} : { kept: n.sight.closed });
+ 
+ /** The namespace of an agent's sessions and state (state.md §13.2); it is there once a session of the agent registered. */
+ export const agentNs = (kind: string): string => `agt_${kind}`;
+@@ -41,13 +34,8 @@ export interface NsRow {
+   changes: number;
+   /** The last commit that the list of projects took in (state.md §17.3): a router from before projects leaves it behind. */
+   proj_seq: number;
+-  /** What the caller of `access` does not see; in no table. */
+-  sight?: Sight;
+ }
+ 
+-/** Whether the caller that `n` was given to does not see this path. */
+-export const hides = (n: NsRow, path: string): boolean => n.sight?.hides(path) ?? false;
+-
+ export const withoutChunks = (e: Entry): Entry => {
+   const { chunks: _c, ...rest } = e;
+   return rest as Entry;
+@@ -87,7 +75,6 @@ export class FilesEngine {
+     sessionVersionsMax?: number,
+     private readonly sessionsOn = true,
+     private readonly awake: Awake = () => true,
+-    private readonly sight: (p: FilesPrincipal & { deviceKind?: string }, ns: string) => Sight | undefined = () => undefined,
+   ) {
+     this.tree = new Tree(db);
+     this.gone = new Tree<SignedGone>(db, "gone");
+@@ -175,8 +162,7 @@ export class FilesEngine {
+     const n = this.nsRow(ns);
+     if (n === null) throw new FilesError("not_found", "no such namespace", { namespace: ns });
+     if (n.kind === "agent" && p.kind !== "device") throw new FilesError("forbidden", "only devices reach agent namespaces");
+-    const sight = this.sight(p, ns);
+-    return sight === undefined ? n : { ...n, sight };
++    return n;
+   }
+ 
+   rootEntry(n: NsRow): Entry {
+@@ -201,14 +187,12 @@ export class FilesEngine {
+   stat(n: NsRow, path: string, atSeq?: number): Entry | null {
+     validatePath(path, true);
+     if (path === "") return this.rootEntry(n);
+-    if (hides(n, path)) return null;
+-    const heardOf = (e: Entry | null): Entry | null => e && heard(e, hearsOf(n, null));
+     const current = this.tree.get(n.id, path);
+-    if (atSeq === undefined) return heardOf(current);
++    if (atSeq === undefined) return current;
+     if (atSeq < 0 || atSeq > n.head_seq) return null;
+     const e = this.log.stateAt(n.id, path, atSeq, current, this.log.oldestSeq(n.id, n.head_seq));
+     if (e != null && this.log.hidden(n.id, n.head_seq, e)) return null;
+-    return heardOf(e ?? null);
++    return e ?? null;
+   }
+ 
+   /**
+@@ -217,13 +201,10 @@ export class FilesEngine {
+    */
+   listDir(n: NsRow, dir: string, cursor: string | null, limit: number): { dir: Entry; entries: Entry[]; nextCursor: string | null; asOfSeq: number } {
+     validatePath(dir, true);
+-    const d = dir === "" ? this.rootEntry(n) : hides(n, dir) ? null : this.tree.get(n.id, dir);
++    const d = dir === "" ? this.rootEntry(n) : this.tree.get(n.id, dir);
+     if (d === null || d.kind !== "dir") throw new FilesError("not_found", "no such directory", { path: dir });
+-    const belongs = hearsOf(n, null);
+     const kids = this.tree
+       .children(n.id, dir)
+-      .filter((e) => !hides(n, e.path))
+-      .map((e) => heard(e, belongs))
+       .sort((a, b) => ((a.kind === "dir") !== (b.kind === "dir") ? (a.kind === "dir" ? -1 : 1) : cmpCodePoints(a.path, b.path)));
+     let start = 0;
+     if (cursor !== null) {
+@@ -241,11 +222,11 @@ export class FilesEngine {
+    * only what belongs to it comes, and a folder without any of that is not read. `gone`: the signed deletes of the paths that
+    * the page covers and that have no entry; a page is full when both together have `limit` lines (state.md §18.6).
+    */
+-  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null): { asOfSeq: number; entries: Entry[]; gone?: SignedGone[]; nextCursor: string | null; kept?: string[] } {
++  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null): { asOfSeq: number; entries: Entry[]; gone?: SignedGone[]; nextCursor: string | null } {
+     validatePath(prefix, true);
+     const out: (Entry | SignedGone)[] = [];
+     const after = (p: string) => cursor === null || cmpCodePoints(p, cursor) > 0;
+-    const belongs = hearsOf(n, list);
++    const belongs = within(list, n.case_insensitive === 1);
+     // The folders with a signed delete somewhere below, by the folder above them: their own entries can be gone too.
+     const deleted = new Map<string, Set<string>>();
+     const withGone = new Set(this.gone.dirs(n.id, prefix));
+@@ -300,14 +281,13 @@ export class FilesEngine {
+     const page = out.slice(0, limit);
+     const entries = page.filter((e): e is Entry => "kind" in e).map((e) => heard(e, belongs));
+     const gone = page.filter((e): e is SignedGone => !("kind" in e));
+-    return { asOfSeq: n.head_seq, entries, ...(gone.length > 0 && { gone }), nextCursor: more ? page[page.length - 1]!.path : null, ...closedIn(n) };
++    return { asOfSeq: n.head_seq, entries, ...(gone.length > 0 && { gone }), nextCursor: more ? page[page.length - 1]!.path : null };
+   }
+ 
+   conflicts(n: NsRow, cursor: string | null, limit: number): { items: Entry[]; nextCursor: string | null } {
+     const all = this.tree
+       .descendants(n.id, "")
+-      .filter((e) => e.conflictOf !== null && !hides(n, e.path))
+-      .map((e) => heard(e, hearsOf(n, null)))
++      .filter((e) => e.conflictOf !== null)
+       .sort((a, b) => cmpCodePoints(a.path, b.path));
+     const start = cursor === null ? 0 : all.findIndex((e) => cmpCodePoints(e.path, cursor) > 0);
+     const from = start < 0 ? all.length : start;
+@@ -319,15 +299,15 @@ export class FilesEngine {
+    * The feed (state.md §6). With a server's list only what belongs to it; the position counts the rest too, and a page ends
+    * with the delete of a project's folder (server-projects.md §2).
+    */
+-  changes(n: NsRow, since: number, limit: number, compact: boolean, list: readonly string[] | null = null): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean; kept?: string[] } {
++  changes(n: NsRow, since: number, limit: number, compact: boolean, list: readonly string[] | null = null): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean } {
+     const oldest = this.log.oldestSeq(n.id, n.head_seq);
+     if (since < n.head_seq && since + 1 < oldest) throw new FilesError("feed_expired", "the change feed no longer reaches that seq", { oldestSeq: oldest });
+-    if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false, ...closedIn(n) };
++    if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false };
+     const { records, more } = this.log.after(n.id, since, limit, 4 * 1024 * 1024);
+     let changes = records.map(CommitLog.toChangeRecord);
+     let [nextSince, hasMore] = [records.at(-1)?.seq ?? since, more];
+-    if (list !== null || n.sight !== undefined) {
+-      const belongs = hearsOf(n, list);
++    if (list !== null) {
++      const belongs = within(list, n.case_insensitive === 1);
+       changes = changes.flatMap((c) => {
+         const items = c.items
+           .filter((it) => belongs(it.path, it.entry === null || it.entry.kind === "dir"))
+@@ -335,7 +315,7 @@ export class FilesEngine {
+         return items.length === 0 ? [] : [{ ...c, items, message: items.length === c.items.length ? c.message : null }];
+       });
+       // What comes to the place of a project that went can be another one: the server asks for it with its list as it is then.
+-      const carrying = carries(list ?? [""], n.case_insensitive === 1);
++      const carrying = carries(list, n.case_insensitive === 1);
+       const end = changes.findIndex((c) => c.items.some((it) => it.op === "delete" && carrying(it.path)));
+       if (end >= 0 && changes[end]!.seq < nextSince) {
+         [nextSince, hasMore] = [changes[end]!.seq, true];
+@@ -350,16 +330,16 @@ export class FilesEngine {
+         .map((c, i) => ({ ...c, items: c.items.filter((it) => latest.get(it.path) === i) }))
+         .filter((c) => c.items.length > 0 || c === changes[changes.length - 1]);
+     }
+-    return { head: n.head_seq, changes, nextSince, hasMore, ...closedIn(n) };
++    return { head: n.head_seq, changes, nextSince, hasMore };
+   }
+ 
+   /** Locks on `dir` and its direct children (files-api.md §7.2). */
+   dirLocks(n: NsRow, dir: string, p: FilesPrincipal, at: number) {
+-    return this.locks.list(n.id, at, (l) => (l.path === dir || parentOf(l.path) === dir) && !hides(n, l.path), p);
++    return this.locks.list(n.id, at, (l) => l.path === dir || parentOf(l.path) === dir, p);
+   }
+ 
+   locksUnder(n: NsRow, prefix: string, p: FilesPrincipal, at: number) {
+-    return this.locks.list(n.id, at, (l) => (prefix === "" || inSubtree(prefix, l.path)) && !hides(n, l.path), p);
++    return this.locks.list(n.id, at, (l) => prefix === "" || inSubtree(prefix, l.path), p);
+   }
+ 
+   /** Deletes the locks, lock tombstones and seen records of a principal (auth.md §7, §11). */
+diff --git b/router/src/control/files/log.ts a/router/src/control/files/log.ts
+index dacfc595c..e41e9a1a8 100644
+--- b/router/src/control/files/log.ts
++++ a/router/src/control/files/log.ts
+@@ -425,8 +425,8 @@ export class CommitLog {
+     return state;
+   }
+ 
+-  /** Paths whose latest log record is a delete (state.md §7.3), newest first. `leftOut`: it is current, or the caller does not see it. */
+-  deleted(ns: string, prefix: string, leftOut: (p: string) => boolean, cursor: string | null, limit: number, chunks = false): { items: DeletedItem[]; nextCursor: string | null } {
++  /** Paths whose latest log record is a delete and that are not current (state.md §7.3), newest first. */
++  deleted(ns: string, prefix: string, exists: (p: string) => boolean, cursor: string | null, limit: number, chunks = false): { items: DeletedItem[]; nextCursor: string | null } {
+     const seen = new Set<string>();
+     const out: (DeletedItem & { key: string })[] = [];
+     let before = Number.MAX_SAFE_INTEGER;
+@@ -439,7 +439,7 @@ export class CommitLog {
+           const i = r.items[k]!;
+           if (seen.has(i.p)) continue;
+           seen.add(i.p);
+-          if (i.o !== "delete" || i.v === null || (prefix !== "" && !inSubtree(prefix, i.p)) || leftOut(i.p)) continue;
++          if (i.o !== "delete" || i.v === null || (prefix !== "" && !inSubtree(prefix, i.p)) || exists(i.p)) continue;
+           out.push({ key: `${String(r.seq).padStart(16, "0")}\n${i.p}`, path: i.p, deletedSeq: r.seq, deletedAt: r.at, deviceName: r.writerName, lastEntry: chunks ? i.v : withoutChunks(i.v)!, ...(i.s && { signed: i.s }) });
+         }
+       }
+diff --git b/router/src/control/files/within.ts a/router/src/control/files/within.ts
+index 760b0c5b3..7e05d6c5a 100644
+--- b/router/src/control/files/within.ts
++++ a/router/src/control/files/within.ts
+@@ -4,12 +4,6 @@ import { FilesError, foldPath, validatePath } from "../../../../contracts/ts/src
+ import { isRecord } from "../../lib/json.ts";
+ import { nameOf, parentOf } from "./tree.ts";
+ 
+-/** What a caller does not see of a space (keep-here.md §5): of the `closed` folders a server knows the names, and nothing at or below one. */
+-export interface Sight {
+-  hides: (path: string) => boolean;
+-  closed: string[];
+-}
+-
+ /** Whether a path is an entry of the list, at or below one, and whether a folder is above one; the linked folder always is. */
+ function placed(list: readonly string[], key: (p: string) => string) {
+   const at = new Set(list.map(key));
+diff --git b/router/src/control/keep.ts a/router/src/control/keep.ts
+index ced3f11b3..2c6727289 100644
+--- b/router/src/control/keep.ts
++++ a/router/src/control/keep.ts
+@@ -8,7 +8,6 @@ import { ENDS } from "./data/messages.ts";
+ import type { StoredDevice } from "./devices.ts";
+ import type { LockTarget } from "./files/locks.ts";
+ import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+-import type { Sight } from "./files/within.ts";
+ import { homeOf } from "./sessions/model.ts";
+ 
+ /** The device takes the list, and a computer the question of a page (stream.md §5). */
+@@ -82,16 +81,6 @@ export class Keep {
+     return this.around(ns, path) !== undefined;
+   }
+ 
+-  /**
+-   * THE ONE QUESTION of every door that gives out a path, a version or a text (keep-here.md §5): for a server there is nothing at
+-   * or below a closed folder, as if it had never been. Undefined: this caller sees everything. `FilesEngine.access` asks it.
+-   */
+-  sight(p: { kind: string; deviceKind?: string } | null, ns: string): Sight | undefined {
+-    if (p?.kind !== "device" || p.deviceKind !== "machine") return undefined;
+-    const { rows } = this.of(ns);
+-    return rows.size === 0 ? undefined : { hides: (path) => this.closed(ns, path), closed: [...rows.values()].map((k) => k.path) };
+-  }
+-
+   /** What a new machine gets of a space: what a closed folder still has here goes to none (whole-folder.md §3). */
+   bytesFor(space: Space | null): number {
+     if (space === null) return 0;
+diff --git b/router/src/control/lists.ts a/router/src/control/lists.ts
+index dbfc39a3a..a832d8a3e 100644
+--- b/router/src/control/lists.ts
++++ a/router/src/control/lists.ts
+@@ -8,7 +8,7 @@ import { fromBase64url } from "../lib/crypto.ts";
+ import { isRecord } from "../lib/json.ts";
+ import { sha256HexSync } from "../lib/sha256.ts";
+ import type { App } from "./app.ts";
+-import { bodyOf, invalid, isAdmin, isDevice, queryInt, reply, route, type Req, type Route } from "./http.ts";
++import { bodyOf, invalid, isAdmin, queryInt, reply, route, type Req, type Route } from "./http.ts";
+ import { removeDevice } from "./routes-misc.ts";
+ import { valuesListChanged } from "./values.ts";
+ import { waitsForYes } from "./whole-folder.ts";
+@@ -206,13 +206,12 @@ export class Lists {
+     return this.all().find((k) => k.list.n === n)?.list;
+   }
+ 
+-  /** Those with a number above `n` and up to `last`, as many as one answer holds and always one. */
+-  after(n: number, last = Infinity): { lists: Signed[]; more?: true } {
++  /** Those with a number above `n`, as many as one answer holds and always one. */
++  after(n: number): { lists: Signed[]; more?: true } {
+     const lists: Signed[] = [];
+     let bytes = 0;
+     for (const k of this.all()) {
+       if (k.list.n <= n) continue;
+-      if (k.list.n > last) break;
+       bytes += enc.encode(JSON.stringify(k.signed)).length;
+       if (lists.length > 0 && bytes > DEFAULTS.trustAnswerMaxBytes) return { lists, more: true };
+       lists.push(k.signed);
+@@ -220,12 +219,6 @@ export class Lists {
+     return { lists };
+   }
+ 
+-  /** The number of the list that took the machine off: what came later names machines that it never knew. */
+-  private tookOff(id: string): number {
+-    const all = this.all();
+-    return all[all.findLastIndex((k) => by(k.list, id) !== undefined) + 1]!.list.n;
+-  }
+-
+   /** Takes list `n` when a machine would (trust.md §11.1), and makes the devices from it. */
+   async put(n: number, signed: unknown, at: number): Promise<void> {
+     const s = parseSigned(signed);
+@@ -353,7 +346,7 @@ export class Lists {
+     const s = parseSigned(bodyOf(req));
+     const bytes = bytesOf("token", this.workspace(), s);
+     const m = this.newest() === null ? undefined : by(this.newest()!, s.by);
+-    // Only who proves that he was on a list hears of the ones since, up to the one that took him off.
++    // Only who proves that he was on a list hears of the ones since.
+     const day = m?.day ?? this.lastKey(s.by);
+     if (day === undefined) throw wrong("not_on_list");
+     let said: unknown;
+@@ -363,7 +356,7 @@ export class Lists {
+       said = null;
+     }
+     if (s.with !== "day" || !ed25519(day, bytes, s.sig) || !isRecord(said) || said["host"] !== new URL(app.origin).host || !whole(said["at"])) throw wrong("signature");
+-    if (m === undefined) throw no("not_on_list", { ...this.after(s.list, this.tookOff(s.by)) });
++    if (m === undefined) throw no("not_on_list", { ...this.after(s.list) });
+     const key = `trust_token_at:${m.id}`;
+     const last = app.db.getMeta<number>(key) ?? 0;
+     if (Math.abs(said["at"] - at) > DEFAULTS.trustClockSlackMs || said["at"] <= last) throw no("clock", { now: Math.max(at, last + 1) });
+@@ -383,12 +376,7 @@ export class Lists {
+ }
+ 
+ export const listRoutes = (): Route[] => [
+-  route("GET", "/v1/trust", ["laptop", "machine", "web", "admin"], (req) => {
+-    const newest = req.app.lists.newest();
+-    // A device that no list names gets none, as from a hub without a list (whole-folder.md §2).
+-    if (isDevice(req.principal) && newest !== null && by(newest, req.principal.id) === undefined) return reply(200, { lists: [] });
+-    return reply(200, req.app.lists.after(queryInt(req.query, "after", { min: 0 }) ?? 0));
+-  }),
++  route("GET", "/v1/trust", ["laptop", "machine", "web", "admin"], (req) => reply(200, req.app.lists.after(queryInt(req.query, "after", { min: 0 }) ?? 0))),
+   route("PUT", "/v1/trust/{n}", ["laptop"], async (req) => {
+     const n = Number(req.params["n"]);
+     if (!whole(n)) throw invalid("n", "integer");
+diff --git b/router/src/control/routes-files.ts a/router/src/control/routes-files.ts
+index f4129910b..f915692ab 100644
+--- b/router/src/control/routes-files.ts
++++ a/router/src/control/routes-files.ts
+@@ -8,7 +8,7 @@ import { sha256Hex } from "../lib/crypto.ts";
+ import type { App } from "./app.ts";
+ import { guardsWhileOff } from "./background.ts";
+ import { parseBase, parseCommitRequest } from "./files/commit-validate.ts";
+-import { hides, withoutChunks, type NsRow } from "./files/engine.ts";
++import { withoutChunks, type NsRow } from "./files/engine.ts";
+ import { checkReads, unsigned } from "./files/signed.ts";
+ import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+ import { readWithin } from "./files/within.ts";
+@@ -173,7 +173,7 @@ function history(req: Req) {
+   const path = pathParam(req);
+   const before = queryInt(req.query, "beforeSeq", { min: 1 }) ?? Number.MAX_SAFE_INTEGER;
+   const limit = pageLimit(req.query, DEFAULTS.historyPageMax);
+-  return reply(200, hides(n, path) ? { versions: [], nextBeforeSeq: null } : req.app.files.log.history(n.id, path, before, limit));
++  return reply(200, req.app.files.log.history(n.id, path, before, limit));
+ }
+ 
+ async function restore(req: Req) {
+@@ -201,14 +201,13 @@ async function restore(req: Req) {
+   const goneOf = async (entries: Entry[]) => new Set(await app.maintenance.gone(entries.flatMap((e) => (e.chunks ?? []).map((c) => c.sha256))));
+   const changesOut: Change[] = [];
+   if (!recursive) {
+-    const e = hides(n, path) ? null : app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
++    const e = app.files.log.stateAt(n.id, path, seq, app.files.tree.get(n.id, path), oldest);
+     if (e === undefined || e === null || app.files.log.hidden(n.id, n.head_seq, e)) {
+       throw new FilesError("not_found", "the path did not exist at that seq (or it is outside retained history)", { path });
+     }
+     await goneOf([e]);
+     changesOut.push(restoreChange(e, to, base));
+   } else {
+-    if (hides(n, path)) throw new FilesError("not_found", "the path did not exist at that seq", { path });
+     // state.md §7.3 (D-332): a path that is gone comes back as the delete that removed it found it. `seq` names the
+     // entry that stood there, at any commit from the one that wrote it to the one before that delete. A folder's own
+     // entry is written once, when the folder is made, so "as it was right after `seq`" would bring back the folder of
+@@ -221,7 +220,7 @@ async function restore(req: Req) {
+     });
+     // Versions beyond the newest ones that are kept are gone (state.md §7.2): those paths keep their current entry.
+     const state = [...app.files.log.subtreeAt(n.id, path, asOf, current).values()]
+-      .filter((e) => !hides(n, e.path) && !app.files.log.beyond(n.id, n.head_seq, e))
++      .filter((e) => !app.files.log.beyond(n.id, n.head_seq, e))
+       .sort((x, y) => cmpCodePoints(x.path, y.path));
+     if (state.length === 0) throw new FilesError("not_found", "the path did not exist at that seq", { path });
+     const gone = await goneOf(state);
+@@ -252,7 +251,7 @@ function deleted(req: Req) {
+   const n = nsOf(req);
+   const prefix = pathParam(req, "prefix", true);
+   const files = req.app.files;
+-  return reply(200, files.log.deleted(n.id, prefix, (p) => hides(n, p) || files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query), queryBool(req.query, "chunks")));
++  return reply(200, files.log.deleted(n.id, prefix, (p) => files.tree.get(n.id, p) !== null, req.query["cursor"] || null, pageLimit(req.query), queryBool(req.query, "chunks")));
+ }
+ 
+ function conflicts(req: Req) {
+@@ -281,10 +280,10 @@ function createLock(req: Req) {
+   const reason = str(b, "reason", { pattern: /^(open_in_app|uploading|agent_writing|user|editing)$/ });
+   const informational = reason === "editing" ? true : (optBool(b, "informational") ?? false);
+   const timeoutS = b["timeoutS"] === undefined ? DEFAULTS.fileLockDefaultTtlS : int(b, "timeoutS", { min: 1 });
+-  const entryNow = req.app.files.stat(n, path);
++  const entryNow = path === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, path);
+   if (entryNow === null) {
+     const parent = parentOf(path);
+-    const pe = req.app.files.stat(n, parent);
++    const pe = parent === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, parent);
+     if (pe === null || pe.kind !== "dir") throw new FilesError("parent_missing", "the parent directory does not exist", { path });
+   }
+   const lockReq: LockRequest = { path, depth, scope, kind: "advisory", reason: reason as LockRequest["reason"], informational, timeoutS, owner: null };
+@@ -313,7 +312,7 @@ function deleteLock(req: Req) {
+ 
+ function listGuards(req: Req) {
+   const state = req.query["state"] === "all" ? "all" : "pending";
+-  const guards = req.app.guardsShown(state, req.at, req.principal);
++  const guards = req.app.guardsShown(state, req.at);
+   return reply(200, { guards: req.app.sessionsOn ? guards : guardsWhileOff(guards, req.principal) });
+ }
+ 
+@@ -422,7 +421,7 @@ function file(req: Req) {
+ function zip(req: Req) {
+   const n = nsOf(req);
+   const root = pathParam(req, "path", true);
+-  const top = req.app.files.stat(n, root);
++  const top = root === "" ? req.app.files.rootEntry(n) : req.app.files.tree.get(n.id, root);
+   if (top === null || top.kind !== "dir") notFound("no such directory", { path: root });
+   const { caps } = req.app;
+   const tooBig = (limitName: string, limit: number, actual: number): never => {
+@@ -432,7 +431,7 @@ function zip(req: Req) {
+   const rel = (p: string) => (root === "" ? p : p.slice(root.length + 1));
+   // Names inside the zipped folder only: a folder that is itself called `._x` still zips.
+   const skipped = (p: string) => rel(p).split("/").some((s) => s === ".DS_Store" || s.startsWith("._"));
+-  const kept = all.filter((e) => !skipped(e.path) && !hides(n, e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
++  const kept = all.filter((e) => !skipped(e.path)).sort((a, b) => cmpCodePoints(a.path, b.path));
+   if (kept.length > DEFAULTS.zipMaxEntries) tooBig("zipMaxEntries", DEFAULTS.zipMaxEntries, kept.length);
+   const reads = kept.reduce((s, e) => s + chunkReads(e.chunks ?? [], req.app.env, req.app.moving), 0);
+   if (reads > caps.zipMaxChunkReads) tooBig("zipMaxChunkReads", caps.zipMaxChunkReads, reads);
+diff --git b/router/src/control/routes-misc.ts a/router/src/control/routes-misc.ts
+index bce06cb99..b410cc2e3 100644
+--- b/router/src/control/routes-misc.ts
++++ a/router/src/control/routes-misc.ts
+@@ -355,7 +355,7 @@ function putMode(req: Req) {
+ }
+ 
+ function status(req: Req) {
+-  const { jobs = [], machines, adds, ...all } = req.app.status(req.at, seesNames(req), req.principal);
++  const { jobs = [], machines, adds, ...all } = req.app.status(req.at, seesNames(req));
+   // A server needs to know nothing of the others, nor of the addresses and the word of those that come in (files-api.md §14.1).
+   const servers = isServer(req) ? { devices: all.devices.map(withoutAddresses) } : { ...(machines && { machines }), ...(adds && { adds }) };
+   const guards = req.app.sessionsOn ? all.guards : guardsWhileOff(all.guards, req.principal);
+diff --git b/router/src/control/values.ts a/router/src/control/values.ts
+index 33b41d9ec..211b0487a 100644
+--- b/router/src/control/values.ts
++++ a/router/src/control/values.ts
+@@ -404,14 +404,13 @@ export class Values {
+    * `GET /v1/values/mine` (values.md §6.1): what the machine may fetch, the yeses for that, what the owner took back, what
+    * he has not decided, and what he allowed that is not sealed for it yet. The last two are only of projects that it `has`.
+    */
+-  mine(deviceId: string, sealKey: string, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean, sees: Sees = () => true): MyValuesResponse {
++  mine(deviceId: string, sealKey: string, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean): MyValuesResponse {
+     const yeses = this.yeses().map((yes) => ({ yes, says: parseValuesYes(yes.statement)!, used: false }));
+     const out: MyValuesResponse = { files: [], ended: [], yeses: [] };
+     const again = new Map(this.db.all<{ space: string; root: string; at: number }>("SELECT space, root, at FROM value_again WHERE device = ?", deviceId).map((a) => [JSON.stringify([a.space, a.root]), a.at]));
+     const sealed = new Set<string>();
+     for (const c of this.db.all<CopyRow>("SELECT space, root, name, version, seal_key, given FROM value_copy WHERE device = ?", deviceId)) {
+       const f = refOf(c);
+-      if (!sees(f)) continue;
+       const covering = yeses.filter((y) => valuesYesCovers(y.says, f, deviceId, sealKey));
+       if (c.given === 3 || (covering.length === 0 && c.given === 2)) out.ended.push(f);
+       if (c.seal_key === sealKey) sealed.add(placeOf(c));
+@@ -492,10 +491,10 @@ export class Values {
+    * `GET /v1/values/mine` there: the copies for this machine of the projects that the list gives it. `asks` and `waiting` only
+    * tell a server that there is more: whether that may come, it reads in its own list.
+    */
+-  listed(m: Machine, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean = () => true, sees: Sees = () => true): Required<MyValuesResponse> {
++  listed(m: Machine, sealsNow: (deviceId: string) => boolean, has: (p: ValuesProject) => boolean = () => true): Required<MyValuesResponse> {
+     const files = this.db
+       .all<CopyRow>("SELECT space, root, name, version FROM value_copy WHERE device = ? AND sealed IS NOT NULL", m.id)
+-      .filter((c) => mayHave(m, refOf(c)) && sees(refOf(c)))
++      .filter((c) => mayHave(m, refOf(c)))
+       .map((c) => ({ ...refOf(c), version: c.version }));
+     const out: Required<MyValuesResponse> = { files, ended: [], yeses: [], asks: [], waiting: [] };
+     if (m.kind === "computer") return out;
+@@ -842,17 +841,12 @@ function wholeView({ app, at, principal }: Req) {
+   return reply(200, { ...view, files, computers: app.computers.view(view.files, on, at), ...(ownerKeys.length === 0 ? {} : { ownerKeys }) } satisfies ValuesView);
+ }
+ 
+-/** Whether the machine that asks may hear of a project or of a file: a server hears of none in a closed folder (keep-here.md §5). */
+-type Sees = (at: ValuesProject & { name?: string }) => boolean;
+-const seenBy = ({ app, principal }: Req): Sees => ({ spaceId, root, name }) => app.keep.sight(principal, spaceId)?.hides([root, name].filter(Boolean).join("/")) !== true;
+-
+ /** Which projects the machine that asks has: those on the lists that it sends, all of them without any (values.md §6.1). */
+-function onItsLists(req: Req): (p: ValuesProject) => boolean {
+-  const lists = readLists(req.query["within"]);
+-  const seen = seenBy(req);
+-  if (lists === null) return seen;
+-  const has = new Map([...lists].map(([space, list]) => [space, holds(list, req.app.files.nsRow(space)?.case_insensitive !== 0)]));
+-  return (p) => seen(p) && has.get(p.spaceId)?.(p.root) === true;
++function onItsLists({ app, query }: Req): (p: ValuesProject) => boolean {
++  const lists = readLists(query["within"]);
++  if (lists === null) return () => true;
++  const has = new Map([...lists].map(([space, list]) => [space, holds(list, app.files.nsRow(space)?.case_insensitive !== 0)]));
++  return ({ spaceId, root }) => has.get(spaceId)?.(root) === true;
+ }
+ 
+ /** The machine that asks as the newest list has it (§12); null: there is no list. */
+@@ -865,15 +859,14 @@ function mine(req: Req) {
+   const { app, at } = req;
+   const m = onTheList(req);
+   const computer = app.computers.find(req.principal!.id);
+-  if (m !== null) return reply(200, { ...app.values.listed(m, (id) => sealsNow(app, id), onItsLists(req), seenBy(req)), ...(computer !== undefined && { ended: app.computers.ended(computer) }) } satisfies MyValuesResponse);
+-  return reply(200, computer !== undefined ? app.computers.mine(computer, at) : app.values.mine(...asking(req), (id) => sealsNow(app, id), onItsLists(req), seenBy(req)));
++  if (m !== null) return reply(200, { ...app.values.listed(m, (id) => sealsNow(app, id), onItsLists(req)), ...(computer !== undefined && { ended: app.computers.ended(computer) }) } satisfies MyValuesResponse);
++  return reply(200, computer !== undefined ? app.computers.mine(computer, at) : app.values.mine(...asking(req), (id) => sealsNow(app, id), onItsLists(req)));
+ }
+ 
+ function mineCopy(req: Req) {
+   const { app, at } = req;
+   const { spaceId = "", root = "", name = "" } = req.query;
+   const f = { spaceId, root, name };
+-  if (!seenBy(req)(f)) notFound("no copy of this file for this device");
+   const m = onTheList(req);
+   const computer = app.computers.find(req.principal!.id);
+   const copy = m !== null ? app.values.signedCopy(m, f) : computer !== undefined ? app.computers.copy(computer, f, at) : app.values.give(...asking(req), f);
