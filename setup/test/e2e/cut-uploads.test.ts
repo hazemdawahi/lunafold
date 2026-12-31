@@ -77,7 +77,7 @@ describe("after a first upload that was cut", () => {
   it.each([[[]], [["--purge"]]])("this computer joins the hub that another one made, and uninstall names what is left: %j", async (args) => {
     const { w, name } = await cut();
     w.put();
-    await expect(w.init()).rejects.toMatchObject({ code: "hub_exists" });
+    await expect(w.init(["--plan", "free"])).rejects.toMatchObject({ code: "hub_exists" });
     expect(await w.join([])).toBe(0);
     const said = await w.taken(...args);
     expect(said).toContain("Your hub stays, with everything in it: this computer only joined it.");
