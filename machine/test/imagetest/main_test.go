@@ -11,7 +11,8 @@ import (
 )
 
 // The real router the runner tests connect to: one per test binary, started at the first test that needs it
-// (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port.
+// (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port. Its owner says yes to the
+// whole folder on every server that comes in (whole-folder.md §1); the own-server tests give that yes themselves.
 var (
 	routerOnce sync.Once
 	routerFx   *routerfixture.Router
@@ -50,7 +51,9 @@ func testRouter(t *testing.T) *routerfixture.Router {
 		if routerDir, routerErr = os.MkdirTemp("", "lunafold-image-router-"); routerErr != nil {
 			return
 		}
-		routerFx, routerErr = routerfixture.Start(routerDir, port)
+		if routerFx, routerErr = routerfixture.Start(routerDir, port); routerErr == nil {
+			routerErr = routerFx.Call("saysYes", nil, nil)
+		}
 	})
 	if routerErr != nil {
 		t.Fatalf("router fixture: %v", routerErr)
