@@ -44,7 +44,7 @@ func TestTheSwitchReachesTheDaemonAndTheRunner(t *testing.T) {
 			for _, sessions := range []string{"LUNAFOLD_SESSIONS=on", "LUNAFOLD_SESSIONS=ON", ""} {
 				r := newRig(t, command == "daemon")
 				e, _, errOut := r.env("", command)
-				e.Environ = []string{"LUNAFOLD_TEST_HOOKS=1"}
+				e.Environ = []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_AWAKE=all"} // what else sleeps is in asleep_test.go
 				if command == "runner" {
 					e.Args = append(e.Args, "work") // the inner process: the outer one hands it every variable (runner.Stay)
 					data := filepath.Join(r.home, "data")
@@ -114,14 +114,19 @@ func TestEveryOptionsNameTheSwitch(t *testing.T) {
 				return true
 			}
 			found[pkg.Name]++
+			named := map[string]bool{}
 			for _, el := range lit.Elts {
 				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "BackgroundOnly" {
-						return true
+					if key, ok := kv.Key.(*ast.Ident); ok {
+						named[key.Name] = true
 					}
 				}
 			}
-			t.Errorf("%s makes %s.Options without BackgroundOnly", name, pkg.Name)
+			for _, field := range []string{"BackgroundOnly", "Sleeping"} {
+				if !named[field] {
+					t.Errorf("%s makes %s.Options without %s", name, pkg.Name, field)
+				}
+			}
 			return true
 		})
 	}

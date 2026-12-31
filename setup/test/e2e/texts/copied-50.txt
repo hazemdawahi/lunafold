@@ -1,0 +1,28 @@
+
+  ☾ Lunafold 0.4.0
+
+    Another computer with this one's key is
+    connected as Owners-MacBook-Pro. This Mac
+    joins as a computer of its own, and the
+    other one stays as it is. Not yours? Type on
+    another computer:
+    `lunafold remove "Owners-MacBook-Pro"`
+    Your hub runs in your own account there.
+    Your browser opens now: sign in or sign up,
+    then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Found dev, made on Owners-MacBook-Pro on Jan
+    15. This Mac joins it.
+  ✓ This computer is Owners-MacBook-Pro in dev.
+  ✓ Your folder is ~/dev. Your files and
+    conversations download in the background.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0
+    GB.
+  ✓ Claude Code, signed in
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+
+  ○ ●  Full moon: this computer is in dev.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.

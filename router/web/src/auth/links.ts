@@ -10,18 +10,23 @@ export interface SetupLink {
   code: string | null;
   /** The fragment had a `code` that does not look like a setup code. */
   malformed: boolean;
+  /** The hub has a passkey already, so whoever opens the link may only have to sign in (auth.md §13.1). */
+  hasPasskey?: true;
 }
 
 /**
- * Reads `/setup#code=lfs_…` and removes the fragment with `history.replaceState` at once, before the page sends any
- * request, so the code never stays in the address bar or history (auth.md §3).
+ * Reads `/setup#code=lfs_…`, or `/setup#code=lfs_…&has=passkey`, and removes the fragment with `history.replaceState` at once, before the page sends any
+ * request, so the address bar shows no code (auth.md §3). A browser can keep the address that it opened in its history all the same.
+ * There the code is worth nothing once it was used, or after `setupCodeTtlMs`.
  */
 export function captureSetupLink(loc: Pick<Location, "pathname" | "hash">, hist: Pick<History, "replaceState">): SetupLink | null {
   if (loc.pathname !== "/setup") return null;
-  const raw = new URLSearchParams(loc.hash.startsWith("#") ? loc.hash.slice(1) : loc.hash).get("code");
+  const said = new URLSearchParams(loc.hash.startsWith("#") ? loc.hash.slice(1) : loc.hash);
+  const raw = said.get("code");
   if (loc.hash) hist.replaceState(null, "", "/setup");
   if (raw === null) return { code: null, malformed: false };
-  return SETUP_CODE.test(raw) ? { code: raw, malformed: false } : { code: null, malformed: true };
+  if (!SETUP_CODE.test(raw)) return { code: null, malformed: true };
+  return { code: raw, malformed: false, ...(said.get("has") === "passkey" ? { hasPasskey: true as const } : {}) };
 }
 
 /**
