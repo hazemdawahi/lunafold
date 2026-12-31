@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
 )
@@ -49,12 +51,11 @@ type Syncer interface {
 	Unsent(ns string) (files []contract.UnsentFile, whole bool)
 }
 
-// Options are what New needs. Everything but Use, Moved, At, Clock and Logger is there.
+// Options are what New needs. Everything but Use, Said, Moved, At, Clock and Logger is there.
 type Options struct {
 	Host
-	Notes    string // the folder of the notes (jobs.md §13.3)
-	DeviceID func() string
-	BootID   string // of the running system: a note with another one ends
+	Notes  string // the folder of the notes (jobs.md §13.3)
+	BootID string // of the running system: a note with another one ends
 	// Server: a stop signal ends what waits, and the keeper gets the word `machine`.
 	Server bool
 	// PC: this is a Windows PC. A command ends there with its keeper, and a file that somebody reads can stop a program from
@@ -65,6 +66,10 @@ type Options struct {
 	// Sync is asked for the files of a start, and flushed at the end of a job.
 	Sync Syncer
 	Hub  Hub
+	// Book is the list of machines and this device's key: only what a computer of the list signed starts here (jobs.md §15.2).
+	Book signed.Book
+	// Refusals counts what nobody signed, for `lunafold status`; nil: nobody asks.
+	Refusals *signed.Refusals
 	// Moved is another number while big files of a project come here; nil: only Hub.DataMissing tells.
 	Moved func(spaceID, project string) int64
 	// Refused is the file that this device could not keep under its name, of the data set or below the folder at a space path; ""
@@ -83,7 +88,6 @@ type Options struct {
 // Hub is what a start asks the router (routerapi.Client).
 type Hub interface {
 	DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error)
-	Devices(ctx context.Context) ([]contract.Device, error)
 }
 
 // Start is one start, as its note has it.
@@ -107,8 +111,12 @@ type State struct {
 	Asks bool
 }
 
-// Ended ends a start: Why is one of contract.JobNotStartedWhys, Text what the person reads behind "Nothing was started: ".
-type Ended struct{ Why, Text string }
+// Ended ends a start: Why is one of contract.JobNotStartedWhys, Text what the person reads behind "Nothing was started: ". Older:
+// one with OlderFiles would run.
+type Ended struct {
+	Why, Text string
+	Older     bool
+}
 
 func (e *Ended) Error() string { return e.Text }
 
@@ -118,7 +126,8 @@ type Step func(ctx context.Context, s Start, say func(State)) (notes []string, e
 
 // Place is what differs between a server and a computer.
 type Place struct {
-	// Allowed reports whether this device takes commands now. A server always does; a computer reads runJobs each time.
+	// Allowed reports whether this device takes commands now. A server does with the owner's yes to the whole
+	// folder (whole-folder.md §2); a computer reads runJobs each time.
 	Allowed func(ctx context.Context) bool
 	// Use brings the project here before anything else; nil: what this device has of the space is all here.
 	Use Step
@@ -134,7 +143,8 @@ type Place struct {
 	Look func(ctx context.Context, spaceID, folder string) error
 	// Unseen reports whether something changed in a project since that look. nil: nobody looks.
 	Unseen func(spaceID, folder string) bool
-	// Said is contract.FreshData.Said for this device.
+	// Said is contract.FreshData.Said for this device. nil: it has no big files of its own, so every file is an ordinary one and the
+	// file sync alone knows what is here and what waits. Then nobody asks the router for big files either (jobs.md §13.4).
 	Said func(ctx context.Context, spaceID, folder string) ([]contract.FreshFile, error)
 	// Notes are those that do not come from a step, such as sleeps; nil: none.
 	Notes func() []string
@@ -169,6 +179,12 @@ type one struct {
 	disk    string                // the state that the note has on the disk, "" without a note there
 	triedAt time.Time             // when the router was there and its results were not all sent yet
 	looked  bool                  // Place.Look was here
+	// Of the files that the command keeps (keeps.go): holds, the file sync put it on the list and its command did not begin yet;
+	// asks, what it says while it waits for that; whole, the file sync said no once; waiting, something waits for the command that runs.
+	// told, a look at the jobs was asked for before the start ends for one that keeps its files; upTo, what Hold said that it reads.
+	holds, whole, waiting, told bool
+	asks                        string
+	upTo                        int64
 	// project is the one of its folder: for good, or looked up at projectAt and kept for lookEvery.
 	project   *string
 	projectAt time.Time
@@ -249,7 +265,7 @@ func (s *Starts) Stopping() {
 	all := s.sorted()
 	s.mu.Unlock()
 	for _, j := range all {
-		s.end(j, waits, &Ended{Why: target, Text: s.name(s.o.DeviceID()) + " was told to stop."}, "")
+		s.end(j, waits, &Ended{Why: target, Text: s.Name() + " was told to stop."}, "")
 	}
 }
 
@@ -272,15 +288,16 @@ func (s *Starts) Take(ctx context.Context, msg contract.Message) (any, error) {
 	return d, nil
 }
 
-// Handle answers job.start: with a result also when it refuses, with an error only when nobody knows what became of it.
-func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.JobStartResult, error) {
+// take is what this device does with a start that one of the owner's computers signed: with a result also when it refuses, with
+// an error only when nobody knows what became of it. by is the note of who signed.
+func (s *Starts) take(ctx context.Context, m *contract.JobStartMsg, by signer) (contract.JobStartResult, error) {
 	if !contract.IsJobID(m.JobID) {
 		return contract.JobStartResult{}, contract.NewError(contract.CodeInvalidRequest, "the id of the start is none")
 	}
 	s.gate.Lock()
 	defer s.gate.Unlock()
 	refuse := func(why contract.JobStartWhy) (contract.JobStartResult, error) {
-		return contract.JobStartResult{State: contract.JobStartRefused, Why: why, JobID: m.JobID}, nil
+		return s.refuse(m, by, contract.JobStartResult{State: contract.JobStartRefused, Why: why, JobID: m.JobID})
 	}
 
 	s.mu.Lock()
@@ -294,8 +311,8 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 		return contract.JobStartResult{}, contract.NewError(contract.CodeUnavailable, "the note of this start cannot be read")
 	}
 	switch {
-	case m.From.DeviceID == s.o.DeviceID():
-		return refuse(contract.JobStartItself)
+	case !by.inTime(s.now()):
+		return refuse(contract.JobStartClock)
 	case stopping:
 		return refuse(contract.JobStartStopping)
 	case !s.o.Place.Allowed(ctx):
@@ -316,42 +333,43 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 		as.Cwd = cwd
 		m = &as
 	}
+	named, ok := s.named(ctx, m)
+	if !ok {
+		return refuse(contract.JobStartResults)
+	}
 	dir := filepath.Join(space, filepath.FromSlash(m.Cwd))
 	same, full, err := s.others(ctx, m, dir)
 	switch {
 	case err != nil:
-		s.o.Logger.Warn("a start was refused: the jobs here cannot be read", "job", m.JobID, "err", err)
-		return refuse(contract.JobStartDisk)
+		s.o.Logger.Warn("a start was not taken: the jobs here cannot be read", "job", m.JobID, "err", err)
+		return contract.JobStartResult{}, contract.NewError(contract.CodeUnavailable, "the jobs here cannot be read")
 	case same.JobID != "":
 		same.State, same.Why = contract.JobStartRefused, contract.JobStartSame
-		return same, nil
+		return s.refuse(m, by, same)
 	case full:
 		return refuse(contract.JobStartFull)
 	}
 
 	now := s.now().UnixMilli()
-	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, WithoutEnv: m.WithoutEnv,
-		From: m.From, AskedAt: now, MovedAt: now, BootID: s.o.BootID, State: waits}
+	n := note{V: 1, JobID: m.JobID, SpaceID: m.SpaceID, Cwd: m.Cwd, Dir: dir, Command: m.Command, Seq: m.Seq, Keeps: !m.Live, TakesOlder: m.OlderFiles, WithoutEnv: m.WithoutEnv,
+		From: m.From, By: by.id, List: by.list, ValidUntil: by.until, Stays: m.Stays, AskedAt: now, MovedAt: now, BootID: s.o.BootID, State: waits, Results: named}
 	n.Name = nameOf(s.masked(dir, m.Command))
-	if s.o.Server {
-		n.Trust = m.Trust
-		if m.Git != nil && m.Git.Valid() {
-			n.Git = m.Git
-		}
+	if s.o.Server && m.Git != nil && m.Git.Valid() {
+		n.Git = m.Git
 	}
-	if err = s.write(n); err != nil {
+	if err = s.write(n); err != nil { // nothing began, and what could not be noted is not refused for certain
 		_ = os.Remove(s.path(n.JobID))
-		s.o.Logger.Warn("a start was refused: its note cannot be written", "job", m.JobID, "err", err)
-		return refuse(contract.JobStartDisk)
+		s.o.Logger.Warn("a start was not taken: its note cannot be written", "job", m.JobID, "err", err)
+		return contract.JobStartResult{}, contract.NewError(contract.CodeUnavailable, "the start cannot be noted")
 	}
 	s.at(n.JobID, "noted")
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopping { // told while the note was written: nothing of this start stays
-		_ = os.Remove(s.path(n.JobID))
+	if s.stopping { // told while the note was written: it becomes that of a refusal
+		s.mu.Unlock()
 		return refuse(contract.JobStartStopping)
 	}
+	defer s.mu.Unlock()
 	j := &one{note: n, says: map[string]said{}, disk: waits, over: closed}
 	s.all[n.JobID] = j
 	a := s.answer(j)
@@ -360,12 +378,47 @@ func (s *Starts) Handle(ctx context.Context, m *contract.JobStartMsg) (contract.
 	return a, nil
 }
 
+// named are the results that a start names, with the letters that this disk has for the project. false: one of them is none here
+// (jobs.md §13.12). When the file sync is too busy to look, that is no reason: it looks again before anything goes.
+func (s *Starts) named(ctx context.Context, m *contract.JobStartMsg) (paths []string, ok bool) {
+	if len(m.Results) == 0 {
+		return nil, true
+	}
+	project := s.project(m.SpaceID, m.Cwd)
+	files, checks := s.o.Sync.(contract.SyncerResults)
+	ctx, cancel := context.WithTimeout(ctx, contract.RunAskMs/4*time.Millisecond)
+	defer cancel()
+	for _, p := range m.Results {
+		p, dir := strings.CutSuffix(p, "/")
+		if n := len(project); s.o.PC && len(p) > n && strings.EqualFold(p[:n], project) {
+			p = project + p[n:]
+		}
+		if path.Clean(p) != p || !filepath.IsLocal(filepath.FromSlash(p)) || p == project || project != "" && !isBelow(p, project) {
+			return nil, false
+		}
+		if checks {
+			why, err := files.CheckResult(ctx, m.SpaceID, project, p, dir)
+			if why != "" {
+				s.o.Logger.Info("a start was refused: it names what is no result here", "job", m.JobID, "why", string(why))
+				return nil, false
+			}
+			if err != nil {
+				s.o.Logger.Debug("the results of a start were not looked at yet", "job", m.JobID, "err", err)
+			}
+		}
+		paths = append(paths, p)
+	}
+	return paths, true
+}
+
 // answer is what a note says to its own id. The caller holds mu.
 func (s *Starts) answer(j *one) contract.JobStartResult {
-	r := contract.JobStartResult{JobID: j.JobID, Notes: s.notes(j)}
+	r := contract.JobStartResult{JobID: j.JobID, Notes: s.notes(j), Results: len(j.Results) > 0}
 	switch j.State {
 	case ended:
 		return contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartOver, JobID: j.JobID}
+	case refused:
+		return contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartWhy(j.Why), JobID: cmp.Or(j.Same, j.JobID)}
 	case started:
 		at := j.StartedAt
 		r.State, r.StartedAt = contract.JobStartRuns, &at
@@ -387,8 +440,9 @@ func (s *Starts) others(ctx context.Context, m *contract.JobStartMsg, dir string
 		}
 		waiting++
 		if j.SpaceID == m.SpaceID && j.Cwd == m.Cwd && j.Command == m.Command {
+			same = contract.JobStartResult{JobID: j.JobID, Waits: j.waitsFor()}
 			s.mu.Unlock()
-			return contract.JobStartResult{JobID: j.JobID, Waits: j.waitsFor()}, false, nil
+			return same, false, nil
 		}
 	}
 	s.mu.Unlock()
@@ -543,15 +597,15 @@ func (s *Starts) List() []contract.JobRef {
 	defer s.mu.Unlock()
 	var list []contract.JobRef
 	for _, j := range s.sorted() {
-		r := contract.JobRef{JobID: j.JobID, SpaceID: j.SpaceID, Cwd: j.Cwd, StartedAt: j.AskedAt, Name: j.Name, Notes: s.notes(j)}
+		r := contract.JobRef{JobID: j.JobID, SpaceID: j.SpaceID, Cwd: j.Cwd, StartedAt: j.AskedAt, Name: j.Name, Notes: s.notes(j), Results: j.results()}
 		from, at := j.From, j.EndedAt
 		r.From = &from
 		switch {
 		case j.State == waits, j.State == launching:
 			r.Waits, r.CanClose = j.waitsFor(), j.canClose()
 		case j.State == ended:
-			r.EndedAt, r.Failed, r.NotStarted, r.StoppedBy = &at, true, j.Why, j.StoppedBy
-		case j.Gone:
+			r.EndedAt, r.Failed, r.NotStarted, r.OlderFiles, r.StoppedBy, r.Results = &at, true, j.Why, j.Older, j.StoppedBy, nil
+		case j.Gone, j.Lost && s.folderGone(j.JobID): // the store has a lost one for as long as its folder is there
 			r.StartedAt, r.EndedAt, r.Lost = j.StartedAt, &at, true
 		default:
 			continue
@@ -561,6 +615,12 @@ func (s *Starts) List() []contract.JobRef {
 	return list
 }
 
+// folderGone reports whether the folder of a job is not there now.
+func (s *Starts) folderGone(id string) bool {
+	_, err := os.Lstat(filepath.Join(s.o.Dir, id))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 func (s *Starts) Of(id string) (contract.JobStart, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -568,7 +628,7 @@ func (s *Starts) Of(id string) (contract.JobStart, bool) {
 	if j == nil || j.State != started && j.State != launching {
 		return contract.JobStart{}, false
 	}
-	return contract.JobStart{From: j.From, Notes: s.notes(j), EndSeq: j.EndSeq, Databases: j.Databases}, true
+	return contract.JobStart{From: j.From, Notes: s.notes(j), EndSeq: j.EndSeq, Databases: j.Databases, Results: j.results()}, true
 }
 
 // notes are the JobNotes of a start, in their order. The caller holds mu.
@@ -582,6 +642,9 @@ func (s *Starts) notes(j *one) []string {
 	}
 	for _, of := range j.Notes {
 		all = append(all, of...)
+	}
+	if j.waiting && j.keepsNow() {
+		all = append(all, noteChanges)
 	}
 	for _, n := range contract.JobNotes {
 		if slices.Contains(all, n) {
@@ -598,7 +661,7 @@ func (s *Starts) Said(ctx context.Context, id string, wait time.Duration) (strin
 	for over := wait <= 0; ; {
 		s.mu.Lock()
 		news, j := s.news, s.all[id]
-		if j == nil || j.State == started {
+		if j == nil || j.State == started || j.State == refused {
 			s.mu.Unlock()
 			return "", false
 		}
@@ -636,7 +699,7 @@ func (s *Starts) Cancel(ctx context.Context, id string, by contract.JobStopper) 
 		state, disk, news, over := j.State, j.disk, s.news, j.over
 		s.mu.Unlock()
 		switch {
-		case state == started:
+		case state == started, state == refused:
 			return false, nil
 		case state == ended && disk == waits && s.save(j) != nil && !s.gone(j): // the next process would begin it
 			return false, contract.NewError(contract.CodeUnavailable, "the disk does not take the stop, so the command could begin after a restart")
@@ -663,8 +726,8 @@ func (s *Starts) end(j *one, from string, e *Ended, by contract.JobStopper) bool
 		s.mu.Unlock()
 		return false
 	}
-	j.State, j.EndedAt, j.Why, j.Text, j.StoppedBy = ended, s.now().UnixMilli(), e.Why, text, by
-	j.Command, j.Git, j.Trust, j.Notes, j.StartedAt = "", nil, nil, nil, 0
+	j.State, j.EndedAt, j.Why, j.Text, j.Older, j.StoppedBy = ended, s.now().UnixMilli(), e.Why, text, e.Older, by
+	j.Command, j.Git, j.Stays, j.Notes, j.StartedAt = "", nil, nil, nil, 0
 	if j.stop != nil {
 		j.stop(e)
 	}
@@ -679,8 +742,8 @@ func (s *Starts) end(j *one, from string, e *Ended, by contract.JobStopper) bool
 	return true
 }
 
-// save writes the note as it is now. When the disk does not take the end of a start that waits, its note goes: to delete it needs
-// no room, and the next process would begin the command.
+// save writes the note as it is now. When the disk does not take the end of a start that waits, its note is emptied: that needs
+// no room, the next process does not begin the command, and it still knows that the id was used.
 func (s *Starts) save(j *one) error {
 	j.file.Lock()
 	defer j.file.Unlock()
@@ -690,7 +753,7 @@ func (s *Starts) save(j *one) error {
 	err := s.write(n)
 	if err == nil {
 		disk = n.State
-	} else if n.State == ended && disk == waits && s.forget(n.JobID) {
+	} else if n.State == ended && disk == waits && s.empty(n.JobID) {
 		disk = ""
 	}
 	s.mu.Lock()
@@ -704,7 +767,7 @@ func (s *Starts) save(j *one) error {
 	return nil
 }
 
-// gone reports whether the disk has no note of a start any more.
+// gone reports whether the disk has nothing any more with which a start could begin.
 func (s *Starts) gone(j *one) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
