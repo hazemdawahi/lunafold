@@ -61,10 +61,9 @@ for (const h of HEADERS) if (!headers.includes(`  ${h}\n`)) problems.push(`_head
 
 if (!existsSync(join(dist, "sw.js"))) problems.push("dist/sw.js is missing");
 const manifest = JSON.parse(read("manifest.webmanifest"));
-const st = manifest.share_target;
-if (!st || st.action !== "/share-target" || st.method !== "POST" || st.enctype !== "multipart/form-data" || st.params?.files?.[0]?.name !== "file") {
-  problems.push("manifest share_target differs from files-api.md §11.4");
-}
+// The page takes no file in this version (contracts/launch.md, `page_files`): an installed app is in no share sheet. Awake, it is
+// the `share_target` of files-api.md §11.4.
+if (manifest.share_target) problems.push("the manifest offers a share target, and what it leads to sleeps");
 
 const files = [];
 const walk = (dir) => {
