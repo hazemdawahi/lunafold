@@ -3,7 +3,7 @@ import { isApiError } from "../api/errors.ts";
 import { withStepUp } from "../auth/stepUp.ts";
 import { sessionsApi } from "../api/routes.ts";
 import { app, toast, whenSignedOut } from "./app.ts";
-import { machineOf, machinesOf, restOn, type Machine } from "./machines.ts";
+import { byId, machineOf, machinesOf, restOn, type Machine } from "./machines.ts";
 import { optimistic, patchSession } from "./optimistic.ts";
 import { isOff } from "./powerState.ts";
 import { applySessionsChanged, movesAtTurnEnd, pauseNeedsOwner } from "./sessions.ts";
@@ -13,6 +13,8 @@ import { escapeRemote } from "../render/remoteText.tsx";
 // Moving a session to a machine the owner picks (modes.md §4.1, D-450): what the machine list offers, and the one place
 // that knows the hub's route for it. A session has one place, and nothing but his pick moves it: a machine that goes
 // away keeps its sessions, and they wait for it there.
+
+export { continueOn } from "./machines.ts";
 
 export type MoveWhen = "after_reply" | "now";
 
@@ -74,8 +76,6 @@ export function offersFor(s: SessionSummary, machines: readonly Machine[]): Move
 const picked = new Map<string, { to: string; epoch: number }>();
 whenSignedOut(() => picked.clear());
 
-const byId = (machines: readonly Machine[], id: string | null | undefined): Machine | null => (id ? (machines.find((m) => m.id === id) ?? null) : null);
-
 function pickOf(s: SessionSummary, machines: readonly Machine[]): Machine | null {
   const pick = picked.get(s.sessionId);
   return pick?.epoch === s.epoch ? byId(machines, pick.to) : null;
@@ -125,11 +125,6 @@ export function startsWith(s: SessionSummary, machines: readonly Machine[]): Mac
   if (s.state !== "idle" || s.attached !== null) return null;
   const at = machineOf(s, machines);
   return at?.kind === "server" && !at.power && at.state === "off" && at.can.start ? at : null;
-}
-
-/** The machine that would take a waiting session now ("Continue on build-box"); null when the hub names none. */
-export function continueOn(s: SessionSummary, machines: readonly Machine[]): Machine | null {
-  return byId(machines, s.continueOn);
 }
 
 /** The machine that alone has the newest part of a conversation, by the hub's `state_unavailable`. Remote text. */
