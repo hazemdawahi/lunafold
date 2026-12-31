@@ -257,3 +257,74 @@ func (r *retryRig) commitElsewhere() {
 	r.d.s.OnHead(testNS, res.Seq)
 	r.settle()
 }
+
+// An ignore file that this user may not read, in a folder that is new and after a restart in one that was synced: nobody knows what stays
+// here, so what changes there waits, and the file is named. Once it can be read all goes up, and what it names stays.
+func TestSyncNamesAnIgnoreFileNobodyMayRead(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"old/.gitignore": "keys.txt\n", "old/a.txt": "a"}))
+	r.d.stop()
+	r.d.write("old/a.txt", "a, edited")
+	r.d.write("new/.gitignore", "keys.txt\n")
+	r.d.write("new/keys.txt", "k")
+	r.d.write("new/b.txt", "b")
+	r.d.mode("old/.gitignore", 0)
+	r.d.mode("new/.gitignore", 0)
+	r.d.start()
+	r.e = r.d.s.engine(testNS)
+	r.settle()
+	r.c.noEntry("new/keys.txt")
+	want := []string{"new/.gitignore"}
+	if r.c.remoteContent("old/a.txt") != "a, edited" { // a computer may still know its rules (state.md §10.1)
+		want = append(want, "old/.gitignore")
+	}
+	if got := r.d.unreadable(); !slices.Equal(got, want) || r.committed("new/b.txt") {
+		t.Fatalf("a warning says that nobody may read %q, want %q", got, want)
+	}
+	r.d.mode("old/.gitignore", 0o644)
+	r.d.mode("new/.gitignore", 0o644)
+	r.d.rescan()
+	r.advance(2*time.Minute, time.Second)
+	t.Logf("DEBUG %q %q %q", r.c.remotePaths(""), r.c.remoteContent("old/a.txt"), r.d.conflictCopies("old", "a.txt"))
+	r.until("all that waited", time.Second, 10*time.Minute, func() bool {
+		return r.committed("new/b.txt") && r.c.remoteContent("old/a.txt") == "a, edited"
+	})
+	r.settle()
+	r.c.noEntry("new/keys.txt")
+	r.wantUnreadable("open again")
+}
+
+// Two names of a folder that other machines take for one, where this user may rename neither: the one that stays here is named, until one of
+// them has another name.
+func TestSyncNamesATwinThatItMayNotRename(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"n.md": "n"}))
+	one, two := "docs/caf\u00e9.md", "docs/cafe\u0301.md"
+	r.d.write(one, "one")
+	r.d.write(two, "two")
+	if names, err := os.ReadDir(r.d.abs("docs")); err != nil || len(names) != 2 {
+		t.Skipf("this disk takes the two names for one: %d %v", len(names), err)
+	}
+	r.d.mode("docs", 0o555)
+	named := func() (out []string) {
+		for _, w := range r.d.warnings(contract.WarnInvalidName) {
+			if w.Details["rule"] == ruleTwin {
+				out = append(out, w.Details["path"].(string)+" for "+w.Details["existing"].(string))
+			}
+		}
+		return out
+	}
+	r.d.rescan()
+	r.settle()
+	if got := named(); !slices.Equal(got, []string{two + " for " + one}) || r.c.remoteContent(one) != "one" {
+		t.Fatalf("named %q", got)
+	}
+	r.d.mode("docs", 0o755)
+	if err := os.Rename(r.d.abs(two), r.d.abs("docs/other.md")); err != nil {
+		t.Fatal(err)
+	}
+	r.e.notify([]string{"docs/other.md"}, false)
+	r.until("the other one", 100*time.Millisecond, 10*time.Second, func() bool { return r.committed("docs/other.md") })
+	r.settle()
+	if got := named(); len(got) != 0 {
+		t.Fatalf("still named: %q", got)
+	}
+}
