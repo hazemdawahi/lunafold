@@ -18,7 +18,9 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/hubtest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -361,7 +363,8 @@ func readFile(p string) string {
 }
 
 // commitFile puts a file into ns as the web page would.
-func commitFile(t *testing.T, store *fakes.Storage, ns, p, content string) {
+// commitFile puts a file into the hub, signed by a machine when one is given.
+func commitFile(t *testing.T, store *fakes.Storage, ns, p, content string, by ...*signtest.Machine) {
 	t.Helper()
 	data := []byte(content)
 	sum := sha256.Sum256(data)
@@ -369,6 +372,13 @@ func commitFile(t *testing.T, store *fakes.Storage, ns, p, content string) {
 	auto := true
 	change := contract.PutFile(p, nil, []contract.Chunk{{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}},
 		contract.CRC32Hex(crc32.ChecksumIEEE(data)), time.Now().UnixMilli(), false)
+	for _, m := range by {
+		s, err := m.SignChangeAt(ns, hubtest.EntryOf(change), 0, *change.MtimeMs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change.Signed = &s
+	}
 	if _, err := store.As("dev_web", "Web").Commit(context.Background(), ns, contract.CommitRequest{IdempotencyKey: contract.NewULID(time.Now()),
 		Changes: []contract.Change{change}, Options: &contract.CommitOptions{AutoParents: &auto}}); err != nil {
 		t.Fatal(err)
