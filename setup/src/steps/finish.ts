@@ -1,6 +1,6 @@
 // The end of a run: the `lunafold` command on PATH, the last lines, and whether what they say is true.
 import { DASHBOARD } from "../constants.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
 import { restsUntil } from "../errors.ts";
 import { pathOf } from "../lib/clean-path.ts";
@@ -18,7 +18,7 @@ import {
   writeProfile,
 } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
-import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf } from "../run/agents.ts";
+import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf, toolLines } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { within } from "../run/folder.ts";
 import { need, ours, routerFor } from "./common.ts";
@@ -150,6 +150,9 @@ export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here" | "tools" | "c
   if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
   const agent = agentMissing(ctx, facts);
   if (agent !== null) return agent;
+  if (!hooks && !awakeOn(ctx)("agent_state")) {
+    return { what: `the hooks for ${FIRST_AGENT.name} of an earlier version are still there.`, next: `run ${ours(ctx, "hooks uninstall")}. It says what is in the way.` };
+  }
   if (!hooks) {
     return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run ${ours(ctx, "hooks install")}. It says what is in the way.` };
   }
@@ -206,6 +209,7 @@ async function lastLines(ctx: Ctx, facts: LastFacts): Promise<void> {
   if (added.length > 0) io.out.info(`Added here: ${listed(added)}. \`npx lunafold uninstall\` removes ${one ? "it" : "them"}.`);
 
   sayTools(ctx, facts.commands);
+  for (const line of await toolLines(ctx, "add", facts.tools)) io.out.info(line);
   if (missing === null) io.out.info(`Next: ${await firstStep(ctx, facts)}`);
   else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${await firstStep(ctx, facts)}` : ""}`);
   if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
