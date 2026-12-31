@@ -317,7 +317,7 @@ describe("own machine through install.sh (machine.md §6)", () => {
     // Nobody here is root, not even on a computer whose sudo asks for nothing.
     writeFileSync(join(bin, "sudo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const run = (stdin: string, args: string[] = ["-s"], extraPath = "") =>
-      spawnSync(sh, args, { input: stdin, encoding: "utf8", env: { HOME: home, PATH: `${extraPath}${bin}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+      spawnSync(sh, args, { input: stdin, encoding: "utf8", env: { HOME: home, PATH: `${extraPath}${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_AWAKE: "all" } });
     const docker = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
     return { home, bin, run, docker };
   }

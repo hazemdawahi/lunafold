@@ -18,7 +18,7 @@ FROM ${BASE}
 RUN mv /usr/local/bin/lunafold /usr/local/bin/lunafold-real \
  && mkdir -p /opt/lunafold-test/host/sys/class/dmi/id && echo Hetzner > /opt/lunafold-test/host/sys/class/dmi/id/sys_vendor
 COPY --chmod=0755 lunafold /usr/local/bin/lunafold
-ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_TEST_HOST=/opt/lunafold-test/host ` + strings.Join(sessionsEnv(), " ") + `
+ENV LUNAFOLD_TEST_HOST=/opt/lunafold-test/host ` + strings.Join(sessionsEnv(), " ") + `
 `
 }
 
@@ -62,6 +62,7 @@ func TestOwnServerPower(t *testing.T) {
 	if os.Getenv("LUNAFOLD_TEST_OWN_SERVER") != "1" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1; sh machine/test/run.sh --own-server runs this test")
 	}
+	needAwake(t)
 	w := newServerWorld(t)
 	if !w.desktop {
 		t.Skip("needs Docker Desktop: the box runs a systemd with all rights, which only the virtual machine of Docker Desktop keeps away from this computer")
@@ -73,7 +74,7 @@ func TestOwnServerPower(t *testing.T) {
 	tryInstall := func(script string, env ...string) (string, error) {
 		t.Helper()
 		mustDocker(t, "cp", filepath.Join(w.repo, script), w.server+":/root/install.sh")
-		cmd := exec.Command("docker", "exec", "-i", w.server, "sh", "/root/install.sh", "--image", image, "--env-stdin")
+		cmd := exec.Command("docker", "exec", "-i", "-e", "LUNAFOLD_TEST_HOOKS=1", "-e", "LUNAFOLD_AWAKE=all", w.server, "sh", "/root/install.sh", "--image", image, "--env-stdin")
 		cmd.Stdin = strings.NewReader(strings.Join(env, "\n") + "\n")
 		out, err := cmd.CombinedOutput()
 		return string(out), err

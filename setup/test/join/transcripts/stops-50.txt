@@ -1,183 +1,4 @@
-== three wrong numbers, by name
-$ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready (17 MB)
-    Cloudflare opens in your browser. Sign in
-    with the account your hub is in.
-    Waiting for Allow in your browser
-    Waiting for Allow in your browser.
-    Page closed? Press Enter
-    Looking at your account
-    Looking for your hub
-  ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
-    Looking for your hub
-    Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ! That was not the number on this computer.
-    Nothing was let in.
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    Waiting for your yes
-    Checking the number
-  ! That was not the number on this computer.
-    Nothing was let in.
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    Waiting for your yes
-    Checking the number
-  × Three numbers were wrong, so this computer
-    asks no more.
-    Fix: run the same command again.
-(1)
-
-== three wrong numbers, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ! That was not the number on this computer.
-    Nothing was let in.
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    Waiting for your yes
-    Checking the number
-  ! That was not the number on this computer.
-    Nothing was let in.
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    Waiting for your yes
-    Checking the number
-  × Three numbers were wrong, so this computer
-    asks no more.
-    Fix: make a new line in Lunafold, under Add
-    a computer.
-(1)
-
-== nobody answers, by name
-$ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready (17 MB)
-    Cloudflare opens in your browser. Sign in
-    with the account your hub is in.
-    Waiting for Allow in your browser
-    Waiting for Allow in your browser.
-    Page closed? Press Enter
-    Looking at your account
-    Looking for your hub
-  ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
-    Looking for your hub
-    Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Nobody answered in 10 minutes. Here is a new
-    number:
-
-      4 8 2
-
-    Waiting for your yes
-  × Nobody answered. Nothing was changed on this
-    computer.
-    Fix: run the same command again when you are
-    at your phone or other computer.
-(1)
-
-== nobody answers, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Nobody answered in 10 minutes. Here is a new
-    number:
-
-      4 8 2
-
-    Waiting for your yes
-  × Nobody answered. Nothing was changed on this
-    computer.
-    Fix: make a new line in Lunafold, under Add
-    a computer.
-(1)
-
 == the person says no
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-  × You said no in Lunafold. Nothing was changed
-    on this computer.
-(1)
-
-== a yes that is not for this computer
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  × The hub's answer was not signed for this
-    computer. Nothing was changed.
-    Fix: run the same command again. If it says
-    this again, open your hub's page and look at
-    its passkeys.
-(1)
-
-== an older hub, by name
 $ npx lunafold join my-workspace
     Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
@@ -188,58 +9,15 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-  × Your hub is an older version and cannot take
-    a computer yet.
-    Fix: update it on MacBook-Pro:
-    `npx lunafold init`
-    Then run this again.
-    Setup ended the Cloudflare sign-in it made.
+  × MacBook-Pro said no. Nothing was changed.
+    Fix: run the same command again. It goes on
+    from here.
 (1)
 
-== an older hub, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-  × Your hub is an older version and cannot take
-    a computer yet.
-    Fix: update it on the computer that made it:
-    `npx lunafold init`
-    Then run this again.
-(1)
-
-== the address does not answer
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-  × lunafold-k3x9a2.sam.workers.dev does not
-    answer.
-    Fix: check the address and your network,
-    then run this again.
-(1)
-
-== the hub goes away while it waits
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  × lunafold-k3x9a2.sam.workers.dev does not
-    answer.
-    Fix: check the address and your network,
-    then run this again.
-(1)
-
-== the hub's day is used up
+== nobody says yes
 $ npx lunafold join my-workspace
     Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
@@ -250,28 +28,17 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, run the same
-    command again.
-    Setup ended the Cloudflare sign-in it made.
+  × Nobody said yes in time, or your cloud
+    account did not pass it on. Nothing was
+    changed.
+    Fix: run npx lunafold again
 (1)
 
-== the hub's day is used up, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, make a new line
-    on your dashboard, under Add a computer.
-(1)
-
-== the day ends while it waits for the yes
-$ npx lunafold join my-workspace
+== no screen for the yes
+$ npx lunafold join
     Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
@@ -281,44 +48,16 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, run the same
-    command again.
+  × This needs you at this computer.
+    Fix: run npx lunafold in a terminal of your
+    own
 (1)
 
-== the day ends while it waits for the yes, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, make a new line
-    on your dashboard, under Add a computer.
-(1)
-
-== the day ends right after the yes
-$ npx lunafold join my-workspace
+== an older hub
+$ npx lunafold join
     Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
     with the account your hub is in.
@@ -328,111 +67,15 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, run the same
-    command again.
-(1)
-
-== the day ends right after the yes, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  × Your hub rests: Cloudflare's limit for today
-    is reached.
-    Fix: after 00:00 tomorrow, make a new line
-    on your dashboard, under Add a computer.
-(1)
-
-== a spending limit
-$ npx lunafold join my-workspace
-    Getting Cloudflare's sign-in ready (17 MB)
-    Cloudflare opens in your browser. Sign in
-    with the account your hub is in.
-    Waiting for Allow in your browser
-    Waiting for Allow in your browser.
-    Page closed? Press Enter
-    Looking at your account
-    Looking for your hub
-  ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
-    Looking for your hub
-    Asking your hub
-    Asking your hub
-  × The spending limit that you set at
-    Cloudflare is reached.
-    Fix: raise it there, then run the same
-    command again. It goes on from here.
-    Setup ended the Cloudflare sign-in it made.
-(1)
-
-== a spending limit, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-  × The spending limit that you set at
-    Cloudflare is reached.
-    Fix: raise it there, then make a new line on
-    your dashboard, under Add a computer.
-(1)
-
-== another page is at the address
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-  × lunafold-k3x9a2.sam.workers.dev is not a
-    Lunafold hub.
-    Fix: check the address, then run this again.
-(1)
-
-== the hub has another address
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-  × Your hub's address is hub.example.com, not
-    lunafold-k3x9a2.sam.workers.dev.
-    Fix: make a new line in Lunafold, under Add
-    a computer.
-(1)
-
-== a line that is over
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/7777-7777
-    Looking for your hub
-    Asking your hub
-  × This line does not work any more. It lives
-    10 minutes and works once.
-    Fix: make a new line in Lunafold, under Add
-    a computer. If a computer asks there that is
-    not yours, tap Not mine.
+  × The hub in your Cloudflare account is from
+    an older Lunafold and cannot be taken over.
+    Your files stay where they are.
+    Fix: set up a new one:
+    `npx lunafold uninstall` on each computer,
+    then `npx lunafold init --new` on this one.
 (1)
 
 == the proof is refused twice
@@ -446,28 +89,16 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
     Asking your hub
-    Asking your hub
-    Asking your hub
-  × Your hub did not take the proof from
-    Cloudflare.
-    Fix: run the same command again in a minute.
-    Setup ended the Cloudflare sign-in it made.
+  × Your hub does not know this computer's proof
+    yet.
+    Fix: run npx lunafold again
 (1)
 
-== three computers ask already
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
-    Looking for your hub
-    Asking your hub
-  × Three computers ask already.
-    Fix: answer them in Lunafold, or wait 10
-    minutes.
-(1)
-
-== no passkey yet, by name
+== the address does not answer
 $ npx lunafold join my-workspace
     Getting Cloudflare's sign-in ready (17 MB)
     Cloudflare opens in your browser. Sign in
@@ -478,26 +109,68 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
-    Asking your hub
-    Asking your hub
-  × Nobody has confirmed your hub yet, so nobody
-    can say yes.
-    Fix: run `npx lunafold` again on
-    MacBook-Pro. It goes on from there.
-    Setup ended the Cloudflare sign-in it made.
+  × lunafold-k3x9a2.sam.workers.dev does not
+    answer.
+    Fix: check the address and your network,
+    then run this again.
 (1)
 
-== no passkey yet, by the line
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+== another page is at the address
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
     Looking for your hub
-    Asking your hub
-  × Nobody has confirmed your hub yet, so nobody
-    can say yes.
-    Fix: run `npx lunafold` again on the
-    computer that made it. It goes on from
-    there.
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+  × lunafold-k3x9a2.sam.workers.dev is not a
+    Lunafold hub.
+    Fix: check the address, then run this again.
+(1)
+
+== the hub's day is used up
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+  × Your hub rests: Cloudflare's limit for today
+    is reached.
+    Fix: after 00:00 tomorrow, run the same
+    command again.
+(1)
+
+== a spending limit
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+  × The spending limit that you set at
+    Cloudflare is reached.
+    Fix: raise it there, then run the same
+    command again. It goes on from here.
 (1)
 
 == the disk is too small
@@ -511,46 +184,42 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-  × Your workspace does not fit on this disk.
-    Lunafold leaves some of it free for your
-    system.
-    Fix: free some room, or name a folder on
-    another disk: run the same command with
-    `--folder <path>`
-    Setup ended the Cloudflare sign-in it made.
+  × Your files do not fit on this computer's
+    disk. Nothing was changed.
+    Fix: make room, then run npx lunafold again
 (1)
 
-== the yes ended too soon
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+== an answer that cannot be read
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  × Your yes ended before this computer was
-    ready.
+  × Your hub gave an answer that setup cannot
+    read.
     Fix: run the same command again.
 (1)
 
 == --folder has files
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP --folder ~/work
+$ npx lunafold join my-workspace --folder ~/work
   × ~/work has files already.
     Fix: name an empty folder, or leave
     `--folder` out.
 (1)
 
 == --folder is the home folder
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP --folder ~
+$ npx lunafold join my-workspace --folder ~
   × Your home folder cannot be a workspace.
     Why: it holds your keys and sign-ins, and a
     workspace goes to every device.
@@ -559,23 +228,23 @@ $ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP --folder ~
 (1)
 
 == the background program does not start
-$ npx lunafold join lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ✓ You said yes on your phone or computer.
   ✓ This computer is MacBook-Air in
-    my-workspace, made on MacBook-Pro on Dec 12.
-  ✓ Your folder is ~/dev. Your files and
-    conversations download in the background.
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
   ✓ Claude Code, signed in
   × Lunafold did not start in the background.
     Why: Bootstrap failed: 5: Input/output error

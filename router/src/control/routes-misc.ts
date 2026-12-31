@@ -8,6 +8,8 @@ import { ownerAnswers, startsIn } from "./agents.ts";
 import type { App } from "./app.ts";
 import { guardsWhileOff } from "./background.ts";
 import type { StoredDevice } from "./devices.ts";
+import { refuseSettings } from "./launch.ts";
+import { onlyByList } from "./lists.ts";
 import { asksFirst, yesCovers } from "./owner-yes.ts";
 import { forgetServer, machineStatusOf, ownServers, sendPlans, takesServers } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
@@ -33,6 +35,7 @@ function listDevices(req: Req) {
 }
 
 async function createDevice(req: Req) {
+  onlyByList(req.app);
   const b = bodyOf(req);
   const kind = b["kind"];
   if (kind !== "laptop" && kind !== "machine") throw invalid("kind", "enum");
@@ -134,6 +137,7 @@ function codeIsFor(app: App, deviceId: string | undefined): string {
 /** An admin's code gives one server a new token, or makes the first; one with `for: "new"` only makes a server (auth.md §3). */
 function enrollmentCode(req: Req) {
   const { app, at, principal: p } = req;
+  onlyByList(app);
   const b = bodyOf(req);
   if (b["for"] !== undefined) {
     if (isWeb(p)) requireStepUp(req);
@@ -156,6 +160,7 @@ function enrollmentCode(req: Req) {
  */
 function enroll(req: Req) {
   const { app, at } = req;
+  onlyByList(app);
   const b = bodyOf(req);
   // auth.md §3: wrong codes (malformed ones included) → `401 code_invalid`, counted towards codeFailuresMax.
   const code = str(b, "code", { max: 200 });
@@ -316,6 +321,7 @@ function confirmHistoryLoss(req: Req, patch: SettingsPatch): void {
 }
 
 function patchSettings(req: Req) {
+  refuseSettings(bodyOf(req), req.app.awake);
   // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
   const { agents } = req.app.settings();
   const own = req.app.devices.active().flatMap((d) => d.agents.map((a) => a.agent)).filter(isOwn);

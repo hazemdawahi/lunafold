@@ -5,8 +5,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Laptop, runOnce, type LaptopOptions } from "./instances.ts";
-import { program, REPO_ROOT } from "./paths.ts";
+import { harnessEnv, program, REPO_ROOT } from "./paths.ts";
 import { ManagedProcess } from "./proc.ts";
+import { packedRelease } from "./release.ts";
 import type { RouterInstance } from "./router.ts";
 import { waitFor } from "./wait.ts";
 
@@ -106,6 +107,7 @@ export class NewComputer extends Laptop {
   /** `npx lunafold <args>` there: `join`, or `uninstall`, to whose question it says yes. */
   protected setup(...args: string[]): JoinRun {
     const { router, logFile, setupFrom = REPO_ROOT } = this.around;
+    const release = setupFrom === REPO_ROOT ? packedRelease(harnessEnv().stateDir) : null;
     const process_ = new ManagedProcess("join", {
       command: process.execPath,
       args: ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(setupFrom, "e2e", "src", "join-program.ts"), ...args],
@@ -113,7 +115,7 @@ export class NewComputer extends Laptop {
         ...this.env(),
         SHELL: "/bin/zsh",
         NODE_EXTRA_CA_CERTS: this.o.caFile,
-        LUNAFOLD_E2E_JOIN: JSON.stringify({ npm: `${this.o.dir}-npm`, lunafold: this.o.binaries.lunafold, routerUrl: this.o.routerUrl, origin: router.origin, hostname: this.o.deviceName }),
+        LUNAFOLD_E2E_JOIN: JSON.stringify({ npm: `${this.o.dir}-npm`, lunafold: this.o.binaries.lunafold, routerUrl: this.o.routerUrl, origin: router.origin, hostname: this.o.deviceName, ...(release !== null && { release: { root: release.root, archive: release.archive } }) }),
       },
       cwd: this.home,
       logFile,

@@ -12,7 +12,7 @@ import { Machines } from "../src/ui/dashboard/Machines.tsx";
 import { MachinePage } from "../src/ui/machines/MachinePage.tsx";
 import { MachinesScreen } from "../src/ui/machines/MachinesScreen.tsx";
 import { OurMachinePage, OurMachinesScreen } from "../src/ui/machines/OurMachines.tsx";
-import { device, SERVER, serverDevice } from "./helpers/hub.ts";
+import { awake, device, SERVER, serverDevice } from "./helpers/hub.ts";
 import { render } from "./helpers/render.ts";
 
 // A server's page (files-api.md §13): a server the hub counts as not set up gets a hint that names the command on the
@@ -31,7 +31,7 @@ function show(node: React.ReactNode, m: MachineStatus, devices: DeploymentStatus
   if (root) render(null, root);
   root?.remove();
   // Both halves of the hub's answer: its status, and its sessions, of which there are none.
-  app.set({ status: { ...(statusExample as unknown as DeploymentStatus), devices, machine: m, warnings: [] }, sessionsLoaded: true });
+  app.set({ status: { ...(statusExample as unknown as DeploymentStatus), awake, devices, machine: m, warnings: [] }, sessionsLoaded: true });
   root = document.createElement("div");
   document.body.appendChild(root);
   render(node, root);

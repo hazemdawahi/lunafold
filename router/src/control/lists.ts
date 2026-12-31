@@ -10,6 +10,7 @@ import { sha256HexSync } from "../lib/sha256.ts";
 import type { App } from "./app.ts";
 import { bodyOf, invalid, isAdmin, queryInt, reply, route, type Req, type Route } from "./http.ts";
 import { removeDevice } from "./routes-misc.ts";
+import { valuesListChanged } from "./values.ts";
 
 interface Kept {
   list: MachineList;
@@ -23,15 +24,15 @@ const TEXT = /^[A-Za-z0-9_-]+$/;
 const ID = (prefix: string) => new RegExp(`^${prefix}_[0-7][0-9a-hjkmnp-tv-z]{25}$`);
 const DEVICE = ID("dev");
 const SPACE = ID("spc");
-const NAME = new RegExp(`^[A-Za-z0-9 _-]{1,${DEFAULTS.deviceNameMaxChars}}$`);
+const NAME = /^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+)*$/;
+const CHAIN = /^[0-9a-f]{16}$/;
 const enc = new TextEncoder();
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const str = (v: unknown): v is string => typeof v === "string";
 
 // -- signatures -----------------------------------------------------------------------------
 
-function ed25519(key: string, bytes: Uint8Array, sig: string | undefined): boolean {
-  if (sig === undefined) return false;
+function ed25519(key: string, bytes: Uint8Array, sig: string): boolean {
   try {
     return verify(null, bytes, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key }, format: "jwk" }), fromBase64url(sig));
   } catch {
@@ -61,11 +62,12 @@ function passkey(spki: string, bytes: Uint8Array, yes: NonNullable<Signed["yes"]
   }
 }
 
-const bySigner = (m: Machine, bytes: Uint8Array, s: Signed): boolean => {
+export const bySigner = (m: Machine, bytes: Uint8Array, s: Signed): boolean => {
   if (s.with === "day") return s.yes === undefined && ed25519(m.day, bytes, s.sig);
   if (s.with !== "yes" || m.kind !== "computer" || m.yes === undefined) return false;
   if (m.yes.kind === "password") return s.yes === undefined && ed25519(m.yes.key, bytes, s.sig);
-  return s.sig === undefined && s.yes !== undefined && passkey(m.yes.key, bytes, s.yes);
+  // A passkey can travel to another computer: the day key of the one that asked stands beside it (trust.md §2.1).
+  return s.yes !== undefined && ed25519(m.day, bytes, s.sig) && passkey(m.yes.key, bytes, s.yes);
 };
 
 // -- the form -------------------------------------------------------------------------------
@@ -75,17 +77,18 @@ export function parseSigned(v: unknown): Signed {
   if (!isRecord(v)) throw invalid("body", "type");
   if (!whole(v["format"]) || !whole(v["key"])) throw invalid("format", "integer");
   if (v["format"] !== SIGNED_FORMAT || v["key"] !== 0) throw new FilesError("not_supported", "this hub does not know the format of the signature", { capability: "signed" });
-  const { by, list, with: w, text, sig, yes, recoverySig } = v;
+  const { by, list, chain, with: w, text, sig, yes, recoverySig } = v;
   if (!str(by) || by === "") throw invalid("by", "required");
   if (!whole(list)) throw invalid("list", "integer");
+  if (chain !== undefined && (!str(chain) || !CHAIN.test(chain))) throw invalid("chain", "form");
   if (w !== "day" && w !== "yes" && w !== "recovery") throw invalid("with", "value");
   if (!str(text)) throw invalid("text", "required");
   if (enc.encode(text).length > DEFAULTS.trustListMaxBytes) throw new FilesError("too_large", "the list of machines is too long", { limitName: "trustListMaxBytes", limit: DEFAULTS.trustListMaxBytes });
-  if (sig !== undefined && !str(sig)) throw invalid("sig", "type");
+  if (!str(sig)) throw invalid("sig", "required");
   if (recoverySig !== undefined && !str(recoverySig)) throw invalid("recoverySig", "type");
   const y = yes === undefined ? undefined : isRecord(yes) && str(yes["clientDataJSON"]) && str(yes["authenticatorData"]) && str(yes["signature"]) ? { clientDataJSON: yes["clientDataJSON"], authenticatorData: yes["authenticatorData"], signature: yes["signature"] } : null;
-  if (y === null || (sig === undefined) === (y === undefined)) throw invalid("sig", "one signature");
-  return { format: SIGNED_FORMAT, key: 0, by, list, with: w, text, ...(sig !== undefined && { sig }), ...(y !== undefined && { yes: y }), ...(recoverySig !== undefined && { recoverySig }) } as Signed;
+  if (y === null) throw invalid("yes", "type");
+  return { format: SIGNED_FORMAT, key: 0, by, list, ...(chain !== undefined && { chain }), with: w, text, sig, ...(y !== undefined && { yes: y }), ...(recoverySig !== undefined && { recoverySig }) } as Signed;
 }
 
 const bytesOf = (purpose: "list" | "token", workspace: string, s: Signed): Uint8Array => {
@@ -100,7 +103,8 @@ const FIELDS = new Map("n before at spaces recovery machines id name sign seal k
 
 /**
  * Whether the machines, whose reader is Go's, see the same in a text: no key twice, none that differs from a field only by
- * its letters' case, and whole numbers without a point or an exponent. Else a day key could sign a list that the hub takes and no machine does.
+ * its letters' case, and whole numbers without a point or an exponent. Else
+ * one text could be a list for the hub and none, or another one, for the machines.
  */
 function sameForAll(text: string, parsed: unknown): boolean {
   const keys: string[] = [];
@@ -137,7 +141,7 @@ export function readList(workspace: string, s: Signed): Kept {
   if (!Array.isArray(machines) || !machines.some((m) => isRecord(m) && m["kind"] === "computer")) throw bad("no computer");
   for (const m of machines as unknown[]) {
     if (!isRecord(m) || !str(m["id"]) || !DEVICE.test(m["id"]) || !once(m["id"])) throw bad("id");
-    if (!str(m["name"]) || !NAME.test(m["name"]) || !once(`name ${m["name"].toLowerCase()}`)) throw bad("name");
+    if (!str(m["name"]) || !NAME.test(m["name"]) || m["name"].length > DEFAULTS.deviceNameMaxChars || !once(`name ${m["name"].toLowerCase()}`)) throw bad("name");
     if (!str(m["day"]) || !KEY.test(m["day"]) || !str(m["seal"]) || !SEAL.test(m["seal"]) || !once(m["day"]) || !once(m["seal"])) throw bad("key");
     const { kind, yes, folders, files, values, since } = m;
     if (since !== undefined && !whole(since)) throw bad("since");
@@ -157,32 +161,13 @@ export function readList(workspace: string, s: Signed): Kept {
 // -- what follows what ----------------------------------------------------------------------
 
 const by = (l: MachineList, id: string): Machine | undefined => l.machines.find((m) => m.id === id);
-const place = (p: { spaceId: string; root: string }) => `${p.spaceId}\0${p.root}`;
-
-function notMore(was: Machine, m: Machine): boolean {
-  if (m.files !== undefined && m.files !== was.files) return false;
-  if (was.values.all === true) return true;
-  const had = new Set((was.values.only ?? []).map(place));
-  return m.values.all !== true && (m.values.only ?? []).every((p) => had.has(place(p)));
-}
-
-const folders = (m: Machine) => JSON.stringify(Object.entries(m.folders ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
-
-/** trust.md §3.3: the same machines with less for some, and the signer's own folders. */
-export function needsNoYes(old: MachineList, next: MachineList, signer: string): boolean {
-  const pair = (l: MachineList) => JSON.stringify([l.recovery.sign, l.recovery.seal, l.spaces.map((s) => [s.id, s.name])]);
-  const line = (m: Machine) => JSON.stringify([m.id, m.name, m.kind, m.since, m.day, m.seal, m.yes?.kind, m.yes?.id, m.yes?.key]);
-  return (
-    pair(old) === pair(next) &&
-    old.machines.length === next.machines.length &&
-    old.machines.every((was) => {
-      const m = by(next, was.id);
-      return m !== undefined && line(m) === line(was) && notMore(was, m) && (was.id === signer || folders(m) === folders(was));
-    })
-  );
-}
 
 const refused = (reason: "signature" | "rights") => new FilesError("forbidden", "this list of machines is not signed by one that may", { reason });
+
+/** Once there is a list, only its machines have a token, and only by their key (trust.md §10.2): no code makes a device. */
+export function onlyByList(app: App): void {
+  if (app.lists.newest() !== null) throw new FilesError("forbidden", "a machine comes in by a yes on one of the owner's computers", { reason: "list" });
+}
 
 export class Lists {
   private cache: { kept: Kept[]; chain: number } | null = null;
@@ -212,6 +197,11 @@ export class Lists {
     return this.all().at(-1)?.list ?? null;
   }
 
+  /** The list with this number in this chain. */
+  at(n: number): MachineList | undefined {
+    return this.all().find((k) => k.list.n === n)?.list;
+  }
+
   /** Those with a number above `n`, as many as one answer holds and always one. */
   after(n: number): { lists: Signed[]; more?: true } {
     const lists: Signed[] = [];
@@ -232,13 +222,14 @@ export class Lists {
     if (next.list.n !== n) throw invalid("n", "another list");
     const all = this.all();
     if (all.some((k) => k.hash === next.hash)) return;
-    this.neverAnother(all, next, s.with === "recovery");
+    this.neverAnother(all, next);
     const last = all.at(-1);
     const code = s.with === "recovery" && s.by === "recovery" && s.yes === undefined;
     if (last === undefined ? n !== 1 : (next.list.before !== last.hash || n !== last.list.n + 1) && !(code && n > last.list.n)) {
       throw new FilesError("conflict", "another list of machines is newer", last === undefined ? { n: 0 } : { n: last.list.n, hash: last.hash });
     }
     this.allowed(last, next, s, code);
+    if (last !== undefined && all.some((k) => k.list.machines.some((m) => by(next.list, m.id) !== undefined && by(last.list, m.id) === undefined))) throw refused("rights"); // nobody comes back
     const servers = next.list.machines.filter((m) => m.kind === "server").length;
     if (servers > DEFAULTS.machinesMax) throw new FilesError("invalid_state", "too many servers", { state: "too_many", limit: DEFAULTS.machinesMax });
     this.keep(next, this.cache!.chain, at);
@@ -262,22 +253,19 @@ export class Lists {
     } else {
       const m = by(last.list, s.by);
       if (m === undefined || !bySigner(m, bytes, s)) throw refused("signature");
-      if (m.kind !== "computer" || (s.with === "day" && !needsNoYes(last.list, next.list, m.id))) throw refused("rights");
+      if (m.kind !== "computer" || s.with !== "yes") throw refused("rights");
     }
     const other = last !== undefined && (last.list.recovery.sign !== next.list.recovery.sign || last.list.recovery.seal !== next.list.recovery.seal);
-    if (other && !ed25519(next.list.recovery.sign, bytes, s.recoverySig)) throw refused("signature");
+    if (other && !ed25519(next.list.recovery.sign, bytes, s.recoverySig ?? "")) throw refused("signature");
   }
 
-  /** An id keeps its keys and its kind for good. One that was taken off comes back only by the recovery code. */
-  private neverAnother(all: Kept[], next: Kept, code: boolean): void {
-    const now = all.at(-1)?.list;
+  /** An id keeps its keys and its kind for good. */
+  private neverAnother(all: Kept[], next: Kept): void {
     for (const { list } of all) {
       for (const was of list.machines) {
         for (const m of next.list.machines) {
           const one = [m.id === was.id, m.day === was.day, m.seal === was.seal];
-          if (!one.includes(true)) continue;
-          if (one.includes(false) || m.kind !== was.kind) throw invalid("text", "another key for an id");
-          if (by(now!, was.id) === undefined && !code) throw invalid("text", "a machine that was removed");
+          if (one.includes(true) && (one.includes(false) || m.kind !== was.kind)) throw invalid("text", "another key for an id");
         }
       }
     }
@@ -289,6 +277,7 @@ export class Lists {
       app.db.run("INSERT INTO trust (chain, n, data) VALUES (?, ?, ?)", chain, next.list.n, JSON.stringify(next.signed));
       this.cache = this.cache!.chain === chain ? { chain, kept: [...this.cache!.kept, next] } : { chain, kept: [next] };
       this.devices(next.list, at);
+      valuesListChanged(app, next.list);
       app.warnings.security("list_changed", { n: next.list.n, by: next.signed.by }, at);
     });
     app.hub.toDevices({ type: "trust.changed", n: next.list.n });

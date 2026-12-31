@@ -33,7 +33,7 @@ const router = (own: boolean, provider = "fly") =>
   cloudflareTest({
     wrangler: { configPath: "./wrangler.json" },
     miniflare: {
-      bindings: { LUNAFOLD_MACHINE_PROVIDER: provider, LUNAFOLD_MACHINE_IMAGE: TEST_IMAGE, LUNAFOLD_START_KEY_SECRET: TEST_START_KEY_SECRET, LUNAFOLD_SESSIONS: "on", LUNAFOLD_BIG_FILES: "on", ...(own ? { LUNAFOLD_STORAGE: "do" } : {}) },
+      bindings: { LUNAFOLD_MACHINE_PROVIDER: provider, LUNAFOLD_MACHINE_IMAGE: TEST_IMAGE, LUNAFOLD_START_KEY_SECRET: TEST_START_KEY_SECRET, LUNAFOLD_SESSIONS: "on", LUNAFOLD_BIG_FILES: "on", LUNAFOLD_AWAKE: "all", ...(own ? { LUNAFOLD_STORAGE: "do" } : {}) },
       ...(own ? { durableObjects: { BLOBS: { className: "Blobs", useSQLite: true } } } : {}),
       outboundService: outboundService as never,
     },

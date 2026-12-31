@@ -32,7 +32,7 @@ import { machineIcon } from "../shared/machineIcon.ts";
 import { Notices } from "../shared/Notices.tsx";
 import { Page } from "../shared/Page.tsx";
 import { Disc, QUIET_TEXT, UnderRows, useRowPage, WordButton } from "../shared/Rack.tsx";
-import { waitsForYesWords } from "./connects.ts";
+import { noRoomWords, waitsForYesWords } from "./connects.ts";
 import { FactGrid } from "./FactGrid.tsx";
 import { factsOf } from "./facts.ts";
 import { todayFacts } from "./limits.ts";
@@ -279,7 +279,7 @@ function Head({ m, sync, empty, counted, work, control, now }: { m: Machine; syn
     back && back !== does.text ? `${back}.` : "",
     s?.lastError ? startErrorWords(s.lastError) : "",
     started && withSessions() ? `${started}.` : "",
-    s?.alwaysOn && setUp && !m.power ? "It is always on: Lunafold does not start or stop it." : "",
+    s?.alwaysOn && setUp && !m.power && app.get().status?.awake?.includes("power") ? "It is always on: Lunafold does not start or stop it." : "",
   ].filter(Boolean);
   return (
     <section data-slot="machine-card" aria-label={escapeRemote(m.name)} className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -339,11 +339,12 @@ function Whole({ m, status, ours, onRemoving }: { m: Machine; status: Deployment
   const lone = loneFiles(m, warnings, now, true);
   const held = heldWords(m, warnings);
   // What the hub said before it went away is no word about now. The line keeps its place until there is one.
-  const says = stale || away ? null : syncSentence(d?.fileSync, { spaces: status.spaces, ...heldBack(m, warnings), now });
+  const room = d?.fileSync?.noRoom;
+  const says = stale || away ? null : room ? noRoomWords(room) : syncSentence(d?.fileSync, { spaces: status.spaces, ...heldBack(m, warnings), now });
   const sync = d?.waitsForYes ? waitsForYesWords(d.waitsForYes) : d?.fileSync ? (says ?? "") : null;
   // The server goes on also after that computer was removed.
   const by = d?.addedBy ? [{ label: "Added by", value: machines.find((x) => x.device?.deviceId === d.addedBy)?.name ?? "A computer that is gone" }] : [];
-  const facts = [...factsOf(m, stale), ...by, ...(s ? todayFacts(s, status.settings) : [])];
+  const facts = [...factsOf(m, stale), ...by, ...(s && app.get().status?.awake?.includes("budgets") ? todayFacts(s, status.settings) : [])];
   const tools = mine("tools");
   const help = m.state === "not_set_up" && s ? notSetUpWords(s.provider) : null;
   const close = () => setOpen(null);

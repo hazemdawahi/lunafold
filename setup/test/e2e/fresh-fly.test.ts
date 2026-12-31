@@ -135,9 +135,8 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(plist).toContain("/Users/owner/.lunafold/logs/launchd.err.log");
     expect(w.loaded.has("com.github.hazemdawahi.lunafold")).toBe(true);
 
-    // The link as a code, and who used it. Nobody is asked.
-    expect(w.dashboards).toEqual([expect.stringMatching(new RegExp(`^${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+$`))]);
-    expect(w.out).toContain("ok Connected: MacBook Pro, just now.");
+    // The program alone shows the recovery code, and no link of the hub is opened. Nobody is asked here.
+    expect([w.codesShown, w.dashboards]).toEqual([1, []]);
     expect(w.prompt.asked.filter((q) => !/Fly|Anthropic/.test(q))).toEqual([]);
     expect(w.out).toContain("(full) setup is done.");
 
@@ -149,7 +148,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.output()).not.toContain(API_KEY);
     expect(w.agentLogins).toEqual([]);
     const state = w.state();
-    expect(state.done).toMatchObject({ keychain: expect.any(Number), machineSecrets: expect.any(Number), passkey: expect.any(Number) });
+    expect(state.done).toMatchObject({ keychain: expect.any(Number), machineSecrets: expect.any(Number), trust: expect.any(Number) });
     // The hash on the Worker is the SHA-256 of the token bootstrap used, which existed only in memory ("lfb_" is on no disk).
     expect(dep?.usedHashes.has(worker.secrets.LUNAFOLD_BOOTSTRAP_SHA256 ?? "")).toBe(true);
   });

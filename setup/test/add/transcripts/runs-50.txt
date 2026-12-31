@@ -20,11 +20,13 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -32,7 +34,7 @@
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -74,11 +76,13 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -86,7 +90,7 @@
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -107,18 +111,20 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
 
-  ○ ●  Full moon: build-box is connected, in 49
+  ○ ●  Full moon: build-box is connected, in 50
        s.
   It is on your dashboard now.
   Your projects are on their way there.
@@ -146,18 +152,20 @@
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
 
-  ○ ●  Full moon: build-box is connected, in 52
+  ○ ●  Full moon: build-box is connected, in 53
        s.
   It is on your dashboard now.
   Your projects are on their way there.
@@ -181,11 +189,12 @@
     Downloading Lunafold to web-1. This takes
     about 1 min
     Starting Lunafold on web-1, a few seconds
+    Preparing web-1, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on web-1, a few seconds
     Waiting for web-1 in your hub. This takes
     about 1 min
   ✓ web-1 is connected to your hub.
-    Getting web-1 ready for big files, a few
-    seconds
 
   Sign in to Claude on web-1
     (the agent's own sign-in)
@@ -193,7 +202,7 @@
     few seconds
 
   ○ ●  Full moon: web-1 is connected, in 1 min
-       30 s.
+       31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -220,11 +229,13 @@
     takes about 1 min
     Starting Lunafold on Build box 2, a few
     seconds
+    Preparing Build box 2, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on Build box 2, a few
+    seconds
     Waiting for Build box 2 in your hub. This
     takes about 1 min
   ✓ Build box 2 is connected to your hub.
-    Getting Build box 2 ready for big files, a
-    few seconds
 
   Sign in to Claude on Build box 2
     (the agent's own sign-in)
@@ -232,7 +243,7 @@
     few seconds
 
   ○ ●  Full moon: Build box 2 is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -260,11 +271,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -272,7 +285,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -301,19 +314,24 @@ sam@203.0.113.7's password:
     Starting Lunafold on build-box, a few
     seconds
   ✓ Docker runs on build-box.
+    Preparing build-box, a few seconds
+[sudo] password for sam: 
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+[sudo] password for sam: 
+
+    Waiting for build-box in your hub. This
+    takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
-    Getting build-box ready for big files, a few
-    seconds
-    Waiting for your hub to see the sign-in, a
-    few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 29 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -336,18 +354,23 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+[sudo] password for sam: 
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+[sudo] password for sam: 
+
+    Waiting for build-box in your hub. This
+    takes about 1 min
   ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
-    Getting build-box ready for big files, a few
-    seconds
-    Waiting for your hub to see the sign-in, a
-    few seconds
 
-  ○ ●  Full moon: build-box is connected, in 48
+  ○ ●  Full moon: build-box is connected, in 50
        s.
   It is on your dashboard now.
   Your projects are on their way there.
@@ -377,14 +400,16 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -420,14 +445,16 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -452,11 +479,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ◕  Almost full: build-box is connected. One
        thing is left, the sign-in to Claude.
@@ -486,11 +515,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -508,8 +539,6 @@ sam@203.0.113.7's password:
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Lunafold runs here and is connected
     to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -525,8 +554,6 @@ sam@203.0.113.7's password:
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected, and
        nothing is missing.
@@ -539,8 +566,6 @@ sam@203.0.113.7's password:
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory. Lunafold runs here and is connected
     to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -566,8 +591,6 @@ sam@203.0.113.7's password:
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
@@ -589,8 +612,6 @@ sam@203.0.113.7's password:
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected, in 49
        s.
@@ -618,10 +639,6 @@ sam@203.0.113.7's password:
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
-    Getting build-box ready for big files, a few
-    seconds
-    Waiting for your hub to see the sign-in, a
-    few seconds
 
   ○ ●  Full moon: build-box is connected, in 4
        s.
@@ -646,18 +663,20 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
 
-  ○ ●  Full moon: build-box is connected, in 49
+  ○ ●  Full moon: build-box is connected, in 53
        s.
   It is on your dashboard now.
   Your projects are on their way there.
@@ -673,8 +692,6 @@ sam@203.0.113.7's password:
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   ○ ●  Full moon: build-box is connected.
   It is on your dashboard now.
@@ -702,11 +719,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -714,7 +733,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -741,11 +760,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -753,12 +774,12 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 39 s.
+       min 40 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
 
-== somebody else ended its code: it makes another one
+== the owner says no when he is asked whether it gets his folder
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
@@ -780,25 +801,156 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    build-box was not added. Lunafold stays
+    there and waits.
+(1)
+
+== the yes is there, and the server never heard of it
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Lunafold is here. This connects it
+    to your hub.
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
 
-  ○ ●  Full moon: build-box is connected, in 2
-       min 17 s.
+  ○ ●  Full moon: build-box is connected, in 9
+       s.
+  It is on your dashboard now.
+  A project goes there with its first job.
+(0)
+
+== it speaks a newer form
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+  × Lunafold on build-box is newer or older than
+    on this computer. Update Lunafold here with
+    this, then add the server again:
+    `npx lunafold@latest`
+(1)
+
+== it says no keys
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    Starting Lunafold on build-box, a few
+    seconds
+  × Lunafold on build-box did not say its keys.
+    Add the server again. If it says the same,
+    this shows why:
+    `ssh -t sam@build-box 'sudo docker logs --tail 20 lunafold-machine'`
+(1)
+
+== it does not take the yes
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+  × build-box did not take your yes. Add the
+    server again to go on from there.
+(1)
+
+== it is added without files
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is missing.
+    Lunafold sets up Docker on build-box. Your
+    provider bills this server.
+    Press Enter to go on, or type ? to see every
+    change: (Enter)
+    Preparing build-box, a few seconds
+    Setting up Docker on build-box. This takes
+    about 1 min
+  ✓ Docker runs on build-box.
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+  ! build-box is added, but it gets none of your
+    files.
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  Sign in to Claude on build-box
+    (the agent's own sign-in)
+    Waiting for your hub to see the sign-in, a
+    few seconds
+
+  ○ ●  Full moon: build-box is connected, in 1
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -813,16 +965,26 @@ sam@203.0.113.7's password:
     This one waits for it.
     Waiting for the setup on build-box. This
     takes about 2 min
-  ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
     Waiting for your hub to see the sign-in, a
     few seconds
 
-  ○ ●  Full moon: build-box is connected.
+  ○ ●  Full moon: build-box is connected, in 1
+       min 7 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -855,14 +1017,15 @@ sam@203.0.113.7's password:
     lost
     Downloading Lunafold to build-box. This
     takes about 1 min
-    Reaching build-box again. The connection was
-    lost
-    Looking at build-box, a few seconds
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -870,7 +1033,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 39 s.
+       min 34 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -897,11 +1060,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -935,11 +1100,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -947,7 +1114,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 34 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -974,13 +1141,15 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
-    Waiting for build-box in your hub. This
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box 2, a few
+    seconds
+    Waiting for build-box 2 in your hub. This
     takes about 1 min
   ✓ build-box 2 is connected to your hub.
   ! Your hub has build-box already, and it is
     offline. This one is build-box 2.
-    Getting build-box 2 ready for big files, a
-    few seconds
 
   Sign in to Claude on build-box 2
     (the agent's own sign-in)
@@ -988,7 +1157,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box 2 is connected, in 1
-       min 30 s.
+       min 34 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -1025,11 +1194,13 @@ sam@203.0.113.7's password:
     takes about 1 min
     Starting Lunafold on build-box, a few
     seconds
-    Waiting for build-box in your hub. This
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box-2, a few
+    seconds
+    Waiting for build-box-2 in your hub. This
     takes about 1 min
   ✓ build-box-2 is connected to your hub.
-    Getting build-box-2 ready for big files, a
-    few seconds
 
   Sign in to Claude on build-box-2
     (the agent's own sign-in)
@@ -1037,7 +1208,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box-2 is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -1067,11 +1238,13 @@ sam@203.0.113.7's password:
     Starting Lunafold on build-box, a few
     seconds
     server: Container lunafold-machine  Started
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
     Waiting for build-box in your hub. This
     takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few
-    seconds
 
   Sign in to Claude on build-box
     (the agent's own sign-in)
@@ -1079,7 +1252,7 @@ sam@203.0.113.7's password:
     few seconds
 
   ○ ●  Full moon: build-box is connected, in 1
-       min 30 s.
+       min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)

@@ -6,7 +6,7 @@ import { behindWords, syncAlert } from "../src/state/syncAlert.ts";
 import { heldBack, heldWords, isFileWarning, loneFiles, syncSentence } from "../src/state/syncWords.ts";
 import { placeWarnings } from "../src/state/warnings.ts";
 import { warningLine, warningWords } from "../src/state/warningWords.ts";
-import { waitsForYesWords } from "../src/ui/machines/connects.ts";
+import { noRoomWords, waitsForYesWords } from "../src/ui/machines/connects.ts";
 import { device, LAPTOP, NS, SERVER, serverDevice, status } from "./helpers/hub.ts";
 
 // What the pages say of a machine's files (src/state/syncWords.ts, syncAlert.ts), sentence by sentence: one and many, a
@@ -161,7 +161,7 @@ describe("the files that are only on one machine", () => {
     expect(refused({ code: "upload_budget_exceeded", retryAt: at(9, 0, 28) })).toEqual(["data/set.bin is only on MacBook: your hub is full. It tries again on Dec 28."]);
     expect(refused({ code: "platform_quota_exceeded", retryAt: at(1, 0, 23) })).toEqual(["data/set.bin is only on MacBook: today's free limit is used up. It tries again at 1:00 AM."]);
     expect(refused({ code: "too_large", path: "video.mov" })).toEqual(["video.mov is only on MacBook: too big to sync."]);
-    const noRoom = (more: object) => lines({ state: "idle" }, [{ code: "invalid_name", message: "", details: { spaceId: NS, path: "p1/film.mp4", rule: "no_room", bytes: 5e9, limit: 4e9, ...more } }]).files;
+    const noRoom = (more: object) => lines({ state: "waiting" }, [invalid("p1/film.mp4", "no_room", { bytes: 5e9, limit: 4e9, ...more })]).files;
     expect(noRoom({})).toEqual(["p1/film.mp4 is only on MacBook: your hub has no room for 5 GB. It holds up to 4 GB. Make room, or leave it out with a line in .lunafoldignore."]);
     expect(noRoom({ path: "p1/.git", project: "p1", limit: 0 })).toEqual(["The newest commits of p1 are only on MacBook: your hub has no room for 5 GB. Make room, or leave it out with a line in .lunafoldignore."]);
     expect(refused({ code: "invalid_path", path: "a:b.txt" })).toEqual(["a:b.txt is only on MacBook: its name cannot sync. Give it another name."]);
@@ -266,7 +266,6 @@ describe("a server and the whole folder (whole-folder.md)", () => {
   });
 
   it("without room says both numbers", () => {
-    const sync = { ...seen({ state: "paused", pausedReason: "space_too_large", spaceId: NS }).m.device!.fileSync!, noRoom: { spaceBytes: 2.1e9, freeBytes: 3e9 } };
-    expect(plain(syncSentence(sync, { spaces: [], named: false, noRoom: 0, now: NOW }, "en-US"))).toMatch(/^It has too little room: your projects are [\d.]+ GB, and it has [\d.]+ GB free, of which Lunafold fills at most 40 %\.$/);
+    expect(noRoomWords({ spaceBytes: 2.1e9, freeBytes: 3e9 })).toBe("It has too little room: your projects are 2.1 GB, and it has 3 GB free, of which Lunafold fills at most 40 %.");
   });
 });

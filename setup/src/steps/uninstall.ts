@@ -2,7 +2,7 @@
 // setup only prints how to delete them.
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
-import { type Ctx, persist, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
@@ -15,7 +15,7 @@ import { oneLine } from "../ui/look.ts";
 import { endLeftSignIns } from "./cloudflare.ts";
 import { bigFilesKeysGone } from "./data-key.ts";
 import { toolsOf } from "./finish.ts";
-import { agentsWithTools } from "./laptop.ts";
+import { agentsWithTools, hooksHere } from "./laptop.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
@@ -152,7 +152,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
   const tools = await agentsWithTools(ctx);
-  const things = ["Lunafold's program", "what starts it", `the hooks for ${FIRST_AGENT.name}`, ...(tools.length === 0 ? [] : [toolsOf(tools)])];
+  // Without agent_state (launch.md §1) only an earlier version can have put hooks here.
+  const hooks = awakeOn(ctx)("agent_state") || (await hooksHere(ctx));
+  const things = ["Lunafold's program", "what starts it", ...(hooks ? [`the hooks for ${FIRST_AGENT.name}`] : []), ...(tools.length === 0 ? [] : [toolsOf(tools)])];
   const others = await onOtherDisks(ctx);
   const all = ["all of ~/.lunafold", ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
   const what = `${listed(things)}${opts.purge ? `, and ${all}` : ""}`;
@@ -235,10 +237,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
 
   const lines = keyStored && !keyGone ? here.keyStays(opts.purge) : [];
   // Nothing here tells the hub: it goes on to take this computer's key, and the dashboard goes on to show the computer.
-  // Before the first passkey nobody can open the dashboard. A computer that joined was let in by one.
-  if (keyStored && state.bootstrap !== undefined && (state.done.passkey ?? state.joined) !== undefined) {
+  if (keyStored && state.bootstrap !== undefined && state.done.trust !== undefined) {
     const still = keyGone ? "still lists this PC" : `still lets ${here.thisComputer} in`;
-    lines.push(`Your hub ${still}. To end that, open your dashboard: Machines → ${oneLine(state.deviceName ?? here.thisComputer)} → Remove this computer.`);
+    lines.push(`Your hub ${still}. To end that, run this on another computer of yours: \`lunafold remove "${oneLine(state.deviceName ?? here.thisComputer)}"\``);
   }
   if (stored.stay) lines.push("A key that you gave an agent stays in Windows Credential Manager. `npx lunafold uninstall --purge` removes it too.");
   if (stays.length > 0) lines.push("Windows did not let setup take this away. It does nothing without the program:", ...stays.map((what) => `  ${what}`));
@@ -324,7 +325,7 @@ function serverSide(ctx: Ctx): string[] {
       : ["  on the Linux machine, stop and remove the container:"]),
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-    "  then take back what Lunafold set up on the server itself, such as its stop from the app:",
+    `  then take back what Lunafold set up on the server itself${awakeOn(ctx)("power") ? ", such as its stop from the app" : ""}:`,
     `    ${TAKE_BACK}`,
     // -f: a server from before D-356 has only the first volume, and one without root no host.lines.
     `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*`,

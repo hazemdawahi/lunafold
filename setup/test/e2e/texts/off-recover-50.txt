@@ -4,6 +4,10 @@
   ! This takes your hub back: every phone,
     browser and other device has to be connected
     again. Jobs that run on your servers stop.
+    Do you have another computer in this
+    workspace, or your recovery code? Use that
+    instead: `npx lunafold`. Without them your
+    .env values are lost.
   ✓ This Mac: macOS 26.1, Apple silicon
   ✓ Your folder: ~/dev, 12 projects.
 
@@ -13,12 +17,11 @@
     Allow.
   ✓ Signed in: Sam's Account.
 
-  ◑ 2 of 2  Your dashboard
-    It opens in your browser now. Confirm there
-    with your fingerprint, face, screen lock or
-    security key.
-  ✓ Connected: MacBook Pro, just now.
-    Not you? Run `npx lunafold --recover`
+  ◑ 2 of 2  Your recovery code
+    It opens in your browser now. Save it, then
+    confirm.
+  ✓ Your recovery code is saved. This computer
+    is in your list of machines.
 
   ○ ◔ ◑ ●  Full moon: setup is done.
   Added here: a program in the background, hooks

@@ -3,7 +3,7 @@
 import { HAS } from "../commands.ts";
 import { DASHBOARD, DEFAULT_WORKER_NAME } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf, CF } from "../io/cloudflare-api.ts";
 import type { AccountWorker, CloudflareAccount, WorkerSettings } from "../io/types.ts";
@@ -117,6 +117,20 @@ export function joinWord(hub: Hub): string {
   if (name === "" || /^-|["$\\!]/.test(name)) return hub.origin.replace(/^https:\/\//, "");
   return /^[\w.-]+$/.test(name) ? name : `"${name}"`;
 }
+
+/** The account has one hub already: this computer joins it in the same run (steps/start.ts). */
+export class HubThere extends Error {
+  /** undefined: the one of this computer's record. */
+  readonly hub: Hub | undefined;
+  constructor(hub?: Hub) {
+    super("the account has a hub");
+    this.hub = hub;
+  }
+}
+
+/** The person said something about a hub that is still to be made. */
+const forNewHub = ({ opts }: Ctx): boolean =>
+  [opts.workerName, opts.subdomain, opts.domain, opts.storage, opts.plan, opts.spaceName, opts.keepHere].some((it) => it !== undefined);
 
 /** A stop: setup neither takes a hub over nor makes a second one by itself. */
 function hubsThere(ctx: Ctx, hubs: Hub[]): SetupError {
@@ -233,7 +247,7 @@ function hubToRecover(ctx: Ctx, seen: Seen): Hub {
 
 /** What the record knows of the hub from before, and of all that hung on it. The folder and this computer's name stay. */
 export function forgetHub({ state }: Ctx): void {
-  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined"] as const) {
+  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined", "taken"] as const) {
     delete state[part];
   }
   state.done = {};
@@ -270,7 +284,7 @@ export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
     delete state.cloudflare;
     return;
   }
-  if (opts.newHub && state.done.passkey === undefined && state.joined === undefined) return;
+  if (opts.newHub && state.done.trust === undefined && state.joined === undefined) return;
   const here = platformOf(io).thisComputer;
   throw new SetupError("hub_here", `T${here.slice(1)} has a hub already: ${routerUrl(ctx)}`, `take it off ${here} first: \`npx lunafold uninstall\``);
 }
@@ -349,6 +363,8 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
       io.out.success(`Found your hub: ${described(ctx, hub)}.`);
       return;
     }
+    const [only, ...others] = seen.hubs;
+    if (only !== undefined && others.length === 0 && !forNewHub(ctx) && !ctx.dryRun) throw new HubThere(only);
     noOtherHub(ctx, seen);
     session.workersKnown = seen.names;
   }
@@ -465,7 +481,7 @@ export async function routerHost(ctx: Ctx): Promise<void> {
   if (domain !== null && before === undefined) {
     io.out.info("Passkeys work at this address alone: with another one later, you make them again.");
     // webdav.md §11: on the owner's own zone a configuration rule can skip Browser Integrity Check for WebDAV clients.
-    io.out.info(
+    if (awakeOn(ctx)("file_apps")) io.out.info(
       `If a WebDAV app gets Cloudflare error 1010 at https://${host}/dav/, add a configuration rule to this zone that turns off Browser Integrity Check for URI paths starting with /dav/: ${DASHBOARD.bicGuide}`,
     );
   }

@@ -18,6 +18,8 @@ export interface Env {
   LUNAFOLD_SESSIONS?: string;
   /** Exactly `on`, for tests alone: the separate way for very large files is awake (config.md §3). Any other value, or none: asleep. */
   LUNAFOLD_BIG_FILES?: string;
+  /** Tests only: what is awake of the features that this version does not have (launch.md §2). Setup never writes it. */
+  LUNAFOLD_AWAKE?: string;
   LUNAFOLD_ZONE_BODY_LIMIT_BYTES?: string;
   LUNAFOLD_WEBDAV_PUT_MAX_BYTES?: string;
   FLY_APP_NAME?: string;

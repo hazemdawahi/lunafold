@@ -2,6 +2,7 @@ import { D, type JsonObject, type Warning, type WarningCode } from "../contract.
 import { formatDateTime, formatStored, freeDayWords, relativeTime } from "../lib/format.ts";
 import { displayTokens } from "../render/tokens.ts";
 import { href } from "../ui/addresses.ts";
+import { app } from "./app.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 import { bucketRefuses } from "./hubRoom.ts";
 import { withSessions } from "./side.ts";
@@ -36,7 +37,7 @@ function secretLinks(s: SeenWarning, open: boolean): WarningWords["links"] {
   const ns = spaceOf(s) ?? s.ctx.spaces[0]?.spaceId;
   const path = str(s.d.path);
   if (!ns) return [];
-  return [...(open && path ? [{ label: "Open the file", href: href(["file", ns], { path }) }] : []), { label: "Erase old versions", href: href(["deleted", ns]) }];
+  return [...(open && path ? [{ label: "Open the file", href: href(["file", ns], { path }) }] : []), ...(app.get().status?.awake?.includes("page_files") ? [{ label: "Erase old versions", href: href(["deleted", ns]) }] : [])];
 }
 
 const NOT_WRITTEN: Record<string, string> = {

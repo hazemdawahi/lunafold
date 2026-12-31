@@ -8,8 +8,9 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symli
 import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
-import { homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
-import { switchEnv } from "./position.ts";
+import { harnessEnv, homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
+import { awakeEnv, switchEnv } from "./position.ts";
+import { packedRelease } from "./release.ts";
 import { waitFor } from "./wait.ts";
 
 export interface RouterOptions {
@@ -88,6 +89,7 @@ function baseVars(origin: string, host: string): Record<string, string> {
     LUNAFOLD_STORAGE: "r2",
     LUNAFOLD_MACHINE_PROVIDER: "none",
     ...switchEnv(),
+    ...awakeEnv(),
   };
 }
 
@@ -230,11 +232,15 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   if (o.cloudUrl !== undefined) {
     secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
   }
+  // A packed release has its hub ready, as setup uploads it. One with a part of the harness inside is built from the sources.
+  const sources = o.source !== undefined || process.env.LUNAFOLD_E2E_ROUTER_SRC !== undefined || o.numbers !== undefined || existsSync(entry);
+  const release = sources ? null : packedRelease(harnessEnv().stateDir);
+  const packed = release === null ? {} : { main: join(release.root, "assets", "router", "worker.js"), no_bundle: true, find_additional_modules: false };
   const writeSetUp = (): void => {
     writeFileSync(join(o.dir, ".dev.vars"), Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
     // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
-    const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
+    const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, release === null ? assetsDir : join(release.root, "assets", "router", "web"), o.hadOwnStorage), ...packed, secrets: { required: Object.keys(secrets) } };
     if (o.sessions === "off") delete (config as unknown as { vars: Record<string, string> }).vars.LUNAFOLD_SESSIONS;
     writeFileSync(configPath, JSON.stringify({ ...config, ...(existsSync(entry) && { main: entry }) }, null, 2));
   };

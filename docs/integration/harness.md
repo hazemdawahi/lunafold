@@ -11,7 +11,7 @@ make e2e                       # installs e2e/, router/ and setup/ npm deps, bui
 cd e2e && npm ci && npm test   # the same once router/node_modules and router/web/dist exist
 ```
 
-### The two positions
+### The positions
 
 People get a Lunafold that runs no sessions of its own, so a run is without them too, and `LUNAFOLD_E2E_SESSIONS=on` makes
 one with them. Any other value means off, and the run says so in one line. A test file runs in the first position, unless
@@ -21,17 +21,32 @@ harness gives where it adds a server. The list of projects on a server is asleep
 `LUNAFOLD_TEST_SERVER_LISTS=1` for the server's program. `serverHolds` (`src/server-holds.ts`) starts a server and waits
 until a project is there, and a job of the test itself comes from `src/job.ts`. What a person types in an agent comes from `src/typed.ts`.
 
+What else sleeps in this version (contracts/launch.md) sleeps in a run too. Files that are only about it are in the list
+`ASLEEP_ONLY`. They run in a third position, `LUNAFOLD_E2E_SESSIONS=awake`: all of it is awake, and there are no sessions
+of our own. A file about something that people have, which uses a sleeping feature as a tool, stays in the first
+position. Its line in `WAKES` says what is awake for it, with as few names as it needs. `src/wakes.ts` hands them to each
+hub, daemon, server and setup of that file. With sessions of our own everything is awake.
+
 ```sh
 cd e2e
 # as people get it
 npm test -- test/join.test.ts
 # with sessions of our own
 LUNAFOLD_E2E_SESSIONS=on npm test -- test/join.test.ts
+# what sleeps in this version, awake
+LUNAFOLD_E2E_SESSIONS=awake npm test -- test/ports.test.ts
 ```
 
-`make e2e` runs both. `make e2e-part`, for the tests that `E2E_TESTS` names, and `make chaos` run the first, and with
-`SESSIONS=on` the second. The image tests have the same switch as `LUNAFOLD_TEST_SESSIONS=on`. What GitHub runs of each is
-in [ci.md](ci.md) and [nightly.md](nightly.md): as people get it on every push, the second at night.
+The separate way for very large files is asleep in both (contracts/data-moves.md §2.1), and `LUNAFOLD_E2E_BIG_FILES=on` wakes it
+for the hub, the daemons and the server of a run. Then only the files of `BIG_ONLY` and `BIG_TOO` in `src/position.ts` run.
+The second list also runs without the word, and its cases about that way are left out there.
+`test/big-files-asleep.test.ts` counts the calls into its packages: none in a whole day while it is asleep.
+
+`make e2e` runs all three. `make e2e-part`, for the tests that `E2E_TESTS` names, and `make chaos` run the first, and with
+`SESSIONS=on` or `SESSIONS=awake` one of the others. `BIG_FILES=on` wakes the way for very large files in each of them. The
+image tests have the same switches as `LUNAFOLD_TEST_SESSIONS=on` and `LUNAFOLD_TEST_BIG_FILES=on`.
+What GitHub runs of each is in [ci.md](ci.md) and [nightly.md](nightly.md): as people get it on every push, the others at
+night.
 
 `npm test` = `tsc -p tsconfig.json && vitest run`. A run needs:
 - Node ≥ 22.19 (CI: 22.22.1);
@@ -48,9 +63,13 @@ The harness builds `lunafold` (`go build -tags lunafold_wire ./cmd/lunafold`; no
 | `LUNAFOLD_E2E_PORT_BASE` | 18900 | Ports base+0 to base+29: router 0, router inspector 1, provider 2, push service 3, the stand-in for AWS 4, the stand-in for npm's registry 5, the slow line 6, the line that writes down what the devices send 7; the unit test provider 20, a spare router 21/22 |
 | `LUNAFOLD_E2E_STATE_DIR` | `e2e/.state` | Run directories and built binaries. Keep it short: the daemon socket path must fit in 103 bytes on macOS |
 | `LUNAFOLD_E2E_BIN_DIR` | — | Use prebuilt `lunafold` and `fake-acp-agent` instead of building them |
+| `LUNAFOLD_E2E_RELEASE` | — | A folder with a packed release, `lunafold-<version>.tgz` and the archives of its programs, as `proof.yml` and `release.yml` make it. Every device then has the program out of its archive, and `npx lunafold join` is the setup out of the package (`src/release.ts`). The hub is the package's too, with its page; only a run that puts a part of the harness into the hub (a clock, places, other numbers, the stand-in for AWS) builds it from this checkout. `test/demonstration.test.ts` is made for it: what Lunafold promises, as one story |
+| `LUNAFOLD_E2E_SERVER_IMAGE`, `LUNAFOLD_E2E_SERVER_NAME` | none | On a Mac or Linux: the server image, and a name for its container, for `windows/launch.test.ts` and `windows/stories.test.ts`. On Windows their server is the Linux `lunafold-server` in WSL2, which `tools/windows/tests.ps1 server` makes |
+| `LUNAFOLD_STORY_MINUTES`, `LUNAFOLD_STORY_SEED` | 3, a random one | How long `windows/stories.test.ts` begins new random stories, and the seed of the first |
 | `LUNAFOLD_E2E_GO_TAGS` | `lunafold_wire` | Build tags for `lunafold` |
 | `LUNAFOLD_E2E_KEEP=1` | off | Keep run directories after a passing run. Failed runs are always kept; only the newest 5 run directories stay (none is pruned under `CI=true`: the CI job uploads every failed run's logs at its end) |
-| `LUNAFOLD_E2E_SESSIONS=on` | off | The run is about sessions that Lunafold starts itself (contracts/config.md §3). Without it every hub, daemon, server and setup runs as people get it, no agent may start (`logs/agent-started.log` fails the run), and the files that are only about those sessions are left out; with it only those and the ones for both positions run. The lists are in `src/position.ts`, and a new file needs no line there. A file that is named in the wrong position ends the run with the line to type |
+| `LUNAFOLD_E2E_SESSIONS=on` | off | The run is about sessions that Lunafold starts itself (contracts/config.md §3). Without it every hub, daemon, server and setup runs as people get it, no agent may start (`logs/agent-started.log` fails the run), and the files that are only about those sessions are left out; with it only those and the ones for both positions run. The lists are in `src/position.ts`, and a new file needs no line there. A file that is named in the wrong position ends the run with the line to type. With `awake` only the files run that are about what sleeps in this version |
+| `LUNAFOLD_E2E_BIG_FILES=on` | off | The run is about the separate way for very large files, which only tests wake (contracts/config.md §3). The lists are in `src/position.ts` |
 | `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1` | off | The scenarios fail instead of skipping when the binaries miss a need. CI sets it |
 | `LUNAFOLD_STORM_SEED`, `LUNAFOLD_STORM_ROUNDS`, `LUNAFOLD_STORM_ROUND_S` | the fixed seed, 1, 60 | The storm of the chaos suite: its seed, its rounds, and the seconds of faults in a round (docs/chaos/REPORT.md) |
 | `LUNAFOLD_E2E_PAGE=1` | off | Run `test/demo-page.test.ts`: the demo loop with the phone on the real page (needs `router/web/dist` and Playwright's Chromium); writes `docs/integration/demo/demo-loop-phone.webm` (phase 3, e2e.md) |

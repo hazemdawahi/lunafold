@@ -12,6 +12,8 @@ export interface SyncWaiting {
   files: number;
   for: "room" | "day";
   until?: number;
+  names?: string[];
+  more?: number;
 }
 
 export interface DaemonStatus {

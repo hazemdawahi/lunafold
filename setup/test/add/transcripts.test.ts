@@ -79,7 +79,7 @@ const runs: Case[] = [
       recorded(w);
       w.hub.server!.state = "starting";
       w.hub.takes = 20_000;
-      w.hub.started(w.server, undefined);
+      w.hub.started(w.server);
     },
   },
   {
@@ -104,7 +104,12 @@ const runs: Case[] = [
       };
     },
   },
-  { is: "somebody else ended its code: it makes another one", set: (w) => (yes(w), void (w.hub.ends = 1)) },
+  { is: "the owner says no when he is asked whether it gets his folder", status: 1, set: (w) => (yes(w), void (w.yes = false)) },
+  { is: "the yes is there, and the server never heard of it", first: [{ set: (w) => (yes(w), stopAt(w, "trust")) }] },
+  { is: "it speaks a newer form", status: 1, set: (w) => (yes(w), void (w.server.keys = '{"v":2}\n')) },
+  { is: "it says no keys", status: 1, set: (w) => (yes(w), void (w.server.slow = 99)) },
+  { is: "it does not take the yes", status: 1, set: (w) => (yes(w), void (w.server.noList = '{"ok":false,"reason":"form"}\n')) },
+  { is: "it is added without files", set: (w) => (yes(w), void (w.files = false)) },
   { is: "another add is at work there: this one follows it", first: [{ set: (w) => (yes(w), stopAt(w, "line", 3)) }] },
   { is: "the connection breaks three times", set: (w) => (yes(w), void (w.server.cuts = [2, 4, 6]), void (w.server.away = 0)) },
   { is: "the computer slept in between", set: (w) => (yes(w), void (w.before = (what, n) => void (what === "line" && n > 12 && n < 14 && w.sleep()))) },
@@ -146,7 +151,7 @@ const looks: Case[] = Object.entries(OUTCOMES)
       if (next === "install") {
         // Once: then this server is as its other facts say.
         w.answers = [""];
-        w.before = (what) => void (what === "code" && delete w.server.facts.outcome);
+        w.before = (what) => void (what === "install" && delete w.server.facts.outcome);
       }
       if (next === "wait") {
         let sleeps = 0;
@@ -185,11 +190,7 @@ const stopping: Case[] = [
   { is: "hub_away", set: (w) => void (w.hub.failures = [{ error: { code: "no_hub", message: "dial tcp: i/o timeout" } }]) },
   {
     is: "hub_refused",
-    set: (w) => {
-      yes(w);
-      const message = "Cloudflare's daily limit is reached until midnight UTC.";
-      w.before = (what) => void (what === "code" && w.hub.failures.push({ error: { code: "platform_quota_exceeded", message } }));
-    },
+    set: (w) => void (w.hub.failures = [{ error: { code: "platform_quota_exceeded", message: "Cloudflare's daily limit is reached until midnight UTC." } }]),
   },
   { is: "key_lost", set: (w) => (recorded(w), void (w.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" })) },
   { is: "no_name", set: (w) => void (w.server.door = "nameless") },

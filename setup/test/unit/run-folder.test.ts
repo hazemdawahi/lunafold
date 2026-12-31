@@ -37,9 +37,9 @@ const before = (ctx: Ctx, path: string, more: Partial<NonNullable<Ctx["state"]["
 const hubIsThere = (ctx: Ctx) =>
   void (ctx.state.bootstrap = { deploymentId: "dep_1", laptopDeviceId: "dev_1", machineDeviceId: null, spaceId: "spc_1", spaceName: "dev", at: 1 });
 /** From then on the program can have sent files of it. */
-const phoneIsThere = (ctx: Ctx) => {
+const listIsThere = (ctx: Ctx) => {
   hubIsThere(ctx);
-  ctx.state.done.passkey = 1;
+  ctx.state.done.trust = 1;
 };
 /** What the stop says, a line each. They fit the screen. */
 async function stopOf(work: Promise<unknown>): Promise<string[]> {
@@ -255,10 +255,10 @@ describe("f", () => {
 });
 
 describe("the folder of a run before", () => {
-  it("stays when somebody has a passkey of its hub, and no other one can be named with f", async () => {
+  it("stays when this computer is in the list of its hub, and no other one can be named with f", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     ctx.state.done.config = 1;
     w.firstLook = answer([found("~/dev", "named", 12)]);
     expect(await chooseFolder(ctx, await firstLook(ctx))).toMatchObject({ path: at("~/dev"), why: "named" });
@@ -273,7 +273,7 @@ describe("the folder of a run before", () => {
   ])("stays also when %s", async (_, look) => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     ctx.state.done.config = 1;
     if (look !== null) await w.fs.remove(at("~/dev"));
     expect(await chooseFolder(ctx, look)).toMatchObject({ path: at("~/dev"), why: "named" });
@@ -283,7 +283,7 @@ describe("the folder of a run before", () => {
   it("is still to be made when the run stopped before the settings", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/my-workspace");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     const folder = await chooseFolder(ctx, answer([], refused("missing", "~/my-workspace")));
     expect(folder).toMatchObject({ path: at("~/my-workspace"), why: "new" });
     expect(w.out).toEqual(["ok Your folder: ~/my-workspace, a new folder. Put your projects in it."]);
@@ -291,17 +291,17 @@ describe("the folder of a run before", () => {
     expect((await w.fs.stat(at("~/my-workspace")))?.isDirectory).toBe(true);
   });
 
-  it("does not change for another --folder once somebody has a passkey of its hub", async () => {
+  it("does not change for another --folder once this computer is in the list of its hub", async () => {
     const { w, ctx } = await run("~", ["--folder", "~/play"]);
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     expect(await stopOf(chooseFolder(ctx, null))).toEqual([
       "This computer's workspace is ~/dev, and it stays there.",
       "Fix: leave `--folder` out.\nAnother folder gets a hub of its own: `npx lunafold uninstall`, then `npx lunafold init --new --folder ~/play`",
     ]);
     const same = await run("~", ["--folder", "~/dev"]);
     before(same.ctx, "~/dev");
-    phoneIsThere(same.ctx);
+    listIsThere(same.ctx);
     expect((await chooseFolder(same.ctx, null)).path).toBe(at("~/dev"));
     expect([w.out, same.w.out]).toEqual([[], ["ok Your folder: ~/dev."]]);
   });

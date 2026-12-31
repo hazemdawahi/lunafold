@@ -267,7 +267,8 @@ export function dryRunIo(real: Io): Io {
     }),
     lunafold: {
       keychainSetDeviceToken: async () => would("run `lunafold keychain set device-token` (token on stdin)"),
-      joinCheck: async () => (would("run `lunafold join-check` (the yes on stdin)"), { result: "ok" }),
+      trust: async (_bin, call) => (would(`run \`lunafold trust ${call}\``), { ok: true }),
+      waiting: async () => undefined,
       keepHere: async (_bin, path) => would(`run \`lunafold projects --keep-here ${path}\``),
       hooksInstall: async () => (would("run `lunafold hooks install`"), []),
       hooksUninstall: async () => (would("run `lunafold hooks uninstall`"), []),

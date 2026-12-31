@@ -46,6 +46,7 @@ const PROJECTS: Record<string, { days: number; files: number; bytes: number }> =
   small: { days: 35, files: 5, bytes: 100_000 },
   "old-2": { days: 40, files: 8, bytes: 1_000_000 },
 };
+const OLD = ["old-1", "old-2"];
 const waits = (path: string, ...projects: string[]) => projects.some((p) => path.startsWith(`${p}/`));
 
 interface Storage {
@@ -178,10 +179,12 @@ describe.skipIf(gate.binaries === null)("a hub without a card and a folder large
         },
         { timeoutMs: SYNC_MS },
       );
-      expect(waiting).toEqual({ bytes: expect.any(Number), files: 18, for: "room", deviceId: laptopId });
+      expect(waiting).toEqual({ bytes: expect.any(Number), files: 18, for: "room", deviceId: laptopId, names: OLD });
       expect(Math.round(waiting.bytes / 1e6)).toBe(16);
       expect((await laptop.control.status()).spaces[0]).toMatchObject({ state: "idle", waiting: { files: 18, for: "room" } });
-      expect(await laptop.cliOk("status")).toMatch(/^Your hub is full\. 16 MB of older projects wait on this (Mac|computer)\.$/m);
+      const said = await laptop.cliOk("status");
+      expect(said).toMatch(/^Your hub is full\. 16 MB wait on this (Mac|computer): old-1 and old-2\.$/m);
+      expect(said).toMatch(/^Your hub holds 2[45] MB of 40 MB\.$/m);
       expect(await storageOf(s)).toMatchObject({ kind: "do" });
     });
 

@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS, type FirstLook } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
 import { runInit } from "../../src/steps/init.ts";
-import { at, CLAUDE, CLAUDE_OUT, CODEX, CODEX_OUT, DEV, found, look, NEW, sam } from "../helpers/sam.ts";
+import { at, atTheKey, CLAUDE, CLAUDE_OUT, CODEX, CODEX_OUT, DEV, found, look, NEW, sam } from "../helpers/sam.ts";
 import { saved } from "../helpers/saved.ts";
 import { HOME, World } from "../helpers/world.ts";
 
-const nobody = (w: World) => void (w.router.onSetupCode = () => undefined);
+/** The person closes the page with the recovery code, once. */
+const nobody = (w: World) => void w.trustSays.push({ ok: false, code: "nobody", what: "Nobody answered. Nothing was changed.", fix: "run npx lunafold again" });
 /** Where a call stands among all of them; the test fails when it was not made. */
 const place = (w: World, call: string | RegExp): number => {
   const n = w.calls.findIndex((c) => (typeof call === "string" ? c === call : call.test(c)));
@@ -53,9 +54,9 @@ describe("the usual run", () => {
       "hub.bootstrap",
       "lunafold.keychainSetDeviceToken",
       "lunafold.hooksInstall",
-      "> == 2 of 2 Your dashboard",
-      "hub.createSetupCode",
-      "> ok Connected: MacBook Pro, just now.",
+      "> == 2 of 2 Your recovery code",
+      "lunafold.trust",
+      "> ok Your recovery code is saved. This computer is in your list of machines.",
       "launchd.bootstrap",
       "wrangler.logout",
       "look.hub",
@@ -64,13 +65,15 @@ describe("the usual run", () => {
     const places = order.map((call) => place(w, call));
     expect(places).toEqual([...places].sort((a, b) => a - b));
     // One of each, and nothing of a server.
-    for (const once of ["wrangler.login", "wrangler.deploy", "cloudflare.createBucket", "hub.bootstrap", "hub.createSetupCode", "launchd.bootstrap"]) {
+    for (const once of ["wrangler.login", "wrangler.deploy", "cloudflare.createBucket", "hub.bootstrap", "lunafold.trust", "launchd.bootstrap"]) {
       expect(w.calls.filter((c) => c === once), once).toHaveLength(1);
     }
     expect([w.fly.calls, w.sshScripts, w.agentLogins]).toEqual([[], [], []]);
+    // The page of the hub shows, and nobody is asked to make a key for it here.
+    expect(w.calls).not.toContain("hub.createSetupCode");
   });
 
-  it("keeps the link of the dashboard and the keys on the screen and in the Keychain: in no file, and not in what --verbose shows", async () => {
+  it("keeps the keys in the Keychain: in no file, and not in what --verbose shows", async () => {
     const w = sam();
     await w.init(["--verbose"]);
     const kept = `${w.fs.allText("/pkg")}\n${JSON.stringify(w.screen.programs)}`;
@@ -78,7 +81,7 @@ describe("the usual run", () => {
     expect(kept).not.toMatch(/lfs_|lfa_|lfd_|lfb_|cf-oauth/);
   });
 
-  it("opens the dashboard while Claude's part still installs, and waits for it at the end", async () => {
+  it("shows the recovery code while Claude's part still installs, and waits for it at the end", async () => {
     const w = await sam().haveTool();
     let installed = () => undefined as void;
     const done = new Promise<void>((resolve) => (installed = resolve));
@@ -95,10 +98,7 @@ describe("the usual run", () => {
       },
     };
     let atCode: boolean | undefined;
-    w.router.onSetupCode = (d) => {
-      atCode = running;
-      w.router.register(d, "iPhone", "Safari");
-    };
+    w.onCode = () => void (atCode = running);
     w.screen.onWait = (words) => {
       if (words.startsWith("Finishing: ")) installed();
     };
@@ -127,21 +127,7 @@ describe("what a person can meet on the way", () => {
     ["in the home folder", "home-folder", { cwd: "~", seen: home([found("~/dev", "most_used", 12, "~/dev/app"), NEW]) }],
     ["in a project in ~/Downloads", "one-project", { cwd: "~/Downloads/app", seen: look([CLAUDE], [found("~/Downloads/app", "repository", 1), NEW]) }],
     ["no project was found", "new-folder", { cwd: "~", seen: home([NEW]) }],
-    ["with the phone: Enter", "with-the-phone", {}, (w) => {
-      let hub: Parameters<typeof w.router.onSetupCode>[0];
-      w.router.onSetupCode = (d) => void (hub = d);
-      w.screen.onWait = (words) => {
-        if (words.startsWith("Waiting for you in the browser")) w.screen.press("enter");
-        if (words.startsWith("Waiting for you to confirm")) w.router.register(hub, "iPhone", "Safari");
-      };
-    }],
-    ["the code is renewed", "code-renewed", {}, (w) => {
-      let codes = 0;
-      w.router.onSetupCode = (d) => void (++codes === 2 && w.router.register(d, "iPhone", "Safari"));
-    }],
-    ["the window is too small for a code", "small-window", {}, (w) => void (w.browserHere = w.screen.codeFits = false)],
-    ["a browser that is not here", "no-browser", {}, (w) => void (w.browserHere = false)],
-    ["a browser that does not open", "browser-does-not-open", {}, (w) => void (w.browserWorks = false)],
+    ["a browser that is not here: the code comes in the terminal", "no-browser", {}, (w) => void (w.browserHere = false)],
   ])("%s", (_, name, person, change) =>
     saved(name, async (t) => {
       sam(t, person);
@@ -159,34 +145,16 @@ describe("nothing leaves before its time", () => {
     expect([w.loaded.size, w.launchdBootstraps, w.exec.ran.filter(({ args }) => args[0] === "daemon")]).toEqual([0, 0, []]);
   };
 
-  it("the program starts only after somebody has a passkey", async () => {
+  it("the program starts only after this computer is in its list of machines", async () => {
     const w = sam();
     nobody(w);
-    let checked = 0;
-    const list = w.router.client.bind(w.router);
-    w.router.client = (url) => {
-      const client = list(url);
-      return {
-        ...client,
-        listPasskeys: async (token) => {
-          untouched(w);
-          checked++;
-          return client.listPasskeys(token);
-        },
-      };
-    };
-    await w.init();
-    expect(w.status).toBe(1);
-    expect(checked).toBeGreaterThan(100);
+    await expect(w.init()).rejects.toMatchObject({ code: "nobody", message: "Nobody confirmed the recovery code." });
     untouched(w);
-    expect(w.deployment()?.setupCodes).toHaveLength(DEFAULTS.setupCodesMax);
-    // In the next run somebody confirms, and it starts.
-    w.router.onSetupCode = (d) => {
-      untouched(w);
-      w.router.register(d, "iPhone", "Safari");
-    };
+    expect([w.trustAsks.length, w.deployment()?.list]).toEqual([1, undefined]);
+    // In the next run he confirms, and it starts.
+    w.onCode = () => untouched(w);
     await w.init();
-    expect([w.status, w.launchdBootstraps]).toEqual([0, 1]);
+    expect([w.status, w.launchdBootstraps, w.codesShown]).toEqual([0, 1, 1]);
   });
 
   it("a program of an earlier setup that still runs here is taken away before the new key is stored: with that key it would send its old folder", async () => {
@@ -196,11 +164,7 @@ describe("nothing leaves before its time", () => {
     expect(w.loaded.size).toBe(1);
     const from = w.calls.length;
     const running: number[] = [];
-    const register = w.router.onSetupCode;
-    w.router.onSetupCode = (d, code) => {
-      running.push(w.loaded.size);
-      register(d, code);
-    };
+    w.onCode = () => void running.push(w.loaded.size);
     await w.init(["--new"]);
     const calls = w.calls.slice(from);
     expect(running).toEqual([0]);
@@ -209,14 +173,42 @@ describe("nothing leaves before its time", () => {
     expect([w.status, w.loaded.size, w.cf.workers.size]).toEqual([0, 1, 2]);
   });
 
-  it("nor before it when a run was cut there and the hub has no passkey yet", async () => {
+  it("nor before it when a run was cut there", async () => {
     const w = sam();
-    w.router.onSetupCode = () => {
+    w.onCode = () => {
       throw new Error("cut");
     };
     await expect(w.init()).rejects.toThrow("cut");
     untouched(w);
     expect(w.keychain.has("device-token")).toBe(true);
+  });
+
+  it("without a screen for the recovery code nothing starts and no list is made: it says where to go, with status 2", async () => {
+    const w = sam();
+    w.codeCanShow = false;
+    await w.init();
+    expect(w.status).toBe(2);
+    untouched(w);
+    expect(w.deployment()?.list).toBeUndefined();
+    expect(w.output()).toContain("This needs you at this computer.");
+    w.codeCanShow = true;
+    await w.init();
+    expect([w.status, w.codesShown, w.cf.workers.size]).toEqual([0, 1, 1]);
+  });
+
+  it("under an agent it says so before anything is made, with status 2", async () => {
+    const w = sam();
+    w.env = { ...w.env, CLAUDECODE: "1" };
+    await w.init();
+    expect(w.status).toBe(2);
+    expect(w.output()).toContain("run `npx lunafold` in a terminal of your own. It shows your recovery code.");
+    expect([w.cf.logins, w.cf.workers.size, w.trustAsks, w.fs.isDir(`${HOME}/.lunafold`)]).toEqual([0, 0, [], false]);
+  });
+
+  it("setup itself hands the program no key and no word that could name a code", async () => {
+    const w = sam();
+    await w.init(["--verbose"]);
+    expect(w.trustAsks).toEqual([{ call: "first", asks: {} }]);
   });
 
   it("nothing is made in the account when the sign-in, the account or the hub rule stops the run", async () => {
@@ -226,7 +218,7 @@ describe("nothing leaves before its time", () => {
         w.cf.loginEnds = [{ end: "refused" }];
       }, ["--folder", at("~/dev")]],
       ["another account is named", () => undefined, ["--account-id", "f".repeat(32)]],
-      ["a hub is there", (w) => void w.cf.put("lunafold-aaaaaa", { LUNAFOLD_ORIGIN: "https://x", LUNAFOLD_WORKSPACE: "dev", LUNAFOLD_MADE_ON: "MacBook-Pro" })],
+      ["a hub is there, and a new one was asked for by its name", (w) => void w.cf.put("lunafold-aaaaaa", { LUNAFOLD_ORIGIN: "https://x", LUNAFOLD_WORKSPACE: "dev", LUNAFOLD_MADE_ON: "MacBook-Pro" }), ["--space-name", "other"]],
       ["the folder that was named is not there", (w) => void (w.firstLook = look([CLAUDE], [], { refused: { path: at("~/gone"), why: "missing" } })), ["--folder", at("~/gone")]],
     ];
     for (const [why, change, args] of stops) {
@@ -246,8 +238,10 @@ describe("nothing leaves before its time", () => {
 });
 
 describe("another folder: f", () => {
-  /** Presses f in the wait `words` and types `answer`. */
-  const change = (w: World, words: RegExp, answer = "~/other") => {
+  /** The hub is there and knows this computer, and the recovery code comes next. */
+  const KEY = "this computer's key is stored";
+  /** Presses f in the wait `words`, or then, and types `answer`. */
+  const change = (w: World, words: RegExp | typeof KEY, answer = "~/other") => {
     let pressed = 0;
     w.fs.mkdirSync(at("~/other"));
     const first = w.firstLook;
@@ -255,17 +249,18 @@ describe("another folder: f", () => {
       w.firstLook = look([CLAUDE], [found("~/other", "named", 3)]);
       return answer;
     });
-    w.screen.onWait = (now) => {
-      if (!words.test(now) || pressed++ > 0) return;
-      expect(w.screen.press("f")).toBe(true);
+    const press = () => {
+      if (pressed++ === 0) expect(w.screen.press("f")).toBe(true);
     };
+    if (words === KEY) atTheKey(w, press);
+    else w.screen.onWait = (now) => void (words.test(now) && press());
     return { again: () => void (w.firstLook = first) };
   };
   const linked = (w: World) => JSON.parse(w.fs.text(at("~/.lunafold/config.json")) ?? "").spaces[0];
 
-  it.each([
+  it.each<[string, RegExp | typeof KEY, number]>([
     ["Cloudflare's page is open", /^Waiting for Allow in your browser$/, 1],
-    ["the dashboard is waited for", /^Waiting for you in the browser/, 2],
+    [KEY, KEY, 2],
   ])("while %s: that folder is linked, and the hub has its name", async (_, words, uploads) => {
     const w = sam();
     change(w, words);
@@ -283,7 +278,7 @@ describe("another folder: f", () => {
 
   it("the answer is waited for: neither the account nor the program hears of the folder before", async () => {
     const w = sam();
-    change(w, /^Waiting for you in the browser/);
+    change(w, KEY);
     const text = w.prompt.text.bind(w.prompt);
     w.prompt.text = async (q, opts) => {
       for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
@@ -316,16 +311,16 @@ describe("another folder: f", () => {
     const w = sam();
     w.cwd = HOME;
     w.firstLook = look([CLAUDE], [NEW], { refused: { path: HOME, why: "home" } });
-    change(w, /^Waiting for you in the browser/);
-    const text = w.prompt.text.bind(w.prompt);
-    w.prompt.text = async (q, opts) => {
-      expect(await w.fs.stat(at("~/my-workspace"))).toMatchObject({ isDirectory: true });
-      put(w);
-      return text(q, opts);
-    };
+    // The list names the folder, so it is made only then: `f` comes in the run after, when nobody confirmed the code.
+    nobody(w);
+    await expect(w.init()).rejects.toMatchObject({ code: "nobody" });
+    expect(await w.fs.stat(at("~/my-workspace"))).toMatchObject({ isDirectory: true });
+    put(w);
+    change(w, /^Finishing/);
     await w.init();
     expect(w.prompt.asked).toEqual(["Folder (Enter keeps ~/my-workspace)"]);
-    expect(linked(w)).toMatchObject({ path: at("~/other"), name: "other" });
+    // The hub keeps the name of the run that made it: only that one had the key for it.
+    expect(linked(w)).toMatchObject({ path: at("~/other"), name: "my-workspace" });
     expect((await w.fs.stat(at("~/my-workspace"))) !== null).toBe(stays);
     expect(w.state().folder).toEqual({ path: at("~/other"), name: "other", caseInsensitive: false, named: true, id: expect.any(String) });
   });
@@ -362,7 +357,7 @@ describe("work behind the screen that fails", () => {
 
   it.each([
     ["early", 0],
-    ["late, after the dashboard", 1],
+    ["late, after the recovery code", 1],
   ])("Claude's part, twice and %s: the end says it, and one command", async (_, when) => {
     const w = await sam().haveTool();
     const io = w.io();
@@ -379,10 +374,7 @@ describe("work behind the screen that fails", () => {
         return io.npm.run(args, opts);
       },
     };
-    w.router.onSetupCode = (d) => {
-      w.router.register(d, "iPhone", "Safari");
-      setTimeout(connected, 5);
-    };
+    w.onCode = () => void setTimeout(connected, 5);
     expect(await runInit(ctx)).toBe(0);
     expect(tries).toBe(2);
     expect(last(w)[0]).toBe("(almost full) Claude Code's part for sessions from your dashboard is missing.");
@@ -410,46 +402,31 @@ describe("work behind the screen that fails", () => {
 });
 
 describe("a run that goes on", () => {
-  it("after nobody confirmed: Allow once more, a new link, and nothing is made a second time", async () => {
+  it("after nobody confirmed the code: the code again, no page of Cloudflare, and nothing is made a second time", async () => {
     const w = sam();
-    const register = w.router.onSetupCode;
     nobody(w);
-    await w.init();
-    w.router.onSetupCode = register;
+    await expect(w.init()).rejects.toMatchObject({ code: "nobody" });
     const from = w.out.length;
     await w.init();
     expect(w.status).toBe(0);
     expect(w.prompt.asked).toEqual([]);
-    expect([w.cf.workers.size, w.cf.buckets.size, w.cf.logins]).toEqual([1, 1, 2]);
-    expect(w.out.slice(from).filter((l) => l.startsWith("== "))).toEqual(["== 1 of 2 Cloudflare", "== 2 of 2 Your dashboard"]);
+    expect([w.cf.workers.size, w.cf.buckets.size, w.cf.logins, w.codesShown]).toEqual([1, 1, 1, 1]);
+    expect(w.out.slice(from).filter((l) => l.startsWith("== "))).toEqual(["== 1 of 1 Your recovery code"]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
-    expect(w.out.at(-1)).toBe("Next: type `claude` here and ask something. Your dashboard shows the reply.");
   });
 
-  it("when the phone was connected after the run was cut: no page of Cloudflare, no step", async () => {
-    const first = sam();
-    nobody(first);
-    await first.init();
-    const hub = first.deployment();
-    if (hub === undefined) throw new Error("no hub");
-    first.router.register(hub, "iPhone", "Safari");
-    const w = first;
-    const [from, calls] = [w.out.length, w.calls.length];
+  it("cut after the code was saved: the code is not shown again, and nothing of Cloudflare is asked again", async () => {
+    const w = sam();
+    const cut = await w.ctx();
+    cut.io.launchd = { ...cut.io.launchd, bootstrap: () => Promise.reject(new Error("cut")) };
+    await expect(runInit(cut)).rejects.toThrow();
+    await cut.exit?.run();
+    expect(w.loaded.size).toBe(0);
+    const [from, logins] = [w.out.length, w.cf.logins];
     await w.init();
     expect(w.status).toBe(0);
-    expect(w.calls.slice(calls).filter((c) => /^(?:wrangler|cloudflare)\./.test(c))).toEqual([]);
-    expect(w.out.slice(from).filter((l) => !l.startsWith(".. "))).toEqual([
-      "Lunafold 1.2.3",
-      "ok This Mac: macOS 26.1, Apple silicon",
-      "ok Claude Code, signed in",
-      "ok Your folder: ~/dev, 12 projects.",
-      expect.stringMatching(/^ok Your phone is connected: iPhone, since .+\.$/),
-      "Not you? Run `npx lunafold --recover`",
-      "(full) setup is done.",
-      "Added here: a program in the background, hooks for Claude Code and one line in ~/.zprofile. `npx lunafold uninstall` removes them.",
-      "Your other computers can run commands here.",
-      "Next: type `claude` here and ask something. Your dashboard shows the reply.",
-    ]);
+    expect([w.codesShown, w.cf.logins, w.cf.workers.size]).toEqual([1, logins, 1]);
+    expect(w.out.slice(from).filter((l) => l.startsWith("== "))).toEqual([]);
   });
 });
 
@@ -477,7 +454,7 @@ describe("a run that must not do anything", () => {
     expect(w.calls.filter((c) => !c.startsWith("> "))).toEqual([]);
     expect(w.fs.writes).toEqual([]);
     expect(w.output()).toBe(
-      "  Setup needs a terminal: it opens your browser and waits for you\n  there.\n\n  npx lunafold init        set up this computer\n  npx lunafold join        add this computer to a workspace\n  npx lunafold add         add a server\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
+      "  Setup needs a terminal: it opens your browser and waits for you\n  there.\n\n  npx lunafold             set up this computer\n  npx lunafold join        add it to a workspace by name\n  npx lunafold user@server add a server\n  npx lunafold --help      all commands\n\n  Nothing was created or changed.",
     );
     await w.init(["--verbose"]);
     expect(w.status).toBe(2);

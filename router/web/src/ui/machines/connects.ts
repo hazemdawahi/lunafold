@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { SERVER_ADDRESS, type DeploymentStatus, type WaitsForYes } from "../../contract.ts";
+import { SERVER_ADDRESS, D, type DeploymentStatus, type DeviceSync, type WaitsForYes } from "../../contract.ts";
+import { formatStored } from "../../lib/format.ts";
 import { app } from "../../state/app.ts";
 import { useStore } from "../../state/store.ts";
 
@@ -52,3 +53,7 @@ export const ADD_COMMAND = addCommand();
 
 /** A server that gets nothing before the yes to the whole folder (contracts/whole-folder.md §2). */
 export const waitsForYesWords = ({ address }: WaitsForYes): string => `It waits for your yes. To give it, type on your computer: \`${addCommand(address)}\``;
+
+/** One whose disk has too little room for the folder, so that nothing of it came (contracts/whole-folder.md §3). */
+export const noRoomWords = ({ spaceBytes, freeBytes }: NonNullable<DeviceSync["noRoom"]>): string =>
+  `It has too little room: your projects are ${formatStored(spaceBytes)}, and it has ${formatStored(freeBytes)} free, of which Lunafold fills at most ${D.machineSpaceMaxPercent} %.`;

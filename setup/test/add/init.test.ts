@@ -73,7 +73,7 @@ it("--recover puts nothing on a server that the owner removed: its code would gi
   expect(record(w)).toEqual({ machine: { provider: "none", name: "No machine" }, own: undefined });
   const said = w.out.join("\n");
   expect(said).toContain("build-box is not in your hub any more, so nothing was installed there.");
-  expect(said).toContain("gpu-box lost its key. Remove it on your dashboard, then run `npx lunafold add user@server`.");
+  expect(said).toContain("gpu-box lost its key. Take it off with `lunafold remove`, then run `npx lunafold add user@server`.");
 });
 
 it("--recover --own-host with a server that tells no id puts nothing there: a code would give it the name and the place of the one in the hub", async () => {
@@ -82,7 +82,7 @@ it("--recover --own-host with a server that tells no id puts nothing there: a co
   await w.init(["--recover", "--own-host", "sam@new-box"]);
   expect([w.sshScripts, w.deployment()?.enrollmentCodes, record(w).own]).toEqual([[], [], undefined]);
   expect(w.output()).toContain("Setup cannot tell which server of your hub new-box is, so nothing was installed there. Run `npx lunafold add sam@new-box`.");
-  expect(w.output()).toContain("gpu-box lost its key. Remove it on your dashboard, then run `npx lunafold add user@server`.");
+  expect(w.output()).toContain("gpu-box lost its key. Take it off with `lunafold remove`, then run `npx lunafold add user@server`.");
 });
 
 // By that id this computer opens the server's sign-ins (files-api.md §12.1), and knows that the owner removed it.
@@ -161,7 +161,7 @@ async function withServers(...addresses: string[]): Promise<World> {
 const write = (w: World, more: object) => w.fs.writeSync(STATE, JSON.stringify({ ...w.state(), ...more }), 0o600);
 /** Which of the hub's servers have a key. */
 const keys = (w: World) => w.deployment()?.devices.filter((d) => d.kind === "machine" && !d.revoked && d.token !== null).map((d) => d.deviceId);
-const lost = (name: string, address: string) => `${name} lost its key. Remove it on your dashboard, then run \`npx lunafold add ${address}\`.`;
+const lost = (name: string, address: string) => `${name} lost its key. Take it off with \`lunafold remove\`, then run \`npx lunafold add ${address}\`.`;
 
 it.each([[[A]], [[A, B]], [[A, B, C]]])("--recover with %j gives the server of the record its key, and names each other one", async (addresses) => {
   const w = await withServers(...addresses);
@@ -373,7 +373,7 @@ it("--recover while a job runs there says what brings the server back", async ()
   w.sshExits.set(A, 3);
   await w.init(["--recover"]);
   expect(w.status).toBe(0);
-  expect(w.output()).toContain(`A job runs or waits on gpu-box, so it did not get its new key.\nOnce it has ended, remove it on your dashboard, then run \`npx lunafold add ${A}\`.`);
+  expect(w.output()).toContain(`A job runs or waits on gpu-box, so it did not get its new key.\nOnce it has ended, take it off with \`lunafold remove\`, then run \`npx lunafold add ${A}\`.`);
   expect(keys(w)).toEqual([]);
 });
 

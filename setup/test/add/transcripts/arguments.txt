@@ -1,25 +1,21 @@
 $ npx lunafold add 
-Two ways to add a server to your hub:
+Adds a server over SSH, from a computer of your workspace:
 
   npx lunafold add user@server
-  Over SSH, from this computer.
 
-  Or without SSH: on your dashboard, Connect a machine, then No SSH?
-  It shows one line to paste on the server.
+It asks you once before the server gets your folder.
 (2)
 
 $ npx lunafold add --help
-Two ways to add a server to your hub:
+Adds a server over SSH, from a computer of your workspace:
 
   npx lunafold add user@server
-  Over SSH, from this computer.
 
-  Or without SSH: on your dashboard, Connect a machine, then No SSH?
-  It shows one line to paste on the server.
+It asks you once before the server gets your folder.
 
 Options:
   --name <name>    what the server is called (default: the name in its address)
-  --yes            agree to what the server gets and what changes on it, without a question
+  --yes            agree to what the server gets and what changes on it
   --gpu            set up the server's GPU, also after a no
   --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say

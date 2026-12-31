@@ -233,7 +233,7 @@ function checkSpaceRules(call: CommitCall, changes: readonly Change[], w: Workin
     if (c.op !== "delete" && isNeverSyncedIn(written, ci)) {
       const override =
         (c.op === "put" && c.neverSyncOverride === true && laptop) ||
-        (p.kind === "device" && c.op === "put" && c.signed === undefined && w.get(written)?.neverSyncOverride === true) ||
+        (p.kind === "device" && c.op === "put" && c.signed === undefined && c.result !== true && w.get(written)?.neverSyncOverride === true) ||
         (p.kind === "device" && two && w.get(c.from)?.neverSyncOverride === true);
       if (!override) throw neverSynced(written);
     }
@@ -241,6 +241,7 @@ function checkSpaceRules(call: CommitCall, changes: readonly Change[], w: Workin
       throw new FilesError("forbidden", "only laptops set neverSyncOverride", { required: ["laptop"] });
     }
     if (p.kind === "device") continue;
+    if (c.op === "put" && c.result !== undefined) throw new FilesError("forbidden", "only devices send results", { required: ["laptop", "machine"] });
     if ((c.op === "put" || c.op === "mkdir") && c.fromData !== undefined) throw new FilesError("forbidden", "only devices send fromData", { required: ["laptop", "machine"] });
     // Checked in the contract fake's order (InMemoryFilesService.checkPathRules): the change's own paths, then the
     // source members, their copies, and the replaced destination's members, each in code point order.
@@ -392,7 +393,7 @@ export function evaluateCommit(env: CommitEnv, call: CommitCall): Outcome {
     const current = w.get(path);
     named.add(path);
     // state.md §18.2: the writer has to know what is there, or something newer. What does not check out does not count.
-    const there = signed && (current === null ? engine.gone.get(ns, path) : current)?.signed;
+    const there = signed === undefined || gitObject(path) ? undefined : (current === null ? engine.gone.get(ns, path) : current)?.signed;
     const unseen = there !== undefined && signed!.before < there.stamp && checksOut(list, env.workspace(), ns, path, current, there);
     if (big.has(path)) conflicts.push({ ...conflict(path, base, current), data: true });
     else if (unseen || !baseHolds(base!, current)) {
@@ -671,6 +672,7 @@ function stage(
             : { path: c.path, kind: "symlink", size: c.size, mtimeMs, exec: false, contentId: c.contentId, etag: etagOf(c.contentId), target: c.target!, conflictOf: c.conflictOf ?? null };
         Object.assign(body, signed);
         if (keepOverride) body.neverSyncOverride = true;
+        if (c.result === true) body.result = true;
         if (c.bytesFrom !== undefined && (c.signed !== undefined || c.bytesFrom !== ctx.p.id)) body.bytesFrom = c.bytesFrom;
         entry = stamp(body);
         if (!gitPath(c.path)) plan.puts.push(c.contentId);

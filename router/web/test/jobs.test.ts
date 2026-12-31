@@ -12,7 +12,6 @@ import {
   jobWords,
   lastLines,
   mergeOutput,
-  newestJob,
   outputText,
   placeOf,
   restWords,
@@ -256,15 +255,6 @@ describe("the list on the dashboard", () => {
   it("calls nothing wrong that runs, went well or was stopped", () => {
     expect([job(), job({ waits: "env" }), ended(MIN), ended(MIN, { failed: true, stoppedBy: "agent" })].map(wentWrong)).toEqual([false, false, false, false]);
     expect(wentWrong(ended(MIN, { stoppedBy: "machine" }))).toBe(true);
-  });
-
-  it("knows an end from the answer to Stop before the list has it, and lets no late answer undo one", () => {
-    const over = ended(MIN, { stoppedBy: "owner", asOf: NOW - 5 });
-    expect(newestJob(job(), over)).toBe(over);
-    expect(newestJob(over, job({ asOf: NOW + 5 }))).toBe(over);
-    expect(newestJob(job(), null)).toEqual(job());
-    const other = job({ jobId: idOf(9) });
-    expect(newestJob(other, over)).toBe(other);
   });
 });
 

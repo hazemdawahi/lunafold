@@ -150,7 +150,7 @@ describe("the yes", () => {
 
 describe("what it gets, in numbers", () => {
   it("counts the projects of all folders, and a private one is in no number", async () => {
-    for (const p of ["api", "api/.git", "web", "web/.git", "notes"]) await folder(p);
+    for (const p of ["api", "api/.git", "api/.git/objects", "web", "web/.git", "web/.git/objects", "notes"]) await folder(p);
     const s = await status();
     expect(s.folder).toEqual({ projects: 2, bytes: 0 });
     expectFits(s, "DeploymentStatus", "files-api.json");

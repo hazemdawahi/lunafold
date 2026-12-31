@@ -91,7 +91,7 @@ describe.skipIf(gate.binaries === null)("what the phone says of a computer's fil
 
   it("a file that is too big for every way is named with its size, and everything else is in sync", async () => {
     const { boot, phone } = stack();
-    // Almost every file of this size goes the way of big files instead. One of a project's own Lunafold files never does
+    // With the separate way awake almost every file of this size goes there instead. One of a project's own Lunafold files never does
     // (data.md §2.1, row 3).
     const path = "film/.lunafold/video.mov";
     const bytes = DEFAULTS.maxFileBytes + 1;

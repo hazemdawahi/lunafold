@@ -75,6 +75,10 @@ export async function parseCommitRequest(body: unknown): Promise<CommitRequest> 
           if (c["neverSyncOverride"] !== true) throw bad(`${f}.neverSyncOverride`, "only_true");
           change["neverSyncOverride"] = true;
         }
+        if (c["result"] !== undefined) {
+          if (c["result"] !== true || change["neverSyncOverride"] === true) throw bad(`${f}.result`, "only_true");
+          change["result"] = true;
+        }
         if (c["fromData"] !== undefined) change["fromData"] = int(c["fromData"], `${f}.fromData`, 1);
         if (c["bytesFrom"] !== undefined) {
           if (typeof c["bytesFrom"] !== "string" || !WRITER_ID.test(c["bytesFrom"])) throw bad(`${f}.bytesFrom`, "format");

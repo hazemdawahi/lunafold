@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { DASHBOARD } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf } from "../io/cloudflare-api.ts";
 import type { WranglerDeployResult } from "../io/types.ts";
@@ -129,7 +129,8 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   }
   router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
   const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
-  Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
+  // One from an earlier version stays: without it the keys that the hub keeps could never be read again.
+  if (awakeOn(ctx)("power")) Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
 
   const upload = (upgrade: boolean) => (): Promise<WranglerDeployResult> =>
     withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {

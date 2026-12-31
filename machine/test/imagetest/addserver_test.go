@@ -579,8 +579,8 @@ func (w *addWorld) writeSSH(t *testing.T) {
 func (w *addWorld) newBox(t *testing.T, box, hostname string) {
 	t.Helper()
 	_, _ = docker("rm", "-f", "-v", box)
-	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.keys), "SERVERBOX_TRUSTED_CA=" + w.trusted}, "run", "-d", "--privileged",
-		"--name", box, "--hostname", hostname, "--network", w.network, "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA",
+	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.keys), "SERVERBOX_TRUSTED_CA=" + w.trusted, boxSwitches()}, "run", "-d", "--privileged",
+		"--name", box, "--hostname", hostname, "--network", w.network, "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", "-e", "SERVERBOX_SWITCHES",
 		"-e", "SERVERBOX_PACKAGES=http://packages.lunafold.test", "-e", "SERVERBOX_DNS="+w.dns, w.images["server"])
 	// A new server has a new key, and this computer has never seen it.
 	if err := os.WriteFile(w.known, nil, 0o600); err != nil {

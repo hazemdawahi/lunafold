@@ -4,17 +4,18 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS, type EnrollmentCodeResponse } from "../../../contracts/ts/src/index.ts";
+import { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { MACHINE_IMAGE_REF } from "../../../contracts/ts/src/machine-provider.ts";
 import { childEnv, endOnWindows, nodeExec, programOnWindows } from "../io/exec.ts";
 import { nodeFs } from "../io/fs.ts";
 import { atHome } from "../lib/at-home.ts";
-import { openDataWay } from "../lib/data-key.ts";
+import { trustAnswer } from "../io/tools.ts";
+import type { TrustNo } from "../io/types.ts";
 import type { KnownServer } from "../lib/which-server.ts";
 import { onWindows, WINDOWS_PROGRAMS } from "../lib/windows.ts";
 import type { AddOptions } from "./args.ts";
 
-export { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS, type EnrollmentCodeResponse, MACHINE_IMAGE_REF };
+export { type AddFailure, type AddHubAnswer, type AddHubServer, DEFAULTS, MACHINE_IMAGE_REF };
 export { type AgentProfile, agentsOn } from "../../../contracts/ts/src/agent-profiles.ts";
 export { agreement, type AgreementPart, SERVER_ADDRESS } from "../../../contracts/ts/src/server-add.ts";
 
@@ -62,6 +63,21 @@ export interface Release {
   image: string;
 }
 
+/** What the program needs for its question: the keys as the server said them, the wished name and the room there. */
+export interface ServerAsks {
+  server: unknown;
+  name?: string;
+  freeBytes?: number;
+}
+/** The server is in the list. `send` goes to its runner as it is. `files` false: it gets none. */
+export interface ServerTrusted {
+  ok: true;
+  deviceId: string;
+  name: string;
+  files: boolean;
+  send: unknown;
+}
+
 /** The answer of the installed program; `old_program` is ours, for one that does not know the question. */
 export type Answer<T> = T | AddFailure;
 
@@ -76,27 +92,16 @@ export interface AddIo {
   release(): Promise<Release>;
   /** `lunafold add --hub`. */
   hub(): Promise<Answer<AddHubAnswer>>;
-  /** `lunafold add --code`, for a server whose whole folder the owner said yes to. */
-  code(name: string, address: string): Promise<Answer<EnrollmentCodeResponse>>;
-  /** `lunafold add --whole-folder`: the owner's yes for a server that the hub has already. */
-  wholeFolder(deviceId: string): Promise<Answer<unknown>>;
-  /** `lunafold add --stopped`: nobody works on that add any more. What comes of it changes nothing here. */
-  stopped(addId: string): Promise<unknown>;
+  /**
+   * `lunafold trust server`, with this terminal: it asks the owner on this computer whether the server gets the folder, and signs
+   * the list that names it. A server that is in the list already gets its answer without a question.
+   */
+  trust(asks: ServerAsks): Promise<ServerTrusted | TrustNo>;
   /**
    * `lunafold agent login <agent> --on <address> --if-needed`, on this terminal, through the connection of `socket`. Whether
    * the agent can work there.
    */
   login(agent: string, address: string, socket: string | null): Promise<boolean>;
-  /**
-   * `lunafold values trust --ssh <address>`, through the connection of `socket`: this computer reads the server's key over
-   * SSH, to seal environment values for it. Whether it did; without it the owner's own yes vouches for the key.
-   */
-  trust(address: string, socket: string | null): Promise<boolean>;
-  /**
-   * `lunafold data-link connect`, through the connection of `socket` (lib/data-key.ts): Lunafold's own key on the server, for
-   * big files. "" once they go straight there, else one word on why not.
-   */
-  bigFiles(address: string, deviceId: string, socket: string | null): Promise<string>;
   /** `lunafold at-home`: this computer is on the server's own network for sure (lib/at-home.ts). */
   atHome(ip: string, gateway: string): Promise<boolean>;
   record: { read(): Promise<ServerRecord>; write(record: ServerRecord): Promise<void> };
@@ -191,19 +196,12 @@ export function nodeAddIo(setup: AddSetup, screen: AddScreen): AddIo {
       if ((await fs.stat(join(dir, "config.json"))) === null || (await fs.stat(program)) === null) return failure("not_set_up");
       return ask<AddHubAnswer>(["add", "--hub"], (a) => typeof a.hub === "string" && Array.isArray(a.connects));
     },
-    code: (name, address) => ask<EnrollmentCodeResponse>(["add", "--code", "--name", name, "--address", address, "--agreed"], (a) => typeof a.code === "string"),
-    wholeFolder: (deviceId) => ask(["add", "--whole-folder", deviceId], () => true),
-    stopped: (addId) => ask(["add", "--stopped", addId], () => true),
     async login(agent, address, socket) {
       return (await exec.run(program, ["agent", "login", agent, "--on", address, "--if-needed"], { inherit: true, env: sharing(socket) })).code === 0;
     },
-    trust: (address, socket) => exec.run(program, ["values", "trust", "--ssh", address], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs, env: sharing(socket) }).then(
-      ({ code }) => code === 0,
-      () => false,
-    ),
-    async bigFiles(address, deviceId, socket) {
-      const script = await fs.readText(join(deploy, "data-key.sh"));
-      return script === null ? "failed" : openDataWay(exec.run, program, script, { host: address, deviceId }, { env: sharing(socket) });
+    async trust(asks) {
+      const r = await exec.run(program, ["trust", "server"], { stdin: JSON.stringify(asks), inherit: true, answers: true });
+      return (trustAnswer(r) as unknown as ServerTrusted | TrustNo | null) ?? { ok: false, code: "no_answer", what: "the program lunafold gave no answer" };
     },
     atHome: (ip, gateway) => atHome(exec.run, program, ip, gateway),
     record: {

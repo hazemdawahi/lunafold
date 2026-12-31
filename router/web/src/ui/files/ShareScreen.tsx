@@ -12,12 +12,14 @@ import { dropUpload, uploads } from "../../files/uploads.ts";
 import { DOT, formatBytes, relativeTime } from "../../lib/format.ts";
 import { RemoteText, Escaped } from "../../render/remoteText.tsx";
 import { scrolls } from "../../render/scrolls.ts";
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { useNow, useObjectUrl, useSpaces } from "../hooks.ts";
 import { ActionButton, buttonClass, Field, Notice, Select, Tick } from "../kit.tsx";
 import { useAsync } from "../useAsync.ts";
 import { PLAIN_BUTTON, PRESS_ROW, QUIET, ROW_SIDES, ROW_TEXT, ROWS } from "../projects/look.ts";
 import { SkeletonFiles } from "../projects/skeletons.tsx";
-import { href, navigate } from "../router.ts";
+import { atAddress, href, navigate } from "../router.ts";
 import { Failed, Page } from "../shared/Page.tsx";
 import { cleanFolder, FolderField } from "./FolderField.tsx";
 import { cameBack } from "./OpenInApp.tsx";
@@ -298,7 +300,16 @@ function NoShare({ children }: { children: ReactNode }) {
   );
 }
 
-export function ShareScreen({ id, error }: { id: string | null; error: string | null }) {
+export function ShareScreen(p: { id: string | null; error: string | null }) {
+  // While it sleeps (contracts/launch.md) its address leads elsewhere, and nothing stands here until the hub has said it.
+  const awake = useStore(app, (s) => s.status && s.status.awake?.includes("page_files") === true);
+  useEffect(() => {
+    if (awake === false && atAddress()) navigate("#/", true);
+  }, [awake]);
+  return awake ? <Share {...p} /> : null;
+}
+
+function Share({ id, error }: { id: string | null; error: string | null }) {
   const held = useAsync<{ drop: ShareDrop | null; records: OpenInAppRecord[] }>(async () => ({ drop: id ? await loadShare(id) : null, records: await openInApp.list() }), [id]);
   if (error) {
     return (

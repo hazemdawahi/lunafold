@@ -786,7 +786,7 @@ describe.skipIf(gate.binaries === null)("a command on another machine", () => {
       const on = pick(w());
       const name = `data-${short}`;
       project(w(), name);
-      if (on === w().box) { // a server has only the projects that ran there: a first command brings this one (contracts/server-projects.md)
+      if (on === w().box) { // its first command there waits until the project is whole
         const one = await Agent.in(laptop, name, truth);
         const { start, answer } = await one.run(on, name, `${short}-first`, { command: `sh tests.sh ${short}-first 1` });
         await one.over(start, answer);

@@ -25,6 +25,7 @@ const setList = (list: MachineList | null): Promise<void> =>
     const fake: Fake = { list, put: [] };
     const door = {
       fake,
+      reset: () => undefined,
       newest: () => fake.list,
       after: (n: number) => ({ lists: (fake.list?.n ?? 0) > n ? [signed(JSON.stringify(fake.list))] : [] }),
       put: async (n: number, s: Signed) => void fake.put.push({ n, signed: s }),

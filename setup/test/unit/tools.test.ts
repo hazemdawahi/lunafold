@@ -24,21 +24,23 @@ describe("what `lunafold first-look` says", () => {
     size: { files: 1, folders: 2, bytes: 3, over: false },
     hub: { deploymentId: "dep_1", devices: [], spaces: [] },
     projects,
+    room: { files: 2, bytes: 5, roomBytes: 9, storage: "do", fits: true, projects: [], more: 0, tooLarge: [], tooLargeMore: 0 },
   };
   const ASKS = {
     first: ["--cwd", "/dev/app", "--folder", "/dev"],
     size: ["--size", "/dev", "--max-bytes", "9"],
+    room: ["--room", "/dev"],
     hub: ["--hub"],
     projects: ["--projects", "/dev"],
   };
   const ask = async (what: keyof typeof SAID, answer: Partial<ExecResult>) => {
     const { exec, ran } = fakeExec(() => answer);
     const its = look(exec);
-    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), hub: () => its.hub("/b"), projects: () => its.projects("/b", "/dev") }[what]();
+    const said = await { first: () => its.first("/b", { cwd: "/dev/app", folder: "/dev" }), size: () => its.size("/b", "/dev", 9), room: () => its.room("/b", "/dev"), hub: () => its.hub("/b"), projects: () => its.projects("/b", "/dev") }[what]();
     expect(ran).toMatchObject([{ cmd: "/b", args: ["first-look", ...ASKS[what]], opts: { timeoutMs: expect.any(Number) } }]);
     return said;
   };
-  it.each(["first", "size", "hub", "projects"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
+  it.each(["first", "size", "hub", "projects", "room"] as const)("%s: an older program, a late answer and another shape say nothing", async (what) => {
     expect(await ask(what, { stdout: JSON.stringify(SAID[what]) })).toEqual(SAID[what]);
     for (const answer of [{ code: 2, stderr: "unknown command" }, { code: 1 }, { stdout: "" }, { stdout: "[]" }, { stdout: '{"later":1}' }]) {
       expect(await ask(what, answer)).toBeNull();

@@ -42,7 +42,7 @@ describe("app passwords screen", () => {
       return json(200, list);
     });
     // Two spaces, and a step-up made just now, so creating asks for no passkey.
-    app.set({ status: { ...statusExample, spaces: spacesExample.spaces } as unknown as DeploymentStatus, stepUpAt: serverClock.now() });
+    app.set({ status: { ...statusExample, awake: ["file_apps"], spaces: spacesExample.spaces } as unknown as DeploymentStatus, stepUpAt: serverClock.now() });
     root = document.createElement("div");
     document.body.appendChild(root);
     render(<AppPasswordsScreen />, root);

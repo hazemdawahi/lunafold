@@ -125,29 +125,26 @@ describe("a call of ssh", () => {
 describe("the installed program", () => {
   const ANSWER = { hub: "https://moon.example.workers.dev", connects: ["server"] };
 
-  it("reads the server's key, and says only whether it did", async () => {
-    lunafold("echo 'cannot reach it' >&2; exit 1");
-    expect(await io().trust("sam@build-box", null)).toBe(false);
-    expect(started("lunafold")).toEqual([["values", "trust", "--ssh", "sam@build-box"]]);
-    // Through the add's own connection: a server with a password asks for it once.
-    lunafold('env > "$HOME/lunafold.env"');
-    expect(await io().trust("sam@build-box", "/s/m1")).toBe(true);
-    expect(readFileSync(join(home, "lunafold.env"), "utf8")).toContain("LUNAFOLD_SSH_SOCKET=/s/m1\n");
+  it("asks the owner about a server, and gets its keys on its input and not as arguments", async () => {
+    const asks = { server: { v: 1, day: "DAY" }, name: "build-box" };
+    lunafold(`cat > '${home}/asked'; echo '{"ok":true,"deviceId":"dev_1","name":"build-box","files":true,"send":{"device":"dev_1"}}'`);
+    expect(await io().trust(asks)).toEqual({ ok: true, deviceId: "dev_1", name: "build-box", files: true, send: { device: "dev_1" } });
+    expect(JSON.parse(readFileSync(join(home, "asked"), "utf8"))).toEqual(asks);
+    expect(started("lunafold")).toEqual([["trust", "server"]]);
+    lunafold(`echo '{"ok":false,"code":"no","what":"It was not added."}'; exit 1`);
+    expect(await io().trust(asks)).toMatchObject({ ok: false, code: "no", what: "It was not added." });
+    // Never a yes by accident.
+    lunafold("echo hello");
+    expect(await io().trust(asks)).toMatchObject({ ok: false });
   });
 
   it("is asked with its own arguments, and gets no secret", async () => {
     writeFileSync(join(home, ".lunafold", "config.json"), "{}");
-    lunafold(`case $2 in --hub) echo '${JSON.stringify(ANSWER)}' ;; --code) echo '{"code":"abc"}' ;; --whole-folder) echo '{}' ;; esac`);
+    lunafold(`case $2 in --hub) echo '${JSON.stringify(ANSWER)}' ;; esac`);
     expect(await io().hub()).toEqual(ANSWER);
-    expect(await io().code("Build box", "sam@build-box")).toEqual({ code: "abc" });
-    expect(await io().wholeFolder("dev_01m2h6rpe8nq3q1hhw4qwhkr9d")).toEqual({});
-    await io().stopped("add_01mc4y8n7q2r5s8t1v4w7x0y3z");
     expect(await io().login("claude", "sam@build-box", "/s/m1")).toBe(true);
     expect(started("lunafold")).toEqual([
       ["add", "--hub"],
-      ["add", "--code", "--name", "Build box", "--address", "sam@build-box", "--agreed"],
-      ["add", "--whole-folder", "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"],
-      ["add", "--stopped", "add_01mc4y8n7q2r5s8t1v4w7x0y3z"],
       ["agent", "login", "claude", "--on", "sam@build-box", "--if-needed"],
     ]);
     const env = readFileSync(join(home, "lunafold.env"), "utf8");

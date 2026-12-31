@@ -143,15 +143,17 @@ describe("what was signed goes to the readers as it came", () => {
   });
 
   it("no delete of git's objects is kept", async () => {
-    const dirs = ["g", "g/.git", "g/.git/objects", "g/.git/objects/ab"];
+    const sub = "g/.git/modules/lib";
+    const dirs = ["g", "g/.git", "g/.git/objects", "g/.git/objects/ab", "g/.git/modules", sub, `${sub}/objects`, `${sub}/objects/pack`];
+    const kept = ["g/.git/index", `${sub}/HEAD`, `${sub}/objects/pack/multi-pack-index`];
     for (const d of dirs) await send("mac", folderOf(d));
-    for (const p of ["g/.git/objects/ab/cd", "g/.git/index"]) {
+    for (const p of [`g/.git/objects/ab/${"c".repeat(38)}`, `${sub}/objects/pack/pack-${"d".repeat(40)}.idx`, ...kept]) {
       const f = await send("mac", await file(p));
       const from = await head();
       const { signed } = await send("mac", deleteOf(p, f.seq), f.signed.stamp);
       expect((await feed(from)).changes[0].items[0].signed).toEqual(signed);
     }
-    expect((await index("prefix=g")).gone.map((x: Json) => x.path)).toEqual(["g/.git/index"]);
+    expect((await index("prefix=g")).gone.map((x: Json) => x.path)).toEqual(kept);
   });
 
   it("a hub from before gets the place for them", async () => {
@@ -178,9 +180,15 @@ describe("refused", () => {
     const ap = await ok(call("POST", "/v1/app-passwords", { cookie: (await stepUp(web), web.cookie) }, { name: "Finder" }), 201);
     const dav = (await ok(call("GET", "/v1/spaces", who.mac))).spaces[0].davName;
     const was = await head();
-    const put = await exports.default.fetch(new Request(`${ORIGIN}/dav/${encodeURIComponent(dav)}/dav.txt`, { method: "PUT", body: "x", headers: { Authorization: `Basic ${btoa(`${ap.username ?? "lunafold"}:${ap.password}`)}`, "Content-Length": "1", "CF-Connecting-IP": "192.0.2.10" } }));
-    expect(put.status).toBe(403);
+    const file1 = `/dav/${encodeURIComponent(dav)}/dav.txt`;
+    const put = await exports.default.fetch(new Request(`${ORIGIN}${file1}`, { method: "PUT", body: "x", headers: { Authorization: `Basic ${btoa(`${ap.username ?? "lunafold"}:${ap.password}`)}`, "Content-Length": "1", "CF-Connecting-IP": "192.0.2.10" } }));
+    expect(put.status).toBe(404);
     await put.text();
+    // The file apps are asleep: no challenge either (webdav.md §13).
+    for (const method of ["GET", "PROPFIND", "OPTIONS"]) {
+      const res = await exports.default.fetch(new Request(`${ORIGIN}${file1}`, { method, headers: { "CF-Connecting-IP": "192.0.2.10" } }));
+      expect([res.status, res.headers.get("WWW-Authenticate"), res.headers.get("DAV"), await res.text()]).toEqual([404, null, null, ""]);
+    }
     expect(await head()).toBe(was);
   });
 
@@ -228,11 +236,26 @@ describe("refused", () => {
   it("a format or a key number that this hub does not know, and one that is none", async () => {
     const c = await by.mac.change(space, await file("f.txt"));
     for (const more of [{ format: 2 }, { key: 1 }]) await refused(() => commit(who.mac, [{ ...c, signed: { ...c.signed, ...more } }]), 501, "not_supported", { capability: "signed" });
-    for (const more of [{ sig: "x" }, { stamp: 1.5 }, { list: -1 }, { by: "recovery" }]) await refused(() => commit(who.mac, [{ ...c, signed: { ...c.signed, ...more } }]), 422, "invalid_request", { reason: "shape" });
+    for (const more of [{ sig: "x" }, { stamp: 1.5 }, { list: -1 }, { chain: undefined }, { chain: "7" }, { by: "recovery" }]) await refused(() => commit(who.mac, [{ ...c, signed: { ...c.signed, ...more } }]), 422, "invalid_request", { reason: "shape" });
   });
 
   it("a stamp that is not above the one before it", async () => {
     await refused(async () => commit(who.mac, [await by.mac.change(space, await file("s.txt"), 50, 50)]), 422, "invalid_request", { field: "signed", reason: "stamp" });
+  });
+
+  it("a server's stamp that hardly anybody gets above; a computer may have one", async () => {
+    const most = 2 * DEFAULTS.stampClockMaxMs;
+    await refused(async () => commit(who.gpu, [await by.gpu.change(space, await file("far.txt"), 0, most + 1)]), 422, "invalid_request", { field: "signed", reason: "stamp" });
+    const f = await send("gpu", await file("far.txt"), 0, most);
+    await send("mac", await file("far.txt", "two", { version: f.seq }), most, most + 1);
+  });
+
+  it("git's objects have no stamp of before: only the exact state counts for them", async () => {
+    const path = `repo/.git/objects/ab/${"c".repeat(38)}`;
+    for (const dir of ["repo", "repo/.git", "repo/.git/objects", "repo/.git/objects/ab"]) await send("mac", folderOf(dir));
+    const f = await send("mac", await file(path, "one"));
+    await send("air", await file(path, "one", { version: f.seq }));
+    await refused(async () => commit(who.air, [await by.air.change(space, await file(path, "one", { version: f.seq }))]), 409, "conflict");
   });
 
   it("a writer that has not seen what is there, with the entry or the delete in the answer", async () => {

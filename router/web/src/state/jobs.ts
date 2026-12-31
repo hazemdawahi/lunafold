@@ -280,9 +280,6 @@ export function lastLines(text: string): string {
   return lines.slice(-LAST_LINES).map((l) => l.slice(l.lastIndexOf("\r") + 1).replace(CONTROLS, "")).join("\n");
 }
 
-/** Of what the hub's list says and what an answer said, the one that knows more: an answer to Stop can be the first to know the end. */
-export const newestJob = (listed: JobView, answered: JobView | null): JobView => (answered?.jobId === listed.jobId && isOlder(listed, answered) ? answered : listed);
-
 // Not called yet: what stands in a session
 
 /** The button of a job that went wrong, and the message that a tap sends; null for any other. The agent is the session's own. */

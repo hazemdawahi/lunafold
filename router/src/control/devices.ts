@@ -1,5 +1,6 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
-import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type AgentAuthStatus, type Capability, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
+import { SLEEPING_CAPABILITIES, type Awake } from "../../../contracts/ts/src/launch.ts";
 import type { ValuesApart } from "../../../contracts/ts/src/values.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
@@ -89,12 +90,22 @@ export class Devices {
   constructor(
     private readonly db: Db,
     private readonly kept: (deviceId: string) => SocketInfo | null = () => null,
+    private readonly awake: Awake = () => true,
   ) {}
+
+  /** Without the capabilities of what sleeps, which a device of another version names (launch.md §3). */
+  known(capabilities: string[]): string[] {
+    return capabilities.filter((c) => {
+      const feature = SLEEPING_CAPABILITIES[c as Capability];
+      return feature === undefined || this.awake(feature);
+    });
+  }
 
   private loadAll(): void {
     if (this.loaded) return;
     for (const row of this.db.all<{ data: string }>("SELECT data FROM device")) {
       const d = JSON.parse(row.data) as StoredDevice;
+      d.capabilities = this.known(d.capabilities);
       this.takeKept(d, this.kept(d.deviceId));
       this.cache.set(d.deviceId, d);
     }

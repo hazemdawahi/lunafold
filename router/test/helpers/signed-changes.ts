@@ -23,7 +23,7 @@ export class Signer {
 
   /** `c` with its signature. `there`: what a change of kind `sign` leaves as it is, null for a delete. */
   async change(ns: string, c: Json, before = 0, stamp = Math.max(Date.now(), before + 1), there?: Json | null): Promise<Json & { signed: ChangeSigned }> {
-    const head = { format: 1, key: 0, by: this.id, list: 1 };
+    const head = { format: 1, key: 0, by: this.id, list: 1, chain: "1d3f9479e0934b37" };
     const e: Json = c.op === "sign" ? there : c.op === "delete" ? null : c;
     const kind = e === null ? "gone" : c.op === "mkdir" ? "dir" : e.kind;
     const parts = { namespace: ns, path: c.path, kind, before, stamp, content: e?.contentId ?? "", exec: e?.exec === true, mtimeMs: e?.mtimeMs ?? 0, bytesFrom: e?.bytesFrom ?? "", override: e?.neverSyncOverride === true };

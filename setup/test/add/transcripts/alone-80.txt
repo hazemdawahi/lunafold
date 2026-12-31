@@ -15,11 +15,13 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -53,11 +55,13 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -75,11 +79,13 @@
     Preparing build-box, a few seconds
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 49 s.
+  ○ ●  Full moon: build-box is connected, in 50 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -103,11 +109,16 @@
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
   ✓ Docker runs on build-box.
+    Preparing build-box, a few seconds
+[sudo] password for sam: 
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
+[sudo] password for sam: 
+
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -128,11 +139,13 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -141,7 +154,6 @@
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
-    Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, and nothing is missing.
 (0)
@@ -150,7 +162,6 @@
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
-    Getting build-box ready for big files, a few seconds
 
   ○ ●  Full moon: build-box is connected, and nothing is missing.
 (0)
@@ -202,11 +213,13 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   ✓ build-box is connected to your hub.
-    Getting build-box ready for big files, a few seconds
 
-  ○ ●  Full moon: build-box is connected, in 1 min 30 s.
+  ○ ●  Full moon: build-box is connected, in 1 min 31 s.
   It is on your dashboard now.
   Your projects are on their way there.
 (0)
@@ -237,9 +250,18 @@
     A setup is still at work on this server. This one waits for
     it.
     Waiting for the setup on build-box. This takes about 2 min
-    Getting build-box ready for big files, a few seconds
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
 
-  ○ ●  Full moon: build-box is connected, and nothing is missing.
+  ○ ●  Full moon: build-box is connected, in 1 min 49 s.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == Ctrl-C while the hub waits for the server
@@ -259,6 +281,9 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
     Waiting for build-box in your hub. This takes about 1 min
   × Stopped. Lunafold runs on build-box and connects to your hub
     by itself. The same command goes on from there.
@@ -268,9 +293,16 @@
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
-    Getting build-box ready for big files, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is
+    here. This connects it to your hub.
+    Preparing build-box, a few seconds
+    Looking at build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
 
-  ○ ●  Full moon: build-box is connected, and nothing is missing.
+  ○ ●  Full moon: build-box is connected, in 8 s.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 
 == Ctrl-C once the hub shows it
@@ -290,18 +322,29 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This takes about 1 min
     Starting Lunafold on build-box, a few seconds
-    Waiting for build-box in your hub. This takes about 1 min
-  ✓ build-box is connected to your hub.
-  × Stopped. build-box is connected to your hub. The same command
-    does the rest.
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+  × Stopped. Lunafold runs on build-box and connects to your hub
+    by itself. The same command goes on from there.
 (130)
 
 == the same command again
     Asking your hub, a few seconds
     Connecting to build-box, a few seconds
     Looking at build-box, a few seconds
-    Getting build-box ready for big files, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory. Lunafold is
+    here. This connects it to your hub.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This takes about 1 min
+    Starting Lunafold on build-box, a few seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few seconds
+    Waiting for build-box in your hub. This takes about 1 min
+  ✓ build-box is connected to your hub.
 
-  ○ ●  Full moon: build-box is connected, and nothing is missing.
+  ○ ●  Full moon: build-box is connected, in 9 s.
+  It is on your dashboard now.
+  A project goes there with its first job.
 (0)
 

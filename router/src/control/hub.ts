@@ -1,5 +1,6 @@
 // Hibernatable WebSockets of the DO (stream.md §1–§4): tags, attachments, fan-out, presence, the device outbox.
 import { DEFAULTS, type Presence } from "../../../contracts/ts/src/index.ts";
+import { SLEEPING_MESSAGES, type Awake } from "../../../contracts/ts/src/launch.ts";
 import { ulid } from "../lib/ids.ts";
 import { sessionExpiresAt, type StoredWebSession } from "./auth.ts";
 import { isAgentNs, mayOrder } from "./background.ts";
@@ -65,12 +66,20 @@ export class Hub {
     private readonly now: () => number,
     /** Off: no order for a session is stored or sent, and no server or page hears of one (stream.md §5.1, §6). */
     private readonly sessionsOn = true,
+    /** No device gets a message of a feature that sleeps, also none that an earlier version stored (launch.md §3). */
+    private readonly awake: Awake = () => true,
     /** Whether a server waits for the person's yes: then it hears little (whole-folder.ts). What the outbox has for it stays there. */
     private readonly waitsForYes: (deviceId: string) => boolean = () => false,
   ) {}
 
   hears(deviceId: string, type: string): boolean {
     return hearsWithoutYes(type) || !this.waitsForYes(deviceId);
+  }
+
+  /** Whether a message belongs to a feature that sleeps. */
+  sleeps(type: string): boolean {
+    const feature = SLEEPING_MESSAGES[type as keyof typeof SLEEPING_MESSAGES];
+    return feature !== undefined && !this.awake(feature);
   }
 
   info(ws: WebSocket): SocketInfo | null {
@@ -111,7 +120,7 @@ export class Hub {
 
   /** Sends to a device's welcomed socket(s); returns whether any socket was there. */
   toDevice(deviceId: string, msg: OutMsg): boolean {
-    if (!this.hears(deviceId, msg.type)) return false;
+    if (this.sleeps(msg.type) || !this.hears(deviceId, msg.type)) return false;
     let sent = false;
     for (const ws of this.deviceSockets(deviceId)) {
       if (this.info(ws)?.welcomed !== true) continue;
@@ -122,6 +131,7 @@ export class Hub {
   }
 
   toDevices(msg: OutMsg): void {
+    if (this.sleeps(msg.type) || (isAgentNs(msg["namespace"]) && !this.awake("agent_state"))) return;
     for (const kind of !this.sessionsOn && isAgentNs(msg["namespace"]) ? ["kind:laptop"] : ["kind:laptop", "kind:machine"]) {
       for (const ws of this.sockets(kind)) {
         const i = ws.readyState === WebSocket.OPEN ? this.info(ws) : null;
@@ -258,7 +268,7 @@ export class Hub {
 
   push(deviceId: string, msg: OutMsg): string {
     const id = typeof msg["id"] === "string" ? (msg["id"] as string) : `r${ulid(this.now())}`;
-    if (!this.sessionsOn && !mayOrder(msg.type)) return id;
+    if ((!this.sessionsOn && !mayOrder(msg.type)) || this.sleeps(msg.type)) return id;
     const full = { ...msg, id };
     this.db.run("INSERT INTO outbox (device, id, at, msg) VALUES (?, ?, ?, ?) ON CONFLICT (device, id) DO UPDATE SET msg = excluded.msg", deviceId, id, this.now(), JSON.stringify(full));
     this.toDevice(deviceId, full);
@@ -316,7 +326,7 @@ export class Hub {
   /** Unacked messages in the resend order of stream.md §4.1 step 4. */
   pending(deviceId: string): OutMsg[] {
     const rows = this.db.all<{ msg: string; at: number }>("SELECT msg, at FROM outbox WHERE device = ? ORDER BY at, id", deviceId);
-    const msgs = rows.map((r, i) => ({ m: JSON.parse(r.msg) as OutMsg, i })).filter((x) => x.m["retired"] !== true && (this.sessionsOn || mayOrder(x.m.type)));
+    const msgs = rows.map((r, i) => ({ m: JSON.parse(r.msg) as OutMsg, i })).filter((x) => x.m["retired"] !== true && (this.sessionsOn || mayOrder(x.m.type)) && !this.sleeps(x.m.type));
     msgs.sort((a, b) => (PRIORITY[a.m.type] ?? 9) - (PRIORITY[b.m.type] ?? 9) || a.i - b.i);
     return msgs.map((x) => x.m);
   }

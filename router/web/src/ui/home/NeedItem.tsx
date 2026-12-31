@@ -560,6 +560,7 @@ function TwoVersions({ id, need, now }: { id: string; need: Of<"two_versions">; 
   const { ns, copy } = need;
   const path = copy.conflictOf?.path ?? copy.path;
   const file = useFileOf(ns, copy);
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   // Files are written by code of its own, which Home does not start with.
   const files = () => import("../../files/twoVersions.ts");
   const name = <RemoteText text={baseName(path)} />;
@@ -586,19 +587,19 @@ function TwoVersions({ id, need, now }: { id: string; need: Of<"two_versions">; 
               It is from <MachineName text={writer(copy)} />.
             </>
           ) : (
-            "Both versions are kept until you choose."
+            "Both versions are kept."
           )}
         </p>
       }
     >
-      {file === null ? (
-        <AnswerButton onClick={async () => (await files()).useOther(ns, copy)}>
-          <span>Make it {name} again</span>
-        </AnswerButton>
-      ) : file === "unknown" ? (
+      {file === "unknown" || !awake ? (
         <AnswerLink look="main" href={at}>
           Open the file
         </AnswerLink>
+      ) : file === null ? (
+        <AnswerButton onClick={async () => (await files()).useOther(ns, copy)}>
+          <span>Make it {name} again</span>
+        </AnswerButton>
       ) : (
         <>
           <AnswerButton onClick={async () => (await files()).keepThis(ns, copy)}>
@@ -792,7 +793,7 @@ function useFace(need: Need, machines: readonly Machine[], now: number): Face {
         slot: "two-versions",
         line,
         card: (id) => (
-          <Card id={id} about={need.key} title={`${line}.`} more={<p className={cn(TEXT, "mt-1.5")}>Both versions of each are kept until you choose.</p>}>
+          <Card id={id} about={need.key} title={`${line}.`} more={<p className={cn(TEXT, "mt-1.5")}>Both versions of each are kept.</p>}>
             <AnswerLink look="main" href="#/needs?show=files">
               Show the files
             </AnswerLink>

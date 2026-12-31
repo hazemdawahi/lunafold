@@ -1,10 +1,11 @@
 // What the router knows of jobs (jobs.md §10, §12; D-852): each device's last list, which ends are news, and the end of an
 // output that nobody has read.
-import type { JobDatabases, JobElsewhere, JobFrom, JobOutputResponse, JobRef, JobView } from "../../../contracts/ts/src/index.ts";
-import { DEFAULTS, JOB_NOTES, JOB_NOT_STARTED, JOB_STOPPERS, JOB_WAITS } from "../../../contracts/ts/src/index.ts";
+import type { JobDatabases, JobElsewhere, JobFrom, JobOutputResponse, JobRef, JobResults, JobView, Signed } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, JOB_NOTES, JOB_NOT_STARTED, JOB_RESULT_WHYS, JOB_STOPPERS, JOB_WAITS } from "../../../contracts/ts/src/index.ts";
 import { validatePath } from "../../../contracts/ts/src/files-service.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { Db } from "./db.ts";
+import { signedOf, textOf } from "./job-signed.ts";
 import type { Notify } from "./notify/notify.ts";
 
 /** What `notify.jobEnded` takes. `lost`: it was cut off, also by a machine that stopped (jobs.md §9.1). */
@@ -65,6 +66,9 @@ interface StoredList {
   handled: string[];
   /** The device sends no list any more since then. */
   silentAt?: number;
+  /** The last report that it signed, as it came (jobs.md §15.6), and when it was written. */
+  report?: Signed;
+  reportAt?: number;
 }
 
 /** The list of a device that is there. */
@@ -77,10 +81,12 @@ interface StoredEnd {
   from: number;
   size: number;
   text: string;
+  /** What the device signed about it, for a computer. */
+  signed?: Signed;
 }
 
 const JOB_ID = /^job_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
-const SPACE_ID = /^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+export const SPACE_ID = /^spc_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 /**
  * Words as D-852 lets them out of a machine: no option, quote, assignment, variable, operator, address or control character,
@@ -127,6 +133,26 @@ function takeDatabases(v: unknown): JobDatabases | undefined {
   return { count, files, ...(unfinished.length > 0 && { unfinished }), ...(v["others"] === true && { others: true }) };
 }
 
+/** The results that a start named, and after the end what became of them (jobs.md §13.12). A folder ends in "/". */
+function takeResults(v: unknown, ended: boolean): JobResults | undefined {
+  if (!isRecord(v) || !Array.isArray(v["named"])) return undefined;
+  const good = (p: unknown): p is string => typeof p === "string" && p !== "" && isPath(p.replace(/([^/])\/$/, "$1"));
+  const named = v["named"].slice(0, DEFAULTS.runResultsMax).filter(good);
+  if (named.length === 0) return undefined;
+  const { files, bytes, stays } = v;
+  if (!ended || !isWhole(files) || !isWhole(bytes)) return { named };
+  const out: JobResults = { named, files, bytes };
+  if (!isRecord(stays) || !Array.isArray(stays["files"])) return out;
+  const list = stays["files"].slice(0, DEFAULTS.flushPendingMax).flatMap((f: unknown) => {
+    const why = isRecord(f) ? JOB_RESULT_WHYS.find((w) => w === f["why"]) : undefined;
+    if (!isRecord(f) || why === undefined || !good(f["path"])) return [];
+    return [{ path: f["path"], ...(isWhole(f["size"]) && { size: f["size"] }), why }];
+  });
+  const { count } = stays;
+  if (list.length > 0 && isWhole(count) && count >= list.length) out.stays = { count, files: list };
+  return out;
+}
+
 /** A device's JobRef with the fields that are right and no others (jobs.md §10); null when one that every job has is wrong. */
 export function takeJob(v: unknown, nameMaxChars: number, host: JobsHost, device: string): JobRef | null {
   if (!isRecord(v)) return null;
@@ -146,6 +172,8 @@ export function takeJob(v: unknown, nameMaxChars: number, host: JobsHost, device
   if (known.length > 0) job.notes = known;
   const from = takeFrom(v["from"], host, device, spaceId);
   if (from !== undefined) job.from = from;
+  const results = takeResults(v["results"], endedAt !== null);
+  if (results !== undefined) job.results = results;
   if (endedAt === null) {
     if (isWhole(quietSince)) job.quietSince = quietSince;
     const says = JOB_WAITS.find((w) => w === v["waits"]);
@@ -184,6 +212,9 @@ function lastBytes(text: string, max: number): string {
 }
 
 export class Jobs {
+  /** By device, a report that is newer than the written one. */
+  private readonly newest = new Map<string, Signed>();
+
   constructor(
     readonly host: JobsHost,
     readonly limits: JobsLimits,
@@ -210,11 +241,15 @@ export class Jobs {
     });
   }
 
-  /** What a list makes of the last one, and that one; null when it says nothing new. */
-  private next(deviceId: string, list: unknown, at: number): { old: StoredList; next: StoredList } | null {
+  /** What a list makes of the last one, and that one; null when there is nothing to write. `news`: more than a new report. */
+  private next(deviceId: string, list: unknown, at: number, signed: Signed | null): { old: StoredList; next: StoredList; news: boolean } | null {
     const { listMax, nameMaxChars } = this.limits;
     const old = this.stored(deviceId);
-    if (!Array.isArray(list)) return old.silentAt === undefined && old.jobs.some((j) => j.endedAt === null) ? { old, next: { ...old, silentAt: at } } : null;
+    const report = signed === null ? {} : { report: signed, reportAt: at };
+    if (!Array.isArray(list)) {
+      const silent = old.silentAt === undefined && old.jobs.some((j) => j.endedAt === null);
+      return silent || (signed !== null && old.report === undefined) ? { old, next: { ...old, ...report, ...(silent && { silentAt: at }) }, news: silent } : null;
+    }
     let others: Set<string> | null = null;
     const jobs = new Map<string, StoredJob>();
     for (const v of list.slice(0, listMax)) {
@@ -233,7 +268,34 @@ export class Jobs {
     const ended = [...jobs.values()].flatMap((j) => (j.endedAt === null ? [] : [j.jobId]));
     const handled = [...new Set([...ended, ...old.handled])].slice(0, 2 * listMax);
     const next: StoredList = { at, jobs: [...jobs.values()], handled };
-    return canonicalJson({ ...old, at }) === canonicalJson(next) ? null : { old, next };
+    const { report: _, reportAt = 0, ...was } = old;
+    const news = canonicalJson({ ...was, at }) !== canonicalJson(next);
+    // The time in a report is news to a computer, and a row for each of them would be too much: what is in memory is newer.
+    const due = signed !== null && at - reportAt >= DEFAULTS.trustClockSlackMs / 2;
+    return news || due ? { old, next: { ...next, ...report }, news } : null;
+  }
+
+  /** A `device.status`: the report that the device signed, else the list of one that signs none. */
+  reported(deviceId: string, status: Record<string, unknown>, at: number): { changed: boolean; rings: JobRing[] } {
+    const signed = signedOf(status["report"]);
+    const text = signed?.by === deviceId ? textOf(signed) : null;
+    if (signed === null || text === null || text["end"] !== undefined) return this.report(deviceId, status["jobs"], at);
+    const list = text["jobs"];
+    // A device that began a moment ago has not read its jobs yet: what it said before is what a computer has to go by.
+    const old = this.newest.get(deviceId) ?? this.stored(deviceId).report;
+    const keeps = !Array.isArray(list) && old !== undefined && Array.isArray(textOf(old)["jobs"]);
+    if (!keeps) this.newest.set(deviceId, signed);
+    return this.report(deviceId, list, at, keeps ? null : signed);
+  }
+
+  /** For a computer: the last report of each device that is there, as it came. */
+  reports(): Signed[] {
+    const rows = this.host.db.all<{ device: string; data: string }>("SELECT device, data FROM job_list");
+    const written = new Map(rows.map((r) => [r.device, (JSON.parse(r.data) as StoredList).report]));
+    return [...new Set([...written.keys(), ...this.newest.keys()])].flatMap((device) => {
+      const report = this.host.device(device) === null ? undefined : (this.newest.get(device) ?? written.get(device));
+      return report === undefined ? [] : [report];
+    });
   }
 
   /**
@@ -241,10 +303,10 @@ export class Jobs {
    * the last list stays, as it was then. A job without a session counts from every device; one of a session when the device
    * already had it, for the same session, or holds or ever held that session (D-852). `rings` are the ends that are news.
    */
-  report(deviceId: string, list: unknown, at: number): { changed: boolean; rings: JobRing[] } {
-    const change = this.next(deviceId, list, at);
+  report(deviceId: string, list: unknown, at: number, signed: Signed | null = null): { changed: boolean; rings: JobRing[] } {
+    const change = this.next(deviceId, list, at, signed);
     if (change === null) return { changed: false, rings: [] };
-    const { old, next } = change;
+    const { old, next, news } = change;
     this.host.db.tx(() => {
       this.save(deviceId, next);
       for (const j of next.jobs) if (j.read === true) this.host.db.run("DELETE FROM job_end WHERE device = ? AND job = ?", deviceId, j.jobId);
@@ -256,7 +318,7 @@ export class Jobs {
       const lost = cutOff(j);
       return failed || lost || ranMs >= this.limits.longMs ? [{ jobId, sessionId, spaceId, cwd, deviceId, ranMs, failed, lost }] : [];
     });
-    return { changed: true, rings };
+    return { changed: news, rings };
   }
 
   /**
@@ -291,11 +353,21 @@ export class Jobs {
       .flatMap(({ deviceName, asOf, jobs }) => jobs.filter((j) => j.sessionId === sessionId).map(({ endHeardAt: _, ...j }) => ({ ...j, deviceName, asOf })));
   }
 
+  /** `job.ended`, with a report of the job's end that the device signed or in the older form. */
+  ended(deviceId: string, m: Record<string, unknown>, at: number): boolean {
+    const signed = signedOf(m["signed"]);
+    if (signed === null) return this.keepEnd(deviceId, m, at);
+    const { end, jobs } = textOf(signed);
+    const job: unknown = Array.isArray(jobs) && jobs.length === 1 ? jobs[0] : null;
+    if (signed.by !== deviceId || !isRecord(end) || !isRecord(job) || job["jobId"] !== m["jobId"]) return false;
+    return this.keepEnd(deviceId, { ...end, jobId: job["jobId"], sessionId: job["sessionId"] }, at, signed);
+  }
+
   /**
    * `job.ended`: the last text of a job in this device's own list that nobody has read. It can come before the list that
    * names the end. Whether it was kept; the oldest one of the device makes room.
    */
-  keepEnd(deviceId: string, m: Record<string, unknown>, at: number): boolean {
+  keepEnd(deviceId: string, m: Record<string, unknown>, at: number, signed: Signed | null = null): boolean {
     const { jobId, sessionId, from, size, text } = m;
     const job = this.stored(deviceId).jobs.find((j) => j.jobId === jobId);
     if (job === undefined || job.sessionId !== sessionId || job.read === true) return false;
@@ -304,7 +376,7 @@ export class Jobs {
     // What is cut here is masked text, so its bytes are only about those of the output.
     const start = Math.min(size, from + utf8Bytes(text) - utf8Bytes(last));
     const { waits: _, canClose: __, quietSince: ___, ...ended } = job; // nothing of this is true of a job that has ended
-    const end: StoredEnd = { job: { ...ended, endedAt: job.endedAt ?? at }, from: start, size, text: last };
+    const end: StoredEnd = { job: { ...ended, endedAt: job.endedAt ?? at }, from: start, size, text: last, ...(signed !== null && utf8Bytes(text) <= 2 * this.limits.endMaxBytes && { signed }) };
     this.host.db.tx(() => {
       this.host.db.run(
         "INSERT INTO job_end (device, job, sid, at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (device, job) DO UPDATE SET data = excluded.data",
@@ -327,12 +399,19 @@ export class Jobs {
     return { job: listed !== null && listed.endedAt !== null ? listed : { ...job, deviceId, asOf: row.at }, from, to: size, size, text, kept: true };
   }
 
+  /** For a computer: what the job's device signed about its end. */
+  keptSigned(deviceId: string, jobId: string, at: number): Signed | null {
+    const row = this.host.db.one<{ data: string }>("SELECT data FROM job_end WHERE device = ? AND job = ? AND at > ?", deviceId, jobId, at - this.limits.keepMs);
+    return row === null ? null : ((JSON.parse(row.data) as StoredEnd).signed ?? null);
+  }
+
   prune(at: number): void {
     this.host.db.run("DELETE FROM job_end WHERE at <= ?", at - this.limits.keepMs);
   }
 
   /** The device was removed: its list goes, and the ends that were kept stay until their time. */
   dropDevice(deviceId: string): void {
+    this.newest.delete(deviceId);
     this.host.db.run("DELETE FROM job_list WHERE device = ?", deviceId);
   }
 
@@ -343,7 +422,10 @@ export class Jobs {
       for (const { device } of this.host.db.all<{ device: string }>("SELECT device FROM job_list")) {
         const list = this.stored(device);
         const jobs = list.jobs.filter((j) => j.sessionId !== sessionId);
-        if (jobs.length < list.jobs.length) this.save(device, { ...list, jobs });
+        if (jobs.length === list.jobs.length) continue;
+        const { report: _, reportAt: __, ...rest } = list;
+        this.newest.delete(device);
+        this.save(device, { ...rest, jobs });
       }
     });
   }

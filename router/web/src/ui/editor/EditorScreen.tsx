@@ -13,15 +13,16 @@ import { readContents } from "../../files/readFile.ts";
 import { drafts, type Draft } from "../../files/records.ts";
 import { DOT, relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
-import { toast } from "../../state/app.ts";
+import { app, toast } from "../../state/app.ts";
 import { toastWithUndo } from "../../state/optimistic.ts";
 import { hasLeft } from "../../state/signOut.ts";
+import { useStore } from "../../state/store.ts";
 import { choose } from "../dialogs.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
 import { Button, reportError } from "../kit.tsx";
 import { PLAIN_BUTTON, QUIET } from "../projects/look.ts";
 import { Coming, SkeletonContent, useSeen } from "../projects/skeletons.tsx";
-import { href, navigate } from "../router.ts";
+import { atAddress, href, navigate } from "../router.ts";
 import { ASK } from "../shared/Ask.tsx";
 import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
 import { COLUMN, Failed, SCREEN } from "../shared/Page.tsx";
@@ -415,5 +416,10 @@ function Editor({ ns, path }: { ns: string; path: string }) {
 
 /** Another file is another editor: nothing of the one before it shows. */
 export function EditorScreen({ ns, path }: { ns: string; path: string }) {
-  return <Editor key={`${ns}:${path}`} ns={ns} path={path} />;
+  // While it sleeps (contracts/launch.md) its address leads elsewhere, and nothing stands here until the hub has said it.
+  const awake = useStore(app, (s) => s.status && s.status.awake?.includes("page_files") === true);
+  useEffect(() => {
+    if (awake === false && atAddress()) navigate(href(["file", ns], { path }), true);
+  }, [awake, ns, path]);
+  return awake ? <Editor key={`${ns}:${path}`} ns={ns} path={path} /> : null;
 }

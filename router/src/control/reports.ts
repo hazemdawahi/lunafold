@@ -217,24 +217,46 @@ function warnings(v: unknown): Warning[] | undefined {
 }
 
 const count = whole(0, Number.MAX_SAFE_INTEGER);
-const WAITING: Checks<SyncWaiting> = { bytes: count, files: count, for: (v) => (v === "room" || v === "day" ? v : undefined), until: count };
+const WAITING: Checks<SyncWaiting> = {
+  bytes: count,
+  files: count,
+  for: (v) => (v === "room" || v === "day" ? v : undefined),
+  until: count,
+  names: (v) => {
+    const right = (Array.isArray(v) ? v : []).filter((p): p is string => typeof p === "string" && p.length <= DEFAULTS.pathMaxBytes);
+    return right.length > 0 ? right.slice(0, DEFAULTS.syncProblemsMax) : undefined;
+  },
+  more: count,
+};
+/** For everybody but the owner's own eyes (`DeviceView.names`): how much waits, and not what. */
+export function onlyHowMuch<T extends SyncWaiting>({ names: _names, more: _more, ...rest }: T): Omit<T, "names" | "more"> {
+  return rest;
+}
 const namespacesOf = (sync: unknown) => (isRecord(sync) && Array.isArray(sync["namespaces"]) ? sync["namespaces"].filter(isRecord) : []);
 function waitOf(n: Record<string, unknown>): SyncWaiting | undefined {
-  const { bytes, files, for: why, until } = isRecord(n["waiting"]) ? take(n["waiting"], WAITING) : {};
+  const { bytes, files, for: why, until, names, more } = isRecord(n["waiting"]) ? take(n["waiting"], WAITING) : {};
   if (bytes === undefined || files === undefined || why === undefined || files === 0) return undefined;
-  return { bytes, files, for: why, ...(until !== undefined && { until }) };
+  return { bytes, files, for: why, ...(until !== undefined && { until }), ...(names !== undefined && { names }), ...(more ? { more } : {}) };
 }
 /** Room stands before the day: a new day ends only the second (files-api.md §14.1). */
 function waiting(sync: unknown): SyncWaiting | undefined {
   let all: SyncWaiting | undefined;
-  for (const { bytes, files, for: why, until } of namespacesOf(sync).map(waitOf).filter((w) => w !== undefined)) {
+  const named: string[] = [];
+  let others = 0;
+  for (const { bytes, files, for: why, until, names = [], more = 0 } of namespacesOf(sync).map(waitOf).filter((w) => w !== undefined)) {
     all ??= { bytes: 0, files: 0, for: "day" };
     all.bytes += bytes;
     all.files += files;
+    named.push(...names);
+    others += more;
     if (why === "room") all.for = why;
     else if (until !== undefined) all.until = Math.max(all.until ?? 0, until);
   }
-  if (all?.for === "room") delete all.until;
+  if (all === undefined) return undefined;
+  if (all.for === "room") delete all.until;
+  if (named.length > 0) all.names = named.slice(0, DEFAULTS.syncProblemsMax);
+  others += named.length - (all.names?.length ?? 0);
+  if (others > 0) all.more = others;
   return all;
 }
 

@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { REPO } from "../../setup/src/constants.ts";
 import { pathsFor, wranglerJs } from "../../setup/src/context.ts";
 import { DEFAULTS, MACHINE_IMAGE } from "../../setup/src/contract.ts";
@@ -15,17 +16,19 @@ import { main } from "../../setup/src/main.ts";
 import { packageRoot, packageVersion } from "../../setup/src/open-run.ts";
 import { program, WINDOWS } from "./paths.ts";
 
-const { npm, lunafold, routerUrl, origin, hostname } = JSON.parse(process.env.LUNAFOLD_E2E_JOIN ?? "") as {
+const { npm, lunafold, routerUrl, origin, hostname, release } = JSON.parse(process.env.LUNAFOLD_E2E_JOIN ?? "") as {
   npm: string;
   lunafold: string;
   routerUrl: string;
   origin: string;
   hostname: string;
+  /** A packed release (release.ts): its package runs, and its archive is what setup downloads. */
+  release?: { root: string; archive: string };
 };
 
 /** The published package as npx has it, and the archive of the release that it names, with the program under test. */
-const root = join(npm, "package");
-const archive = join(npm, "release.tar.gz");
+const root = release?.root ?? join(npm, "package");
+const archive = release?.archive ?? join(npm, "release.tar.gz");
 function pack(): void {
   const version = packageVersion(packageRoot());
   rmSync(npm, { recursive: true, force: true });
@@ -133,5 +136,6 @@ const outsideWrangler = Object.fromEntries(
   (["whoami", "logout", "authToken", "putSecrets", "deploy"] as const).map((name) => [name, (...args: unknown[]) => outside(`wrangler.${name}`, ...args)]),
 ) as unknown as Omit<Wrangler, "login" | "version">;
 
-pack();
-process.exit(await main(process.argv.slice(2), { root, makeIo }));
+if (release === undefined) pack();
+const setup = release === undefined ? main : ((await import(pathToFileURL(join(root, "dist", "main.js")).href)) as { main: typeof main }).main;
+process.exit(await setup(process.argv.slice(2), { root, makeIo }));

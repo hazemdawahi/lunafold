@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
 import { expectNothingToResolve, localTree, routerTree, sha256, step, treeString, waitForSameFiles } from "../src/scenario.ts";
-import { brings, serverIsUp } from "../src/server-holds.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { waitFor } from "../src/wait.ts";
@@ -47,7 +47,7 @@ describe.skipIf(gate.binaries === null)("WebDAV edit from the phone lands on bot
       await serverIsUp(s); // online is less: a server that starts connects twice, and takes no command before it is ready
     });
 
-    await step("a first command in the linked folder: from now on the server has everything", "server-projects.md §2", () => brings(laptop, ""));
+    await step("the server is up: it has everything from now on, without a command", "whole-folder.md §1", () => serverIsUp(s));
 
     const laptopText = "written on the laptop\n";
     await step("a file the laptop writes reaches the router and the machine", "A1 sync on the laptop (upload) and the machine (materialize)", async () => {

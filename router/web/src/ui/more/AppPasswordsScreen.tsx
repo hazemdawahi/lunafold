@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import type { AppPassword, CreateAppPasswordResponse, Space } from "../../contract.ts";
 import { authApi } from "../../api/routes.ts";
 import { unlockName } from "../../auth/unlock.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
-import { toast } from "../../state/app.ts";
+import { app, toast } from "../../state/app.ts";
 import { useKept } from "../../state/kept.ts";
+import { useStore } from "../../state/store.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { confirm } from "../dialogs.tsx";
 import { useNow, useSpaces } from "../hooks.ts";
 import { Button, Checkbox, Field, Input, Modal, ModalActions } from "../kit.tsx";
+import { atAddress, navigate } from "../router.ts";
 import { PARTS, SLOW } from "../machines/waiting.tsx";
 import { SlowLine } from "../shared/Lines.tsx";
 import { Loaded } from "../shared/Loaded.tsx";
@@ -129,6 +131,15 @@ function reachWords(p: AppPassword, spaces: Space[]): string | null {
 }
 
 export function AppPasswordsScreen() {
+  // While it sleeps (contracts/launch.md) its address leads elsewhere, and nothing stands here until the hub has said it.
+  const awake = useStore(app, (s) => s.status && s.status.awake?.includes("file_apps") === true);
+  useEffect(() => {
+    if (awake === false && atAddress()) navigate("#/settings", true);
+  }, [awake]);
+  return awake ? <AppPasswords /> : null;
+}
+
+function AppPasswords() {
   const spaces = useSpaces();
   const res = useKept("app-passwords", () => authApi.appPasswords());
   const now = useNow();

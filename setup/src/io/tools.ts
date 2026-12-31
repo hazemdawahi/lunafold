@@ -27,6 +27,7 @@ import type {
   LunafoldCli,
   Npm,
   Ssh,
+  TrustAnswer,
 } from "./types.ts";
 
 export const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
@@ -43,18 +44,18 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       if (onWindows()) started(r);
       if (r.code !== 0) throw new SetupError("keychain_failed", "This computer's key could not be stored.", AT_IT, { why: saidBy("lunafold keychain set", r) });
     },
-    async joinCheck(bin, yes) {
-      const r = await exec.run(bin, ["join-check"], { stdin: JSON.stringify(yes), timeoutMs: DEFAULTS.setupHttpTimeoutMs });
-      let result: unknown;
-      let oldTokenSha256: unknown;
-      try {
-        ({ result, oldTokenSha256 } = asObject(JSON.parse(r.stdout)));
-      } catch {
-        // The program itself failed: that says nothing about the yes.
-      }
-      if (r.code === 0 && result === "ok") return { result, ...(typeof oldTokenSha256 === "string" ? { oldTokenSha256 } : {}) };
-      if (result === "wrong_number" || result === "false") return { result };
-      throw new SetupError("join_check_failed", "Lunafold's program could not check the answer of your hub.", "run the same command again.", { why: lastUsefulLine(r.stderr) ?? undefined });
+    async trust(bin, call, asks) {
+      // No limit of time: a person reads, writes a code down and answers.
+      const r = await exec.run(bin, ["trust", call], { stdin: JSON.stringify(asks), inherit: true, answers: true });
+      const answer = trustAnswer(r);
+      // Ctrl-C there: the program took back what it had asked for, and has no answer.
+      if (answer === null && r.code === 130) throw new SetupError("stopped", "You stopped it.", "run the same command again.");
+      if (answer === null) throw new SetupError("trust_failed", "Lunafold's program could not go on.", "run the same command again.");
+      return answer;
+    },
+    async waiting(bin) {
+      // Whatever comes of it, this run is over and well.
+      await exec.run(bin, ["yes", "--waiting"], { inherit: true }).catch(() => undefined);
     },
     async keepHere(bin, path) {
       const r = await exec.run(bin, ["projects", "--keep-here", path], { timeoutMs: DEFAULTS.setupHttpTimeoutMs });
@@ -94,6 +95,19 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
     openDataWay: (bin, script, server) => openDataWay(exec.run, bin, script, server),
     closeDataWays: (bin, script, servers) => closeDataWays(exec.run, bin, script, servers),
   };
+}
+
+/** One JSON object, whose `ok` says the same as the status. null: the program itself failed, and that is no answer. */
+export function trustAnswer(r: Pick<ExecResult, "code" | "stdout">): TrustAnswer | null {
+  let o: Record<string, unknown>;
+  try {
+    o = asObject(JSON.parse(r.stdout));
+  } catch {
+    return null;
+  }
+  if (o.ok === true && r.code === 0) return { ...o, ok: true };
+  if (o.ok !== false || typeof o.code !== "string" || typeof o.what !== "string") return null;
+  return { ok: false, code: o.code, what: o.what, ...(typeof o.fix === "string" ? { fix: o.fix } : {}) };
 }
 
 export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
@@ -386,6 +400,13 @@ export function look(exec: Exec): Look {
         2 * DEFAULTS.setupLookMs,
         ({ projects, more }) =>
           typeof more === "number" && Array.isArray(projects) && projects.every((p: Record<string, unknown> | null) => typeof p?.path === "string" && typeof p.name === "string"),
+      ),
+    room: (bin, folder) =>
+      ask(
+        bin,
+        ["--room", folder],
+        DEFAULTS.setupRoomCheckMs,
+        (o) => typeof o.fits === "boolean" && [o.files, o.bytes, o.more, o.tooLargeMore].every((n) => typeof n === "number") && [o.projects, o.tooLarge].every(Array.isArray),
       ),
     async hub(bin) {
       const r = await run(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs);

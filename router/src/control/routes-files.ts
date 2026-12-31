@@ -311,7 +311,7 @@ function deleteLock(req: Req) {
 
 function listGuards(req: Req) {
   const state = req.query["state"] === "all" ? "all" : "pending";
-  const guards = req.app.data.guards(req.app.guards.list(state, req.at));
+  const guards = req.app.guardsShown(state, req.at);
   return reply(200, { guards: req.app.sessionsOn ? guards : guardsWhileOff(guards, req.principal) });
 }
 

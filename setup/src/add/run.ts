@@ -1,6 +1,7 @@
 // The whole of `npx lunafold add` over one interface (machine.md §6.7). No progress is saved: every run looks at the
 // server and at the hub, and does the first thing that is missing.
-import { sessionsOn } from "../context.ts";
+import { awakeOn, sessionsOn } from "../context.ts";
+import type { Awake } from "../contract.ts";
 import { knownServers, whichServer } from "../lib/which-server.ts";
 import { type AddOptions, hostOf, nameIn } from "./args.ts";
 import {
@@ -39,6 +40,7 @@ import {
   type SshEnd,
 } from "./io.ts";
 import { type Connection, connection, type Target } from "./ssh.ts";
+import { askKeys, giveList, TRUST } from "./trust.ts";
 import {
   DIR,
   duration,
@@ -128,6 +130,8 @@ class Add {
   readonly #ssh: Connection;
   /** For tests (config.md §3). Without sessions of our own no agent runs there, so none signs in and none is noted. */
   readonly #sessions: boolean;
+  /** For tests too (launch.md §2): NVIDIA's driver is offered, and a server at home is told of it, only while that is awake. */
+  readonly #awake: Awake;
   readonly #interrupt: Promise<never>;
   readonly #started: number;
   /** How much of that time the owner took for his answers. */
@@ -140,8 +144,6 @@ class Add {
   #name: string;
   /** What ssh's configuration names for the address, and the host as it stands in the list of known keys. */
   #host: Target;
-  /** The add of the code that this run made, as the phone shows it. */
-  #addId: string | null = null;
   /** This run brought something to the server. */
   #installed = false;
   /** The sign-in that opened in the call of the install, when that was, and whether it ended well. */
@@ -179,6 +181,7 @@ class Add {
     this.#options = options;
     this.#io = io;
     this.#sessions = sessionsOn({ io: { sys: io } });
+    this.#awake = awakeOn({ io: { sys: io } });
     this.#ssh = connection(io, options.address, (errors) => this.#verbose(errors));
     this.#started = io.clock.now();
     this.#wantsGpu = options.gpu;
@@ -205,8 +208,6 @@ class Add {
       const { row, stop } = e instanceof Stopped ? e : this.#stop("failed_here", { reason: plainWords((e as Error).message) });
       // A no of the owner is no failure.
       this.#show(stop === "not_agreed" ? "info" : "stop", row);
-      // The phone then shows that it stopped, at once. Behind these two the server goes on alone.
-      if (this.#addId !== null && stop !== "lost" && stop !== "not_online") await this.#io.stopped(this.#addId).catch(() => undefined);
       return 1;
     } finally {
       await this.#ssh.close().catch(() => undefined);
@@ -251,12 +252,7 @@ class Add {
     if (online && this.#toSignIn().length === 0) {
       // Another computer added it, or the run that did was cut off.
       const { own } = this.#record;
-      if (own?.onlineAt === undefined || own.deviceId !== this.#id) {
-        await this.#readKey();
-        await this.#signedIn();
-      }
-      await this.#giveYes();
-      await this.#bigFiles();
+      if (own?.onlineAt === undefined || own.deviceId !== this.#id) await this.#signedIn();
       this.#say("full", SAYS.nothing);
       return this.#follow();
     }
@@ -269,14 +265,7 @@ class Add {
     } else if (!told) this.#say("done", SAYS.connected);
     this.#here = "connected";
     const took = (this.#opened?.at ?? io.clock.now()) - this.#started - this.#asked;
-    await this.#readKey();
-    // A run that ends before this one reads that key again.
     await this.#remember({ onlineAt: io.clock.now(), deviceId: this.#id });
-    // Another computer can have been quicker with this server: then nobody uses this code any more (auth.md §3.1).
-    if (this.#addId !== null) await this.#or(io.stopped(this.#addId).catch(() => undefined));
-    this.#addId = null;
-    await this.#giveYes();
-    await this.#bigFiles();
 
     const agents = this.#toSignIn();
     const left: string[] = [];
@@ -393,19 +382,73 @@ class Add {
     return false;
   }
 
-  /** The hub's code for a new server, and what the hub has before that one comes. */
-  async #newCode(): Promise<string> {
-    const servers = this.#hub?.servers ?? [];
+  /** What the hub has before a new server comes. A hub without room says so before the owner is asked anything. */
+  #roomForOne(): void {
+    const { servers = [], connects = [] } = this.#hub ?? {};
+    if (!connects.includes("server")) throw this.#stop("hub_refused", { reason: `it has ${DEFAULTS.machinesMax} servers. Remove one first` });
     const taken = servers.find((s) => s.state === "offline" && s.name.toLowerCase() === this.#name.toLowerCase())?.name;
     this.#before = { ids: servers.map(({ deviceId }) => deviceId), ...(taken !== undefined && { taken }) };
-    const { code, addId } = this.#answer(await this.#or(this.#io.code(this.#name, this.#options.address)));
-    this.#addId = addId ?? null;
-    return code;
+  }
+
+  /**
+   * The server that runs now and waits for a list (contracts/trust.md §17): its keys, the owner's yes, and the list. One that is
+   * in the list already, as after a cut, is asked nothing about. Answers its id.
+   */
+  async #letIn(look: Look, password: boolean): Promise<string> {
+    const calls = {
+      call: (command: string, how: Omit<SshCall, "args">) => this.#call(command, how),
+      raw: (text: string) => {
+        this.#quiet();
+        // The server knows the keys by now, and can say them back.
+        this.#io.raw(cleaned(text, this.#keys.flatMap((key) => (key.value ? [key.value] : [])), /(?![\n\r\b])\p{C}/gu));
+      },
+    };
+    this.#waiting(WAITS.prepare);
+    let said = await askKeys(calls, look, password);
+    // Its container has only just started, or the connection was lost.
+    for (; said.keys === null; said = await askKeys(calls, look, password)) {
+      if (++this.#tries > DEFAULTS.addReconnectMax) throw this.#trustStop("no_keys");
+      this.#waiting(WAITS.start);
+      await this.#or(this.#io.clock.sleep(DEFAULTS.addLookAgainMs));
+    }
+    this.#tries = 0;
+    if (said.keys === "update") throw this.#trustStop("update");
+    this.#quiet();
+    const since = this.#io.clock.now();
+    const free = Number(look.disk_free_mb);
+    const name = this.#options.name ?? nameIn(this.#options.address) ?? undefined;
+    const answer = await this.#or(this.#io.trust({ server: said.keys, ...(name !== undefined && { name }), ...(free > 0 && { freeBytes: free * 1024 * 1024 }) }));
+    this.#asked += this.#io.clock.now() - since;
+    if (!answer.ok) {
+      const { what, fix } = answer;
+      const line = `${plainWords(what)}.${fix === undefined ? "" : ` To go on: ${cleaned(fix)}`}`;
+      throw new Stopped({ line }, answer.code === "no" ? "not_agreed" : undefined);
+    }
+    this.#id = answer.deviceId;
+    this.#name = cleaned(answer.name).replaceAll("`", "");
+    // Before the server has it: a run that ends here is followed by one that knows whose server this is.
+    await this.#remember({ deviceId: answer.deviceId });
+    this.#waiting(WAITS.start);
+    for (;;) {
+      const { status, taken, older } = await giveList(calls, look, password, answer.send);
+      if (taken) break;
+      if (older) throw this.#trustStop("older");
+      if (status !== null && status !== 255) throw this.#trustStop("not_taken");
+      await this.#again(status);
+    }
+    this.#tries = 0;
+    if (!answer.files) this.#say("note", TRUST.no_files.line);
+    return answer.deviceId;
+  }
+  #trustStop(what: Exclude<keyof typeof TRUST, "no_files">): Stopped {
+    const row: Row = TRUST[what];
+    const values = { name: this.#name, address: this.#options.address };
+    return new Stopped({ line: fill(row.line, values), ...(row.command !== undefined && { command: fill(row.command, values) }) });
   }
 
   /**
    * One install, and what the server told of its id. null: the server or the hub is not as it looked, so the add looks again.
-   * A server that is `maybe` the hub's own gets no code and no key: it has to tell its id first.
+   * A server that is `maybe` the hub's own gets no key of an agent: it has to tell its id first.
    */
   async #install(look: Look, whose: "ours" | "new" | "maybe", again: boolean): Promise<string | null> {
     const io = this.#io;
@@ -416,20 +459,15 @@ class Add {
     if (password && !io.terminal) throw this.#stop("no_password");
     if (server?.gpu !== undefined) this.#gpuAt = server.gpu.at;
     if (this.#gpu?.there === false && this.#options.gpu && this.#first("no gpu")) this.#say("info", SAYS.no_gpu);
-    // One that the hub has with his yes is not asked for again. What is there of the files already takes no more room.
-    const folder = whose !== "ours" || server?.waitsForYes === true;
+    // What is there of the files already takes no more room.
     if (whose === "new" && look.volumes !== "yes") this.#checkRoom(look);
     const parts: AgreementPart[] = [];
     if (part !== null && this.#first(part)) parts.push(part);
     // He typed --gpu, and nobody could look: the driver may be missing.
-    if ((this.#gpu === null ? this.#options.gpu : this.#gpu?.driver) && this.#first("driver")) parts.push("gpu_driver");
-    // A hub without room says so before he is asked. With room a no of his leaves no add in its list.
-    let code = whose === "new" && !this.#hub?.connects.includes("server") ? await this.#newCode() : undefined;
-    // A no to the driver alone is no end, and a no to the folder is one: each has its own question then.
-    const asks = folder && this.#first("folder");
-    const apart = asks && parts.length === 1 && parts[0] === "gpu_driver";
-    if (apart) await this.#agree([], true);
-    await this.#agree(parts, asks && !apart);
+    if (this.#awake("gpu_driver") && (this.#gpu === null ? this.#options.gpu : this.#gpu?.driver) && this.#first("driver")) parts.push("gpu_driver");
+    // One that waits for a list may stand in it already.
+    if (whose === "new" && look.who !== "waits") this.#roomForOne();
+    await this.#agree(parts);
     const keys = whose === "maybe" ? [] : this.#keys;
     if (whose !== "maybe" && this.#first("keys")) await this.#takeKeys();
 
@@ -438,9 +476,6 @@ class Add {
     const secrets = keys.map((key) => key.value ?? "");
     for (const key of keys) settings.push(`${key.env}=${key.value}`);
     if (whose === "new") {
-      code ??= await this.#newCode();
-      settings.push(`LUNAFOLD_ENROLL_CODE=${code}`);
-      secrets.push(code);
       // What setup has recorded was the server before at this address, also when this run ends in the middle.
       if (this.#record.own !== undefined) await this.#remember({ deviceId: undefined, signIn: this.#record.own.signIn && "wanted" });
     }
@@ -468,8 +503,9 @@ class Add {
     this.#tells = whose === "new" ? id : id || this.#tells;
     // Where sudo asks for a password, or Lunafold stood still, only this tells which one it is.
     const its = whichServer(this.#hub?.servers ?? [], { tells: id, recorded: this.#id });
-    this.#refused = LET_GO.has(who);
-    const lost = this.#refused && whose !== "new" && its !== undefined;
+    // One that waits for a list is in no hub, whatever setup recorded for this address.
+    this.#refused = LET_GO.has(who) || who === "waits";
+    const lost = LET_GO.has(who) && whose !== "new" && its !== undefined;
     if (lost && !(await this.#worksElsewhere(its.deviceId))) throw this.#stop("key_lost", { server: its.name });
     if (lost || (whose === "ours" ? its?.deviceId !== this.#id : whose === "maybe" && its === undefined)) {
       if (again) return null;
@@ -484,12 +520,14 @@ class Add {
     const hasKey = keys.length > 0 || (own?.signIn === undefined && keeps?.kind === "api_key");
     this.#record.done.machineSecrets = now;
     await this.#remember({ onlineAt: undefined, signIn: hasKey || !this.#sessions ? undefined : "wanted", ...(id !== "" && { deviceId: id }) });
-    // Somebody else ended this code; nothing there says who it is; or it is the one, and its key comes with the next install.
-    if (LET_GO.has(who) || (id === "" && end === "connected") || keys.length < this.#keys.length) {
+    // Nothing there says who it is; or it is the one, and its key comes with the next install.
+    if ((id === "" && end === "connected") || keys.length < this.#keys.length) {
       if (again) return null;
       throw this.#stop("half_way");
     }
-    return id;
+    // Another add can have been quicker, or it is on its way with a list that it has.
+    const isIn = who !== "waits" && (whose !== "new" || (id !== "" && (await this.#askHub()).servers?.some((s) => s.deviceId === id)));
+    return isIn ? id : this.#letIn(this.#look ?? look, password);
   }
 
   /** Sends the install and reads along. A lost connection ends nothing there: the same install tells how far it is. */
@@ -517,11 +555,12 @@ class Add {
 
   /**
    * The same where sudo asks for a password: on the owner's terminal, and it ends with its connection. sudo knows the
-   * password on that terminal alone, so the sign-in opens there too, once the server is in the hub: with the code of this
-   * add, or with the id that this add follows or finds there.
+   * password on that terminal alone, so the sign-in of a server that is in the hub opens there too, for the id that this
+   * add follows or finds there.
    */
   async #atTerminal(install: Install, part: AgreementPart | null, secrets: string[], isNew: boolean): Promise<Ended> {
-    const agent = this.#opened === null ? this.#toSignIn()[0] : undefined;
+    // A new one is in the hub only after the owner's yes, which comes behind this call.
+    const agent = this.#opened === null && !isNew ? this.#toSignIn()[0] : undefined;
     if (agent !== undefined) install.signIn = agent.kind;
     for (;;) {
       const { status, errors } = await this.#call("sh -s", { stdin: filesScript(install), limitMs: DEFAULTS.addLookTimeoutMs });
@@ -534,7 +573,7 @@ class Add {
     this.#waiting(WAITS.prepare);
     const report = this.#report(part, true);
     report.signIn = (device) => {
-      const its = isNew || (this.#id === undefined ? this.#hub?.servers?.some((s) => s.deviceId === device) : device === this.#id);
+      const its = (this.#id === undefined ? this.#hub?.servers?.some((s) => s.deviceId === device) : device === this.#id);
       if (agent === undefined || !its) return false;
       this.#opened = { agent: agent.kind, at: this.#io.clock.now(), well: false };
       this.#here = "connected";
@@ -573,7 +612,7 @@ class Add {
         unread = 0;
         const { servers = [] } = this.#heard(answer);
         const isReady = (s: AddHubServer | undefined): s is AddHubServer => s?.state === "ready" && now >= counts;
-        // The one that the add follows, or the only one that came since this run asked for its code.
+        // The one that the add follows, or the only one that came since this run looked.
         const before = this.#before;
         const came = before === null ? [] : servers.filter((s) => !before.ids.includes(s.deviceId));
         const likely = this.#id !== undefined ? this.#server : came.length === 1 ? came[0] : undefined;
@@ -590,7 +629,7 @@ class Add {
         }
         const unknown = there.device !== "" && server === undefined;
         const unproven = isReady(likely) && (this.#id !== undefined || there.who === "");
-        if (LET_GO.has(there.who) || ((unproven || unknown) && ++unsure > DEFAULTS.addReconnectMax)) return false;
+        if (LET_GO.has(there.who) || there.who === "waits" || ((unproven || unknown) && ++unsure > DEFAULTS.addReconnectMax)) return false;
       }
       if (now >= DEFAULTS.setupOwnMachineOnlineMs) throw this.#stop("not_online");
       await this.#or(clock.sleep(DEFAULTS.cliPollIntervalMs));
@@ -625,17 +664,16 @@ class Add {
   // ---- questions ------------------------------------------------------------------------------------------------------
 
   /** The one agreement (§6.8). A no to NVIDIA's driver alone is no end: the server comes without its GPU. */
-  async #agree(parts: readonly AgreementPart[], folder = false): Promise<void> {
+  async #agree(parts: readonly AgreementPart[]): Promise<void> {
     const says = agreement(parts, this.#name, this.#host.host);
-    if (says === null && !folder) return;
+    if (says === null) return;
     const driver = parts.includes("gpu_driver");
     const alone = driver && parts.length === 1;
     // Nobody can say it here, and the server's page then shows the command.
     if (alone && !this.#options.yes && !this.#io.terminal && this.#options.gpu === undefined) return;
-    if (folder) this.#say("info", SAYS.folder, this.#gets());
-    if (says !== null) this.#say("info", says.sentence);
+    this.#say("info", says.sentence);
     if (!this.#options.yes && !this.#io.terminal) throw this.#stop("needs_yes");
-    for (let question = alone ? SAYS.agree_driver : says === null ? SAYS.agree_again : SAYS.agree; ; question = alone ? question : SAYS.agree_again) {
+    for (let question = alone ? SAYS.agree_driver : SAYS.agree; ; question = alone ? question : SAYS.agree_again) {
       const answer = this.#options.yes ? "" : (await this.#ask(question))?.trim().toLowerCase();
       if (answer === "" || answer === "y" || answer === "yes" || answer === "ok") {
         if (driver) this.#wantsGpu = true;
@@ -646,7 +684,7 @@ class Add {
         this.#wantsGpu = false;
         return this.#show("note", { line: fill(SAYS.no_driver, { name: this.#name }), command: `npx lunafold add ${this.#options.address} --gpu` });
       }
-      if (answer === "?") for (const change of says?.changes ?? []) this.#say("info", change);
+      if (answer === "?") for (const change of says.changes) this.#say("info", change);
     }
   }
 
@@ -662,15 +700,6 @@ class Add {
     const free = Number(look.disk_free_mb) * 1024 * 1024;
     if (look.disk_free_mb === "" || bytes * 100 <= free * DEFAULTS.machineSpaceMaxPercent) return;
     throw this.#stop("no_room", { ...this.#gets(), free: size(free), most: String(DEFAULTS.machineSpaceMaxPercent) });
-  }
-
-  /** His yes for a server that the hub had before it. Where no install of this run has asked, this does. */
-  async #giveYes(): Promise<void> {
-    const server = this.#server;
-    if (server?.waitsForYes !== true) return;
-    if (this.#first("folder")) await this.#agree([], true);
-    this.#answer(await this.#or(this.#io.wholeFolder(server.deviceId)));
-    if (this.#first("projects")) this.#say("info", SAYS.projects);
   }
 
   /** --key: the keys that the environment has. */
@@ -812,7 +841,7 @@ class Add {
       const old = gpu === undefined || (!went && gpu.at === this.#gpuAt && gpu.state !== "ready" && !goes());
       went ||= goes();
       if (!old && !goes()) {
-        const command = gpu.state === "off" ? `npx lunafold add ${this.#options.address} --gpu` : undefined;
+        const command = gpu.state === "off" && this.#awake("gpu_driver") ? `npx lunafold add ${this.#options.address} --gpu` : undefined;
         return this.#show(gpu.state === "ready" ? "done" : "note", { line: cleaned(gpu.line).slice(0, DEFAULTS.gpuLineMaxChars), command });
       }
       if (!old) words = gpu.state !== "setting_up" ? WAITS.gpu_restart : gpu.reason === "waits_for_quiet" ? WAITS.gpu_quiet : WAITS.gpu;
@@ -829,7 +858,7 @@ class Add {
 
   /** Whether install.sh gets `--at-home` (contracts/power.md §1.3): nobody told the server yet, and this computer can. */
   async #atHome(look: Look): Promise<boolean> {
-    return look.at_home !== "yes" && this.#or(this.#io.atHome(look.home_ip, look.home_gateway));
+    return this.#awake("power") && look.at_home !== "yes" && this.#or(this.#io.atHome(look.home_ip, look.home_gateway));
   }
 
   #call(command: string, how: Omit<SshCall, "args">): Promise<SshEnd> {
@@ -873,24 +902,6 @@ class Add {
       signIn: () => false,
       screen: (text) => this.#io.raw(text, true),
     };
-  }
-
-  /** This computer reads the server's key, for environment values (contracts/values.md §3.3). Nothing waits for it. */
-  async #readKey(): Promise<void> {
-    const { address } = this.#options;
-    if (await this.#or(this.#io.trust(address, this.#ssh.socket()))) return;
-    this.#show("note", { line: fill(SAYS.no_key, { name: this.#name }), command: `lunafold values trust --ssh ${address}` });
-  }
-
-  /** Big files go straight there from now on (contracts/data-moves.md §10). It waits for two looks at most, and one line says where they cannot. */
-  async #bigFiles(): Promise<void> {
-    const id = this.#id;
-    if (id === undefined) return;
-    this.#waiting(WAITS.big_files);
-    const why = await this.#or(this.#io.bigFiles(this.#options.address, id, this.#ssh.socket()));
-    if (why === "jump") return this.#say("note", SAYS.big_files_stay);
-    this.#quiet();
-    if (why !== "") this.#verbose(`no way for big files: ${why}`);
   }
 
   /** The hub shows the server, and its agents can work there. On a key that setup gave it there is no sign-in to note. */

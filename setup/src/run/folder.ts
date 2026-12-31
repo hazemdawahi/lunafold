@@ -186,9 +186,9 @@ async function linkFound(ctx: Ctx, look: FirstLook, folder: LookFolder, inCloud?
   return chosen(folder);
 }
 
-/** Files of the folder can be at the hub: the program that sends them has run here, or a passkey was there to start it. */
+/** Files of the folder can be at the hub: the program that sends them has run here, or this computer was in the list, and nothing kept it from starting. */
 export const wasSent = ({ joined, done, adapterVersionsInUse }: Ctx["state"]): boolean =>
-  joined !== undefined || done.launchd !== undefined || done.passkey !== undefined || adapterVersionsInUse !== undefined;
+  joined !== undefined || done.launchd !== undefined || done.trust !== undefined || adapterVersionsInUse !== undefined;
 
 /** A workspace stays in its folder: one in another folder is a second one, with a hub of its own. */
 const anotherHub = (path: string): string =>

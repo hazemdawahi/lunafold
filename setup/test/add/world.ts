@@ -2,14 +2,14 @@
 // installed lunafold, and a screen that keeps what it was told, to be drawn at any width.
 import type { GpuReport } from "../../../contracts/ts/src/index.ts";
 import type { AddOptions } from "../../src/add/args.ts";
-import type { AddFailure, AddHubAnswer, AddHubServer, AddIo, LineKind, ServerRecord, SshCall, SshEnd } from "../../src/add/io.ts";
+import type { AddFailure, AddHubAnswer, AddHubServer, AddIo, LineKind, ServerAsks, ServerRecord, ServerTrusted, SshCall, SshEnd } from "../../src/add/io.ts";
 import { GPU_LOOK } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { screenOf } from "../../src/add/main.ts";
 import { run } from "../../src/add/run.ts";
 import { SAYS } from "../../src/add/words.ts";
 import { consoleOutput } from "../../src/io/output.ts";
-import type { Prompter } from "../../src/io/types.ts";
+import type { Prompter, TrustNo } from "../../src/io/types.ts";
 import { lay, lookOf } from "../../src/ui/look.ts";
 import { vi } from "vitest";
 
@@ -90,6 +90,8 @@ export class Server {
   dockerInstalls = 0;
   /** `~/.lunafold/install.env`, while it is there. */
   envFile: string | null = null;
+  /** `~/.lunafold/trust.json`, while it is there. */
+  trustFile: string | null = null;
   job: JobLine[] | null = null;
   /** The settings that an install brought. */
   settings: Record<string, string> = {};
@@ -99,6 +101,15 @@ export class Server {
   gpu: { state: string; needs?: string } | null = { state: "none" };
   /** Lunafold runs there and never says who it is. */
   mute = false;
+  /** The public half of its day key, which its volume has. */
+  day = "";
+  /** Its volume has a list, also one that does not count any more. */
+  had = false;
+  /** How often its runner says nothing yet when it is asked for its keys, and what it says instead of them. */
+  slow = 0;
+  keys: string | null = null;
+  /** What it says to a list, instead of taking it. */
+  noList: string | null = null;
   /** The sign-ins that its volume has, and since when. */
   signedIn: { agent: string; at: number }[] = [];
 
@@ -188,16 +199,42 @@ export class Server {
       step("image", 38_000, "0.2.0: Pull complete", () => void (f.image = "yes")) &&
       step("files", 0, "", () => void Object.assign(f, { files: "yes", hub_there: HUB.slice(8) })) &&
       step("start", 2_000, "Container lunafold-machine  Started", () => {
+        // A new volume has new keys, and no list.
+        if (f.volumes !== "yes") Object.assign(this, { id: null, day: "", had: false });
+        else this.had ||= f.who !== "" && f.who !== "waits";
         Object.assign(f, { container: "running", volumes: "yes", who: "connecting", device: "" });
-        this.#world.hub.started(this, this.settings.LUNAFOLD_ENROLL_CODE);
+        this.#world.hub.started(this);
       });
     if (done) {
       const { hub } = this.#world;
-      tell("", Math.min(hub.takes, DEFAULTS.serverJoinWaitS * 1000), () => hub.settle());
+      tell("", Math.min(hub.takesFor(this), DEFAULTS.serverJoinWaitS * 1000), () => hub.settle());
       lines.push({ at, text: told });
       tell("outcome=done\n");
     }
     return lines;
+  }
+
+  /** `lunafold runner keys`. One that was let go of has made new ones. */
+  runnerKeys(): string {
+    this.settle();
+    if (this.facts.container !== "running" || this.slow-- > 0) return "";
+    if (this.keys !== null) return this.keys;
+    if (this.day === "" || this.facts.who === "refused") {
+      this.day = `day-${++this.#world.hub.days}`;
+      this.had = false;
+    }
+    const { who, device } = this.facts;
+    return `${JSON.stringify({ v: 1, day: this.day, seal: "seal", hostname: this.facts.hostname, ...(who === "connected" && { workspace: "dep_1", device }) })}\n`;
+  }
+  /** `lunafold runner trust`: it takes a list that names its own key. */
+  runnerTrust(input: string): string {
+    if (this.noList !== null) return this.noList;
+    const { device, list } = JSON.parse(input) as { device: string; list: { text: string } };
+    if ((JSON.parse(list.text) as Record<string, string>)[device] !== this.day) return '{"ok":false,"reason":"not_me"}\n';
+    this.id = device;
+    Object.assign(this.facts, { who: "connecting", device: "" });
+    this.#world.hub.started(this);
+    return '{"ok":true}\n';
   }
 }
 
@@ -207,29 +244,27 @@ export class Hub {
   servers: AddHubServer[] = [];
   /** Answers in place of the next calls. */
   failures: (AddFailure | null)[] = [];
-  codes: { name: string; address: string }[] = [];
-  /** What a server gets; not set by a hub, or a program, from before the yes to it. */
+  /** The newest list: the key of each server by its id. */
+  readonly list = new Map<string, string>();
+  days = 0;
+  /** What a server gets; not set by a program from before the yes to it. */
   folder: AddHubAnswer["folder"] = { projects: 31, bytes: 2_100_000_000 };
-  /** The servers that got his yes after they were in. */
-  yeses: string[] = [];
+  /** What the program was asked about a server, in the order of the asks, and how often the owner had to answer. */
+  asks: ServerAsks[] = [];
+  yeses = 0;
   /** How long a server needs until the hub shows it. */
   takes = 4_000;
   asked = 0;
   /** The name that it gives the next new server, instead of the one that was asked for. */
   names: string | null = null;
-  /** How many of the next codes somebody else ends before their server is there. */
-  ends = 0;
   /** How long it takes until it hears of a sign-in. */
   hears = 2_000;
   /** How the first server's GPU is, from so long after an install on, one after the other; `away` while it restarts. */
   gpu: { after: number; is?: GpuReport; away?: true }[] = [];
   #installedAt = Infinity;
-  /** The adds that a computer ended. */
-  stopped: string[] = [];
   /** The servers whose key a recovery ended. */
   readonly lost = new Set<string>();
-  readonly #used = new Set<string>();
-  readonly #ready = new Map<Server, { at: number; code: string | undefined }>();
+  readonly #ready = new Map<Server, number>();
   /** The computers that have this hub. */
   readonly worlds: World[];
 
@@ -250,39 +285,47 @@ export class Hub {
     return there.id === undefined ? (this.server?.deviceId ?? null) : there.id;
   }
 
-  /** The container has started, with a code that it may not have used yet. */
-  started(there: Server, code: string | undefined): void {
-    this.#ready.set(there, { at: this.#now + this.takes, code });
+  /** The hub has a place for its key. Without one it asks nobody: it waits for a list, and says so at once. */
+  #knows(there: Server): AddHubServer | undefined {
+    const id = this.#idOf(there);
+    return this.servers.find((s) => s.deviceId === id && !this.lost.has(s.deviceId));
+  }
+  takesFor(there: Server): number {
+    return this.#idOf(there) === null ? 500 : this.takes;
+  }
+  started(there: Server): void {
+    this.#ready.set(there, this.#now + this.takesFor(there));
     this.#installedAt = this.#now;
   }
   settle(): void {
-    for (const [there, { at, code }] of this.#ready) {
+    for (const [there, at] of this.#ready) {
       if (this.#now < at) continue;
       this.#ready.delete(there);
-      const { facts } = there;
-      if (code !== undefined && !this.#used.has(code)) {
-        this.#used.add(code);
-        if (this.ends-- > 0) {
-          facts.who = "refused";
-          continue;
-        }
-        let n = this.#used.size;
-        while (this.servers.some((s) => s.deviceId === `dev_${n}`) || facts.device === `dev_${n}`) n++;
-        const wished = this.names ?? this.codes[Number(code.slice(-2)) - 1]?.name ?? "";
-        let name = wished;
-        for (let k = 2; this.servers.some((s) => s.name.toLowerCase() === name.toLowerCase()); k++) name = `${wished} ${k}`;
-        there.id = `dev_${n}`;
-        this.servers.push({ deviceId: there.id, name, state: "ready" });
-      }
       const id = this.#idOf(there);
-      const its = this.servers.find((s) => s.deviceId === id);
-      if (its === undefined || this.lost.has(its.deviceId)) {
-        Object.assign(facts, { who: "refused", device: id ?? "" });
-        continue;
-      }
-      its.state = "ready";
-      Object.assign(facts, { who: "connected", device: its.deviceId });
+      const its = this.#knows(there);
+      if (its !== undefined) its.state = "ready";
+      Object.assign(there.facts, { who: its !== undefined ? "connected" : id === null && !there.had ? "waits" : "refused", device: id ?? "" });
     }
+  }
+  /** `lunafold trust server`: asks the owner once, and signs a list that names the server. */
+  trust(asks: ServerAsks, yes: boolean, files: boolean): ServerTrusted | TrustNo {
+    this.asks.push(asks);
+    const { day, hostname } = asks.server as { day: string; hostname: string };
+    let server = this.servers.find((s) => this.list.get(s.deviceId) === day);
+    if (server === undefined) {
+      this.yeses++;
+      if (!yes) return { ok: false, code: "no", what: `${asks.name ?? hostname} was not added. Lunafold stays there and waits` };
+      const wished = this.names ?? asks.name ?? hostname;
+      let name = wished;
+      for (let k = 2; this.servers.some((s) => s.name.toLowerCase() === name.toLowerCase()); k++) name = `${wished} ${k}`;
+      let n = 1;
+      while (this.list.has(`dev_${n}`) || this.servers.some((s) => s.deviceId === `dev_${n}`)) n++;
+      server = { deviceId: `dev_${n}`, name, state: "offline" };
+      this.servers.push(server);
+      this.list.set(server.deviceId, day);
+    }
+    const { deviceId, name } = server;
+    return { ok: true, deviceId, name, files, send: { workspace: "dep_1", device: deviceId, list: { text: JSON.stringify(Object.fromEntries(this.list)), by: "dev_0", sig: "s" } } };
   }
   status(): AddHubAnswer | AddFailure {
     this.asked++;
@@ -309,14 +352,6 @@ export class Hub {
     this.settle();
     return all;
   }
-  code(name: string, address: string) {
-    this.#all();
-    const failure = this.failures.shift();
-    if (failure) return failure;
-    if (this.servers.length >= DEFAULTS.machinesMax) return { error: { code: "invalid_state", message: `it has ${DEFAULTS.machinesMax} servers. Remove one first` } };
-    this.codes.push({ name, address });
-    return { code: `${CODE.slice(0, -2)}${String(this.codes.length).padStart(2, "0")}`, expiresAt: this.#now + 3_600_000, addId: "add_01mc4y8n7q2r5s8t1v4w7x0y3z" };
-  }
 }
 
 type Event = { kind: LineKind | "wait" | "ask" | "raw"; text: string; answer?: string };
@@ -336,7 +371,8 @@ export class World {
   limitsRun = false;
   /** Sessions of our own, as in every test from before the switch (config.md §3). */
   sessions = true;
-  env: Record<string, string> = {};
+  /** What sleeps in this version is awake, as in every test from before the switch (launch.md §2); launch.test.ts takes it out. */
+  env: Record<string, string> = { LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_AWAKE: "all" };
   platform = "darwin";
   sockets = "/Users/sam/.lunafold/ssh";
   record: ServerRecord = { done: {} };
@@ -345,14 +381,9 @@ export class World {
   logins: string[] = [];
   /** The socket that each sign-in was given. */
   loginSockets: (string | null)[] = [];
-  /** The servers whose key this computer read, and through which connection. */
-  trusted: string[] = [];
-  trustSockets: (string | null)[] = [];
-  /** Whether the reading of the server's key works. */
-  trusts = true;
-  /** Address, id and connection for each way for big files, and what comes of it. */
-  dataWays: string[] = [];
-  dataWay = "";
+  /** What the owner says when the program asks him about a server, and whether it gets his files. */
+  yes = true;
+  files = true;
   /** The networks that this computer is on for sure, as `ip gateway`. */
   networks = new Set<string>();
   /** Every call of ssh, as it was made. */
@@ -415,26 +446,10 @@ export class World {
         clock.time += 300;
         return hub.status();
       },
-      code: async (name, address) => {
-        await this.#next("code");
-        return hub.code(name, address);
-      },
-      wholeFolder: async (deviceId) => {
+      trust: async (asks) => {
         await this.#next("yes");
-        const failure = hub.failures.shift();
-        if (failure) return failure;
-        hub.yeses.push(deviceId);
-        hub.servers = hub.servers.map(({ waitsForYes, ...s }) => (s.deviceId === deviceId ? s : { ...s, ...(waitsForYes && { waitsForYes }) }));
-        return {};
-      },
-      trust: async (address, socket) => {
-        this.trusted.push(address);
-        this.trustSockets.push(socket);
-        return this.trusts;
-      },
-      bigFiles: async (address, deviceId, socket) => {
-        this.dataWays.push(`${address} ${deviceId} ${socket}`);
-        return this.dataWay;
+        this.events.push({ kind: "raw", text: "    (the program asks the owner)\n" });
+        return hub.trust(asks, this.yes, this.files);
       },
       login: async (agent, address, socket) => {
         this.logins.push(`${agent} ${address}`);
@@ -442,7 +457,6 @@ export class World {
         this.events.push({ kind: "raw", text: "    (the agent's own sign-in)\n" });
         return this.#login(agent, this.servers.get(address) ?? this.server);
       },
-      stopped: async (addId) => void this.hub.stopped.push(addId),
       atHome: async (ip, gateway) => this.networks.has(`${ip} ${gateway}`),
       record: {
         read: async () => structuredClone(this.record),
@@ -499,7 +513,8 @@ export class World {
     const since = clock.time;
     /** Ctrl-C, or on a Mac that slept: the limit of the call. */
     const next = async (what: string) => (await this.#next(what)) || (this.limitsRun && clock.time - since > (call.limitMs ?? Infinity));
-    if (await next(command === GPU_LOOK ? "gpu" : command.startsWith("sh") ? (stdin.includes("--check") ? "look" : "install") : command.slice(0, 4))) return ended;
+    const asked = /lunafold runner (keys|trust)/.exec(command)?.[1] ?? (command.includes("trust.json") ? "file" : undefined);
+    if (await next(asked !== undefined ? asked : command === GPU_LOOK ? "gpu" : command.startsWith("sh") ? (stdin.includes("--check") ? "look" : "install") : command.slice(0, 4))) return ended;
     const quiet = args.includes("BatchMode=yes");
     if (!this.shared) {
       clock.time += 800;
@@ -519,6 +534,22 @@ export class World {
     if (command.startsWith("rm ")) {
       server.envFile = null;
       return { status: 0, errors: "" };
+    }
+    if (asked === "file") {
+      server.trustFile = stdin;
+      return { status: 0, errors: "" };
+    }
+    if (asked !== undefined) {
+      if (terminal) {
+        onOutput?.(server.sudoSays);
+        if (await next("sudo")) return ended;
+        onOutput?.("\r\n");
+      }
+      const input = terminal ? (server.trustFile ?? "") : stdin;
+      if (asked === "trust") server.trustFile = null;
+      const said = asked === "keys" ? server.runnerKeys() : server.runnerTrust(input);
+      if (said !== "") onOutput?.(terminal ? said.replaceAll("\n", "\r\n") : `Welcome to Ubuntu!\n${said}`);
+      return { status: said === "" ? 1 : 0, errors: "" };
     }
     if (stdin.startsWith("umask 077")) {
       server.envFile = /printf '%s\\n' (.*) > /.exec(stdin)?.[1] ?? null;

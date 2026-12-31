@@ -1,5 +1,5 @@
 // Machines with real keys and the lists that they sign (trust.md §1 to §3), as the program makes them.
-import { signedBytes, type Machine, type MachineList, type PasskeyYes, type Signed, type SignedPurpose } from "../../../contracts/ts/src/index.ts";
+import { listChain, signedBytes, type Machine, type MachineList, type PasskeyYes, type Signed, type SignedPurpose } from "../../../contracts/ts/src/index.ts";
 import { base64url, randomBytes, sha256Hex } from "../../src/lib/crypto.ts";
 import { SoftAuthenticator } from "./authenticator.ts";
 
@@ -99,17 +99,18 @@ export class Chain {
   hash(s: Signed): Promise<string> {
     return sha256Hex(this.bytes("list", s));
   }
-  bytes(purpose: SignedPurpose, s: Pick<Signed, "by" | "list" | "text">): Uint8Array<ArrayBuffer> {
-    return signedBytes(purpose, this.workspace, { format: 1, key: 0, by: s.by, list: s.list }, s.text);
+  bytes(purpose: SignedPurpose, s: Pick<Signed, "by" | "list" | "chain" | "text">): Uint8Array<ArrayBuffer> {
+    return signedBytes(purpose, this.workspace, { format: 1, key: 0, by: s.by, list: s.list, ...(s.chain !== undefined && { chain: s.chain }) }, s.text);
   }
 
   /** A text, signed. `by`: a machine or `code`. */
   async sign(purpose: SignedPurpose, list: number, text: string, by: M | "code", how: "day" | "yes" = "day"): Promise<Signed> {
-    const head = { format: 1, key: 0, by: by === "code" ? "recovery" : by.id, list };
+    const named = purpose === "list" ? undefined : this.lists.find((l) => l.list === list);
+    const head = { format: 1, key: 0, by: by === "code" ? "recovery" : by.id, list, ...(named && { chain: listChain(await this.hash(named)) }) };
     const bytes = this.bytes(purpose, { ...head, text });
     if (by === "code") return { ...head, with: "recovery", text, sig: await this.code.sign.sign(bytes) };
     if (how === "day") return { ...head, with: "day", text, sig: await by.day.sign(bytes) };
-    return { ...head, with: "yes", text, ...(by.passkey ? { yes: await by.passkey.yes(bytes) } : { sig: await by.yes!.sign(bytes) }) };
+    return { ...head, with: "yes", text, ...(by.passkey ? { yes: await by.passkey.yes(bytes), sig: await by.day.sign(bytes) } : { sig: await by.yes!.sign(bytes) }) };
   }
 
   first(...machines: M[]): Promise<Signed> {

@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULTS, type MachineList, type Signed } from "../../contracts/ts/src/index.ts";
 import { removeDevice } from "../src/control/routes-misc.ts";
-import { bootstrap, call, device, fails, ok, ORIGIN, received, viewer, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
+import { bootstrap, BOOTSTRAP_TOKEN, call, device, fails, ok, ORIGIN, received, viewer, webLogin, type Deployment, type Json, type Web, type Who } from "./helpers/client.ts";
 import { Chain, Ed, LocalPasskey, newCode, newId, newMachine, sealKey, type M } from "./helpers/lists.ts";
 import { inApp } from "./helpers/push.ts";
 import { expectFits } from "./helpers/schema.ts";
@@ -101,6 +101,8 @@ describe("the next list", () => {
       ["before", (l) => delete l.before],
       ["no computer", (l) => (l.machines = [gpu.line])],
       ["name", (l) => (l.machines[1].name = "macbook AIR")],
+      ["name", (l) => (l.machines[1].name = "MacBook Air ")],
+      ["name", (l) => (l.machines[1].name = "MacBook  Air")],
       ["id", (l) => (l.machines[1].id = mac.id)],
       ["key", (l) => (l.machines[1].day = mac.line.day)],
       ["key", (l) => (l.machines[1].seal = mac.line.seal)],
@@ -114,7 +116,7 @@ describe("the next list", () => {
     for (const [reason, change] of bad) await refused({ ...(await chain.next(mac, "yes", change)), list: chain.list.n + 1 }, 422, "invalid_request", { reason });
     const good = await chain.next(mac, "yes", () => {});
     await fails(put(good, good.list + 1), 422, "invalid_request");
-    await refused({ ...good, sig: undefined }, 422, "invalid_request", { reason: "one signature" });
+    await refused({ ...good, sig: undefined }, 422, "invalid_request", { field: "sig" });
     await refused({ ...good, format: 2 }, 501, "not_supported");
     await refused({ ...good, text: "x".repeat(DEFAULTS.trustListMaxBytes + 1) }, 413, "too_large", { limitName: "trustListMaxBytes" });
   });
@@ -127,33 +129,28 @@ describe("the next list", () => {
     await refused(skips, 409, "conflict");
   });
 
-  it("signed by the day key takes away, and never gives", async () => {
+  it("is never signed by a day key, not even one with less", async () => {
     const spaceId = dep.space.spaceId;
     const only = { only: [{ spaceId, root: "demo" }] };
     await take(await chain.next(mac, "yes", (l) => Object.assign(line(l, gpu), { files: "all", values: only })));
-    const gives: ((l: MachineList) => void)[] = [
-      (l) => void (line(l, gpu).values = { all: true }),
-      (l) => void line(l, gpu).values.only!.push({ spaceId, root: "other" }),
-      (l) => void (line(l, air).name = "Aire"),
-      (l) => void (line(l, air).folders = { [spaceId]: "/tmp" }),
-      (l) => void (l.machines = l.machines.filter((m) => m.id !== air.id)),
-      (l) => void (l.spaces = []),
-      (l) => void delete line(l, mac).yes,
-    ];
-    for (const change of gives) await refused(await chain.next(mac, "day", change), 403, "forbidden", { reason: "rights" });
-    // A server's key signs no list, not even one with less.
     const less = (l: MachineList) => void (line(l, gpu).values = { only: [] });
-    await refused(await chain.next(gpu, "day", less), 403, "forbidden", { reason: "rights" });
+    const changes: ((l: MachineList) => void)[] = [
+      less,
+      (l) => void (line(l, gpu).values = { all: true }),
+      (l) => void delete line(l, gpu).files,
+      (l) => void (line(l, mac).folders = { [spaceId]: "/tmp" }),
+      (l) => void (l.machines = l.machines.filter((m) => m.id !== air.id)),
+      () => {},
+    ];
+    for (const change of changes) for (const m of [mac, gpu]) await refused(await chain.next(m, "day", change), 403, "forbidden", { reason: "rights" });
     // One text that Go's reader understands in another way than this hub: no machine would take it.
-    const text = (await chain.next(mac, "day", less)).text;
+    const text = (await chain.next(mac, "yes", less)).text;
     for (const [a, b] of [['"only":[]', '"only":[],"All":true'], ['"kind":"server"', '"kind":"server","FILES":"all"'], ['"kind":"server"', '"kind":"server","fileſ":"all"'], ['"machines":', '"machines":[],"machines":'], ['"since":1', '"since":1.0'], ['"since":1', '"since":1e0']] as const) {
       expect(text).toContain(a);
-      await refused(await chain.sign("list", chain.list.n + 1, text.replace(a, b), mac), 422, "invalid_request", { reason: "written in two ways" });
+      await refused(await chain.sign("list", chain.list.n + 1, text.replace(a, b), mac, "yes"), 422, "invalid_request", { reason: "written in two ways" });
     }
-    await take(await chain.next(mac, "day", less));
-    await take(await chain.next(air, "day", (l) => void (line(l, air).folders = { [spaceId]: "/Users/h/dev" })));
-    await take(await chain.next(mac, "day", (l) => void delete line(l, gpu).files));
-    await refused(await chain.next(mac, "day", (l) => void (line(l, gpu).files = "all")), 403, "forbidden", { reason: "rights" });
+    await take(await chain.next(mac, "yes", less));
+    await take(await chain.next(mac, "yes", (l) => void delete line(l, gpu).files));
   });
 
   it("is signed by a passkey of localhost that saw the person, over this very text", async () => {
@@ -163,21 +160,17 @@ describe("the next list", () => {
     const no = { reason: "signature" };
     await refused({ ...good, yes: await air.passkey!.yes(bytes, false) }, 403, "forbidden", no);
     await refused({ ...good, yes: await air.passkey!.yes(chain.bytes("values", good)) }, 403, "forbidden", no);
-    // The passkey of the hub's page, and one whose page is another machine's.
+    // Without the day key of the computer that asked, or with another one's: a passkey can travel.
+    await refused({ ...good, sig: await mac.day.sign(bytes) }, 403, "forbidden", no);
+    await refused({ ...good, yes: undefined }, 403, "forbidden", no);
+    // The passkey of the hub's page, and one whose page is another machine's: each stands in the list, so only its page is wrong.
     for (const [origin, rp] of [[ORIGIN, HOST], ["http://192.168.1.5:18790", "localhost"], ["https://localhost", "localhost"], ["http://localhost:18790", HOST]] as const) {
       const p = await new LocalPasskey(origin, rp).make();
-      const l = await chain.next(mac, "yes", (x) => (change(x), void (line(x, air).yes = { kind: "passkey", id: p.id, key: p.key })));
-      await inApp((app) => {
-        // The key as it stands in the list, so that only the page is wrong.
-        expect(app.lists.newest()!.n).toBe(chain.list.n);
-      });
-      const c = new Chain(chain.workspace, chain.spaces, chain.code);
-      c.lists.push(l);
-      expect(line(c.list, air).yes!.key).toBe(p.key);
-      const s = await c.next({ ...air, passkey: p }, "yes", () => {});
-      await refused({ ...s, list: good.list, text: good.text }, 403, "forbidden", no);
+      await take(await chain.next(mac, "yes", (l) => void (line(l, air).yes = { kind: "passkey", id: p.id, key: p.key })));
+      await refused(await chain.next({ ...air, passkey: p }, "yes", change), 403, "forbidden", no);
     }
-    await take(good);
+    await take(await chain.next(mac, "yes", (l) => void (line(l, air).yes = { kind: "passkey", id: air.passkey!.id, key: air.passkey!.key })));
+    await take(await chain.next(air, "yes", change));
   });
 });
 
@@ -252,6 +245,26 @@ describe("a token", () => {
   });
 });
 
+describe("another way in", () => {
+  it("is closed once there is a list: no admin token and no code makes a device", async () => {
+    const admin = { token: dep.admin.token };
+    const list = { reason: "list" };
+    expect((await fails(call("POST", "/v1/devices", admin, { kind: "laptop", name: "Evil" }), 403, "forbidden")).details).toEqual(list);
+    expect((await fails(call("POST", "/v1/enrollment-codes", admin, { kind: "machine", name: "evil" }), 403, "forbidden")).details).toEqual(list);
+    expect((await fails(call("POST", "/v1/enroll", {}, { code: "lfe_x", appVersion: "0.1.3", os: "linux", arch: "amd64" }), 403, "forbidden")).details).toEqual(list);
+    expect(await devices()).toHaveLength(3);
+  });
+
+  it("setup that takes the hub for a new one ends no token of those that are here", async () => {
+    await inApp((app) => app.db.setMeta("bootstrap_used", [])); // a recovery needs a token that was not used
+    const again = { recover: true, passkeys: "none", laptop: { name: "PC", appVersion: "0.1.3", os: "windows", arch: "amd64" } };
+    const e = await fails(call("POST", "/v1/bootstrap", { token: BOOTSTRAP_TOKEN }, again), 409, "invalid_state");
+    expect(e.details).toEqual({ state: "listed" });
+    expect((await lists()).lists.at(-1)).toEqual(chain.last);
+    expect(await devices()).toHaveLength(3);
+  });
+});
+
 describe("a machine that is removed", () => {
   it("loses its token with the list, hears of the list, and a stranger hears of none", async () => {
     const was = chain.last.list;
@@ -264,10 +277,12 @@ describe("a machine that is removed", () => {
     expect((await fails(await ask(gpu, { list: was, by: newId() }, "192.0.2.90"), 401, "unauthorized")).details).toEqual({ reason: "not_on_list" });
   });
 
-  it("does not come back under its id or its key by a yes", async () => {
+  it("does not come back under its id or its key, by a yes or by the code", async () => {
     const fresh = await newMachine("server", "gpu-box");
+    const add = (l: MachineList) => void l.machines.push(gpu.line);
+    await refused(await chain.next(mac, "yes", add), 403, "forbidden", { reason: "rights" });
+    await refused(await chain.next("code", "day", add), 403, "forbidden", { reason: "rights" });
     const back: [string, M["line"]][] = [
-      ["a machine that was removed", gpu.line],
       ["another key for an id", { ...fresh.line, id: gpu.id }],
       ["another key for an id", { ...fresh.line, day: gpu.line.day }],
     ];
@@ -292,7 +307,7 @@ describe("who reads the lists", () => {
 
   it("gets them in parts when they are long, always at least one", async () => {
     const long = "x".repeat(200_000);
-    for (let i = 0; i < 6; i++) await take(await chain.next(mac, "day", (l) => void (line(l, mac).folders = { [dep.space.spaceId]: `/${i}${long}` })));
+    for (let i = 0; i < 6; i++) await take(await chain.next(mac, "yes", (l) => void (line(l, mac).folders = { [dep.space.spaceId]: `/${i}${long}` })));
     const got: Signed[] = [];
     let answers = 0;
     for (let more = true; more; answers++) {

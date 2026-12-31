@@ -2,7 +2,7 @@
 // setup got to its end before. That one repairs and updates without a question, and Cloudflare's page opens only when the
 // hub needs an upload.
 import { FLY_TOKEN_WARN_MS } from "../constants.ts";
-import { type Ctx, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type DeploymentStatus, type Device } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import { AT_IT } from "../io/tools.ts";
@@ -32,7 +32,7 @@ import { sayMove, storage } from "./storage.ts";
 export interface HubHere {
   /** null: this run did not ask it, or it did not answer. */
   status: DeploymentStatus | null;
-  /** `upload`: the hub is older than this package, or silent. `all`: there is none, or nobody has a passkey of it. */
+  /** `upload`: the hub is older than this package, or silent. `all`: this computer has none, or no key of it. */
   needs: "nothing" | "upload" | "all";
   /** The program that was here before this run, by its SHA-256. */
   programBefore?: string;
@@ -71,7 +71,7 @@ const TAKE_BACK = "`npx lunafold --recover` takes the hub back. Every other devi
 
 /** The hub answers, but not to this computer's token. A computer that joined asks again; the one that made the hub takes it back. */
 export const hubRefuses = ({ io, state }: Ctx, changedNothing: boolean): SetupError =>
-  new SetupError("hub_refuses", `Your hub does not know ${platformOf(io).thisComputer} any more.`, state.joined === undefined ? TAKE_BACK : "join it again: `npx lunafold join`", {
+  new SetupError("hub_refuses", `Your hub does not know ${platformOf(io).thisComputer} any more.`, "add it again: `npx lunafold`", {
     why: "it was removed on another device, or another computer took the hub back.",
     changedNothing,
   });
@@ -118,19 +118,19 @@ async function program(ctx: Ctx): Promise<void> {
 }
 
 /** This hub needs an upload although its version is right: a flag asks for something else, or Fly's token ends soon. */
-function changed({ io, opts, state }: Ctx): boolean {
+function changed(ctx: Ctx): boolean {
+  const { io, opts, state } = ctx;
   const { cloudflare, fly, machine, router } = state;
   return (
     (opts.plan !== undefined && opts.plan !== cloudflare?.plan) ||
     (opts.storage !== undefined && opts.storage !== cloudflare?.storage) ||
     (opts.domain !== undefined && opts.domain !== router?.host) ||
-    (machine?.provider === "fly" && (fly?.deployTokenExpiresAt ?? 0) - io.clock.now() <= FLY_TOKEN_WARN_MS)
+    (machine?.provider === "fly" && awakeOn(ctx)("fly") && (fly?.deployTokenExpiresAt ?? 0) - io.clock.now() <= FLY_TOKEN_WARN_MS)
   );
 }
 
 /**
- * What the record and the hub say of a computer that has one. A hub that refuses this computer is a stop, and so is one
- * whose passkeys are gone: others may have had it in between, so only the owner's word takes it back (D-644).
+ * What the record and the hub say of a computer that has one. A hub that refuses this computer is a stop.
  */
 export async function hubHere(ctx: Ctx): Promise<HubHere> {
   const { io, opts, paths, pkg, state } = ctx;
@@ -152,10 +152,6 @@ export async function hubHere(ctx: Ctx): Promise<HubHere> {
   const known = { status, ...(programBefore === undefined ? {} : { programBefore }), ...(from === undefined ? {} : { from }), ...(repaired ? { repaired } : {}) };
   // The computer that made the hub looks after it.
   if (state.joined) return { ...known, needs: "nothing" };
-  if (status?.passkeys?.newest === null) {
-    if (state.done.passkey === undefined) return { ...known, needs: "all" };
-    throw new SetupError("passkeys_gone", "Nobody can sign in to your hub any more: its last passkey is gone.", TAKE_BACK, { changedNothing: !repaired });
-  }
   // Also one that was put back in Cloudflare's dashboard and does not find its files.
   const old = status?.passkeys === undefined || older(status.routerVersion, pkg.version) || status.storage?.wrongDeploy === true;
   // The record may say that this version is there.
@@ -232,7 +228,7 @@ export async function again(ctx: Ctx, hub: HubHere): Promise<number> {
   // The upload can have brought another plan.
   await writeConfig(ctx);
   const hooked = await behind
-    .start(`the hooks for ${FIRST_AGENT.name}`, `The hooks for ${FIRST_AGENT.name} could not be installed.`, hooks)
+    .start(`the hooks for ${FIRST_AGENT.name}`, `The hooks for ${FIRST_AGENT.name} could not be ${awakeOn(ctx)("agent_state") ? "installed" : "removed"}.`, hooks)
     .result()
     .catch(() => false);
 

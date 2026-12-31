@@ -4,15 +4,14 @@
 // Upload: a big file goes up in pieces of workerChunkBytes, one request each, and the router keeps every piece it got
 // whole (state.md §2.2, §2.3). So after a cut only the pieces go up that it lacks: those that had not left yet and those
 // that were on their way.
-// Download: no contract promises anything yet. A cut inside a piece makes the laptop drop what it had of the file and ask
-// for all of it again.
+// Download: the pieces that arrived whole stay in a temp file beside the place, and the next try goes on after them
+// (state.md §5.5). A cut inside a piece costs that piece.
 //
 // Before each cut the line stands still, and the test waits until neither side has anything more to do. What the router
 // or the laptop has then is what it has at the cut, so the bytes after it can be compared with what was missing.
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
-import { known } from "../lanes/lib/lane.ts";
 import type { Binaries } from "../src/binaries.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { sha256, step } from "../src/scenario.ts";
@@ -26,8 +25,6 @@ import type { Direction } from "./lib/proxy.ts";
 const env = harnessEnv();
 const gate = await scenarioGate(env);
 const PIECE = DEFAULTS.workerChunkBytes;
-/** The cut download in bytes: what the laptop lacked at the cut, and what came down after it. */
-const down = { missing: Number.NaN, bytes: Number.NaN };
 
 if (gate.binaries === null) {
   it.skip(`chaos resume waits for: ${gate.missing.join("; ")}`, () => {});
@@ -91,14 +88,14 @@ describe.skipIf(gate.binaries === null)("chaos resume: the transfer of a big fil
     });
   });
 
-  it("download of 16 MiB, the link is reset inside a piece: the file arrives whole", async () => {
+  it("download of 16 MiB, the link is reset inside a piece: only what the laptop lacks comes down again", async () => {
     const { stack: s, laptopProxy } = rig();
     const w = world(s);
     const path = "down-link.zip";
     const file = bytesOf(path, 16 * MiB);
     const inTemp = (): number => tempFiles(w.laptopRoot).reduce((n, t) => n + t.size, 0);
 
-    await step("half of the pieces are on the laptop, in a temp file, and the line stands still inside the next one", "A1 download (state.md §5.4)", async () => {
+    const missing = await step("half of the pieces are on the laptop, in a temp file, and the line stands still inside the next one", "A1 download (state.md §5.4)", async () => {
       laptopProxy.slow(4_000_000, "down"); // the pieces of one file come one after another, on one link
       expect((await webCommit(w, [await webPutChange(w, path, file, { absent: true })])).status).toBe(200);
       await waitFor(
@@ -113,7 +110,7 @@ describe.skipIf(gate.binaries === null)("chaos resume: the transfer of a big fil
       const had = await still(inTemp);
       expect(had % PIECE, "bytes of the piece that is cut").toBeGreaterThan(0);
       expect(existsSync(local(w.laptopRoot, path)), "the laptop shows no part of the file").toBe(false);
-      down.missing = file.length - Math.floor(had / PIECE) * PIECE;
+      return file.length - Math.floor(had / PIECE) * PIECE;
     });
 
     await step("the link is reset; the line is good again and the file lands", "A1 download retry", async () => {
@@ -122,18 +119,14 @@ describe.skipIf(gate.binaries === null)("chaos resume: the transfer of a big fil
       laptopProxy.setFlow("both", { mode: "pass" });
       const hash = sha256(file);
       await waitFor("the laptop has the whole file", () => (existsSync(local(w.laptopRoot, path)) && sha256OfFile(local(w.laptopRoot, path)) === hash ? true : undefined), { timeoutMs: 120_000, intervalMs: 100 });
-      down.bytes = passed("down") - before;
-      console.info(`[e2e] download, the link is reset inside a piece: ${mib(down.missing)} of ${mib(file.length)} MiB were missing, ${mib(down.bytes)} MiB came down after the cut`);
-      expect(down.bytes, "the proxy saw the missing pieces come down").toBeGreaterThan(down.missing - PIECE);
+      const bytes = passed("down") - before;
+      console.info(`[e2e] download, the link is reset inside a piece: ${mib(missing)} of ${mib(file.length)} MiB were missing, ${mib(bytes)} MiB came down after the cut`);
+      expect(bytes, "the proxy saw the missing pieces come down").toBeGreaterThan(missing - PIECE);
+      expectOnlyTheRest(bytes, missing);
+      expect(tempFiles(w.laptopRoot), "temp files that are left").toEqual([]);
     });
   });
 });
-
-// Right would be what an upload does: a piece that had arrived does not come again. This is red too when the test above
-// measured nothing.
-if (gate.binaries !== null) {
-  known("a download that was cut inside a piece starts again at its first byte", /^bytes after the cut, where \d+ were missing/, async () => expectOnlyTheRest(down.bytes, down.missing));
-}
 
 /**
  * After the cut `missing` bytes of the file had to go over the line, and `bytes` went. One piece more is allowed: TLS, the

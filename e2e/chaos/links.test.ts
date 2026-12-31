@@ -180,9 +180,7 @@ describe.skipIf(gate.binaries === null)("chaos links: a computer's own connectio
   // second the 50 pieces of this file go up in 13 waves of about 14 s. At 2 minutes the waves in flight were cut, the
   // router stores nothing of a cut request, the space read `error`, and the file landed in pieces across rounds; a
   // link slow enough for one piece to need 2 minutes started the same pieces again, for ever (the unit tests in
-  // app/internal/sync/blobput_sync_test.go show that one). Not slower here: a link of this proxy on loopback buffers
-  // more than offlineAfterMs of data at 60 kB per second, and the client's no-progress limit (D-99) then gives up a
-  // put while its last bytes drain, after the router stored it.
+  // app/internal/sync/blobput_sync_test.go show that one). N12 is slower.
   it("N11: an upload that needs more than 2 minutes (200 MiB at 300 kB per second per link) lands in one pass, and the status never reads error", async () => {
     const { s, laptop } = w;
     const { laptopProxy } = rig();
@@ -221,6 +219,50 @@ describe.skipIf(gate.binaries === null)("chaos links: a computer's own connectio
       await waitFor("the file is gone from the router", async () => ((await s.phone.tree(s.spaceNs)).has(path) ? undefined : true), { timeoutMs: SYNC_MS, intervalMs: 500 });
     }
   }, 660_000); // the 6 minute wait above, the idle wait before it, the download and the delete: past the suite's 5 minutes
+
+  // At 60 kB per second a link holds more than offlineAfterMs of data in its buffers. The client's no-progress limit (D-99)
+  // gave the put up while its last bytes drained, and sent all of it again. The answer to a big body gets more time
+  // (D-1514). And at 32 kB per second a piece of 4 MiB needs 131 s to come down, which is longer than the 2 minutes of one
+  // operation: that request was cut each time, and the file never came (D-1512).
+  it("N12: a very slow link: 8 MiB go up once at 60 kB per second, and 5 MiB come down once at 32 kB per second", async () => {
+    const { s, laptop } = w;
+    const { laptopProxy } = rig();
+    const passed = (d: "up" | "down") => laptopProxy.links().reduce((n, l) => n + l.bytes[d], 0);
+    const up = randomBytes(8 * 1024 * 1024);
+    const down = randomBytes(5 * 1024 * 1024);
+    const [upPath, downPath] = ["notes/n12-up.bin", "notes/n12-down.bin"];
+    try {
+      await waitFor("the laptop's space reads idle", async () => ((await laptop.control.status()).spaces[0]?.state === "idle" ? true : undefined), { timeoutMs: 60_000, intervalMs: 500 });
+      await step("8 MiB go up at 60 kB per second per link", "A1 upload (files-api.md §1); D-1514", async () => {
+        laptopProxy.slow(60_000, "up");
+        const before = passed("up");
+        writeFileSync(join(laptop.spacePath, upPath), up);
+        await waitFor("the router has the whole file", async () => ((await s.phone.tree(s.spaceNs)).get(upPath)?.size === up.length ? true : undefined), { timeoutMs: 240_000, intervalMs: 1_000 });
+        const times = (passed("up") - before) / up.length;
+        console.log(`[e2e] N12: ${times.toFixed(2)} times the file sent up`);
+        expect(times, "bytes sent up, in files").toBeLessThan(1.3);
+      });
+      expect(sha256(await s.phone.download(s.spaceNs, upPath, 60_000)), "the router's copy").toBe(sha256(up));
+      await step("5 MiB come down at 32 kB per second per link", "A1 download (files-api.md §1); D-1512", async () => {
+        laptopProxy.setFlow("both", { mode: "pass" });
+        laptopProxy.slow(32_000, "down");
+        const before = passed("down");
+        expect((await s.dav.put(downPath, down, { ifNoneMatch: "*" })).status).toBe(201);
+        const local = join(laptop.spacePath, downPath);
+        await waitFor("the laptop has the whole file", () => (existsSync(local) && sha256(readFileSync(local)) === sha256(down) ? true : undefined), { timeoutMs: 300_000, intervalMs: 1_000 });
+        const times = (passed("down") - before) / down.length;
+        console.log(`[e2e] N12: ${times.toFixed(2)} times the file came down`);
+        expect(times, "bytes that came down, in files").toBeLessThan(1.3);
+      });
+    } finally {
+      laptopProxy.setFlow("both", { mode: "pass" });
+      for (const p of [upPath, downPath]) rmSync(join(laptop.spacePath, p), { force: true });
+      await waitFor("the files are gone from the router", async () => {
+        const tree = await s.phone.tree(s.spaceNs);
+        return tree.has(upPath) || tree.has(downPath) ? undefined : true;
+      }, { timeoutMs: SYNC_MS, intervalMs: 500 });
+    }
+  }, 720_000); // the waits above together
 
   it("P6 mid-sync upload: power loss while many files and a big one upload; nothing partial, all converge", async () => {
     const dir = "chaos/p6";
@@ -387,9 +429,13 @@ describe.skipIf(gate.binaries === null)("chaos links: a computer's own connectio
     const dir = "gap";
     writeAt(w.laptopRoot, `${dir}/README.md`, "a project of the server\n");
     await serverHolds(w.s, `${dir}/README.md`);
+    const refused = (): number => readFileSync(join(w.s.logsDir, "router.log"), "utf8").split("\n").filter((l) => /PUT \S+\/jobs\/\S+ 409/.test(l)).length;
+    const before = refused();
     runnerProxy.setAccept("hang");
     runnerProxy.reset();
-    await Promise.all([runs(w.laptop, dir, "echo began >> began.txt"), sleep(3_000).then(() => runnerProxy.heal())]);
+    // The line is back only after the hub has refused the start once: else nothing was tried here.
+    const back = waitFor("the hub refuses the start, since the server has no line", () => (refused() > before ? true : undefined), { timeoutMs: SYNC_MS });
+    await Promise.all([runs(w.laptop, dir, "echo began >> began.txt"), back.finally(() => runnerProxy.heal())]);
     expect(readFileSync(join(w.machineRoot, dir, "began.txt"), "utf8"), "it ran once").toBe("began\n");
   });
 

@@ -1,7 +1,7 @@
 // How far a device is behind and why (files-api.md §12, D-682): from its newest report, its connection and the hub's own
 // positions. It writes nothing.
 import { DEFAULTS, type DeviceAgentFiles, type DeviceSync, type DeviceSyncState, type SyncWaiting } from "../../../contracts/ts/src/index.ts";
-import type { NsReport, SyncReport } from "./reports.ts";
+import { type NsReport, onlyHowMuch, type SyncReport } from "./reports.ts";
 
 export interface SyncFacts {
   /** The device has a connection, and is awake and heard on it. */
@@ -78,7 +78,7 @@ export function syncView(report: SyncReport, facts: SyncFacts): DeviceSync {
     ...(lastSyncAt !== undefined && { lastSyncAt }),
     ...(paused?.pausedUntil !== undefined && { pausedUntil: paused.pausedUntil }),
     ...(paused?.pausedReason !== undefined && { pausedReason: paused.pausedReason }),
-    ...(facts.waiting !== undefined && { waiting: facts.waiting }),
+    ...(facts.waiting !== undefined && { waiting: facts.names ? facts.waiting : onlyHowMuch(facts.waiting) }),
     ...(facts.names && problems.length > 0 && { problems: problems.slice(0, DEFAULTS.syncProblemsMax) }),
     ...(problemCount > 0 && { problemCount }),
     ...(agentFiles.length > 0 && { agentFiles }),

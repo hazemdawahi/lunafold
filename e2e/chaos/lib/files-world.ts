@@ -346,7 +346,7 @@ export interface HistoryVersion {
   message: string | null;
 }
 
-export async function historyOf(w: World, path: string): Promise<HistoryVersion[]> {
+export async function historyOf(w: Pick<World, "phone" | "ns">, path: string): Promise<HistoryVersion[]> {
   return (await w.phone.web<{ versions: HistoryVersion[] }>("GET", `/v1/ns/${w.ns}/history?path=${encodeURIComponent(path)}&limit=100`)).body.versions;
 }
 

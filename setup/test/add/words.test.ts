@@ -117,7 +117,7 @@ it("asks for one agreement of at most forty words, whatever is agreed to", async
       expect(questions).toEqual(["Press Enter to go on, or type ? to see every change.", "Press Enter to go on, or type no to stop."]);
       if (name === "build-box") expect(`${sentence} ${questions[0]}`.split(/\s+/).length).toBeLessThanOrEqual(limit);
       expect(w.server.started).toBe(0);
-      expect(w.hub.codes).toEqual([]);
+      expect(w.hub.asks).toEqual([]);
       expect(w.lines().at(-1)).toBe(`Nothing changed on ${name}.`);
     }
   }

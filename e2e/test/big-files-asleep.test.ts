@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MIB, noise, writeOld } from "../src/big-files.ts";
+import { DataWay, MIB, noise, writeOld } from "../src/big-files.ts";
 import { HttpError } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
 import { runs } from "../src/job.ts";
@@ -37,7 +37,8 @@ describe.skipIf(gate.binaries === null)("a day of two computers and a server", (
   };
   const stack = useStack(() => {
     const lunafold = join(counts, program("lunafold"));
-    execFileSync("go", ["build", "-cover", "-covermode=atomic", `-coverpkg=${PACKAGES.join(",")}`, ...(env.goTags === "" ? [] : ["-tags", env.goTags]), "-o", lunafold, "./cmd/lunafold"], { cwd: APP, timeout: 600_000 });
+    // The program writes its counts only when its main package is counted too.
+    execFileSync("go", ["build", "-cover", "-covermode=atomic", `-coverpkg=${[...PACKAGES, "./cmd/lunafold"].join(",")}`, ...(env.goTags === "" ? [] : ["-tags", env.goTags]), "-o", lunafold, "./cmd/lunafold"], { cwd: APP, timeout: 600_000 });
     return startStack({ env, binaries: { ...gate.binaries!, lunafold }, laptopEnv: machine("first"), runnerEnv: machine("server") });
   });
 
@@ -56,6 +57,7 @@ describe.skipIf(gate.binaries === null)("a day of two computers and a server", (
     const seen = (l: Laptop, name: string) => programs.push([name, l.daemon!.pid!]);
     seen(first, "first");
     seen(second, "second");
+    if (bigFilesOn) new DataWay(first, s.machine.device.deviceId, s.runner!); // else data/ has no way to the server, and nothing starts
 
     const model = noise("model", 40 * MIB);
     const set = noise("set", 9 * MIB);

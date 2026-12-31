@@ -179,6 +179,22 @@ describe("commits in the order of state.md §4.2", () => {
     await ok(commit({ cookie: web.cookie }, [await fileChange(laptop, ".claude/other.json", "{}")], { options: { allowProtected: true } }));
   });
 
+  it("keeps the mark of a result with its version alone, and takes it from devices only", async () => {
+    const result = { result: true };
+    const put = async (data: string, base: Record<string, unknown>, more = {}) => fileChange(laptop, "model.pt", data, base, more);
+    const first = await ok(commit(laptop, [await put("model one", { absent: true }, result)]));
+    expect(first.results[0].entry.result).toBe(true);
+    const feed = await ok(call("GET", `/v1/ns/${ns}/changes?since=0`, laptop));
+    expect(feed.changes.at(-1).items[0].entry.result).toBe(true);
+    const second = await ok(commit(laptop, [await put("model two", { version: first.results[0].entry.version })]));
+    expect(second.results[0].entry).not.toHaveProperty("result");
+    const base = { version: second.results[0].entry.version };
+    await fails(commit(laptop, [await put("model three", base, { result: false })]), 422, "invalid_request");
+    await fails(commit(laptop, [await fileChange(laptop, ".env", "A=1", { absent: true }, { ...result, neverSyncOverride: true })]), 422, "invalid_request");
+    await fails(commit(laptop, [await fileChange(laptop, ".env", "A=1", { absent: true }, result)]), 422, "never_synced_path");
+    await fails(commit({ cookie: web.cookie }, [await put("model three", base, result)]), 403, "forbidden");
+  });
+
   it("reports parent_not_dir and parent_missing", async () => {
     await ok(commit(laptop, [await fileChange(laptop, "plain.txt", "x")]));
     await fails(commit(laptop, [await fileChange(laptop, "plain.txt/child.txt", "y")], { options: { autoParents: true } }), 409, "parent_not_dir");

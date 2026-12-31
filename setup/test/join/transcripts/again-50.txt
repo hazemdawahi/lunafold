@@ -53,7 +53,7 @@ $ npx lunafold join
     files come again: `mkdir ~/dev`
 (1)
 
-== it was signed out
+== it was removed on another computer
 $ npx lunafold join
     Asking your hub
     This computer was signed out of
@@ -67,24 +67,13 @@ $ npx lunafold join
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ✓ You said yes on your phone or computer.
   ✓ This computer is MacBook-Air in
     my-workspace.
-  ✓ Your folder is ~/dev. Your files and
-    conversations download in the background.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and
     starts by itself.
@@ -109,24 +98,13 @@ $ npx lunafold join my-workspace
     Looking at your account
     Looking for your hub
   ✓ Found my-workspace, made on MacBook-Pro on
-    Dec 12.
+    Dec 12. This Mac joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other
-    computer or your phone:
-
-      4 8 2
-
-    The page is
-    https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ✓ You said yes on your phone or computer.
   ✓ This computer is MacBook-Air in
     my-workspace.
-  ✓ Your folder is ~/dev. Your files and
-    conversations download in the background.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and
     starts by itself.
@@ -144,8 +122,8 @@ $ npx lunafold join my-workspace
 $ npx lunafold join my-workspace
     Asking your hub
     Going on where the last run stopped.
-  ✓ Your folder is ~/dev. Your files and
-    conversations download in the background.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and
     starts by itself.

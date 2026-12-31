@@ -1,7 +1,7 @@
 // Another computer joins, with signatures (trust.md §4.2 and §15): the hub is a letter box. It keeps the first text of each
 // step and hands all of them to both sides, who check everything themselves: the number, the keys and the list. Nothing in
 // here lets a computer in: that is a signed list alone (lists.ts), and only then its key gets a token.
-import { DEFAULTS, joinedDeviceId, type JoinRequest, type MachineList, type Signed } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, joinedDeviceId, type JoinRequest, type Signed } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { newId } from "../lib/ids.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
@@ -26,13 +26,6 @@ export interface JoinAsk {
   claimSha256: string;
   accountProof: string;
   roomBytes?: number;
-}
-
-/** What the hub's lists give this file. */
-export interface ListsDoor {
-  newest(): MachineList | null;
-  after(n: number): { lists: Signed[]; more?: true };
-  put(n: number, signed: Signed, at: number): Promise<void>;
 }
 
 interface Stored extends Omit<JoinAsk, "accountProof" | "roomBytes"> {
@@ -63,13 +56,9 @@ export class JoinSteps {
     private readonly takeProof: (proof: string, at: number) => boolean,
   ) {}
 
-  private get lists(): ListsDoor | undefined {
-    return (this.app as unknown as { lists?: ListsDoor }).lists;
-  }
-
   /** Whether this workspace has a list of machines: then no passkey of the hub lets a computer in. */
   on(): boolean {
-    return (this.lists?.newest() ?? null) !== null;
+    return this.app.lists.newest() !== null;
   }
 
   /** `null`: the proof is none, or is used already. */
@@ -116,7 +105,7 @@ export class JoinSteps {
   /** `GET /v1/join-requests/{id}`. What stands beside the steps is a hint: neither side acts on it. */
   view(j: Stored, at: number): Record<string, unknown> {
     const state = this.stands(j, at);
-    const list = this.lists?.newest() ?? null;
+    const list = this.app.lists.newest();
     const on = (list?.machines ?? []).filter((m) => m.kind === "computer" && m.id !== joinedDeviceId(j.requestId) && this.app.hub.connected(m.id)).map((m) => m.name);
     return { state, expiresAt: j.expiresAt, deviceId: joinedDeviceId(j.requestId), on, ...(j.answeredBy === undefined ? {} : { answeredBy: j.answeredBy }), steps: j.steps, ...(state === "in" ? this.app.joins.about() : {}) };
   }
@@ -153,15 +142,14 @@ export class JoinSteps {
   }
 
   listsAfter(n: number): { lists: Signed[]; more?: true } {
-    return this.lists?.after(n) ?? { lists: [] };
+    return this.app.lists.after(n);
   }
 
   /** A computer that no list names yet may only bring one that the recovery code signed. */
   async putList(j: Stored, n: number, signed: Signed, at: number): Promise<void> {
     if (this.stands(j, at) !== "asks") throw refused(this.stands(j, at));
     if (signed.with !== "recovery") throw new FilesError("forbidden", "only the recovery code signs here", { reason: "rights" });
-    if (this.lists === undefined) throw refused("no_list");
-    await this.lists.put(n, signed, at);
+    await this.app.lists.put(n, signed, at);
     this.tell();
   }
 
@@ -172,7 +160,7 @@ export class JoinSteps {
 
   private stands(j: Stored, at: number): JoinStands {
     if (j.steps.no !== undefined) return "no";
-    const machine = this.lists?.newest()?.machines.find((m) => m.id === joinedDeviceId(j.requestId));
+    const machine = this.app.lists.newest()?.machines.find((m) => m.id === joinedDeviceId(j.requestId));
     const commit = j.steps.commit as JoinCommit | undefined;
     if (machine !== undefined && (commit === undefined || commit.day === machine.day)) return "in";
     return at >= j.expiresAt ? "ended" : "asks";

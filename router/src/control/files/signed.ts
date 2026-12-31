@@ -1,7 +1,7 @@
 // Signed changes (state.md §18, trust.md §2.3): what the hub asks of one, and what it looks at itself. The hub keeps and
 // gives out each signature as it came. It proves nothing to a machine: every machine checks for itself.
 import { createPublicKey, verify } from "node:crypto";
-import { changeBytes, SIGNED_FORMAT, type Base, type Change, type ChangeSigned, type Entry, type MachineList } from "../../../../contracts/ts/src/index.ts";
+import { changeBytes, DEFAULTS, SIGNED_FORMAT, type Base, type Change, type ChangeSigned, type Entry, type MachineList } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
 import { fromBase64url } from "../../lib/crypto.ts";
 import { isRecord } from "../../lib/json.ts";
@@ -46,9 +46,14 @@ export interface SignChange {
 }
 
 const DEVICE = /^dev_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+const CHAIN = /^[0-9a-f]{16}$/;
 const SIG = /^[A-Za-z0-9_-]{86}$/;
-/** Git's objects: their name says their content, so no delete of one is kept for good. */
-export const gitObject = (path: string): boolean => /(^|\/)\.git\/objects\//.test(path);
+/**
+ * A file of git's objects, those of a submodule too: its name says its content, so nobody keeps a stamp or a delete of one.
+ * The program has the same rule (`isObject` in app/internal/sync).
+ */
+const OBJECT = /(^|\/)\.git\/((worktrees\/[^/]+\/)?modules\/.+\/)?objects\/([0-9a-f]{2}\/([0-9a-f]{38}|[0-9a-f]{62})|pack\/(?!multi-pack-index)\.?[^/.]*-([0-9a-f]{40}|[0-9a-f]{64})\.[^/]+)$/;
+export const gitObject = (path: string): boolean => OBJECT.test(path);
 
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
@@ -56,9 +61,9 @@ const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numb
 export function parseSigned(v: unknown, bad: (reason: string) => FilesError): ChangeSigned {
   if (!isRecord(v) || !whole(v["format"]) || !whole(v["key"])) throw bad("shape");
   if (v["format"] !== SIGNED_FORMAT || v["key"] !== 0) throw new FilesError("not_supported", "this hub does not know the format of the signature", { capability: "signed" });
-  const { by, list, before, stamp, sig } = v;
-  if (typeof by !== "string" || !DEVICE.test(by) || !whole(list) || !whole(before) || !whole(stamp) || typeof sig !== "string" || !SIG.test(sig)) throw bad("shape");
-  return { format: SIGNED_FORMAT, key: 0, by, list, before, stamp, sig };
+  const { by, list, chain, before, stamp, sig } = v;
+  if (typeof by !== "string" || !DEVICE.test(by) || !whole(list) || typeof chain !== "string" || !CHAIN.test(chain) || !whole(before) || !whole(stamp) || typeof sig !== "string" || !SIG.test(sig)) throw bad("shape");
+  return { format: SIGNED_FORMAT, key: 0, by, list, chain, before, stamp, sig };
 }
 
 const forbidden = (message: string, reason: "unsigned" | "writer" | "rights") => new FilesError("forbidden", message, { reason });
@@ -82,7 +87,9 @@ export function checkSigned(list: MachineList | null, p: FilesPrincipal, changes
   if (signs.includes(undefined) || changes.some((c) => c.op === "delete" && c.recursive === true)) {
     throw new FilesError("invalid_request", "each change names one path and is signed", { field: "changes", reason: "unsigned" });
   }
-  if (signs.some((s) => s!.stamp <= s!.before)) throw new FilesError("invalid_request", "a stamp is above the one before it", { field: "signed", reason: "stamp" });
+  // A server gives no number that nobody gets above.
+  const most = me.kind === "server" ? 2 * DEFAULTS.stampClockMaxMs : Infinity;
+  if (signs.some((s) => s!.stamp <= s!.before || s!.stamp > most)) throw new FilesError("invalid_request", "a stamp is above the one before it, and not too high", { field: "signed", reason: "stamp" });
 }
 
 /** files-api.md §8.10: a server gets files only when the list gives it them. A computer that no list names yet may read. */

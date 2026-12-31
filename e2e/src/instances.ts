@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { ControlClient, type DaemonStatus } from "./control.ts";
 import { homeEnv, MAX_SOCKET_PATH } from "./paths.ts";
-import { bigFilesEnv, switchEnv } from "./position.ts";
+import { awakeEnv, bigFilesEnv, switchEnv } from "./position.ts";
 import type { BootstrapResult } from "./phone.ts";
 import type { Npm } from "./npm-stand-in.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
@@ -29,8 +29,8 @@ export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
 /** The agent of a device's sessions: the fake one, or `noAgent` where Lunafold runs no sessions of its own. */
 const agentEnv = (o: { binaries: Binaries; noAgent?: string[] }): Record<string, string> =>
   o.noAgent === undefined
-    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), ...switchEnv() }
-    : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent), ...bigFilesEnv() };
+    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), ...switchEnv(), ...awakeEnv() }
+    : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent), ...bigFilesEnv(), ...awakeEnv() };
 
 /** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
 const ACP_ADAPTER_SPEC = "@agentclientprotocol/claude-agent-acp@0.118.1";

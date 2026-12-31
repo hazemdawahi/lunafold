@@ -279,7 +279,7 @@ export async function threeLinesOfFive(page: Page, mock: MockClient): Promise<vo
   await expect.poll(() => jobNames(page)).toEqual(["npm run import", "npm run migrate", "pytest", "npm run build", "python train.py"]);
   await expect(page).toHaveURL(/\/(#\/)?$/);
   // Only what runs or waits can be stopped.
-  await expect(jobs(page).getByRole("button", { name: /^Stop / })).toHaveCount(4);
+  await expect(jobs(page).getByText("To stop it, on a computer:")).toHaveCount(4);
   await part(page, "Running now").getByRole("button", { name: "Show less", exact: true }).click();
   await expect(jobs(page)).toHaveCount(3);
   await noSidewaysScroll(page);

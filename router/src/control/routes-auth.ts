@@ -202,6 +202,8 @@ async function bootstrap(req: Req) {
     if (dep === null) throw new FilesError("invalid_state", "nothing to recover: the deployment is not set up", { state: "not_bootstrapped" });
     if (used.includes(hash)) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
     const those = optStr(b, "passkeys", { pattern: /^(none|delete)$/ });
+    // Without `passkeys` it takes over, which setup does for `--recover` alone. "none" says that nobody has begun here.
+    if (those === "none" && app.trustList() !== null) throw new FilesError("invalid_state", "a computer of this deployment made its list of machines", { state: "listed" });
     if (those === "none" && passkeys(app).length > 0) {
       throw new FilesError("invalid_state", "somebody has a passkey of this deployment", { state: "passkey_exists" });
     }

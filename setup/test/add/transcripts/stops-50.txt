@@ -28,19 +28,6 @@
 
 == hub_refused
     Asking your hub, a few seconds
-    Connecting to build-box, a few seconds
-    Looking at build-box, a few seconds
-  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
-    memory. Docker is missing.
-    build-box gets all your projects (31
-    projects, 2.1 GB), without their .env
-    values. Private projects stay where they
-    are.
-    Lunafold sets up Docker on build-box. Your
-    provider bills this server.
-    Press Enter to go on, or type ? to see every
-    change: (Enter)
-    Preparing build-box, a few seconds
   × Your hub did not take this server:
     Cloudflare's daily limit is reached until
     midnight UTC.
@@ -53,8 +40,9 @@
   ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
     memory.
   × Your hub knows build-box, but this server
-    lost its key. Remove build-box on your
-    dashboard, then add it again.
+    lost its key. Remove it with
+    `lunafold remove build-box`, then add it
+    again.
 (1)
 
 == no_name
@@ -173,6 +161,10 @@
   ✓ Docker runs on build-box.
     Downloading Lunafold to build-box. This
     takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
     Starting Lunafold on build-box, a few
     seconds
     Waiting for build-box in your hub. This

@@ -566,6 +566,7 @@ describe("an older or a failing hub", () => {
     const first = await ok(await worn("the token", () => enroll(line.code, claim)), 201);
     const his = await ok(code(admin, OLD), 201);
     const again = await ok(await worn("an admin's code", () => enroll(his.code)), 201);
+    await ok(call("POST", `/v1/devices/${again.device.deviceId}/whole-folder`, admin), 204);
     expect([again.device.deviceId, await works(again.token)]).toEqual([first.device.deviceId, true]);
     await ok(await worn("a removal", () => remove(first.device.deviceId)), 204);
     // A computer goes with its codes, or stays with them.

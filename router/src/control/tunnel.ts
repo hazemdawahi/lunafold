@@ -6,6 +6,7 @@ import { FilesError } from "../../../contracts/ts/src/files-service.ts";
 import { utcDay } from "../lib/clock.ts";
 import { ulid } from "../lib/ids.ts";
 import type { App } from "./app.ts";
+import { refusal } from "./launch.ts";
 import type { Principal } from "./types.ts";
 import { RATE_WINDOW_MS } from "./ws.ts";
 
@@ -56,6 +57,7 @@ export class Tunnels {
       if (relay === null) throw new FilesError("forbidden", "the two computers have no transfer");
       return relayTag(relay.to, relay.from);
     }
+    if (!app.awake("ports")) throw refusal("ports");
     if (!app.forwards.shares(deviceId, peer)) throw new FilesError("forbidden", "the two devices share no forwarded port");
     return `tun:${laptop ? `${deviceId}.${peer}` : `${peer}.${deviceId}`}`;
   }

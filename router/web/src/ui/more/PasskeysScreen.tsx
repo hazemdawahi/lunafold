@@ -149,7 +149,7 @@ function DeletePasskey({ p, current, knownAlone, onDone, onClose }: { p: Passkey
           </ActionButton>
         }
       >
-        <Sentence text="Without one you get back in only from your computer, with `npx lunafold init --recover`. That signs out every machine, browser and file app." />
+        <Sentence text={`Without one you get back in only from your computer, with \`npx lunafold init --recover\`. That signs out every machine${app.get().status?.awake?.includes("file_apps") ? ", browser and file app" : " and browser"}.`} />
       </Question>
     );
   }

@@ -84,10 +84,7 @@ export function syncSentence(sync: DeviceSync | undefined, { spaces, named, noRo
       // What moves is there in a moment, most of the time.
       return moving(up, sync.down, locale) + (now - (lastSyncAt ?? now) >= D.webRefusedShowAfterMs ? last : "");
     case "paused":
-      if (sync.pausedReason === "space_too_large") {
-        const { noRoom: room } = sync;
-        return room ? `It has too little room: your projects are ${formatBytes(room.spaceBytes)}, and it has ${formatBytes(room.freeBytes)} free, of which Lunafold fills at most ${D.machineSpaceMaxPercent} %.` : `${the} is too big for its disk.`;
-      }
+      if (sync.pausedReason === "space_too_large") return `${the} is too big for its disk.`;
       return `Sync is paused there${pausedUntil ? ` until ${momentWords(pausedUntil, now, locale)}` : ""}.${last}`;
     case "folder_missing":
       // His first screen leads here, so it says what to do.

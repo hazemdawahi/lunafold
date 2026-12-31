@@ -1,6 +1,7 @@
 // Device and viewer WebSockets on the DO (stream.md §1–§6, §11), with the hibernation API.
-import { DEFAULTS, PROTOCOL_VERSION, TUNNEL_SUBPROTOCOL, WS_SUBPROTOCOL, type Continuation } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, PROTOCOL_VERSION, TUNNEL_SUBPROTOCOL, WS_SUBPROTOCOL, type Continuation, type MessageType } from "../../../contracts/ts/src/index.ts";
 import { FilesError } from "../../../contracts/ts/src/files-service.ts";
+import { SLEEPING_MESSAGES } from "../../../contracts/ts/src/launch.ts";
 import { errorBodyOf, errorResponse, networkOf, toFilesError } from "../lib/http.ts";
 import { canonicalJson, isRecord, utf8Bytes } from "../lib/json.ts";
 import type { App } from "./app.ts";
@@ -12,6 +13,7 @@ import type { NsRow } from "./files/engine.ts";
 import type { OutMsg, Screen, SocketInfo } from "./hub.ts";
 import { knowsJobs } from "./jobs.ts";
 import { knowsKeep } from "./keep.ts";
+import { refusal } from "./launch.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { takeKeyResult, takeOffState, takeResult } from "./power/checks.ts";
 import { isOwnServer, sendPlans } from "./power/host.ts";
@@ -195,6 +197,10 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
   if (type === "hello") return deviceHello(app, ws, info, m, needId(id), at);
   const d = deviceOf(app, info);
   if (!app.sessionsOn && !takenWhileOff(d.kind, m)) return;
+  if (app.hub.sleeps(type)) {
+    if (id === null) return;
+    throw refusal(SLEEPING_MESSAGES[type as MessageType]!);
+  }
   refuseWordWithoutYes(d, type);
   const c: Conn = { device: d, instanceId: info.instanceId };
   const ss = app.sessions;
@@ -324,7 +330,7 @@ function deviceMessage(app: App, ws: WebSocket, info: SocketInfo, m: Record<stri
     case "job.ended": {
       if (!knowsJobs(d)) throw new FilesError("forbidden", `${type} does not come from this device`);
       const msgId = needId(id);
-      app.run(() => app.jobs.keepEnd(d.deviceId, m, at));
+      app.run(() => app.jobs.ended(d.deviceId, m, at));
       return ack(app, ws, msgId);
     }
     // data-moves.md §3. In no transaction around it: the records store each part themselves.
@@ -377,7 +383,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
     d.os = typeof m["os"] === "string" ? m["os"].slice(0, 16) : d.os;
     d.arch = typeof m["arch"] === "string" ? m["arch"].slice(0, 16) : d.arch;
     d.paths = isRecord(m["paths"]) ? (m["paths"] as never) : d.paths;
-    d.capabilities = Array.isArray(m["capabilities"]) ? [...new Set(m["capabilities"].filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 64))].slice(0, DEFAULTS.deviceCapabilitiesMax) : [];
+    d.capabilities = Array.isArray(m["capabilities"]) ? app.devices.known([...new Set(m["capabilities"].filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 64))].slice(0, DEFAULTS.deviceCapabilitiesMax)) : [];
     setAgents(app, d, m["agents"], at);
     if (d.kind === "machine") {
       // stream.md §5 (D-133): `setup: "running"` until the runner's set-up has ended in that process. A reconnect of
@@ -432,7 +438,7 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
       settings: app.settings(),
       caps: app.caps,
       spaces: app.files.spaces(),
-      leases,
+      leases: app.awake("agent_state") ? leases : [],
       heads,
       laptopPaths: d.kind === "machine" ? (primary?.paths ?? null) : null,
       owner: ownerProof(app, at),
@@ -459,8 +465,8 @@ function deviceHello(app: App, ws: WebSocket, info: SocketInfo, m: Record<string
   });
 }
 
-/** The namespaces whose position `d` may know: without sessions of our own a server hears of no agent's (stream.md §5.1). */
-const heardOf = (app: App, d: StoredDevice): NsRow[] => app.files.namespaces().filter((n) => app.sessionsOn || d.kind === "laptop" || !isAgentNs(n.id));
+/** The namespaces whose position `d` may know: without sessions of our own a server hears of no agent's (stream.md §5.1), and in this version nobody does. */
+const heardOf = (app: App, d: StoredDevice): NsRow[] => app.files.namespaces().filter((n) => !isAgentNs(n.id) || (app.awake("agent_state") && (app.sessionsOn || d.kind === "laptop")));
 
 /** modes.md §8: the oldest server is the machine of the lifecycle and of the sessions. The others have a state of their own. */
 const isTheMachine = (app: App, d: StoredDevice): boolean => app.devices.machine()?.deviceId === d.deviceId;
@@ -538,7 +544,7 @@ function deviceStatus(app: App, ws: WebSocket, d: StoredDevice, status: unknown,
   // Nothing rings at the end of a job (D-833): the `rings` of this answer would go to `notify.jobEnded`. On a day without
   // free rows the list waits for the next status, as all that is stored does.
   let listed = false;
-  if (knowsJobs(d)) app.db.note(() => void (listed = app.jobs.report(d.deviceId, status["jobs"], at).changed));
+  if (knowsJobs(d)) app.db.note(() => void (listed = app.jobs.reported(d.deviceId, status, at).changed));
   const info = app.hub.info(ws)!;
   // On a day without free rows the report still counts: that its files cannot go up today is what it says (D-504).
   if (at - info.savedAt >= wait && app.db.note(() => app.devices.save(d))) app.hub.setInfo(ws, { ...info, savedAt: at });
