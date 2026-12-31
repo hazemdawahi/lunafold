@@ -21,6 +21,8 @@ import (
 
 func device() bool { return false }
 
+func keepsDevice() bool { return false }
+
 const (
 	aLine     = `echo ran>>"%STARTS%"`
 	moves     = "echo 1 > result.txt & move moved.txt new.txt >nul"
@@ -205,4 +207,35 @@ func TestWindowsWhenAFileChanged(t *testing.T) {
 	if _, _, err := timesOf(file + "-gone"); err == nil {
 		t.Fatal("a file that is not there")
 	}
+}
+
+// A program has a file of the project open, so the newer one cannot take its place: the command does not run with the old one. Once the
+// program let go, the next start runs.
+func TestWindowsAFileThatAProgramHolds(t *testing.T) {
+	w := pc(t)
+	file := filepath.Join(w.space, "search-model", "config.yaml")
+	must(t, os.WriteFile(file, []byte("old"), 0o600))
+	name, err := windows.UTF16PtrFromString(file)
+	must(t, err)
+	open := func(access, share uint32) (windows.Handle, error) {
+		return windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, 0, 0)
+	}
+	w.refused = func(string) (path, rule string) { // as the file sync finds out: the file cannot give its name away
+		h, err := open(windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
+		if err == nil {
+			windows.CloseHandle(h)
+			return "", ""
+		}
+		return "search-model/config.yaml", "in_use"
+	}
+	holder, err := open(windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
+	must(t, err)
+	w.begin()
+	defer w.end()
+	id := w.starts()
+	eventually(t, "the start ends", func() bool { return w.note(id).State == ended })
+	w.notStarted(id, files, "gpu-box could not write config.yaml, so it has an older one. A program there has it open. Close that, then run it again.")
+	must(t, windows.CloseHandle(holder))
+	w.comes(w.starts())
+	w.ran(1)
 }

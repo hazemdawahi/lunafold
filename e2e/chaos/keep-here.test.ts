@@ -6,6 +6,7 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { Signed } from "../../contracts/ts/src/index.ts";
 import type { Laptop } from "../src/instances.ts";
 import { Keeping, MARKS, put, SYNC_MS, synced, tree } from "../src/kept-world.ts";
 import { find, sha256 } from "../src/markers.ts";
@@ -130,7 +131,14 @@ describe.skipIf(gate.binaries === null)("a program is killed during a click", ()
       const p = await keeping.line(clicked, folder).catch(() => undefined);
       return p !== undefined && p.place !== "here" && p.place !== "elsewhere";
     };
-    await clicks(() => keeping.syncAgain(clicked, folder), syncs, kill("sync again"));
+    // His yes is there before the click, so the kill falls into the click itself. One that was used, or whose program died, is given again.
+    let yes: Signed | null = await keeping.yesToSync(clicked, folder);
+    const again = async () => {
+      const said = yes ?? (await keeping.yesToSync(clicked, folder));
+      yes = null;
+      await keeping.clickSyncAgain(clicked, folder, said);
+    };
+    await clicks(again, syncs, kill("sync again"));
     const text = (x: string) => sha256(Buffer.from(x));
     const all = await keeping.same(open, (f) => f["b.md"] === text(`${secret} on the second\n`) && f["server.md"] !== undefined && (by === "second" || f["first.md"] !== undefined));
     expect(Object.keys(all).filter((p) => CONFLICT_COPY.test(p)), "each file was changed on one side").toEqual([]);

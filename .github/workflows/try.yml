@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go vet ./internal/sync   go test -count 1 -timeout ", "os": "ubuntu-24.04", "run": "cd app && go vet ./internal/sync && go test -count=1 -timeout 30m ./internal/sync 2>&1 | grep -v \"^\\(=== \\|ok\\)\" | tail -80; exit ${PIPESTATUS[0]}", "shell": "bash"}, {"name": "linux 2: make contracts 2 1   tail -15  c PIPESTATUS 0  cd app  P ./i", "os": "ubuntu-24.04", "run": "make contracts 2>&1 | tail -15; c=${PIPESTATUS[0]}; cd app; P=\"./internal/contract/... ./internal/runtime/... ./internal/jobs/tools ./cmd/lunafold\"; for s in windows darwin; do GOOS=$s go vet ./internal/sync $P || c=1; done; go test -count=1 -timeout 25m $P 2>&1 | grep -E \"^(ok|FAIL|---|    ---|panic)|_test.go\" | tail -80; [ ${PIPESTATUS[0]} = 0 ] || c=1; exit $c", "shell": "bash"}, {"name": "linux 3: cd app  c 0 red    if out go test -count 1  1  -run  2  2 1 ", "os": "ubuntu-24.04", "run": "cd app; c=0\nred() { if out=$(go test -count=1 \"$1\" -run \"$2\" 2>&1); then echo \"NOT RED: $3\"; c=1; else echo \"== red: $3\"; echo \"$out\" | grep -E \"^ *--- FAIL|_test.go|declared|cannot\" | cut -c1-300 | head -14; fi; git checkout -q . 2>/dev/null; }\ngit config user.email t@example.com; git config user.name t; git add -A >/dev/null 2>&1; git commit -qm base >/dev/null 2>&1; git status --short | head -3\nsed -i \"s/^var IgnoredAgentFiles = false/var IgnoredAgentFiles = true/\" internal/contract/pathrules.go; git diff --stat | tail -1; red ./internal/sync \"TestWhatGitIgnoresStaysWithoutAnException\" \"force-includes awake\"\nsed -i \"s/ && !inGit(p) {/ \\&\\& p != \\\"\\\" {/\" internal/sync/signed_say.go; git diff --stat | tail -1; red ./internal/sync \"TestManyDeletesBesideGit\" \"a device counts .git\"\nsed -i \"s/ && !isGitPath(p) {/ \\&\\& p != \\\"\\\" {/\" internal/contract/fakes/storage.go; git diff --stat | tail -1; red ./internal/contract/fakes \"TestTheGuardLeavesOutGitFiles\" \"the fake hub counts .git\"\nsed -i \"/e.sayKeys(out)/d\" internal/sync/diff.go; git diff --stat | tail -1; red ./internal/sync \"TestAKeyThatGoesIsNamedAfterARestart\" \"not named after a restart\"\ncd ../router && npm ci >/dev/null 2>&1; sed -i \"s/n.tracked_files - (n.git_files ?? 0)/n.tracked_files/\" src/control/files/engine.ts; git diff --stat | tail -1; if npx vitest run test/signed-changes.test.ts -t \"beside a repository\" > /tmp/v.txt 2>&1; then echo \"NOT RED: hub\"; c=1; else echo \"== red: the hub counts .git\"; grep -E \"FAIL|Tests|Assertion\" /tmp/v.txt | head -8; fi\nexit $c", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
