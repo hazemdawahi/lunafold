@@ -1,5 +1,9 @@
 # server-projects.md: a server gets the projects that are used there
 
+**Asleep.** A server holds the whole folder (whole-folder.md). What stands here is the rule of a list of projects, which
+`contract.ServerProjectLists` turns on. It is false in every build, and only the tests of this code turn it on. The rest
+of this file, and what other files say of a server's list, holds while it is on.
+
 Implemented by A1 (`app/internal/sync/used*.go`, `outside.go`), A3 (`runtime/datasync`, `runtime/node`,
 `runtime/runner/values.go`) and B1 (`router/src/control/files/within.ts`). Sources: DECISIONS.md D-1050 to D-1059;
 state.md §2, §6, §8 to §12, §17.
@@ -8,7 +12,7 @@ A computer has the whole linked folder. A server has the projects that a job ran
 no file, no record and no name. It keeps one list of them, on its own disk, in the sync database. It writes the list
 itself, a new server's list is empty, and there is no setting, command or question for it.
 
-**Where it holds:** on a machine whose node has no sessions of Lunafold's own (`BackgroundOnly`, D-1080).
+**Where it holds:** with `contract.ServerProjectLists`, on a machine whose node has no sessions of Lunafold's own (`BackgroundOnly`, D-1080).
 `SyncDeps.OnlyUsed` says so to the syncer. Everywhere else, on every computer and on a server with sessions, the
 device has the whole linked folder and there is no list. A server that has records of a space and no list yet takes
 the linked folder itself (`""`) as its list, so what it has stays.
@@ -237,3 +241,18 @@ file outside the list can still reach a server in `lock.changed`, in `GET /v1/st
 `from`, and in the owner's own `neverSyncOverrides`. A folder that a computer keeps and that the router has is named to
 every device, a server too (keep-here.md §6). The environment values of a project go by the owner's yes and not by
 the list: `files`, `yeses` and `ended` of values.md §6.1 can name one that the server does not have.
+
+## 8. This version: every server has the whole folder
+
+**§1 to §7 are asleep.** Their code and tests stay, and no machine of this version uses a list of projects. A trusted server has the whole
+linked folder, without the folders that stay on one computer (keep-here.md). With signed changes (trust.md, state.md §18):
+
+- **The list of machines says it in one field,** `files: "all"`, given with the owner's yes. A server without it gets no index, no feed and no piece, and no change
+  of it counts. One that was connected before gets nothing more by itself.
+- **It has everything or nothing.** `SyncDeps.OnlyUsed` is false on every machine. A server asks without `within` and reports no `projects`. When it has no room for the
+  folder (`machineSpaceMaxPercent`) it takes nothing and says so (`space_too_large`). It looks at its disk every `rootLookIntervalMs`, and takes the folder by itself once
+  there is room.
+- **What it may do:** change files in the folder, signed with its own key. **What it may not:** change anything in a folder that stays on a computer, send
+  `neverSyncOverride`, sign for another machine, start a command elsewhere, change the list, or have `.env` values without a yes of their own.
+- **Its deletes** are those of a machine with the whole folder: §5 is not asked, and state.md §18.7 holds many deletes back on the server itself.
+- The hub keeps a server without `files` out. That is a wall against a server in the wrong hands, not against the hub, which can read all files anyway.

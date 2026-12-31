@@ -98,7 +98,9 @@ func TestGitWalkFindsWhatGitFinds(t *testing.T) {
 			d.gitIn(dir, "gc", "-q")
 			same("packed")
 			d.write(dir+"/c1.txt", "put away\n")
-			d.gitIn(dir, "stash", "-q")
+			if out, err := d.tryGit(dir, "stash", "-q"); err != nil && format == "sha1" { // git 2.43 cannot do it with sha256
+				t.Fatal(out)
+			}
 			d.gitIn(dir, "worktree", "add", "-q", "--detach", "../../tree-"+dir, "side")
 			if out, err := d.tryGit("../tree-"+dir, "commit", "-q", "--allow-empty", "-m", "without a branch"); err != nil {
 				t.Fatal(out)
