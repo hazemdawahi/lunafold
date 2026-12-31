@@ -59,11 +59,39 @@ type applyItem struct {
 	closed bool
 	// stood: something stood at the path when this was first decided, also when it is out of the way by now (D-707).
 	stood bool
+
+	signedItem
+}
+
+// signedItem is what the door says of a change (useSigned).
+type signedItem struct {
+	signed *contract.ChangeSigned // of a delete; an entry has its own
+	now    bool                   // it is what the hub has there now: from the index
+	absent bool                   // the hub has neither an entry nor a signed delete there. It lands nowhere
+	// trusted: the person said yes to it (--recover). It has no signature that counts, and K does not move for it.
+	trusted bool
+	k       known // what this device knows of the path when it is here
+	// keep: what is here goes into kept/files first. both: it becomes a conflict copy first, also when it did not change here; was is the
+	// version that it is then. know: it is here already, and only the record and K move.
+	// ofServer: a server wrote it. hidden: its writer may not have known what is here (step.Hidden).
+	keep, both, know, ofServer, hidden bool
+	was                                known
+	// leaves: an object of git that is not needed stays on this disk all the same.
+	leaves bool
+	then   []applyItem // later changes of the path that did not see this one: each comes after the one before it
 }
 
 func (it applyItem) isDir() bool { return it.entry != nil && it.entry.Kind == contract.EntryDir }
 
-func (e *engine) pullDue() bool { return e.pullForced || e.headSeq() > e.feedPos || e.lossDue() }
+func (e *engine) pullDue() bool {
+	if e.signs() && e.s.id.known() { // before the welcome the look at the folder comes first, and says what waits
+		e.loadSent() // what was sent last and never answered is looked for in the feed first
+	}
+	e.mu.Lock()
+	lower := e.lower
+	e.mu.Unlock()
+	return e.pullForced || e.headSeq() > e.feedPos || e.lossDue() || e.anew || lower || e.meta.Last.Seq > 0 && e.newWelcome()
+}
 
 // pull reads the change feed from the last position and applies it page by page; feed_expired
 // re-lists the index (state.md §6). A forced pull that fails stays forced for the next round.
@@ -80,21 +108,61 @@ func (e *engine) pull(ctx context.Context) (err error) {
 		}()
 	}
 	e.mu.Lock()
-	behind := e.head > e.known
+	behind, lower := e.head > e.known, e.lower
+	e.lower = false
 	e.mu.Unlock()
+	if lower {
+		defer func() {
+			if err != nil {
+				e.pullForced = true
+			}
+		}()
+	}
 	if behind {
 		e.publish()
 	}
-	for {
+	if err := e.listsNow(ctx); err != nil {
+		return err
+	}
+	since, check := e.feedPos, e.newWelcome() && e.meta.Last.Seq > 0
+	if check {
+		since = min(since, e.meta.Last.Seq-1)
+	}
+	if e.signs() {
+		at := e.s.id.welcomeAt()
+		defer func() {
+			if err == nil {
+				e.checkedAt.Store(at)
+			}
+		}()
+	}
+	if e.anew {
+		return e.relist(ctx, false)
+	}
+	for ; ; since = e.feedPos {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		page, err := e.s.deps.Storage.Changes(cctx, e.ns, e.feedPos, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
+		page, err := e.s.deps.Storage.Changes(cctx, e.ns, since, contract.ChangesOptions{Limit: contract.PageMax, Within: e.within()})
 		cancel()
 		if contract.IsCode(err, contract.CodeFeedExpired) {
-			e.log.Info("change feed expired; listing the index again", "since", e.feedPos)
+			e.log.Info("change feed expired; listing the index again", "since", since)
+			e.compareSoon()
 			return e.relist(ctx, false)
 		}
 		if err != nil {
 			return err
+		}
+		if e.signs() && page.Head < e.feedPos {
+			return e.relist(ctx, false)
+		}
+		if check {
+			same, reached := e.meta.Last.in(page)
+			if reached && !same { // its number is higher again, and what was written in between has numbers that this device has passed
+				e.hubWentBack(0)
+				e.anew = true
+				return e.relist(ctx, false)
+			}
+			check = !reached
+			page.Changes = slices.DeleteFunc(page.Changes, func(r contract.ChangeRecord) bool { return r.Seq <= e.feedPos })
 		}
 		e.noteHead(page.Head)
 		cut := slices.IndexFunc(page.Changes, e.takesAway)
@@ -105,14 +173,17 @@ func (e *engine) pull(ctx context.Context) (err error) {
 		var items []applyItem
 		last := e.feedPos
 		for _, rec := range page.Changes {
-			e.answered(rec)
-			e.deletesAnswered(rec)
+			if !e.signs() { // the door knows this device's own changes
+				e.answered(rec)
+				e.deletesAnswered(rec)
+			}
 			for _, it := range rec.Items {
 				end := it.WasData
 				if it.Entry != nil {
 					end = it.Entry.WasData
 				}
-				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: it.Op, entry: it.Entry, writer: rec.DeviceID, block: true, end: versionOf(end)})
+				items = append(items, applyItem{seq: rec.Seq, path: it.Path, op: e.saidOp(it), entry: it.Entry, writer: rec.DeviceID, block: true, end: versionOf(end),
+					signedItem: signedItem{signed: it.Signed}})
 			}
 			last = max(last, rec.Seq)
 		}
@@ -121,6 +192,9 @@ func (e *engine) pull(ctx context.Context) (err error) {
 			return err
 		}
 		e.feedPos = last
+		if n := len(page.Changes); n > 0 && e.signs() && page.Changes[n-1].Seq >= e.meta.Last.Seq {
+			e.meta.Last, e.metaDirty = recordOf(page.Changes[n-1]), true
+		}
 		if !page.HasMore && len(page.Changes) == 0 {
 			e.feedPos = max(e.feedPos, page.Head)
 		}
@@ -174,6 +248,9 @@ func (e *engine) advanceApplied() {
 	for p := range e.refetch {
 		held[p] = 0 // the index says which version it is
 	}
+	for p := range e.stand.still {
+		held[p] = 0
+	}
 	for p, it := range e.deferred {
 		if held[p] = it.seq; it.block {
 			target = min(target, it.seq-1)
@@ -184,6 +261,7 @@ func (e *engine) advanceApplied() {
 	}
 	e.mu.Lock()
 	e.feedSaid, e.heldAt = e.feedPos, held
+	e.shareStill()
 	e.mu.Unlock()
 	e.setApplied(target)
 }
@@ -226,15 +304,26 @@ func (e *engine) materialize(ctx context.Context) error {
 	e.meta.First, e.meta.Fresh = map[string]bool{}, true
 	e.metaDirty, e.fullDue = true, true
 	e.persist()
+	e.compareSoon()
 	return nil
 }
 
 // relist applies the full index: initially, or after feed_expired (then paths the index no longer
 // has are deleted locally the same way the feed would).
+//
+// With a Book what is missing there is no delete: only a signed one is (state.md §18.6).
 func (e *engine) relist(ctx context.Context, initial bool) error {
-	entries, asOf, err := e.listIndex(ctx)
+	if initial {
+		if err := e.listsNow(ctx); err != nil {
+			return err
+		}
+	}
+	entries, gone, asOf, err := e.listAll(ctx)
 	if err != nil {
 		return err
+	}
+	if e.signs() && asOf < e.feedPos {
+		e.hubWentBack(asOf)
 	}
 	if initial && !e.laptop() && e.mine() == nil { // a project was counted before it came (Use)
 		if err := e.checkSpace(entries); err != nil {
@@ -249,25 +338,33 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 			continue
 		}
 		seen[en.Path] = true
-		if r := e.recs[en.Path]; !initial && r != nil && r.Version == en.Version && (r.Data || !en.Data || !e.handing) {
+		if r := e.recs[en.Path]; !initial && r != nil && r.Version == en.Version && (r.Data || !en.Data || !e.handing) && e.isKnown(en) {
 			continue
 		}
 		op := contract.OpPut
 		if en.Kind == contract.EntryDir {
 			op = contract.OpMkdir
 		}
-		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial, end: versionOf(en.WasData)})
+		items = append(items, applyItem{seq: en.Version, path: en.Path, op: op, entry: en, writer: en.DeviceID, initial: initial, end: versionOf(en.WasData),
+			signedItem: signedItem{now: true}})
+	}
+	for i := range gone {
+		seen[gone[i].Path] = true
+	}
+	items = append(items, goneItems(gone, asOf)...)
+	if e.signs() {
+		items = append(items, e.absentItems(seen, asOf)...)
 	}
 	// In a first copy that was cut too: what it wrote is recorded, what it could not write yet waits, and the hub may have
 	// neither any more.
 	for p, r := range e.recs {
-		if r.remote() && !seen[p] {
+		if r.remote() && !seen[p] && !e.signs() {
 			// The index does not say who deleted it: an unknown device counts as a machine.
 			items = append(items, applyItem{seq: asOf, path: p, op: contract.OpDelete, writer: contract.IDPrefixDevice})
 		}
 	}
 	for p, it := range e.deferred {
-		if it.op != contract.OpDelete && !seen[p] {
+		if it.op != contract.OpDelete && !seen[p] && !e.signs() {
 			delete(e.deferred, p)
 			delete(e.noSpace, p)
 		}
@@ -275,6 +372,9 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 	e.meta.Twins, e.metaDirty = nil, true // the index tells it anew
 	e.noteTwins(items)
 	items = slices.DeleteFunc(slices.Clone(items), e.skip)
+	if !e.signs() { // else the door looks at each of them first (applyItems)
+		items = e.leaveStill(items)
+	}
 	items = e.takeMarked(items)
 	if initial {
 		e.setLastError(nil) // the router just answered, so an error from before is over
@@ -290,7 +390,10 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 	for _, p := range e.meta.Coming {
 		e.brought[p] = true
 	}
-	e.feedPos = max(e.feedPos, asOf)
+	e.feedPos, e.anew = max(e.feedPos, asOf), false
+	if e.signs() {
+		e.meta.Last, e.metaDirty = e.recordAt(ctx, asOf), true
+	}
 	e.noteHead(asOf)
 	e.advanceApplied()
 	return nil
@@ -299,7 +402,12 @@ func (e *engine) relist(ctx context.Context, initial bool) error {
 // listIndex reads every index page; asOf is the first page's (later pages are at least as new,
 // and the feed replay from asOf skips what is already applied).
 func (e *engine) listIndex(ctx context.Context) ([]contract.Entry, int64, error) {
-	var out []contract.Entry
+	out, _, asOf, err := e.listAll(ctx)
+	return out, asOf, err
+}
+
+// listAll is listIndex with the signed deletes of the paths that have no entry.
+func (e *engine) listAll(ctx context.Context) (out []contract.Entry, gone []contract.SignedGone, _ int64, _ error) {
 	asOf := int64(-1)
 	cursor := ""
 	for {
@@ -307,95 +415,126 @@ func (e *engine) listIndex(ctx context.Context) ([]contract.Entry, int64, error)
 		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Cursor: cursor, Limit: contract.PageMax, Within: e.within()})
 		cancel()
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		if asOf < 0 {
 			asOf = page.AsOfSeq
 		}
 		out = append(out, page.Entries...)
-		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries) == 0 {
+		gone = append(gone, page.Gone...)
+		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries)+len(page.Gone) == 0 {
 			break
 		}
 		cursor = *page.NextCursor
 	}
-	return out, max(asOf, 0), nil
+	return out, gone, max(asOf, 0), nil
 }
 
-// indexEntry reads one path's current entry (nil when absent).
+// indexEntry reads one path's current entry (nil when absent). With a Book nothing of it is checked: see hubNow.
 func (e *engine) indexEntry(ctx context.Context, p string) (*contract.Entry, error) {
-	cctx, cancel := context.WithTimeout(ctx, opTimeout)
-	defer cancel()
-	within := e.within()
-	if e.notHere(p, true) {
-		within = []string{p} // the .git file of a project that is to come (projectsOf)
-	}
-	page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: p, Limit: 1, Within: within})
-	if err != nil {
-		return nil, err
-	}
-	if len(page.Entries) > 0 && page.Entries[0].Path == p {
-		return &page.Entries[0], nil
-	}
-	return nil, nil
+	en, _, err := e.indexNow(ctx, p)
+	return en, err
 }
 
 // diskFree reads the free space of a root's filesystem (a variable so tests can shrink the disk).
 var diskFree = (*localFS).freeBytes
 
-// checkSpace keeps a machine from materializing a space larger than machineSpaceMaxPercent of the
-// free space (machine.md §1.3, CR-15): the space is paused with space_too_large.
+// checkSpace keeps a machine from materializing a space of which more is missing here than machineSpaceMaxPercent of the
+// free space (machine.md §1.3, CR-15): the space is paused with space_too_large, until there is room (lookForRoom).
 func (e *engine) checkSpace(entries []contract.Entry) error {
-	var total int64
-	for _, en := range entries {
-		if en.Kind == contract.EntryFile && !(en.Data && e.handing) {
-			total += en.Size
-		}
-	}
-	free, err := diskFree(e.fs)
-	if err != nil || total == 0 || total*100 <= free*contract.MachineSpaceMaxPercent {
+	total := e.lacking(entries) // what came of a first copy that was cut has its room already
+	free, room := e.wholeFits(total)
+	if room {
 		return nil
 	}
+	e.noRoomFor, e.noRoomAt = total, e.clock().Now()
 	e.setPaused(string(contract.PausedSpaceTooLarge), time.Time{})
 	return contract.NewError(contract.CodeInsufficientStorage, "sync: the space is too large for this machine").
 		WithDetails(map[string]any{"namespace": e.ns, "pausedReason": string(contract.PausedSpaceTooLarge),
 			"spaceBytes": total, "freeBytes": free, "limitName": "machineSpaceMaxPercent", "spaceId": e.ns})
 }
 
+// wholeFits reports whether a folder of total bytes may come onto this machine, with what is free on its disk.
+func (e *engine) wholeFits(total int64) (free int64, room bool) {
+	free, err := diskFree(e.fs)
+	return free, err != nil || total == 0 || total*100 <= free*contract.MachineSpaceMaxPercent
+}
+
+// lookForRoom ends the pause of checkSpace once the disk has room. The hub is not asked before that, but once in a while: the folder can have
+// become smaller.
+func (e *engine) lookForRoom() {
+	e.mu.Lock()
+	waits := e.paused == string(contract.PausedSpaceTooLarge)
+	e.mu.Unlock()
+	if !waits || e.fs == nil {
+		return
+	}
+	if _, room := e.wholeFits(e.noRoomFor); room || e.clock().Now().Sub(e.noRoomAt) >= e.s.opts.FullRescanInterval {
+		e.setPaused("", time.Time{})
+	}
+}
+
 // entriesOf asks the index for the entries of paths: nil for a path without one.
 func (e *engine) entriesOf(ctx context.Context, paths []string) (map[string]*contract.Entry, error) {
-	entries := map[string]*contract.Entry{}
+	entries, _, err := e.namesOf(ctx, paths)
+	return entries, err
+}
+
+// namesOf is entriesOf with the signed deletes of the paths.
+func (e *engine) namesOf(ctx context.Context, paths []string) (map[string]*contract.Entry, map[string]*contract.SignedGone, error) {
+	entries, gone := map[string]*contract.Entry{}, map[string]*contract.SignedGone{}
 	if len(paths) > 32 {
-		all, _, err := e.listIndex(ctx)
+		all, deleted, _, err := e.listAll(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for i := range all {
 			entries[all[i].Path] = &all[i]
 		}
-		return entries, nil
+		for i := range deleted {
+			gone[deleted[i].Path] = &deleted[i]
+		}
+		return entries, gone, nil
 	}
 	for _, p := range paths {
-		en, err := e.indexEntry(ctx, p)
+		en, g, err := e.indexNow(ctx, p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		entries[p] = en
+		entries[p], gone[p] = en, g
 	}
-	return entries, nil
+	return entries, gone, nil
 }
 
 // fetchPaths materializes the current remote version of paths queued in refetch (conflict copies
 // made, deletes the router did not take, rejected guards, lease-lost edits).
 func (e *engine) fetchPaths(ctx context.Context) error {
 	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
+	for p, force := range e.refetch {
+		if e.isStill(p) { // the router is asked once the command ended
+			e.waitStill(p, stillName{force: force})
+		}
+	}
+	if err := e.listsNow(ctx); err != nil {
+		return err
+	}
 	paths := slices.Sorted(maps.Keys(e.refetch))
-	entries, err := e.entriesOf(ctx, paths)
+	entries, gone, err := e.namesOf(ctx, paths)
 	if err != nil {
 		return err
 	}
 	var items []applyItem
 	for _, p := range paths {
-		en := entries[p]
+		en, writer := entries[p], e.stand.wrote[p]
+		delete(e.stand.wrote, p)
+		if en == nil && e.signs() {
+			it := applyItem{path: p, op: contract.OpDelete, refetch: true, force: e.refetch[p], signedItem: signedItem{now: true, absent: gone[p] == nil}}
+			if gone[p] != nil {
+				it.signed = &gone[p].Signed
+			}
+			items = append(items, it)
+			continue
+		}
 		if en == nil {
 			r := e.recs[p]
 			if end, owed := e.frees[p]; owed && r == nil { // the records of the big files were closed
@@ -403,7 +542,7 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 				continue
 			}
 			if r.observed() { // git's lock was in the way of the delete
-				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, refetch: true, end: e.frees[p]})
+				items = append(items, applyItem{seq: r.Version, path: p, op: contract.OpDelete, writer: writer, refetch: true, end: e.frees[p]})
 				continue
 			}
 			if r != nil {
@@ -417,15 +556,17 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 			op = contract.OpMkdir
 		}
 		force := e.refetch[p]
-		if force && e.reviewable(ctx, p, en.DeviceID) {
+		if force && e.reviewable(ctx, p, en.DeviceID, en) {
 			// Lost to the git authority, but a machine's protected .git file (config, info/**)
 			// still waits for review; the git-authority rule covers only the others (§10.4).
 			force = false
 		}
-		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true, end: versionOf(en.WasData)})
+		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, force: force, refetch: true, end: versionOf(en.WasData),
+			signedItem: signedItem{now: true}})
 	}
 	e.persist() // the list first: while changes are being applied it stays as it was saved (D-702)
 	clear(e.refetch)
+	e.askBelow(items)
 	err = e.applyItems(ctx, items)
 	if err != nil {
 		e.keepWaiting(items)
@@ -437,10 +578,17 @@ func (e *engine) fetchPaths(ctx context.Context) error {
 // reviewable reports whether a change by writer to p waits for review here: a laptop holds a
 // machine's change to a protected path (state.md §10.4), and the change of a web session, an app
 // password or the router to a path that is protected only under this disk's fold: the router
-// compares fold(path), so it asked them for no step-up there (D-114).
-func (e *engine) reviewable(ctx context.Context, p, writer string) bool {
-	if !e.laptop() || !contract.IsProtectedFold(p, e.ruleFold()) {
+// compares fold(path), so it asked them for no step-up there (D-114). en is what comes, nil for a
+// delete. A symlink inside a .git is always protected: git would write through it, into a file
+// anywhere on this computer.
+func (e *engine) reviewable(ctx context.Context, p, writer string, en *contract.Entry) bool {
+	link := en != nil && en.Kind == contract.EntrySymlink && (inGit(p) || inGit(contract.DiskKey(p, e.ruleFold())))
+	if !e.laptop() || !link && !e.protects(p, en == nil) {
 		return false
+	}
+	if e.signs() {
+		computer, _ := e.onList(writer)
+		return !computer
 	}
 	if e.s.devices.machine(ctx, writer, e.deviceID()) {
 		return true
@@ -501,7 +649,10 @@ func (e *engine) keepWaiting(items []applyItem) {
 		if _, waiting := e.deferred[it.path]; waiting || it.path == "" || e.got[it.path] {
 			continue
 		}
-		if r := e.recs[it.path]; it.op != contract.OpDelete && !it.refetch && r != nil && r.Version >= it.seq {
+		if _, still := e.stand.still[it.path]; still {
+			continue
+		}
+		if it.op != contract.OpDelete && !it.refetch && e.hasIt(it) || it.absent {
 			continue
 		}
 		e.deferItem(it)
@@ -595,11 +746,23 @@ func (e *engine) comes(it applyItem) bool {
 }
 
 // applyItems applies remote changes: the last change per path, in .git phase order.
-func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
+func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error) {
 	e.got = map[string]bool{}
-	e.noteTwins(items)
+	e.noteTwins(items) // before the door, which uses nothing of a folder that stays here
+	for _, it := range items {
+		if it.op == contract.OpDelete {
+			e.freePlace(it.path) // also when nothing of it is here: a disk that folds names has the other one at its place
+		}
+	}
+	items, err = e.useSigned(ctx, items)
+	if err != nil {
+		return err
+	}
+	all := items
+	defer e.nameAllNewer(items)
+	defer e.lookAtStashes(items)
 	items = slices.DeleteFunc(slices.Clone(items), e.skip)
-	items, err := e.dropStopping(ctx, e.takeMarked(items))
+	items, err = e.dropStopping(ctx, e.takeMarked(e.leaveStill(items)))
 	if err != nil || len(items) == 0 {
 		return err
 	}
@@ -609,6 +772,7 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 		}
 	}
 	e.leaveRules(items)
+	e.comesBack(items)
 	e.inHand = items
 	defer func() { e.inHand = nil }()
 	e.noFolders = e.onlyBig(items)
@@ -620,8 +784,16 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 	// for room on the disk, so this apply fails like the one whose write found the disk full. A
 	// change from the feed holds the applied position while it waits and needs no failure.
 	full := false
+	// again: what was to be fetched again when it came. Its record can have this version, and no file, so it waits on when this ends early
+	// (D-1368).
+	var again []applyItem
+	defer func() {
+		if err != nil {
+			e.keepWaiting(again)
+		}
+	}()
 	phases := make([][]applyItem, applyPhases)
-	e.gitGoes = map[string]bool{}
+	e.gitGoes, e.gitUnseen, e.gitKept = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i, it := range items {
 		if last[it.path] != i || it.path == "" {
 			e.landed(it)
@@ -640,13 +812,16 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			e.refuseName(it, at, rule)
 			continue
 		}
+		if it.op == contract.OpDelete {
+			_ = e.fs.remove(e.partOf(e.localPath(it.path)), false) // what a cut download of it left serves nobody (state.md §5.5)
+		}
 		if goes, err := e.deletedHere(ctx, it); err != nil {
 			return err
 		} else if goes {
 			continue
 		}
 		if old, ok := e.deferred[it.path]; ok {
-			if old.seq > it.seq {
+			if old.seq > it.seq && !e.signs() {
 				continue
 			}
 			if old.seq == it.seq && e.waits(old) {
@@ -663,14 +838,19 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			}
 			delete(e.deferred, it.path)
 			it.since, it.stood = old.since, old.stood
+			it.refetch = it.refetch || old.refetch
 			if old.seq == it.seq {
 				it.tries, it.next, it.need = old.tries, old.next, old.need
 				it.block = it.block || old.block // the feed's copy of this version still holds the position
 			}
 			// A newer remote version still replaces the losing .git file (gitLoser), unless it is a
 			// change that waits for review itself.
-			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer))
+			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer, it.entry))
+			if old.refetch {
+				again = append(again, it)
+			}
 		}
+		delete(e.meta.Passed, it.path)
 		ph := gitApplyPhase(it)
 		phases[ph] = append(phases[ph], it)
 		if _, inner, _ := gitDirOf(it.path); (namesCommit(inner) || isIndex(inner) || e.isShallow(it.path)) && e.comes(it) {
@@ -679,8 +859,11 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 				e.gitNewer[it.path] = newerGit{it.seq, e.clock().Now()}
 			}
 		}
-		if r := e.recs[it.path]; it.op == contract.OpDelete && it.writer != e.deviceID() && inGit(it.path) && r != nil && (r.Version < it.seq || it.refetch) {
+		if r := e.recs[it.path]; it.op == contract.OpDelete && it.writer != e.deviceID() && inGit(it.path) && r != nil && (r.Version < it.seq || it.refetch || e.signs()) {
 			e.gitGoes[it.path] = true
+			if it.keep {
+				e.gitUnseen[it.path] = it.hidden
+			}
 		}
 	}
 	come := make([]int, applyPhases) // how many of each phase are new here: this device's own commits are not
@@ -708,9 +891,18 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) error {
 			e.showApply(left)
 		}
 	}
+	for _, it := range items {
+		if baseOf(it.path) == "HEAD" {
+			e.askNoMore(ctx, parentOf(it.path))
+		}
+	}
+	e.giveLinks()
 	e.endWarnings()
 	if full {
 		return e.noSpaceError()
+	}
+	if then := e.thenItems(all); len(then) > 0 {
+		return e.applyItems(ctx, then)
 	}
 	return nil
 }
@@ -740,6 +932,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	defer func() { e.applying = false }()
 	locked := map[string]bool{}
 	e.gitStays, e.gitLed = map[string]bool{}, map[string]ledTo{}
+	e.listed = folderNames{}
 	var deletes, gitDeletes, dirs, files []applyItem
 	for _, it := range list {
 		if e.lossAt(it.path) {
@@ -751,7 +944,8 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			e.deferItem(it)
 			continue
 		}
-		if g, inner, ok := gitDirOf(it.path); ok && inner != "" {
+		if inGit(it.path) {
+			g := e.lockedRepo(it.path)
 			l, seen := locked[g]
 			if !seen {
 				l = e.indexLocked(g)
@@ -790,6 +984,22 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 	deepFirst(deletes)
 	deepFirst(gitDeletes)
 	sort.SliceStable(gitDeletes, func(i, j int) bool { return isGitHead(gitDeletes[i].path) && !isGitHead(gitDeletes[j].path) })
+	if f := e.diskFold(); f != contract.FoldNone && len(gitDeletes) > 0 {
+		// "fix" and "Fix" are one place on this disk: what had it goes before what gets it, as in a commit (state.md §5.3, D-1565).
+		gets := map[string]bool{}
+		for _, it := range slices.Concat(dirs, files) {
+			gets[ignoreKey(it.path, f)] = true
+		}
+		var rest []applyItem
+		for _, it := range gitDeletes {
+			if gets[ignoreKey(it.path, f)] {
+				deletes = append(deletes, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		gitDeletes = rest
+	}
 	sort.Slice(dirs, func(i, j int) bool {
 		if depth(dirs[i].path) != depth(dirs[j].path) {
 			return depth(dirs[i].path) < depth(dirs[j].path)
@@ -797,11 +1007,8 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 		return dirs[i].path < dirs[j].path
 	})
 	deletes, files, sets := e.takeSets(deletes, files)
-	for _, it := range deletes {
-		if err := e.applyDelete(ctx, it); err != nil {
-			return err
-		}
-		e.arrived(1)
+	if err := e.applyDeletes(ctx, deletes); err != nil {
+		return err
 	}
 	for i, it := range dirs {
 		if i%landPage == 0 {
@@ -855,8 +1062,9 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 			}
 		}
 	}
+	e.listed = folderNames{} // there is more in it by now
 	for _, it := range gitDeletes {
-		if err := e.applyDelete(ctx, it); err != nil {
+		if err := e.applyDelete(ctx, it, false); err != nil {
 			return err
 		}
 		e.arrived(1)
@@ -873,7 +1081,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
 func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 	defer e.dropStale(it)
 	r := e.recs[it.path]
-	if r != nil && r.Version >= it.seq && !it.refetch {
+	if r != nil && r.Version >= it.seq && !it.refetch && !e.signs() {
 		return true
 	}
 	if en := it.entry; en != nil {
@@ -894,6 +1102,9 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 			}
 			nr.setRemote(en)
 			nr.Never = nr.Never || e.belongsToData(it.path) || e.isLine(it.path)
+			if !e.keepsResult(it, r, nr) {
+				return true
+			}
 			e.setRec(it.path, nr)
 			return true
 		}
@@ -916,7 +1127,7 @@ func (e *engine) precheck(ctx context.Context, it applyItem) bool {
 		e.setRec(it.path, nr)
 		return true
 	}
-	if it.entry != nil && e.needsReview(ctx, it, it.entry.Kind) && !(it.initial && e.onDisk(it)) {
+	if it.entry != nil && !it.know && e.needsReview(ctx, it, it.entry.Kind) && !(it.initial && e.onDisk(it)) {
 		e.addReview(it, reviewProtected)
 		return true
 	}
@@ -968,6 +1179,10 @@ func (e *engine) ruleWaits(ctx context.Context, it applyItem) bool {
 
 // byLaptop reports whether writer is one of the owner's laptops, this one or another.
 func (e *engine) byLaptop(ctx context.Context, writer string) bool {
+	if e.signs() {
+		yes, _ := e.onList(writer)
+		return yes
+	}
 	yes, _ := e.s.devices.computer(ctx, writer, e.deviceID())
 	return yes
 }
@@ -975,7 +1190,7 @@ func (e *engine) byLaptop(ctx context.Context, writer string) bool {
 // ruleWriterUnknown reports a change to a rule file on a laptop while the router has not said yet what kind of device wrote it.
 // The change waits for that word: a review that nobody announces would keep the rules of another laptop out for good.
 func (e *engine) ruleWriterUnknown(ctx context.Context, it applyItem) bool {
-	if !e.laptop() || it.force || !isRuleFile(it.path) || e.s.devices.lister == nil {
+	if !e.laptop() || it.force || !isRuleFile(it.path) || e.s.devices.lister == nil || e.signs() {
 		return false
 	}
 	_, known := e.s.devices.computer(ctx, it.writer, e.deviceID())
@@ -1053,15 +1268,20 @@ func (e *engine) firstRule(it applyItem) bool {
 
 // needsReview: on a laptop, a machine's change to a protected file or symlink waits for `lunafold
 // review` (state.md §10.4). Directories carry no content and apply directly, unless one would
-// replace a file or symlink the laptop has there (or at a name its disk folds the path onto).
+// replace a file or symlink the laptop has there (or at a name its disk folds the path onto), or goes
+// with a repository that waits as a whole: git opens none without its folder refs.
 func (e *engine) needsReview(ctx context.Context, it applyItem, kind contract.EntryKind) bool {
+	en := it.entry
+	if it.op == contract.OpDelete {
+		en = nil
+	}
 	switch {
-	case it.force || !e.reviewable(ctx, it.path, it.writer):
+	case it.force || it.absent || !e.reviewable(ctx, it.path, it.writer, en): // absent: an object that the hub lacks. Nobody changed anything
 		return false
 	case kind != contract.EntryDir:
 		return true
 	case it.op == contract.OpDelete:
-		return false
+		return e.goesWhole(it.path) != ""
 	}
 	st, err := e.lstatPath(it.path)
 	return err == nil && st.Kind != kindNone && st.Kind != kindDir
@@ -1141,7 +1361,7 @@ func (e *engine) retryUnsafe() { e.retryUnsafeIn(nil) }
 // retryUnsafeIn is retryUnsafe for the paths of a list, nil for all.
 func (e *engine) retryUnsafeIn(in *useSet) {
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
-		if _, queued := e.refetch[p]; queued || pathRule(p) != "" || in != nil && !in.has(p, true) {
+		if _, queued := e.refetch[p]; queued || pathRule(p) != "" || in != nil && !in.has(p, true) || e.isStill(p) {
 			continue
 		}
 		if _, waits := e.dbs.waits[p]; waits {
@@ -1207,15 +1427,41 @@ func (e *engine) unsafePath(p string, err error) bool {
 	return true
 }
 
+// applyDeletes takes away what other devices deleted. What somebody saved in the moment in which it went is looked for once, for all of
+// them together (takeOut): the next scan puts it back, and it goes up as a new file.
+func (e *engine) applyDeletes(ctx context.Context, deletes []applyItem) error {
+	names := make(map[string]string, len(deletes)) // on this disk, which their records say
+	defer func() {
+		for p, name := range names {
+			if e.fs.leftAside(name) {
+				e.markDirty(p)
+			}
+		}
+	}()
+	for _, it := range deletes {
+		names[it.path] = e.localPath(it.path)
+		if err := e.applyDelete(ctx, it, true); err != nil {
+			return err
+		}
+		e.arrived(1)
+	}
+	return nil
+}
+
 // applyDelete removes a path the remote deleted, unless it changed locally: then it is kept and
 // committed again with base absent (state.md §8.1).
-func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
+func (e *engine) applyDelete(ctx context.Context, it applyItem, many bool) error {
 	defer e.dropStale(it)
+	defer func() {
+		if _, waits := e.deferred[it.path]; !waits && !e.recs[it.path].remote() && !e.reviewHeld(it.path) {
+			e.took(it) // it is gone from the records, whether the file went or stays as a new one
+		}
+	}()
 	if e.stillHeld(ctx, it) {
 		return nil
 	}
 	r := e.recs[it.path]
-	if r == nil || (r.Version >= it.seq && !it.refetch) {
+	if r == nil || (r.Version >= it.seq && !it.refetch && !e.signs()) {
 		return nil
 	}
 	if !r.observed() || e.rules.keptHome(it.path, r.NSO) || r.Kind == contract.EntryFile && r.Local.Size == 0 && e.partOfBig(it.path) ||
@@ -1226,21 +1472,30 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		e.delRec(it.path)
 		return nil
 	}
+	if other := e.otherName(it.path); other != "" {
+		// Another path has this place on the disk by now: what was deleted is not here any more (D-1565).
+		if e.delRec(it.path); !e.recs[other].observed() {
+			e.markDirty(other)
+		}
+		e.paid(it.path)
+		return nil
+	}
 	led, err := e.objectsLedTo(ctx, it)
 	if err != nil {
 		return err
 	}
-	if e.staysWhole(it, r) || led.stays(it.path) {
+	stays := e.staysWhole(it, r)
+	if !stays && !it.know && e.needsReview(ctx, it, r.Kind) { // the objects of a repository that waits as a whole wait with it
+		e.addReview(it, reviewProtected)
+		return nil
+	}
+	if stays || led.stays(it.path) {
 		e.delRec(it.path)
 		e.markDirty(it.path)
 		return nil
 	}
 	if _, f := objectFile(it.path); led.waits && led.goes[f] {
 		e.deferItem(it)
-		return nil
-	}
-	if e.needsReview(ctx, it, r.Kind) {
-		e.addReview(it, reviewProtected)
 		return nil
 	}
 	cur, err := e.lstatPath(it.path)
@@ -1254,6 +1509,12 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 	if cur.Kind == kindNone {
 		e.delRec(it.path)
 		e.paid(it.path) // deleted here as well
+		return nil
+	}
+	if it.writer == e.deviceID() {
+		// This device's own delete, read once more. What is here came after it, and is a new file (state.md §4.1).
+		e.delRec(it.path)
+		e.markDirty(it.path)
 		return nil
 	}
 	if e.deleteOfSet(ctx, it) {
@@ -1289,7 +1550,12 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 		}
 		return nil
 	}
-	if err := e.letBranchGo(ctx, it.path, "", it.writer); err != nil {
+	if isPackedRefs(it.path) {
+		err = e.packedGoes(ctx, parentOf(it.path), map[string]string{}, it)
+	} else {
+		err = e.letBranchGo(ctx, it.path, "", it.writer)
+	}
+	if err != nil {
 		e.notRemoved(it, err)
 		return nil
 	}
@@ -1311,10 +1577,33 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem) error {
 			return nil
 		}
 	} else {
+		if it.keep {
+			err := e.keepFirst(name)
+			if err == nil && inGit(it.path) && !(it.force && e.goesWhole(it.path) != "") { // after the owner's yes all of it goes: a ref made in there now would hold it
+				err = e.keepShown(ctx, it, nil)
+			}
+			if err != nil {
+				e.log.Warn("what is here could not be kept, so it is not deleted yet", "path", it.path, "err", err)
+				e.deferItem(e.tryLater(it))
+				return nil
+			}
+		}
+		if repo, _ := objectFile(it.path); it.leaves && e.isRepo(repo) {
+			alone := *r
+			alone.Alone = true
+			e.setRec(it.path, &alone)
+			return nil // nothing needs it, and git on this computer clears it away in its own time (state.md §18.11)
+		} else if it.leaves {
+			if err := e.keepObjects(repo); err != nil { // the whole repository goes
+				e.log.Warn("the commits here could not be kept, so they are not deleted yet", "path", it.path, "err", err)
+				e.deferItem(e.tryLater(it))
+				return nil
+			}
+		}
 		if inGit(it.path) {
 			e.objectGoes(it.path)
 		}
-		if err := e.fs.removeSame(name, cur); err != nil {
+		if err := e.fs.removeOld(name, cur, many); err != nil {
 			e.notRemoved(it, err)
 			return nil
 		}
@@ -1416,25 +1705,28 @@ func disposable(name string) bool {
 }
 
 // removeDir removes an empty directory; one holding only system junk (.DS_Store, …) is emptied
-// first. Anything else keeps it.
+// first. Anything else keeps it. The files that just went from it are looked at once more before (takeOut).
 func (e *engine) removeDir(name string) error {
 	err := e.fs.remove(name, true)
 	if err == nil || !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
 		return err
 	}
-	fd, oerr := e.fs.openDir(name, false)
-	if oerr != nil {
-		return err
-	}
-	names, rerr := readDirNames(fd)
-	closeDir(fd)
-	if rerr != nil {
-		return err
-	}
-	for _, n := range names {
-		if !disposable(n) {
-			return err
+	in := func() ([]string, error) {
+		fd, err := e.fs.openDir(name, false)
+		if err != nil {
+			return nil, err
 		}
+		defer closeDir(fd)
+		return readDirNames(fd)
+	}
+	stays := func(n string) bool { return !disposable(n) }
+	names, rerr := in()
+	if slices.ContainsFunc(names, isAside) && !slices.ContainsFunc(names, func(n string) bool { return stays(n) && !isAside(n) }) {
+		e.fs.dropTaken(true)
+		names, rerr = in()
+	}
+	if rerr != nil || slices.ContainsFunc(names, stays) {
+		return err
 	}
 	for _, n := range names {
 		if rerr := e.fs.remove(joinPath(name, n), false); rerr != nil {
@@ -1462,7 +1754,11 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 		e.deferItem(it)
 		return nil
 	}
-	if e.heldByAnother(it, cur) {
+	if e.heldByAnother(it, cur) { // before what is here counts as this path's
+		return nil
+	}
+	if it.know && cur.Kind != kindDir {
+		e.recordKnown(ctx, it, cur, name)
 		return nil
 	}
 	if cur.Kind == kindNone && e.noFolders[it.path] {
@@ -1485,7 +1781,12 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 				e.deferItem(it)
 				return nil
 			}
-			e.delRec(old)
+			e.listed = folderNames{}
+			for q, r := range e.recs {
+				if q == old || isUnder(q, old) && r.left() { // it was left there for what is in it, which has the new name now
+					e.delRec(q)
+				}
+			}
 		}
 	}
 	// The folder that was here went from this disk, and another device wrote its entry since: another one is there now.
@@ -1493,8 +1794,15 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 	if cur.Kind != kindDir {
 		if cur.Kind != kindNone {
 			switch {
-			case e.asSynced(it.path, cur, r):
-				if err := e.fs.removeSame(name, cur); err != nil {
+			case e.asSynced(it.path, cur, r) && (!it.both || inGit(it.path)):
+				err := error(nil)
+				if it.keep {
+					err = e.keepFirst(name)
+				}
+				if err == nil {
+					err = e.fs.removeSame(name, cur)
+				}
+				if err != nil {
 					e.notRemoved(it, err)
 					return nil
 				}
@@ -1512,7 +1820,11 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 					return nil
 				}
 			default:
-				if _, err := e.conflictCopyLocal(it.path); err != nil {
+				stays, err := e.copyFor(it, cur)
+				if err == nil && stays { // the copy is there already
+					err = e.fs.removeSame(name, cur)
+				}
+				if err != nil {
 					if !kept(err) {
 						e.notMoved(it, err)
 					}
@@ -1544,14 +1856,19 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
 type dlJob struct {
 	it     applyItem
 	name   string
-	expect localStat // the local stat to find right before the rename; kindNone = absent
-	data   []byte    // content read ahead (.git refs and index, .git files)
-	rules  *ownRules // what this machine puts back into a rules file (putBack)
+	expect localStat  // the local stat to find right before the rename; kindNone = absent
+	packed *localStat // of a ref: the packed-refs that beforeGit read for it (packedStill)
+	from   string     // the file whose pieces serve again, when it is not name (state.md §5.5)
+	data   []byte     // content read ahead (.git refs and index, .git files)
+	rules  *ownRules  // what this machine puts back into a rules file (putBack)
 	st     localStat
 	small  bool // git's small file stands for the symlink (D-425)
+	kept   bool // what was here is in kept/files
 	config *storedConfig
-	mtime  int64 // the time that a file which takes the place of another one gets (inOrder); 0: the present
-	err    error
+	// late reports, right before the rename, that a command or a program uses the place now (landResult).
+	late  func() bool
+	mtime int64 // the time that a file which takes the place of another one gets (inOrder); 0: the present
+	err   error
 }
 
 // prepare decides how a remote file or symlink reaches the disk (state.md §8.1): replace an
@@ -1572,6 +1889,12 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		return nil, nil
 	}
 	it.stood = it.stood || cur.Kind != kindNone
+	if it.know && !e.ownGitConfig(p) {
+		if !e.heldByAnother(it, cur) { // else that one's file would count as this path's, and be missed here later
+			e.recordKnown(ctx, it, cur, name)
+		}
+		return nil, nil
+	}
 	job := &dlJob{it: it, name: name, expect: cur}
 	if job.rules = e.ownRulesFor(ctx, it, name, cur); job.rules != nil {
 		return job, nil // no conflict copy: what is this machine's own comes back into the new version
@@ -1596,7 +1919,7 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		}
 		job.data = job.config.write
 	}
-	if e.asSynced(p, cur, r) {
+	if e.asSynced(p, cur, r) && (!it.both || inGit(p)) {
 		if it.refetch && r.Version == en.Version && r.ContentID == en.ContentID {
 			return nil, nil
 		}
@@ -1637,7 +1960,7 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		e.afterApply(ctx, it)
 		return nil, nil
 	}
-	if r != nil && (r.observed() || r.Behind) && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
+	if !it.both && r != nil && (r.observed() || r.Behind) && r.Kind == contract.EntryFile && localID != "" && localID == r.ContentID && cur.Kind == kindFile {
 		return job, nil // only touched locally
 	}
 	if it.initial && inGit(p) && cur.Kind == kindFile && en.Kind == contract.EntryFile {
@@ -1653,7 +1976,19 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 		return nil, nil
 	}
 	if inGit(p) {
-		if !it.force {
+		again, err := e.movedSince(ctx, it)
+		if err != nil {
+			e.deferItem(it)
+			return nil, nil
+		}
+		if again {
+			e.markDirty(p)
+		}
+		if !it.force || again {
+			if e.meta.Passed == nil {
+				e.meta.Passed = map[string]int64{}
+			}
+			e.meta.Passed[p], e.metaDirty = it.seq, true
 			return nil, nil
 		}
 		return job, nil
@@ -1661,14 +1996,17 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
 	if it.initial && cur.Kind == kindFile && cur.Size == 0 && en.Kind == contract.EntryFile {
 		return job, nil // nothing in it to keep: a power cut leaves such a file where the text had not reached the disk
 	}
-	if _, err := e.conflictCopyLocal(p); err != nil {
+	stays, err := e.copyFor(it, cur)
+	if err != nil {
 		if !kept(err) {
 			e.log.Warn("conflict copy before applying", "path", p, "err", err)
 			e.notMoved(it, err)
 		}
 		return nil, nil
 	}
-	job.expect = localStat{}
+	if !stays {
+		job.expect = localStat{}
+	}
 	return job, nil
 }
 
@@ -1720,10 +2058,11 @@ func (e *engine) preload(ctx context.Context, phase int, jobs []*dlJob) (out, un
 	incomplete := e.incomplete(jobs)
 	out = jobs[:0]
 	for _, j := range jobs {
-		g, inner, inside := gitDirOf(j.it.path)
+		g, inner := e.repoPath(j.it.path)
+		inside := inGit(j.it.path)
 		gitFile := baseOf(j.it.path) == ".git" && j.it.entry.Kind == contract.EntryFile
-		lacks := inside && incomplete[e.repoIn(j.it.path)]
-		needObjects := inside && (phase == applyRefs || phase == applyIndex || isHead(inner) || lacks && namesCommit(inner)) &&
+		lacks := inside && incomplete[g]
+		needObjects := inside && (phase == applyRefs || phase == applyIndex || gitLocked(j.it.path) || lacks && namesCommit(inner)) &&
 			j.it.entry.Kind == contract.EntryFile
 		if !gitFile && !needObjects {
 			out = append(out, j)
@@ -1807,6 +2146,21 @@ func (e *engine) gitdir(p string, data []byte) (string, bool) {
 	return filepath.Clean(dir), ok
 }
 
+// leadsIn is the space path of the folder that the file .git at link names, when that lies in this space. "": there is no such file here.
+func (e *engine) leadsIn(link string) string {
+	data, err := e.fs.readFile(e.localPath(link), maxRuleBytes)
+	if err != nil {
+		return ""
+	}
+	dir, ok := e.gitdir(link, data)
+	for _, root := range []string{e.fs.root, e.fs.configured} {
+		if p, inside := below(root, dir, e.diskFold() != contract.FoldNone); ok && inside {
+			return p
+		}
+	}
+	return ""
+}
+
 // gitdirInside reports whether a .git file's `gitdir:` resolves inside a synced space here.
 func (e *engine) gitdirInside(p string, data []byte) bool {
 	dir, ok := e.gitdir(p, data)
@@ -1854,18 +2208,29 @@ func (e *engine) runJobs(ctx context.Context, jobs []*dlJob) {
 		}()
 	}
 	groups, single := e.batchJobs(jobs)
+	alone := func(j *dlJob) { run([]*dlJob{j}, func() { j.st, j.err = e.download(ctx, j) }) }
+	n := 0 // of them were cut in the middle, and go first: on a line that is cut again and again only they get further
+	for i, j := range single {
+		if e.hasBegun(j) {
+			single[i], single[n] = single[n], j
+			n++
+		}
+	}
+	for _, j := range single[:n] {
+		alone(j)
+	}
 	for _, g := range groups {
 		run(g, func() { e.downloadGroup(ctx, g) })
 	}
-	for _, j := range single {
-		run([]*dlJob{j}, func() { j.st, j.err = e.download(ctx, j) })
+	for _, j := range single[n:] {
+		alone(j)
 	}
 	wg.Wait()
 }
 
 // batchJobs splits jobs into the groups of small files that one batch-get answers and the jobs
-// fetched by themselves: bigger files, symlinks, files with content read ahead, and every job when
-// the storage has no batch read.
+// fetched by themselves: bigger files, symlinks, files with content read ahead, one in whose middle a
+// group was cut, and every job when the storage has no batch read.
 func (e *engine) batchJobs(jobs []*dlJob) (groups [][]*dlJob, single []*dlJob) {
 	if _, ok := e.s.deps.Storage.(BlobBatchGetter); !ok {
 		return nil, jobs
@@ -1873,7 +2238,7 @@ func (e *engine) batchJobs(jobs []*dlJob) (groups [][]*dlJob, single []*dlJob) {
 	var small []*dlJob
 	var chunks []contract.Chunk
 	for _, j := range jobs {
-		if j.data == nil && SmallFile(j.it.entry) {
+		if j.data == nil && SmallFile(j.it.entry) && !e.hasBegun(j) {
 			small = append(small, j)
 			chunks = append(chunks, j.it.entry.Chunks[0])
 		} else {
@@ -1891,8 +2256,8 @@ func (e *engine) batchJobs(jobs []*dlJob) (groups [][]*dlJob, single []*dlJob) {
 }
 
 // downloadGroup fetches the blobs of a group of small files in one batch-get and writes the files.
-// A failed request fails every file of the group and an absent blob its files; they wait for the
-// next retry like any failed download.
+// A request that was cut fails the files that had not come whole, and an absent blob its files; they
+// wait for the next retry like any failed download. The one that was cut in its middle comes by itself then.
 func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 	chunks := make([]contract.Chunk, len(group))
 	all := make([]int, len(group))
@@ -1900,7 +2265,7 @@ func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 		chunks[i], all[i] = j.it.entry.Chunks[0], i
 	}
 	blobs := map[string][]byte{}
-	cctx, cancel := context.WithTimeout(ctx, opTimeout)
+	cctx, cancel := forContents(ctx)
 	_, err := e.s.deps.Storage.(BlobBatchGetter).BatchGet(cctx, GroupHashes(chunks, all), func(sha string, data []byte) error {
 		blobs[sha] = data
 		e.downloaded.Add(int64(len(data)))
@@ -1910,8 +2275,10 @@ func (e *engine) downloadGroup(ctx context.Context, group []*dlJob) {
 	for i, j := range group {
 		data, ok := blobs[chunks[i].SHA256]
 		switch {
-		case err != nil:
-			j.err = err
+		case !ok && err != nil:
+			if j.err = err; detailString(errDetails(err), "sha256") == chunks[i].SHA256 {
+				e.begun.Store(e.partOf(j.name), begunPiece{sha: chunks[i].SHA256})
+			}
 		case !ok:
 			j.err = contract.NewError(contract.CodeNotFound, "blob "+chunks[i].SHA256+" is missing").
 				WithDetails(map[string]any{"sha256": chunks[i].SHA256})
@@ -1947,9 +2314,12 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 	} else if gitObject(j.it.path) {
 		mtime = 0 // the present time: git deletes an old object that no branch here names yet (pruned)
 	}
-	check := func(cur localStat) error {
+	asExpected := func(cur localStat) error {
+		if j.late != nil && j.late() {
+			return errLocalChanged
+		}
 		if j.expect.Kind == kindNone {
-			if cur.Kind != kindNone {
+			if cur.Kind != kindNone || !e.packedStill(j.it.path, j.packed) {
 				return errLocalChanged
 			}
 			return nil
@@ -1958,6 +2328,20 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 			return errLocalChanged
 		}
 		return nil
+	}
+	check := func(cur localStat) error {
+		err := asExpected(cur)
+		if err != nil || !j.it.keep || cur.Kind == kindNone {
+			return err
+		}
+		if _, err := e.keptFiles.put(e.fs, j.name); err != nil { // the new version is whole by now, and what is here goes next
+			return err
+		}
+		j.kept = true
+		if cur, err = e.fs.lstat(j.name); err != nil {
+			return err
+		}
+		return asExpected(cur)
 	}
 	if en.Kind == contract.EntrySymlink {
 		st, err := makeLink(e.fs, j.name, en.Target, check)
@@ -1978,6 +2362,9 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 		}
 		defer unlock()
 	}
+	if j.data == nil && (len(en.Chunks) > 1 || e.hasBegun(j)) {
+		return e.downloadParts(ctx, j, mtime, check)
+	}
 	return e.fs.writeFile(j.name, en.Exec, mtime, func(w io.Writer) error {
 		w = downloadWriter(w)
 		if j.data != nil {
@@ -1990,25 +2377,15 @@ func (e *engine) download(ctx context.Context, j *dlJob) (localStat, error) {
 
 // writeChunks streams a file's chunks; GetBlob verifies each whole-blob read.
 func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract.Chunk) error {
+	return copyChunks(ctx, e.s.deps.Storage, w, chunks, func(n int64) { e.downloaded.Add(n) })
+}
+
+func copyChunks(ctx context.Context, st contract.Storage, w io.Writer, chunks []contract.Chunk, got func(int64)) error {
 	for _, c := range chunks {
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		rc, err := e.s.deps.Storage.GetBlob(cctx, c.SHA256, nil)
+		n, err := restOfPiece(ctx, st, w, c, nil)
+		got(n)
 		if err != nil {
-			cancel()
 			return err
-		}
-		n, err := io.Copy(w, rc)
-		cerr := rc.Close()
-		cancel()
-		e.downloaded.Add(n)
-		switch {
-		case err != nil:
-			return err
-		case cerr != nil:
-			return cerr
-		case n != c.Size:
-			return contract.NewError(contract.CodeDigestMismatch, "blob "+c.SHA256+" has the wrong size").
-				WithDetails(map[string]any{"sha256": c.SHA256})
 		}
 	}
 	return nil
@@ -2017,13 +2394,15 @@ func (e *engine) writeChunks(ctx context.Context, w io.Writer, chunks []contract
 // skipMessages are the unsafe_path messages of the rules under which a remote change is not
 // written here beyond keepMessages (state.md §8.1).
 var skipMessages = map[string]string{
-	"disk_refused":  "the local disk refuses this name; the remote change was not materialized",
-	"no_permission": "this device may not write here (no permission, or a read-only disk); the remote change was not materialized",
-	"blob_missing":  "a piece of this file is missing on the router; the file was not materialized",
-	"write_failed":  "writing the remote change failed again and again; it was not materialized",
-	"in_use":        "another program is using this file, so the remote change was not written; it is tried again with every full rescan. Close that program to have it now",
-	"disk_full":     "the disk is full; remote changes wait until there is room",
-	"git_locked":    "git has a lock on this file, so the remote change waits. When no git command runs here, one that was killed left the lock behind: delete ",
+	"disk_refused":          "the local disk refuses this name; the remote change was not materialized",
+	"no_permission":         "this device may not write here (no permission, or a read-only disk); the remote change was not materialized",
+	"blob_missing":          "a piece of this file is missing on the router; the file was not materialized",
+	"write_failed":          "writing the remote change failed again and again; it was not materialized",
+	contract.ResultLinkHere: "a link stands in the way of this name, and nothing is written through it. Rename the link to have the file here",
+	contract.ResultFileHere: "a file has the name of a folder on the way to this one. Rename that file to have this one here",
+	"in_use":                "another program is using this file, so the remote change was not written; it is tried again with every full rescan. Close that program to have it now",
+	"disk_full":             "the disk is full; remote changes wait until there is room",
+	"git_locked":            "git has a lock on this file, so the remote change waits. When no git command runs here, one that was killed left the lock behind: delete ",
 
 	ruleBigFilesClosed: "big files do not work on this device now, and it can have this one; the remote change waits until they do",
 
@@ -2046,11 +2425,12 @@ func (e *engine) warnName(p, rule string) {
 // the missing file is never taken for a delete. at is the part of the path up to the name to blame:
 // a folder is named once, not with every file in it.
 func (e *engine) refuseName(it applyItem, at, rule string) {
-	if r := e.recs[it.path]; r != nil && r.Version >= it.seq && !it.refetch {
+	if r := e.recs[it.path]; r != nil && r.Version >= it.seq && !it.refetch && !e.signs() {
 		return
 	}
 	if it.entry == nil {
 		e.delRec(it.path)
+		e.took(it)
 		if at == it.path {
 			e.clearWarn(contract.WarnUnsafePath, at)
 		}
@@ -2164,6 +2544,9 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 		if e.fs.leftAside(j.name) {
 			e.markDirty(p)
 		}
+		if j.kept {
+			e.noteReplaced(p)
+		}
 		switch {
 		case j.err == nil:
 			if j.config != nil {
@@ -2211,19 +2594,21 @@ func (e *engine) finishJobs(ctx context.Context, jobs []*dlJob) error {
 
 // fetchMissing fetches the files that this device recorded as written while nothing was at their place: a build before
 // D-608 did when their folder went away in the middle. A record without a local file is right only for what does not
-// belong on this disk, and git says itself which of its refs is a file (packedAway). It also fetches what a rule kept out until
-// now (record.Behind), and on a server with a list what came while a drive was away.
+// belong on this disk, and git says itself which of its refs is a file (packedAway). So whatever the router has is here, or waits by its
+// name, a folder and a file of a .git too (wantingToo, D-1368). It also fetches what a rule kept out until now (record.Behind), and on a
+// server with a list what came while a drive was away.
 func (e *engine) fetchMissing(out *scanOut) {
 	came := e.cameMeanwhile()
 	var missing []string
 	for p, r := range e.recs {
-		if out.big[p] != nil || !out.covers(p) || !r.Behind && out.items[p] != nil || !e.wanting(p, r) && !came(p) {
+		if out.big[p] != nil || !out.covers(p) || !r.Behind && out.items[p] != nil || !e.wanting(p, r) && !e.wantingToo(out, p, r) && !came(p) {
 			continue
 		}
 		// A laptop's own copy of a rule file holds for what it sends. What the new rules let in comes at once (state.md §10.1), also
 		// when it came together with them.
+		// And git's notes of a worktree count as left out while their file gitdir is not here (staysHere).
 		if out.excludedAt(p) && !r.Behind {
-			if len(e.meta.OwnRules) == 0 || r.Was != nil {
+			if len(e.meta.OwnRules) == 0 && p != joinPath(treeEntry(p), "gitdir") || r.Was != nil {
 				continue
 			}
 			if st, err := e.lstatPath(p); err != nil || st.Kind != kindNone {
@@ -2246,18 +2631,60 @@ func (e *engine) fetchMissing(out *scanOut) {
 // wanting reports that file p, which this disk does not have, or has in an older version (record.Behind), belongs there and does not
 // wait: nobody saw it here.
 func (e *engine) wanting(p string, r *record) bool {
-	if r.observed() && !r.Behind || !r.remote() || r.Kind == contract.EntryDir || r.Data && e.handing || e.reviewHeld(p) ||
-		gitMeta(p) || baseOf(p) == ".git" || e.warned(contract.WarnUnsafePath, p) {
+	return r.Kind != contract.EntryDir && !gitMeta(p) && baseOf(p) != ".git" && e.missingHere(p, r)
+}
+
+// missingHere is wanting for any path, but for what git says of its own.
+func (e *engine) missingHere(p string, r *record) bool {
+	if r.observed() && !r.Behind || !r.remote() || r.Data && e.handing || e.reviewHeld(p) || e.warned(contract.WarnUnsafePath, p) {
 		return false
 	}
 	if _, waits := e.deferred[p]; waits {
 		return false
 	}
-	if d := e.downRules.decide(p, false); d.excluded && !e.rules.overrideEntry(d, r.NSO) {
+	if _, waits := e.stand.still[p]; waits {
+		return false
+	}
+	if d := e.downRules.decide(p, r.Kind == contract.EntryDir); d.excluded && !e.rules.overrideEntry(d, r.NSO) {
 		return false
 	}
 	_, rule := e.fs.refuses(p)
 	return rule == "" // a Windows PC never writes that name, and warned of the folder perhaps (refuseName)
+}
+
+// wantingToo is wanting for a folder and for what git keeps in a .git beside its objects. It can be missing for a reason: the folder
+// around it was deleted here, and that goes up first; git has the ref in its packed-refs; or a worktree is on another device only.
+func (e *engine) wantingToo(out *scanOut, p string, r *record) bool {
+	isDir := r.Kind == contract.EntryDir
+	if !isDir && !gitMeta(p) && baseOf(p) != ".git" || isDir && e.handing || e.meta.Shut[p] || !e.missingHere(p, r) || e.neverLands(p) {
+		return false
+	}
+	for a := parentOf(p); a != ""; a = parentOf(a) {
+		if e.recs[a].observed() && out.items[a] == nil {
+			if st, err := e.lstatPath(a); err != nil || st.Kind == kindNone {
+				return false
+			}
+		}
+	}
+	if !gitMeta(p) {
+		_, inner, in := gitDirOf(p)
+		return !(in && inner != "") && !e.warned(contract.WarnGitdirOutsideSpace, p) // git makes the folders of its objects itself
+	}
+	if entry := treeEntry(p); entry != "" && !e.reftable(parentOf(parentOf(entry))) {
+		where := joinPath(entry, "gitdir")
+		if p != where {
+			return e.recs[where].observed() // else it comes with that file (leadsAway)
+		}
+		t := e.trees.texts[entry]
+		return t.data == nil || digestBytes(t.data).ContentID != r.ContentID || e.syncs(entry, t.data, false, e.downRules)
+	}
+	parts := e.gitParts(p)
+	part := parts[len(parts)-1]
+	if len(parts) == 1 {
+		return !e.packedAway(p)
+	}
+	f, err := e.packedRefs(part) // of a submodule
+	return err == nil && !slices.ContainsFunc(slices.Collect(maps.Keys(f.refs)), func(ref string) bool { return isUnder(joinPath(part, ref), p) })
 }
 
 // tryAgain has a change whose write failed with err wait for its next try, or after applyTriesMax of

@@ -70,6 +70,19 @@ func TestProjectRows(t *testing.T) {
 	}
 }
 
+// A click is no yes: with a list of machines "Sync it" opens the page that asks for one (trust.md §5.1).
+func TestSyncItAsksForTheYes(t *testing.T) {
+	f := &fakeDaemon{projects: []contract.LocalProject{{SpaceID: "s", Path: "own", Name: "own", Place: contract.PlaceHere}},
+		fails: contract.NewError(contract.CodeForbidden, "no").WithDetails(map[string]any{"rule": contract.RuleNeedsYes})}
+	p, opened := NewProjects(f), 0
+	p.OpenYes = func() { opened++ }
+	p.Look(t.Context())
+	p.Click(t.Context(), p.Rows()[0])
+	if want := []string{"sync own", "ask sync-again own"}; !slices.Equal(f.clicks, want) || opened != 1 || len(p.Rows()[0].Notes) != 0 {
+		t.Errorf("clicks %q, opened %d, notes %q", f.clicks, opened, p.Rows()[0].Notes)
+	}
+}
+
 // A list in another order moves no row under the pointer: only a menu that opens, and long after, gets a new order.
 func TestProjectRowsStayInPlace(t *testing.T) {
 	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
