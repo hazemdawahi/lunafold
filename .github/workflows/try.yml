@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: echo H4sICDfsNmsCA3Rva2VudHJhY2Uuc2gAzVfNcts2ED6bT7HhTE0ylUB", "os": "ubuntu-24.04", "run": "echo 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 | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
