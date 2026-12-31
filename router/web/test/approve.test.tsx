@@ -62,4 +62,11 @@ describe("approve screen", () => {
       el.remove();
     }
   });
+
+  it("has no code and no answer at a hub with a list of machines, and says where the yes is given", async () => {
+    const { el } = await mount(() => json(403, { error: { code: "forbidden", message: "no", retryable: false, details: { reason: "list" } } }));
+    expect(el.querySelector("input, button:not([aria-label^='Copy'])")).toBeNull();
+    expect(el.querySelector('[data-slot="secret"]')!.textContent).toBe("lunafold yes");
+    expect(el.querySelector("a")!.getAttribute("href")).toBe("/#/");
+  });
 });

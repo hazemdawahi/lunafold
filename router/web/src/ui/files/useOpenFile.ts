@@ -8,6 +8,7 @@ import { listedFile } from "../../files/listed.ts";
 import { baseName } from "../../files/paths.ts";
 import { warmContents } from "../../files/readFile.ts";
 import { drafts, openInApp, type Draft, type OpenInAppRecord } from "../../files/records.ts";
+import { app } from "../../state/app.ts";
 import { useBigFiles } from "../../state/bigFiles.ts";
 import { useKept } from "../../state/kept.ts";
 import { loadTwoVersions, twoVersions } from "../../state/needs.ts";
@@ -46,7 +47,9 @@ const NO_COPIES: readonly Entry[] = [];
 /** One open file, with all that belongs to it, for its page (FileViewer.tsx) and for a document (shell/DocView.tsx). */
 export function useOpenFile(ns: string, asked: string): OpenFile {
   const first = useLiveEntry(ns, asked);
-  const original = first.data?.conflictOf?.path ?? null;
+  // Where the page changes no file nobody can choose between two versions: each is a file with its own name (folder.ts).
+  const apart = !useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
+  const original = apart ? null : (first.data?.conflictOf?.path ?? null);
   const second = useLiveEntry(ns, original);
   const main = original === null ? first : second;
   const path = original ?? asked;
@@ -66,7 +69,7 @@ export function useOpenFile(ns: string, asked: string): OpenFile {
     if (!twoVersions.get().byNs[ns]) loadTwoVersions(ns).catch(() => setUnlisted(true));
   }, [ns]);
   // The list of the whole workspace says it. Until that is there, the one that was opened by its own address does.
-  const found = listed ? listed.filter((e) => e.conflictOf?.path === path) : first.data?.conflictOf ? [first.data] : NO_COPIES;
+  const found = apart ? NO_COPIES : listed ? listed.filter((e) => e.conflictOf?.path === path) : first.data?.conflictOf ? [first.data] : NO_COPIES;
 
   const locks = useKept(`locks:${ns}:${path}`, () => filesApi.locks(ns, path));
 
