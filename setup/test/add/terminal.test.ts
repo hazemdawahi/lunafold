@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Screen } from "../terminal/screen.ts";
-import { CODE, HUB, IMAGE, KEY, World } from "./world.ts";
+import { HUB, IMAGE, KEY, World } from "./world.ts";
 
 const here = import.meta.dirname;
 const repo = resolve(here, "../../..");
@@ -41,6 +41,10 @@ if [ "$last" = 'sh -s -- look' ]; then
   printf 'gpu_state=none\\ngpu_needs=\\ngpu_line=No GPU.\\n'
   exit
 fi
+case $last in
+  *'runner keys') echo 'Welcome to Ubuntu!'; echo '{"v":1,"day":"DAY","seal":"SEAL","hostname":"web-1"}'; exit ;;
+  *'runner trust') cat > "$HOME/list"; echo '{"ok":true}'; exit ;;
+esac
 case $(tail -n 1) in
   *--check*) cat "$HOME/look-$(cat "$HOME/now")" ;;
   *)
@@ -54,7 +58,14 @@ esac`;
 const LUNAFOLD = `echo "$*" >> "$HOME/lunafold.log"
 case "$*" in
   'add --hub') cat "$HOME/hub-$(cat "$HOME/now")"; exit $(cat "$HOME/hub-status") ;;
-  'add --code'*) echo '{"code":"${CODE}"}' ;;
+  'trust server')
+    cat > "$HOME/asked"
+    if [ -e "$HOME/finger" ]; then
+      printf 'Your password for a yes: ' >&2
+      read -r typed < /dev/tty
+      echo "$typed" > "$HOME/typed-yes"
+    fi
+    echo '{"ok":true,"deviceId":"dev_1","name":"build-box","files":true,"send":{"workspace":"dep_1","device":"dev_1","list":{"text":"LIST"}}}' ;;
   'agent login'*)
     printf %s "$LUNAFOLD_SSH_SOCKET" > "$HOME/socket"
     printf 'Paste the code of your sign-in: '
@@ -82,8 +93,8 @@ beforeEach(() => {
   writeFileSync(at("look-1"), w.server.look());
   Object.assign(w.server.facts, { docker: "sudo", image: "yes", container: "running", files: "yes", volumes: "yes", version: "0.2.0", who: "connected", device: "dev_1" });
   writeFileSync(at("look-2"), w.server.look());
-  hubSays(1, { hub: HUB, connects: ["server", "line"] });
-  hubSays(2, { hub: HUB, connects: ["server"], servers: [{ deviceId: "dev_1", name: "build-box", state: "ready" }] });
+  hubSays(1, { hub: HUB, connects: ["server", "line"], folder: { projects: 31, bytes: 2_100_000_000 } });
+  hubSays(2, { hub: HUB, connects: ["server"], folder: { projects: 31, bytes: 2_100_000_000 }, servers: [{ deviceId: "dev_1", name: "build-box", state: "ready" }] });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -92,8 +103,10 @@ const environment = (more: Record<string, string> = {}): Record<string, string> 
   HOME: home,
   TERM: "xterm-256color",
   LANG: "en_US.UTF-8",
-  // As in every test from before the switch (config.md §3).
+  // As in every test from before the switches (config.md §3, launch.md §2).
   LUNAFOLD_SESSIONS: "on",
+  LUNAFOLD_TEST_HOOKS: "1",
+  LUNAFOLD_AWAKE: "all",
   NODE_OPTIONS: "--experimental-transform-types --disable-warning=ExperimentalWarning",
   ...more,
 });
@@ -141,15 +154,11 @@ describe("what is older or not there yet: one line, one command, and no ssh befo
 });
 
 it("stops where the hub has no room for one more server, before any change there", () => {
-  program(".lunafold/bin/lunafold", `echo "$*" >> "$HOME/lunafold.log"
-case "$*" in
-  'add --hub') cat "$HOME/hub-1" ;;
-  'add --code'*) echo '{"error":{"code":"invalid_state","message":"it has 16 servers. Remove one first"}}'; exit 1 ;;
-esac`);
+  hubSays(1, { hub: HUB, connects: [], folder: { projects: 31, bytes: 2_100_000_000 }, servers: Array.from({ length: 16 }, (_, n) => ({ deviceId: `dev_9${n}`, name: `attic ${n}`, state: "ready" })) });
   const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
   expect(status).toBe(1);
   expect(stderr).toBe("  × Your hub did not take this server: it has 16 servers. Remove one first.\n");
-  expect(calls("lunafold").filter((call) => call !== "add --hub")).toEqual(["add --code --name build-box --address sam@build-box"]);
+  expect(calls("lunafold").filter((call) => call !== "add --hub")).toEqual([]);
   expect(calls("ssh")).not.toContain("install");
   expect(calls("ssh").filter((call) => call.endsWith("sh -s"))).toHaveLength(1);
   expect(existsSync(at(".lunafold/setup-state.json"))).toBe(false);
@@ -179,7 +188,7 @@ it("without sessions of our own it knows no --key and opens no sign-in, also for
   expect(calls("lunafold")).toEqual([]);
   const { status, stdout, stderr } = piped(["sam@build-box", "--yes", ...FROM], env);
   expect([status, stderr]).toEqual([0, ""]);
-  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n$/);
+  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n$/);
   expect(stdout).not.toMatch(/sign|session|reply|Claude/i);
   expect(calls("lunafold").filter((call) => call.startsWith("agent"))).toEqual([]);
   expect(JSON.parse(read(".lunafold/setup-state.json")).own).not.toHaveProperty("signIn");
@@ -189,21 +198,27 @@ it("without sessions of our own it knows no --key and opens no sign-in, also for
 describe.skipIf(!python)("in a terminal", () => {
   it("adds a server: ssh asks once, one agreement, the sign-in through the same connection, and the record of init", async () => {
     writeFileSync(at("password"), "");
+    writeFileSync(at("finger"), "");
     const { status, done, lines, all } = await inTerminal(
       ["sam@build-box", ...FROM],
       [
         { after: "password: ", send: "hunter2\r" },
         { after: "every change: ", send: "\r" },
+        { after: "for a yes: ", send: "a-yes\r" },
         { after: "your sign-in: ", send: "a-code\r" },
       ],
     );
-    expect({ status, done }, all).toEqual({ status: 0, done: 3 });
+    expect({ status, done }, all).toEqual({ status: 0, done: 4 });
     expect([read("typed-password"), read("typed-code")]).toEqual(["hunter2\n", "a-code\n"]);
     expect(all).not.toContain("hunter2");
-    expect(all).not.toContain(CODE.slice(0, 20));
+    // The program has the terminal for its question, and what the two sides tell each other goes past it.
+    expect(read("typed-yes")).toBe("a-yes\n");
+    expect(JSON.parse(read("asked"))).toMatchObject({ server: { v: 1, day: "DAY", seal: "SEAL" }, name: "build-box" });
+    expect(JSON.parse(read("list"))).toEqual({ workspace: "dep_1", device: "dev_1", list: { text: "LIST" } });
+    expect(all).not.toMatch(/DAY|SEAL|LIST|dep_1/);
     const text = lines.join("\n");
     expect(text).toContain("  ✓ build-box is connected to your hub.\n\n  Sign in to Claude on build-box\n");
-    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}A project goes there with its first job\.\n/);
+    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n/);
     expect(text).not.toMatch(/a few seconds|This takes/);
     clean();
     // One connection for all of it.

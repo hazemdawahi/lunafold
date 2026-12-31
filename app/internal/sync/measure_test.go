@@ -106,6 +106,13 @@ func TestMeasureIsWhatSyncs(t *testing.T) {
 			"cafe\u0301/menu": "in NFD", "Yazılım/ı": "dotless", "back\\slash": "no", "new\nline": "no", "tab\t/inside": "no", "a b/ c ": "yes",
 			"-rf": "yes", "$(x)": "yes",
 		}},
+		"folders of database servers": {files: map[string]string{
+			"shop/pg/PG_VERSION": "17", "shop/pg/global/pg_control": "c", "shop/pg/base/1": "no", "shop/redis/appendonlydir/a.manifest": "no",
+			"shop/a.txt": "yes", "ibdata1": "in the linked folder itself", "tests/pg/PG_VERSION": "git has it", "tests/pg/global/pg_control": "c",
+		}, more: func(d *device) {
+			d.gitIn("tests", "init", "-q", "-b", "main")
+			d.gitIn("tests", "add", "-A")
+		}},
 		"a file that is too big": {files: map[string]string{"a": "yes"}, more: func(d *device) {
 			d.write("huge", "")
 			if err := os.Truncate(d.abs("huge"), contract.MaxFileBytes+1); err != nil {
