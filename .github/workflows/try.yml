@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e R PWD  mkdir -p /tmp/real  cd /tmp/real get  curl -fs", "os": "ubuntu-24.04", "run": "set +e\nR=$PWD; mkdir -p /tmp/real; cd /tmp/real\nget(){ curl -fsSL --max-time 60 -o \"$1\" \"$2\" || echo \"not there: $1\"; }\nhf=https://huggingface.co; gh=https://raw.githubusercontent.com\nget gpt2-tokenizer.json $hf/openai-community/gpt2/resolve/main/tokenizer.json\nget gpt2-vocab.json $hf/openai-community/gpt2/resolve/main/vocab.json\nget gpt2-merges.txt $hf/openai-community/gpt2/resolve/main/merges.txt\nget qwen-tokenizer.json $hf/Qwen/Qwen2.5-0.5B/resolve/main/tokenizer.json\nget qwen-tokenizer_config.json $hf/Qwen/Qwen2.5-0.5B-Instruct/resolve/main/tokenizer_config.json\nget qwen-config.json $hf/Qwen/Qwen2.5-0.5B/resolve/main/config.json\nget minilm-tokenizer.json $hf/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json\nget minilm-vocab.txt $hf/sentence-transformers/all-MiniLM-L6-v2/resolve/main/vocab.txt\nget minilm-README.md $hf/sentence-transformers/all-MiniLM-L6-v2/resolve/main/README.md\nget textclass.ipynb $gh/huggingface/notebooks/main/examples/text_classification.ipynb\nget quant.ipynb $gh/huggingface/notebooks/main/examples/question_answering.ipynb\nget fastbook.ipynb $gh/fastai/fastbook/master/01_intro.ipynb\nget pydata.ipynb $gh/jakevdp/PythonDataScienceHandbook/master/notebooks/03.11-Working-with-Time-Series.ipynb\nget tf.ipynb $gh/tensorflow/docs/master/site/en/tutorials/quickstart/beginner.ipynb\nget openai.ipynb $gh/openai/openai-cookbook/main/examples/How_to_count_tokens_with_tiktoken.ipynb\nget poetry.lock $gh/python-poetry/poetry/main/poetry.lock\nget Cargo.lock $gh/rust-lang/cargo/master/Cargo.lock\nget yarn.lock $gh/facebook/react/main/yarn.lock\nget pnpm-lock.yaml $gh/vitejs/vite/main/pnpm-lock.yaml\nget uv.lock $gh/astral-sh/ruff/main/python/ruff-ecosystem/pyproject.toml\nget openapi.json $gh/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json\nget penguins.csv $gh/mwaskom/seaborn-data/master/penguins.csv\nget titanic.csv $gh/mwaskom/seaborn-data/master/titanic.csv\nget squad.json https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v2.0.json\nget nanogpt-README.md $gh/karpathy/nanoGPT/master/README.md\nget shakespeare.txt $gh/karpathy/char-rnn/master/data/tinyshakespeare/input.txt\nget compose.yaml $gh/docker/awesome-compose/master/nginx-golang-postgres/compose.yaml\nget hydra.yaml $gh/pytorch/fairseq/main/examples/wav2vec/config/pretraining/wav2vec2_base_librispeech.yaml\nget llama-train.log $gh/karpathy/llm.c/master/README.md\nget trainer_state.json $hf/philschmid/bart-large-cnn-samsum/resolve/main/trainer_state.json\nget all_results.json $hf/philschmid/bart-large-cnn-samsum/resolve/main/all_results.json\ncp $R/router/package-lock.json router-package-lock.json; cp $R/router/web/package-lock.json web-package-lock.json; cp $R/app/go.sum go.sum\npython3 -m venv v >/dev/null; v/bin/pip install -v tqdm requests > pip.log 2>&1; mkdir n; cd n; npm init -y >/dev/null; npm install --loglevel silly express > ../npm.log 2>&1; cp package-lock.json ../express-lock.json; cd ..; rm -rf v n\n(cd $R && git log --stat -300) > gitlog.txt 2>/dev/null; docker info > docker-info.txt 2>&1; pip list --format json > piplist.json 2>/dev/null; lscpu > cpu.txt; dmesg 2>/dev/null | head -2000 > dmesg.log; journalctl -n 3000 --no-pager > journal.log 2>/dev/null\n(cd $R/app && go test -count=1 -v ./internal/jobs/signed) > gotest.log 2>&1; (cd $R/app && go test -json -count=1 ./internal/jobs/signed) > gotest.json 2>&1\ncat > $R/app/internal/agentstate/real_files_test.go <<'G'\npackage agentstate\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"unicode/utf8\"\n)\n\nfunc TestRealFiles(t *testing.T) {\n\tall, _ := os.ReadDir(\"/tmp/real\")\n\tfor _, f := range all {\n\t\tb, err := os.ReadFile(\"/tmp/real/\" + f.Name())\n\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n\t\ts := string(b[:min(len(b), 262144)])\n\t\theld := HoldsKey(f.Name(), s)\n\t\tc := keyCutter{s: s}\n\t\tc.run()\n\t\tvar parts []string\n\t\tfor _, v := range c.cuts[:min(len(c.cuts), 4)] {\n\t\t\tr := []rune(v)\n\t\t\tparts = append(parts, string(r[:min(len(r), 50)]))\n\t\t}\n\t\tt.Logf(\"held=%-5v cuts=%d size=%d valid=%v %s %q\", held, len(c.cuts), len(b), utf8.ValidString(s), f.Name(), parts)\n\t}\n}\nG\ncd $R/app && go test -count=1 -v -run TestRealFiles ./internal/agentstate; go test -count=1 ./internal/agentstate ./internal/jobs/... ./internal/runtime/starts ./internal/runtime/daemon 2>&1 | tail -40; exit ${PIPESTATUS[0]}", "shell": "bash"}, {"name": "linux 2: set  e  cd router   npm ci  /dev/null 2 1  npx tsc --noEmit ", "os": "ubuntu-24.04", "run": "set +e; cd router && npm ci >/dev/null 2>&1; npx tsc --noEmit | tail -20; a=${PIPESTATUS[0]}; npx vitest run test/jobs.test.ts test/jobs-wired.test.ts 2>&1 | tail -30; b=${PIPESTATUS[0]}; cd web && npm ci >/dev/null 2>&1; npx tsc --noEmit | tail -20; c=${PIPESTATUS[0]}; npx vitest run test/jobs.test.ts 2>&1 | tail -40; d=${PIPESTATUS[0]}; echo \"codes $a $b $c $d\"; exit $((a+b+c+d))", "shell": "bash"}, {"name": "linux 3: make e2e-part E2E_TESTS test/results-without-room.test.ts", "os": "ubuntu-24.04", "run": "make e2e-part E2E_TESTS=test/results-without-room.test.ts", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

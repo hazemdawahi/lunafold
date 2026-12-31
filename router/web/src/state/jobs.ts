@@ -1,4 +1,5 @@
-import { D, type JobDatabases, type JobNote, type JobNotStarted, type JobOutputResponse, type JobRef, type JobStopper, type JobView, type JobWait } from "../contract.ts";
+import { D, type JobDatabases, type JobNote, type JobNotStarted, type JobOutputResponse, type JobRef, type JobResultStays, type JobResultWhy, type JobStopper, type JobView, type JobWait } from "../contract.ts";
+import { formatBytes } from "../lib/format.ts";
 import { isObject } from "../lib/isObject.ts";
 import { awayWords } from "./words.ts";
 import type { Machine } from "./machines.ts";
@@ -28,6 +29,12 @@ function databasesOf(v: unknown): { databases?: JobDatabases } {
   return files.length === 0 || v.count < files.length ? {} : { databases: { count: v.count, files, ...(unfinished.length > 0 ? { unfinished } : {}), ...(v.others === true ? { others: true } : {}) } };
 }
 
+function staysOf(v: unknown): JobResultStays | undefined {
+  if (!isObject(v) || !whole(v.count) || !Array.isArray(v.files)) return undefined;
+  const files = v.files.flatMap((f: unknown) => (isObject(f) && typeof f.path === "string" && typeof f.why === "string" ? [{ path: f.path, why: f.why as JobResultWhy, ...(whole(f.size) ? { size: f.size } : {}) }] : []));
+  return files.length === 0 || v.count < files.length ? undefined : { count: v.count, files };
+}
+
 /** The jobs in a hub's answer. An entry that is none is left out, and so is a field that is not what it should be. */
 export function jobsOf(answer: unknown): JobView[] {
   const list = isObject(answer) && Array.isArray(answer.jobs) ? (answer.jobs as unknown[]) : [];
@@ -38,6 +45,7 @@ export function jobsOf(answer: unknown): JobView[] {
     // The id goes into an address and into a message to the agent (askWords), so it is an id and nothing else.
     if (typeof jobId !== "string" || !JOB_ID.test(jobId)) continue;
     if (!(sessionId === undefined || typeof sessionId === "string") || typeof spaceId !== "string" || typeof cwd !== "string" || typeof deviceId !== "string") continue;
+    const behind = staysOf(j.behind);
     if (!whole(startedAt) || !whole(asOf) || !(endedAt === null || whole(endedAt))) continue;
     jobs.set(jobId, {
       ...{ jobId, spaceId, cwd, deviceId, startedAt, endedAt, asOf },
@@ -57,6 +65,7 @@ export function jobsOf(answer: unknown): JobView[] {
       ...(Array.isArray(notes) ? { notes: notes as JobNote[] } : {}),
       ...(isObject(from) && typeof from.deviceId === "string" ? { from: { deviceId: from.deviceId } } : {}),
       ...databasesOf(j.databases),
+      ...(behind ? { behind } : {}),
     });
   }
   return [...jobs.values()];
@@ -192,7 +201,7 @@ export function jobWords(job: JobView, m: JobMachine, now: number, locale?: stri
     const how = wasAsked(job) ? "stopped" : job.lost || job.stoppedBy === "machine" ? "was cut off" : job.failed ? "failed" : "done";
     return long ? `${how} after ${long}` : how;
   }
-  if (job.waits !== undefined) return job.waits === "env" ? "needs your yes" : job.waits === "data" ? "waiting for data" : "getting ready";
+  if (job.waits !== undefined) return job.waits === "env" ? "waits for its values" : job.waits === "data" ? "waiting for data" : "getting ready";
   const far = share(job) === null ? null : `${job.done!.toLocaleString(locale)} of ${job.total!.toLocaleString(locale)}${job.tests ? " tests" : ""}`;
   if (unheard(job, m)) return `${far ?? "was running"} at ${clockWords(Math.min(now, job.asOf), now, locale)}`;
   const quiet = quietFor(job, now);
@@ -216,6 +225,7 @@ const NOTES: Record<JobNote, (machine: string, project: string) => string> = {
   packages: (m, project) => `Lunafold did not install the packages of ${project} on ${m}.`,
   env: (m, project) => `${m} does not have the .env values of ${project}.`,
   left: (m) => `Some files that it wrote stay on ${m}: they cannot be read there, or their names do not sync.`,
+  changes: (m) => `Changes made elsewhere wait on ${m} while it runs.`,
 };
 
 /** Why a job was cut off; null for one that was not. */
@@ -250,6 +260,24 @@ function databaseWords({ count, files, unfinished = [] }: JobDatabases, machine:
   ];
 }
 
+/** The files that did not go to the hub, and why (jobs.md §13.9). The first ones wait, and come by themselves. */
+function staysWords({ count, files }: JobResultStays, machine: string): string[] {
+  const WHY: Partial<Record<JobResultWhy, (one: boolean) => string>> = {
+    no_room: (one) => `${one ? "waits" : "wait"} on ${machine}: your hub has no room for ${one ? "it. It comes" : "them. They come"} when there is room and ${machine} is on.`,
+    day: (one) => `${one ? "waits" : "wait"} on ${machine}: your free hub is used up for today. ${one ? "It comes" : "They come"} after 00:00 UTC, when ${machine} is on.`,
+    too_large: (one) => `${one ? "stays" : "stay"} on ${machine}: a file can have at most ${formatBytes(D.maxFileBytes)}.`,
+    private: (one) => `${one ? "stays" : "stay"} on ${machine}: ${one ? "it" : "they"} can hold a secret.`,
+  };
+  const other = (one: boolean) => `${one ? "stays" : "stay"} on ${machine}: ${one ? "it" : "they"} cannot be read there, or ${one ? "its name does" : "their names do"} not sync.`;
+  const whys = [...new Set(files.map((f) => f.why))];
+  return whys.map((why, i) => {
+    const names = files.filter((f) => f.why === why).map((f) => `${/[^/]+\/?$/.exec(f.path)?.[0] ?? f.path}${f.size === undefined ? "" : ` (${formatBytes(f.size)})`}`);
+    const more = i === whys.length - 1 ? count - files.length : 0;
+    const said = [...names, ...(more > 0 ? [`${more} more`] : [])];
+    return `${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]} ${(WHY[why] ?? other)(names.length + more === 1)}`;
+  });
+}
+
 /** What a person should know of the job, a sentence each: where its machine is, why it was cut off, and what the machine said of itself. */
 export function jobNotes(job: JobView, m: JobMachine, project: string, now: number, locale?: string): string[] {
   const alive = runs(job);
@@ -262,7 +290,8 @@ export function jobNotes(job: JobView, m: JobMachine, project: string, now: numb
     ...(quiet ? [`It has been quiet for ${quiet}.`] : []),
     ...(cut ? [cut] : []),
     // One that sleeps has said so already, and the end of a job is no time to warn of it.
-    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
+    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "changes" || alive) && (n !== "left" || (!job.behind && (!job.databases || job.databases.others)))).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
+    ...(job.behind ? staysWords(job.behind, m.name) : []),
     ...(job.databases ? databaseWords(job.databases, m.name) : []),
   ];
 }
@@ -278,9 +307,6 @@ export function lastLines(text: string): string {
   const lines = text.replace(COLOURS, "").replace(/\r+\n/g, "\n").replace(/[\r\n\s]+$/, "").split("\n");
   return lines.slice(-LAST_LINES).map((l) => l.slice(l.lastIndexOf("\r") + 1).replace(CONTROLS, "")).join("\n");
 }
-
-/** Of what the hub's list says and what an answer said, the one that knows more: an answer to Stop can be the first to know the end. */
-export const newestJob = (listed: JobView, answered: JobView | null): JobView => (answered?.jobId === listed.jobId && isOlder(listed, answered) ? answered : listed);
 
 // Not called yet: what stands in a session
 

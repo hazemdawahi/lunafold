@@ -1,0 +1,51 @@
+{
+  "heads": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4170
+  },
+  "applied": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4170
+  },
+  "stays": [
+    {
+      "why": "private",
+      "count": 14,
+      "files": [
+        "shop/key.pem",
+        "shop/.npmrc",
+        "shop/.aws/"
+      ]
+    },
+    {
+      "why": "values",
+      "count": 1,
+      "files": [
+        "shop/.env.local"
+      ]
+    },
+    {
+      "why": "link",
+      "count": 1,
+      "files": [
+        "shop/shared"
+      ]
+    },
+    {
+      "why": "left",
+      "count": 1,
+      "files": [
+        "shop/keys/"
+      ]
+    },
+    {
+      "why": "ignored",
+      "count": 2,
+      "files": [
+        "shop/data/",
+        "shop/run.log"
+      ]
+    }
+  ],
+  "values": [
+    "shop/.env"
+  ]
+}
