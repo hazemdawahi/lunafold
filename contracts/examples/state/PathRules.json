@@ -1,6 +1,6 @@
 {
   "neverSynced": [
-    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
+    ".env", ".env.*", ".env-*", ".env_*", ".flaskenv", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
     "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials*",
     ".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
     ".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
@@ -13,7 +13,8 @@
     ".gemini/antigravity*/*-secrets.json", ".local/share/opencode/*auth.json", ".local/share/opencode/*.db*",
     ".copilot/config.json", ".copilot/providers.json", ".copilot/mcp-oauth-config/", ".copilot/mcp-secrets/",
     ".grok/auth.json*", ".grok/mcp_credentials.json", ".grok/.*.tmp",
-    ".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".config/gh/hosts.yml",
+    ".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".lunafold/state/trust/",
+    ".lunafold/state/values/", "lunafold-recovery-code*", ".config/gh/hosts.yml",
     ".config/git/credentials*", ".config/gcloud/", "application_default_credentials.json",
     ".config/configstore/firebase-tools.json", "*-firebase-adminsdk-*.json", ".azure/msal_token_cache.*",
     ".azure/service_principal_entries.*", ".azd/auth/", ".wrangler/config/", ".cloudflared/*.json", ".oci/config",
@@ -27,8 +28,11 @@
     ".claude/.credentials.json", ".codex/auth.json", ".local/share/opencode/opencode.db*", ".local/share/opencode/auth.json",
     ".gemini/oauth_creds.json", ".gemini/gemini-credentials.json", ".gemini/mcp-oauth-tokens.json", ".gemini/a2a-oauth-tokens.json"
   ],
-  "neverSyncedExceptions": [".env.example", ".env.sample", ".env.template"],
-  "copyEnding": "^(.+?)(?: \\([^()]*\\)|\\(\\d+\\)|(?: - |[ ._-])(?:\\d+|copy|bak|backup|old|orig|save)|(?:\\.~\\d+)?~)+(\\.[^.]*)?$",
+  "neverSyncedExceptions": [
+    ".env.example", ".env.sample", ".env.template", ".env-example", ".env-sample", ".env-template", ".env_example", ".env_sample",
+    ".env_template", ".env-*.example", ".env-*.sample", ".env-*.template", ".env_*.example", ".env_*.sample", ".env_*.template"
+  ],
+  "copyEnding": "^(.+?)(?: \\([^()]*\\)|\\(\\d+\\)|(?: [-–—] |[ ._-])(?:\\d+|copy|kopie|copie|copia|cópia|kopia|kopi|kopya|kopyas[ıi]|копия|bak|backup|old|orig|save)|(?: [-–—] |[ ._-])?(?:の?コピー|的?副本|的?拷[贝貝]|複製|复制|복사본)\\d*|(?:\\.~\\d+)?~)+(\\.[^.]*)?$",
   "protected": [
     ".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
     ".claude/**", ".mcp.json", ".codex/**", ".agents/**", ".opencode/**", "opencode.json", "opencode.jsonc", ".gemini/**"

@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: git apply zz-old.patch   sed -i  s/if  row   null  throw una", "os": "ubuntu-24.04", "run": "git apply zz-old.patch && sed -i 's/if (row === null) throw unauthorized();/if (row === null) { console.log(\"DBG no such token\", JSON.stringify(this.db.all(\"SELECT kind, subject, state, created_at, expires_at FROM cred\"))); throw unauthorized(); }/; s/if (dev === null) throw/if (dev === null) console.log(\"DBG no device\"); if (dev === null) throw/; s/if (device.revokedAt !== null) throw/if (device.revokedAt !== null) console.log(\"DBG revoked\"); if (device.revokedAt !== null) throw/; s/if (row.expires_at !== null \\&\\& at >= row.expires_at) {/if (row.expires_at !== null \\&\\& at >= row.expires_at) { console.log(\"DBG expired\", row.state, row.kind);/' router/src/control/auth.ts && sed -i 's/const no = (reason: string, details = {}) => new/const no = (reason: string, details = {}) => (console.log(\"DBG no token:\", reason, JSON.stringify(this.newest()?.machines.map((x) => x.id)), Object.keys(details)), 0) || new/' router/src/control/lists.ts && git diff --stat router | cat && LUNAFOLD_E2E_KEEP=1 make e2e-part E2E_TESTS='test/keep-here.test.ts -t \"after.an.hour|two.days\"' > out.txt 2>&1 || true; /usr/bin/grep -e \"✓\" -e \"×\" -e \"timed out\" -e \"error TS\" out.txt | cut -c1-250; for f in e2e/.state/*/logs/router.log; do echo \"=== DBG $f\"; /usr/bin/grep -n -B1 -A1 -e DBG -e \" 401\" \"$f\" | tail -n 60 | cut -c1-900; done; echo \"=== runner\"; /usr/bin/grep -h -e \"^---\" -e WARN e2e/.state/*/logs/runner.log | cut -c1-300 | tail -30", "shell": "bash"}, {"name": "linux 2: sed -i  s/if  row   null  throw unauthorized /if  row   null", "os": "ubuntu-24.04", "run": "sed -i 's/if (row === null) throw unauthorized();/if (row === null) { console.log(\"DBG no such token\", JSON.stringify(this.db.all(\"SELECT kind, subject, state, created_at, expires_at FROM cred\"))); throw unauthorized(); }/; s/if (dev === null) throw/if (dev === null) console.log(\"DBG no device\"); if (dev === null) throw/; s/if (device.revokedAt !== null) throw/if (device.revokedAt !== null) console.log(\"DBG revoked\"); if (device.revokedAt !== null) throw/; s/if (row.expires_at !== null \\&\\& at >= row.expires_at) {/if (row.expires_at !== null \\&\\& at >= row.expires_at) { console.log(\"DBG expired\", row.state, row.kind);/' router/src/control/auth.ts && sed -i 's/const no = (reason: string, details = {}) => new/const no = (reason: string, details = {}) => (console.log(\"DBG no token:\", reason, JSON.stringify(this.newest()?.machines.map((x) => x.id)), Object.keys(details)), 0) || new/' router/src/control/lists.ts && git diff --stat router | cat && LUNAFOLD_E2E_KEEP=1 make e2e-part E2E_TESTS='test/keep-here.test.ts -t \"after.an.hour|two.days\"' > out.txt 2>&1 || true; /usr/bin/grep -e \"✓\" -e \"×\" -e \"timed out\" -e \"error TS\" out.txt | cut -c1-250; for f in e2e/.state/*/logs/router.log; do echo \"=== DBG $f\"; /usr/bin/grep -n -B1 -A1 -e DBG -e \" 401\" \"$f\" | tail -n 60 | cut -c1-900; done; echo \"=== runner\"; /usr/bin/grep -h -e \"^---\" -e WARN e2e/.state/*/logs/runner.log | cut -c1-300 | tail -30", "shell": "bash"}, {"name": "linux 3: sed -i  s/if  row   null  throw unauthorized /if  row   null", "os": "ubuntu-24.04", "run": "sed -i 's/if (row === null) throw unauthorized();/if (row === null) { console.log(\"DBG no such token\", JSON.stringify(this.db.all(\"SELECT kind, subject, state, created_at, expires_at FROM cred\"))); throw unauthorized(); }/; s/if (dev === null) throw/if (dev === null) console.log(\"DBG no device\"); if (dev === null) throw/; s/if (device.revokedAt !== null) throw/if (device.revokedAt !== null) console.log(\"DBG revoked\"); if (device.revokedAt !== null) throw/; s/if (row.expires_at !== null \\&\\& at >= row.expires_at) {/if (row.expires_at !== null \\&\\& at >= row.expires_at) { console.log(\"DBG expired\", row.state, row.kind);/' router/src/control/auth.ts && sed -i 's/const no = (reason: string, details = {}) => new/const no = (reason: string, details = {}) => (console.log(\"DBG no token:\", reason, JSON.stringify(this.newest()?.machines.map((x) => x.id)), Object.keys(details)), 0) || new/' router/src/control/lists.ts && git diff --stat router | cat && LUNAFOLD_E2E_KEEP=1 make e2e-part E2E_TESTS='test/keep-here.test.ts -t \"two.days\"' > out.txt 2>&1 || true; /usr/bin/grep -e \"✓\" -e \"×\" -e \"timed out\" -e \"error TS\" out.txt | cut -c1-250; for f in e2e/.state/*/logs/router.log; do echo \"=== DBG $f\"; /usr/bin/grep -n -B1 -A1 -e DBG -e \" 401\" \"$f\" | tail -n 60 | cut -c1-900; done; echo \"=== runner\"; /usr/bin/grep -h -e \"^---\" -e WARN e2e/.state/*/logs/runner.log | cut -c1-300 | tail -30", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

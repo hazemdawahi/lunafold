@@ -1,7 +1,9 @@
 package contract
 
 import (
+	"encoding/json"
 	"math/rand/v2"
+	"os"
 	"regexp"
 	"runtime"
 	"slices"
@@ -106,9 +108,29 @@ func TestCopiesOfListedNames(t *testing.T) {
 	}
 }
 
+// TestCopyNames: the table that TypeScript runs too, under every fold.
+func TestCopyNames(t *testing.T) {
+	data, err := os.ReadFile(contractsDir + "/examples/state/CopyNames.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table CopyNames
+	if err := json.Unmarshal(data, &table); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range table.Cases {
+		for how, got := range map[string]bool{"as spelled": IsNeverSynced(c.Path), "in capitals": IsNeverSyncedIn(strings.ToUpper(c.Path), true),
+			"on a Mac": IsNeverSyncedFold(c.Path, FoldAPFS), "on another disk": IsNeverSyncedFold(c.Path, FoldWide), "here": IsNeverSyncedHere(c.Path)} {
+			if got != c.NeverSynced {
+				t.Errorf("%s, %q, %s: never synced = %v, want %v", c.From, c.Path, how, got, c.NeverSynced)
+			}
+		}
+	}
+}
+
 // TestMayBeCopy: the quick look before CopyEnding leaves out no name that it matches.
 func TestMayBeCopy(t *testing.T) {
-	parts := strings.Split("a|x.|.json| |.|_|-| - |copy|BAK|backup|Old|orig|save|1|23|(4)| (b c)|~|.~5~", "|")
+	parts := strings.Split("a|x.|.json| |.|_|-| - | — |copy|Kopie|копия|Копия|のコピー|副本|拷貝|複製|复制|복사본|BAK|backup|Old|orig|save|1|23|(4)| (b c)|~|.~5~", "|")
 	rng, copies := rand.New(rand.NewPCG(1, 1)), 0
 	for range 20_000 {
 		s := ""
@@ -459,6 +481,30 @@ func TestNeedsDiskKeyEveryCodePoint(t *testing.T) {
 			holdsASCII := strings.ContainsFunc(k, func(c rune) bool { return c < utf8.RuneSelf })
 			if (k == "" || holdsASCII && !baseAndMarks) != NeedsDiskKey(s, f) {
 				t.Errorf("U+%04X: DiskKey(%d) = %+q, NeedsDiskKey %v", r, f, k, NeedsDiskKey(s, f))
+			}
+		}
+	}
+}
+
+// The repository of a submodule has what a .git has, and no name by which git runs something counts as a branch there.
+func TestIsProtectedInGit(t *testing.T) {
+	for inner, want := range map[string]bool{
+		"HEAD": false, "index": false, "packed-refs": false, "ORIG_HEAD": false, "logs/HEAD": false, "refs/heads/main": false, "refs/remotes/origin/HEAD": false,
+		"refs/heads/configure": false, "objects/ab/cdef": false, "objects/pack/pack-1.pack": false, "objects/info/commit-graph": false, "lfs/objects/4d/7a/4d7a": false,
+		"config": true, "config.worktree": true, "commondir": true, "gitdir": true, "info/attributes": true, "rebase-merge/done": true, "shallow": true,
+		"refs/y/config": true, "refs/heads/fix/config": true, "refs/y/info/attributes": true, "refs/y/commondir": true, "refs/y/gitdir": true, "refs/y/hooks/pre-commit": true,
+		"logs/y/config": true, "objects/y/config": true, "objects/info/y/config": true, "refs/y/CONFIG~1.WOR": true,
+	} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != want {
+				t.Errorf("IsProtectedInGit(%q, %d) = %v", inner, f, got)
+			}
+		}
+	}
+	for inner, want := range map[string]RuleFold{"refs/y/Config": FoldSpace, "refs/y/con\uFB01g": FoldAPFS, "refs/y/con\u200Dfig": FoldWide} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != (f >= want) {
+				t.Errorf("IsProtectedInGit(%+q, %d) = %v", inner, f, got)
 			}
 		}
 	}
