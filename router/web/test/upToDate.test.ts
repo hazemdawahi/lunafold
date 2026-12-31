@@ -188,6 +188,8 @@ describe("the one sentence", () => {
       for (const big of [{ text: "", moves: false }, null, undefined]) expect(say(workspace({ box: { sync } }, [], { big }))).toBeNull();
     }
     expect(text({}, [warning("git_locked", PC)])).toBeNull();
+    expect(text({}, [warning("change_not_used", PC, { reason: "older" })])).toBeNull();
+    expect(text({}, [warning("change_not_used", PC, { reason: "replaced" })])).toBe(FINE);
     expect(text({ pc: { presence: "sleeping" } }, [warning("git_locked", PC)])).toBe(FINE);
     // A worktree whose pointer leads elsewhere on that machine: no file of his is missing.
     expect(text({}, [warning("gitdir_outside_space", PC)])).toBe(FINE);

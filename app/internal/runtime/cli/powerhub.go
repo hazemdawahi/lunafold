@@ -56,8 +56,8 @@ func (h realPowerHub) Machines(ctx context.Context) ([]powerMachine, error) {
 func (h realPowerHub) Running(ctx context.Context) []contract.JobView {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	list, _ := h.api.Jobs(ctx)
-	list = slices.DeleteFunc(list, func(j contract.JobView) bool { return j.EndedAt != nil || !contract.IsJobID(j.JobID) })
+	jobs, _ := h.api.Jobs(ctx)
+	list := slices.DeleteFunc(jobs.Jobs, func(j contract.JobView) bool { return j.EndedAt != nil || !contract.IsJobID(j.JobID) })
 	slices.SortFunc(list, func(a, b contract.JobView) int { return cmp.Compare(b.StartedAt, a.StartedAt) })
 	return list
 }
