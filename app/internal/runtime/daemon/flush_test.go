@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,7 @@ func flushing(t *testing.T) (s *listSyncer, d *Daemon, file func(rel string, siz
 	}
 	s = &listSyncer{Syncer: e.syncer}
 	d = &Daemon{opts: e.opts, log: e.opts.Logger, cfg: cfg, Node: &node.Node{Syncer: s}}
+	d.makeValues(contract.SystemClock)
 	b, began := &backend{d: d}, time.Now()
 	file = func(rel string, size int64) { // each one is newer than the one before
 		t.Helper()
@@ -302,6 +304,47 @@ func TestAFlushSaysWhereTheCommandStarts(t *testing.T) {
 	}
 }
 
+// homeSyncer is one that knows what never leaves this computer.
+type homeSyncer struct {
+	*listSyncer
+	home []contract.HomeFiles
+}
+
+func (s homeSyncer) AtHome(_, folder string) []contract.HomeFiles {
+	if folder != "model" {
+		return nil
+	}
+	return slices.Clone(s.home)
+}
+
+// What never leaves this computer is in the answer for the whole project, also for a start in a folder of it, and a .env that did not
+// reach the hub has its name there. A flush that no start asked for says nothing of values.
+func TestAFlushSaysWhatStaysAndWhichValuesWait(t *testing.T) {
+	s, d, file, flush := flushing(t)
+	private := contract.HomeFiles{Why: contract.HomePrivate, Count: 1, Files: []string{"model/key.pem"}}
+	ignored := contract.HomeFiles{Why: contract.HomeIgnored, Count: 2, Files: []string{"model/data/", "model/x.log"}}
+	d.Node.Syncer = homeSyncer{s, []contract.HomeFiles{private, ignored}}
+	file("model/.env.big", contract.ValueFileMaxBytes+1)
+	if err := os.WriteFile(filepath.Join(d.cfg.Spaces[0].Path, "model", ".env"), []byte("A=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := flush("model/src")
+	if err != nil || !reflect.DeepEqual(res.Stays, []contract.HomeFiles{private, ignored}) || res.Values != nil {
+		t.Errorf("without a start: %+v %v", res, err)
+	}
+	d.values.Welcomed = func() bool { return false } // the hub does not answer
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { d.values.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	ns, folder := d.cfg.Spaces[0].SpaceID, "model/src"
+	res, err = (&backend{d: d}).Flush(t.Context(), contract.FlushRequest{Namespace: &ns, Folder: &folder, For: askerID})
+	want := []contract.HomeFiles{private, {Why: contract.HomeValues, Count: 1, Files: []string{"model/.env.big"}}, ignored}
+	if err != nil || !reflect.DeepEqual(res.Stays, want) || !slices.Equal(res.Values, []string{"model/.env"}) {
+		t.Errorf("for a start: %+v %v", res, err)
+	}
+}
+
 // Others flush too, such as the end of a command, and a file can be saved while the list is made. One more look tells that from a
 // folder that does not come to rest.
 func TestFlushOfAProjectLooksAgain(t *testing.T) {
@@ -345,6 +388,16 @@ func TestFlushOfAProjectLooksAgain(t *testing.T) {
 	before := len(s.flushed())
 	if res, err := flush("model"); err != nil || res.Pending == nil || res.Pending.Count != 1 || len(s.flushed()) != before+1 {
 		t.Errorf("a file that waits for the owner: %+v %v", res.Pending, err)
+	}
+	// One that the file sync has a reason for stands first and says it, and what waits in a .git is one.
+	waits := func(p string, n int64, why contract.JobResultWhy) contract.UnsentFile {
+		return contract.UnsentFile{Path: p, Bytes: n, Held: true, Why: why}
+	}
+	s.files = []contract.UnsentFile{{Path: "model/a.txt", Held: true}, waits("model/z.bin", 6, contract.JobResultTooLarge),
+		waits("model/.git/objects/aa/1", 2, contract.JobResultNoRoom), waits("model/.git/objects/aa/2", 3, contract.JobResultNoRoom), {Path: "model/.git/refs/heads/main", Held: true}}
+	want := []contract.FlushFile{{Path: "model/.git/", Why: contract.JobResultNoRoom, Bytes: new(int64(5))}, {Path: "model/z.bin", Why: contract.JobResultTooLarge, Bytes: new(int64(6))}, {Path: "model/a.txt"}}
+	if res, err := flush("model"); err != nil || res.Pending == nil || res.Pending.Count != 3 || !reflect.DeepEqual(res.Pending.Files, want) {
+		t.Errorf("files with a reason: %+v %v", res.Pending, err)
 	}
 }
 
