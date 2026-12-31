@@ -1,39 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
-import { describeError, isApiError } from "../../api/errors.ts";
-import { createSignIn, fetchMe, PasskeyCancelled, webAuthnAvailable } from "../../auth/passkeys.ts";
+import { webAuthnAvailable } from "../../auth/passkeys.ts";
 import { unlockName } from "../../auth/unlock.ts";
-import { app, bootAuth, signedIn } from "../../state/app.ts";
+import { app, bootAuth } from "../../state/app.ts";
 import { withSessions } from "../../state/side.ts";
 import { useStore } from "../../state/store.ts";
 import { Button, Notice, Spinner } from "../kit.tsx";
 import { AuthHeader, AuthLayout, AuthMessage, AuthNote } from "./AuthLayout.tsx";
+import { HowIn } from "./HowIn.tsx";
+import { useSignIn } from "./signIn.ts";
 
 export function SignInScreen({ offline }: { offline: boolean }) {
-  const signIn = useMemo(() => createSignIn(false), []);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const rests = useStore(app, (s) => s.rests);
   const supported = webAuthnAvailable();
-
-  useEffect(() => {
-    if (supported && !offline) signIn.warm();
-  }, [signIn, supported, offline]);
-
-  const run = async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await signIn.run();
-      signedIn(await fetchMe());
-    } catch (e) {
-      if (e instanceof PasskeyCancelled) setMessage("Sign-in was cancelled.");
-      else if (isApiError(e, "rate_limited")) setMessage("Too many failed attempts. Wait a few minutes and try again.");
-      else setMessage(describeError(e));
-      signIn.warm();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { busy, message, run } = useSignIn(supported && !offline);
 
   return (
     <AuthLayout>
@@ -58,7 +36,7 @@ export function SignInScreen({ offline }: { offline: boolean }) {
       )}
       {message ? <AuthMessage>{message}</AuthMessage> : null}
       <AuthNote>
-        First time here? Run <code>npx lunafold init</code> on your computer and {withSessions() ? "scan the code it shows" : "follow what it says"}.
+        No passkey in this browser? <HowIn />
       </AuthNote>
       <AuthNote>Signed in on another device? Open Settings, Passkeys there, and choose Get a setup link.</AuthNote>
     </AuthLayout>

@@ -237,6 +237,54 @@ func TestAQuietLookWaitsForTheFolder(t *testing.T) {
 	r.c.mustEntry("a.txt")
 }
 
+// A folder that this program may not read is not missing, and nothing of it is deleted: also when the right goes while its handle is
+// open. It goes on by itself once the right is back.
+func TestAFolderThatMayNotBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("nobody takes this user's rights away with a mode")
+	}
+	r := newRetryRig(t, contract.DeviceLaptop, withWatcher(20*time.Millisecond), withFiles(map[string]string{"a.txt": "a", "d/b.txt": "b"}))
+	r.d.flush()
+	t.Cleanup(func() { os.Chmod(r.d.root, 0o755) })
+	for _, mode := range []os.FileMode{0o000, 0o600, 0o300} { // all of it, the way in, the names
+		if err := os.Chmod(r.d.root, mode); err != nil {
+			t.Fatal(err)
+		}
+		r.advance(2*time.Minute, 5*time.Second)
+		r.here(func() {
+			if r.e.rootIssue != "missing" || r.e.noRight != contract.NoRightUser {
+				t.Errorf("%o: the device says %q, %q", mode, r.e.rootIssue, r.e.noRight)
+			}
+		})
+		rep := r.e.report()
+		if rep.State != contract.SyncPausedRootMissing || rep.LastError == nil || rep.LastError.Details["noRight"] != contract.NoRightUser {
+			t.Errorf("%o: the status is %s, %+v", mode, rep.State, rep.LastError)
+		}
+		r.c.mustEntry("a.txt")
+		r.c.mustEntry("d/b.txt")
+		if err := os.Chmod(r.d.root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("after-%o.txt", mode)
+		r.d.write(name, "new")
+		r.until("a file from after it", time.Second, time.Minute, func() bool { return r.committed(name) })
+		if rep := r.e.report(); rep.LastError != nil {
+			t.Errorf("%o: it is back, and the status still says %+v", mode, rep.LastError)
+		}
+	}
+	r.c.mustEntry("a.txt")
+	r.c.mustEntry("d/b.txt")
+
+	// A folder that is gone is missing, as before.
+	if err := renameDir(r.d.root, r.d.root+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Minute, 5*time.Second)
+	if rep := r.e.report(); rep.State != contract.SyncPausedRootMissing || rep.LastError != nil && rep.LastError.Details["noRight"] != nil {
+		t.Errorf("without the folder: %s, %+v", rep.State, rep.LastError)
+	}
+}
+
 // 100 files that the router cannot give wait for the full look of each hour: a quiet one asks the router for nothing.
 func TestAQuietLookAsksTheHubForNothing(t *testing.T) {
 	const files = 100

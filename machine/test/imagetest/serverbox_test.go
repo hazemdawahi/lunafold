@@ -83,6 +83,12 @@ COPY --chmod=0755 stand-in /usr/local/bin/npm
 COPY --chmod=0755 stand-in /usr/local/sbin/claude
 `
 	}
+	if bigFilesOn {
+		agent += "ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_BIG_FILES=on\n"
+	}
+	if allAwake {
+		agent += "ENV LUNAFOLD_TEST_HOOKS=1 LUNAFOLD_AWAKE=all\n"
+	}
 	return `ARG BASE=lunafold-machine:test
 FROM ${BASE}
 ARG RELEASE
@@ -90,6 +96,9 @@ LABEL dev.lunafold.test.release="${RELEASE}" org.opencontainers.image.version="$
 ` + agent + runner + `COPY --chmod=0644 ca.pem /etc/ssl/certs/lunafold-test-router.pem
 `
 }
+
+// boxSwitches is sessionsEnv for the shells and the units of a server: ssh takes no environment along.
+func boxSwitches() string { return "SERVERBOX_SWITCHES=" + strings.Join(sessionsEnv(), " ") }
 
 type serverWorld struct {
 	r    *routerfixture.Router
@@ -199,12 +208,12 @@ func newServerWorld(t *testing.T) *serverWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boxEnv := []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(string(pub)), "SERVERBOX_TRUSTED_CA=" + ca.pem}
+	boxEnv := []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(string(pub)), "SERVERBOX_TRUSTED_CA=" + ca.pem, boxSwitches()}
 	mustDocker(t, "volume", "create", w.volume)
 	mustDockerEnv(t, boxEnv, "run", "-d", "--privileged", "--init", "--name", w.server, "--hostname", serverAlias, "--network", w.network,
-		"-v", w.volume+":/var/lib/docker", "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", w.images["docker"])
+		"-v", w.volume+":/var/lib/docker", "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", "-e", "SERVERBOX_SWITCHES", w.images["docker"])
 	mustDockerEnv(t, boxEnv, "run", "-d", "--init", "--name", w.bare, "--hostname", bareAlias, "--network", w.network,
-		"-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", w.images["bare"])
+		"-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", "-e", "SERVERBOX_SWITCHES", w.images["bare"])
 
 	// Each box's host key, read on its console: what the owner would check before the first login.
 	known := ""
@@ -710,8 +719,12 @@ func (w *serverWorld) startSetup(t *testing.T, mac computer, rel release, code *
 		w.adminToken = tok.Token
 	}
 	env := map[string]string{"PATH": w.binDir + ":/usr/bin:/bin", "HOME": mac.home}
-	if sessionsOn {
-		env["LUNAFOLD_SESSIONS"] = "on"
+	for _, kv := range sessionsEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	if bigFilesOn {
+		env["LUNAFOLD_BIG_FILES"] = "on"
 	}
 	request := map[string]any{"home": mac.home, "pkgRoot": rel.pkg, "argv": argv, "routerHost": w.routerHost(t), "routerUrl": w.r.URL,
 		"adminToken": w.adminToken, "env": env, "lunafold": w.lunafoldBin, "result": result}
