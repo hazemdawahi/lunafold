@@ -86,6 +86,7 @@ export type Outcome = keyof typeof OUTCOMES;
 
 /** How a system gets Docker where install.sh does not install it. */
 const FAMILIES: Record<string, string> = {
+  apt: "sudo apt-get update && sudo apt-get install -y docker.io",
   fedora: "sudo dnf install -y moby-engine && sudo systemctl enable --now docker",
   amazon: "sudo yum install -y docker && sudo systemctl enable --now docker",
   redhat:
@@ -101,6 +102,7 @@ const NOTES: Record<string, string> = {
   low_disk: "{disk} GB are free. That is enough to start, but little for big projects.",
   low_memory: "This server has {memory} GB of memory. Big jobs may need more.",
   sudo_password: "sudo on this server asks for your password.",
+  docker_at_boot: "Docker does not start with this server, so Lunafold is away after a restart. As root, systemctl enable docker changes that.",
 };
 
 /** How an install ended. */
@@ -119,9 +121,9 @@ export const ENDS = {
   image_failed: { line: "The download of Lunafold stopped: {reason}. Add the server again to go on." },
   files_failed: { line: "Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again." },
   start_failed: { line: "Lunafold did not start: {reason}. This shows more:", command: "sudo docker logs --tail 20 {container}" },
-  line_over: { line: "This line does not work any more. Your dashboard shows what is next." },
-  refused: { line: "This server was not let in. Your dashboard shows why." },
-  expired: { line: "The hour of this line is over. Make a new one on your dashboard." },
+  line_over: { line: "This line does not work any more. To add this server, type on your computer:", command: "npx lunafold add user@server" },
+  refused: { line: "This server was not let in. To try again, type on your computer:", command: "npx lunafold add user@server" },
+  expired: { line: "The hour of this line is over. To add this server, type on your computer:", command: "npx lunafold add user@server" },
   job_runs: {
     line: "A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer:",
     command: "lunafold jobs",
@@ -142,7 +144,7 @@ export const STOPS = {
   hub_too_old: { line: "Your hub is an older version. Run this, then add the server again:", command: "npx lunafold init" },
   hub_away: { line: "This computer cannot reach your hub. Check its internet, then add the server again." },
   hub_refused: { line: "Your hub did not take this server: {reason}." },
-  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again." },
+  key_lost: { line: "Your hub knows {server}, but this server lost its key. Remove it with `lunafold remove {server}`, then add it again." },
   no_name: { line: "There is no server named {typed}. Check the name, then add the server again." },
   no_reply: { line: "{typed} does not answer. Check that it is on and lets SSH in, then add it again." },
   ssh_closed: { line: "{typed} is on, but SSH does not run there. When this works, add the server again:", command: "ssh {address}" },
@@ -154,6 +156,9 @@ export const STOPS = {
   },
   no_answer: { line: "{address} answers, but not as a server does. This must print Linux:", command: "ssh {address} uname" },
   lost: { line: "The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended." },
+  no_room: {
+    line: "{name} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most {most} %. Free some space or take a bigger disk, then add it again.",
+  },
   not_online: {
     line: "{name} is set up, but your hub does not show it yet. This shows why:",
     command: "ssh -t {address} 'sudo docker logs --tail 20 {container}'",
@@ -187,7 +192,6 @@ export const WAITS = {
   lost: "Reaching {name} again. The connection was lost",
   online: "Waiting for {name} in your hub. This takes about 1 min",
   sign_in: "Waiting for your hub to see the sign-in, a few seconds",
-  big_files: "Getting {name} ready for big files, a few seconds",
   gpu: "Setting up the GPU on {name}. This takes about 5 min",
   gpu_quiet: "The GPU on {name} works. Jobs get it once nothing runs there",
   gpu_restart: "Restarting {name} for its GPU. This takes about 2 min",
@@ -207,12 +211,11 @@ export const SAYS = {
   agree_driver: "Press Enter to go on, no to leave the GPU alone, or ? to see every change.",
   no_driver: "{name} is added without its GPU. To set that up later:",
   no_gpu: "{name} has no NVIDIA or AMD GPU.",
-  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your dashboard shows how far it is.",
+  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there. This shows how far it is:",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
   /** A server that was made new and comes from another computer than before, or another one of that name. */
   second_name: "Your hub has {wished} already, and it is offline. This one is {name}.",
-  no_key: "This computer could not read the key of {name}, which it seals your .env values for. To try again:",
   big_files_stay: "Big files stay on the computer they are on: this server is reached through another one.",
   sign_in: "Sign in to {agent} on {name}",
   key: "Paste an API key from {maker} for {agent} on {name}. It does not show.",
@@ -224,10 +227,13 @@ export const SAYS = {
   full_later: "{name} is connected.",
   nothing: "{name} is connected, and nothing is missing.",
   almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
-  next: "It is on your dashboard now.",
-  /** Why the list of projects on a new server is empty. */
-  projects: "A project goes there with its first job.",
+  projects: "Your projects are on their way there.",
+  /** Its command is LIST. */
+  next: "To see all your computers and servers:",
 };
+
+/** What lists the person's computers and servers, and how far the GPU of one is. */
+export const LIST = "lunafold machines";
 
 export type Values = Record<string, string | undefined>;
 
@@ -248,7 +254,7 @@ const ofServer = (look: Look | null): Values => ({
 /**
  * A row as it stands on the screen. Its command is one for the user of `address`: without `sudo` for root, and before
  * docker where Docker answers him. A command for the server (`there`) runs from the terminal that the owner is at; a link
- * and `lunafold jobs` are for this computer already.
+ * and Lunafold's own commands are for this computer already.
  */
 export function told(row: Row, values: Values, look: Look | null, there: boolean): Row {
   const all = { reason: "it gave no reason", ...ofServer(look), ...values };
@@ -257,12 +263,24 @@ export function told(row: Row, values: Values, look: Look | null, there: boolean
   let command = fill(row.command, all);
   if (look?.root === "yes") command = command.replaceAll("sudo ", "");
   else if (look?.docker === "ok") command = command.replaceAll("sudo docker", "docker");
-  return { line, command: there && !/^(https:\/\/|lunafold )/.test(command) ? `ssh -t ${values.address} '${command}'` : command };
+  return { line, command: there && !/^(https:\/\/|(npx )?lunafold )/.test(command) ? `ssh -t ${values.address} '${command}'` : command };
 }
 
+/** Docker is there and stands still, and nothing starts it but its owner. */
+export const DOCKER_START = {
+  line: "Docker is here but does not run. This starts it:",
+  command: "sudo systemctl enable --now docker",
+  alpine: "sudo rc-update add docker default && sudo rc-service docker start",
+};
+
 /** The row of an outcome; Docker by hand has the command of the server's own system. */
-export const outcomeOf = (look: Look, outcome: Outcome): Row & { next: string } =>
-  outcome === "docker_by_hand" ? { ...OUTCOMES[outcome], command: FAMILIES[look.family] ?? FAMILIES.other } : OUTCOMES[outcome];
+export function outcomeOf(look: Look, outcome: Outcome): Row & { next: string } {
+  const row = OUTCOMES[outcome];
+  if (outcome !== "docker_by_hand") return row;
+  const { line, command, alpine } = DOCKER_START;
+  if (look.docker === "stopped") return { ...row, line, command: look.family === "alpine" ? alpine : command };
+  return { ...row, command: FAMILIES[look.family] ?? FAMILIES.other };
+}
 
 /** "build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.", without what the server did not say. */
 export function serverLine(name: string, look: Look): string {
@@ -274,6 +292,14 @@ export function serverLine(name: string, look: Look): string {
 
 export const notesOf = (look: Look): string[] =>
   look.notes.split(" ").flatMap((note) => (Object.hasOwn(NOTES, note) ? [fill(NOTES[note] ?? "", ofServer(look))] : []));
+
+/** "2.1 GB", as the installed program says a size (statustext.Size). */
+export function size(bytes: number): string {
+  const mb = bytes / 1e6;
+  if (mb < 999.5) return `${Math.max(Math.round(mb), 1)} MB`;
+  const gb = mb / 1e3;
+  return `${gb < 99.95 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
 
 /** "1 min 35 s" */
 export function duration(ms: number): string {
