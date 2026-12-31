@@ -11,7 +11,7 @@ import type { DeploymentStatus, Settings, Warning } from "../src/contract.ts";
 import { formatStored, freeDayWords, nextFreeDay } from "../src/lib/format.ts";
 import { app } from "../src/state/app.ts";
 import { hubRoom, keepOnMachines, noRoomFor, type HubRoom, type RoomStatus } from "../src/state/hubRoom.ts";
-import { historyLine, roomLine } from "../src/ui/machines/hub.ts";
+import { historyLine, roomLine, waitersLine } from "../src/ui/machines/hub.ts";
 import { status } from "./helpers/hub.ts";
 
 // What the owner sees of the hub's room (src/state/hubRoom.ts): one function, as a table.
@@ -119,6 +119,17 @@ describe("what a server kept when it went off", () => {
     // Nobody knows it: an older hub, and the page's copy of last time.
     expect([no(undefined), no({ kind: "do" }), noRoomFor(left, null)]).toEqual([false, false, false]);
   });
+});
+
+it("names what waits in a few words, and says how full the hub is", () => {
+  const line = (names?: string[], more?: number) => waitersLine({ ...hub({ kind: "do", usedBytes: 3 * GB, waiting: room(4.7 * GB, { names, more }) }), spaces: [] } as unknown as DeploymentStatus);
+  const HOLDS = "Your hub holds 3 GB of 3.5 GB.";
+  expect(line(["video"])).toBe(`Waiting: video. ${HOLDS}`);
+  expect(line(["video", ""])).toBe(`Waiting: video, loose files. ${HOLDS}`);
+  expect(line(["a", "b", "c", "d", "e"], 1200)).toBe(`Waiting: a, b, c, d and 1201 more. ${HOLDS}`);
+  // A computer from before the names, and a hub that is full with nothing that waits.
+  expect(line()).toBe(HOLDS);
+  expect(waitersLine({ ...hub({ kind: "do", usedBytes: 3 * GB }), spaces: [] } as unknown as DeploymentStatus)).toBe(HOLDS);
 });
 
 describe("the hub's page", () => {

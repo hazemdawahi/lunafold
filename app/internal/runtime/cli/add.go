@@ -13,12 +13,13 @@ import (
 	"golang.org/x/term"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
-// runAdd is `lunafold add <[user@]host>`, which starts the package's `add`, and the three answers that the package asks
+// runAdd is `lunafold add <[user@]host>`, which starts the package's `add`, and the four answers that the package asks
 // this program for (machine.md §6.7).
 func runAdd(ctx context.Context, e *Env, args []string) error {
-	if len(args) > 0 && (args[0] == "--hub" || args[0] == "--code" || args[0] == "--stopped") {
+	if len(args) > 0 && slices.Contains([]string{"--hub", "--code", "--whole-folder", "--stopped"}, args[0]) {
 		return e.answerAdd(ctx, args)
 	}
 	return e.runPackage(ctx, "add", "add", args)
@@ -44,21 +45,24 @@ func (e *Env) runPackage(ctx context.Context, name, command string, args []strin
 var (
 	addNameRE = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9 _-]{1,%d}$`, contract.DeviceNameMaxChars))
 	addIDRE   = regexp.MustCompile("^" + contract.IDPrefixServerAdd + "[0-9a-z]{26}$")
+	deviceRE  = regexp.MustCompile("^" + contract.IDPrefixDevice + "[0-9a-z]{26}$")
 )
 
-// answerAdd is `lunafold add --hub`, `lunafold add --code --name <name> --address <address>` and `lunafold add --stopped
-// <addId>`: one JSON object on stdout, also when it is a failure. The second holds a code, so a terminal gets none.
+// answerAdd is `lunafold add --hub`, `lunafold add --code --name <name> --address <address> [--agreed]`, `lunafold add
+// --whole-folder <deviceId>` and `lunafold add --stopped <addId>`: one JSON object on stdout, also when it is a failure. The
+// second holds a code, so a terminal gets none. --agreed and --whole-folder: the owner said yes to the whole folder there.
 func (e *Env) answerAdd(ctx context.Context, args []string) error {
-	f, rest, _ := flags(args, "name", "address", "stopped") // after an error f is empty, so it is not right either
+	f, rest, _ := flags(args, "name", "address", "stopped", "whole-folder") // after an error f is empty, so it is not right either
 	_, hub := f["hub"]
 	_, code := f["code"]
-	right := len(f) == 1 && (hub || addIDRE.MatchString(f["stopped"])) ||
-		len(f) == 3 && code && addNameRE.MatchString(f["name"]) && sshDestRE.MatchString(f["address"])
+	_, agreed := f["agreed"]
+	right := len(f) == 1 && (hub || addIDRE.MatchString(f["stopped"]) || deviceRE.MatchString(f["whole-folder"])) ||
+		(len(f) == 3 || len(f) == 4 && agreed) && code && addNameRE.MatchString(f["name"]) && sshDestRE.MatchString(f["address"])
 	wrong := ""
 	if out, ok := e.Stdout.(*os.File); ok && term.IsTerminal(int(out.Fd())) {
-		wrong = "add --hub, add --code and add --stopped answer a program, never a terminal"
+		wrong = "add --hub, add --code, add --whole-folder and add --stopped answer a program, never a terminal"
 	} else if len(rest) > 0 || !right {
-		wrong = "expected add --hub, add --code --name <name> --address <[user@]host>, or add --stopped <id>"
+		wrong = "expected add --hub, add --code --name <name> --address <[user@]host> [--agreed], add --whole-folder <id>, or add --stopped <id>"
 	}
 	if wrong != "" {
 		fmt.Fprintln(e.Stderr, "lunafold: "+wrong)
@@ -66,7 +70,7 @@ func (e *Env) answerAdd(ctx context.Context, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, contract.SetupHttpTimeoutMs*time.Millisecond)
 	defer cancel()
-	answer, failure := e.addAnswer(ctx, f["name"], f["address"], f["stopped"])
+	answer, failure := e.addAnswer(ctx, f, agreed)
 	if failure != nil {
 		if err := e.printJSON(contract.AddFailure{Error: *failure}); err != nil {
 			return err
@@ -76,18 +80,21 @@ func (e *Env) answerAdd(ctx context.Context, args []string) error {
 	return e.printJSON(answer)
 }
 
-// addAnswer is a code for the server at address, nothing once the hub knows that the add stopped has ended, or without
-// either what the hub has.
-func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any, *contract.AddFailureError) {
+// addAnswer is a code for the server at an address, nothing once the hub knows of a yes or of an add that has ended, or without
+// any of them what the hub has.
+func (e *Env) addAnswer(ctx context.Context, f map[string]string, agreed bool) (any, *contract.AddFailureError) {
 	api, cfg, err := e.api(ctx)
 	if err != nil {
 		return nil, &contract.AddFailureError{Code: contract.AddErrNotSetUp, Message: err.Error()}
 	}
-	if address != "" {
-		code, err := api.NewServerCode(ctx, name, address)
+	if address := f["address"]; address != "" {
+		code, err := api.NewServerCode(ctx, f["name"], address, agreed)
 		return code, e.addFailure(err)
 	}
-	if stopped != "" {
+	if id := f["whole-folder"]; id != "" {
+		return struct{}{}, e.addFailure(api.WholeFolder(ctx, id))
+	}
+	if stopped := f["stopped"]; stopped != "" {
 		return struct{}{}, e.addFailure(api.AddStopped(ctx, stopped))
 	}
 	st, err := api.Status(ctx)
@@ -96,10 +103,10 @@ func (e *Env) addAnswer(ctx context.Context, name, address, stopped string) (any
 	}
 	// No provider runs a machine there and it has none, so a hub that knows how to take a server would take one.
 	takesNone := st.Machine.DeviceID == nil && slices.Contains([]string{"own", "none"}, st.Machine.Provider) && !slices.Contains(st.Connects, "server")
-	if st.Connects == nil || takesNone {
+	if st.Connects == nil || st.Folder == nil || takesNone {
 		return nil, &contract.AddFailureError{Code: contract.AddErrHubTooOld, Message: "this hub does not say that it takes a server"}
 	}
-	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects, Server: addServer(&st, &st.Machine)}
+	answer := contract.AddHubAnswer{Hub: cfg.RouterURL, Connects: st.Connects, Folder: st.Folder, Server: addServer(&st, &st.Machine)}
 	for i := range st.Machines {
 		if s := addServer(&st, &st.Machines[i]); s != nil {
 			answer.Servers = append(answer.Servers, *s)
@@ -115,7 +122,7 @@ func addServer(st *contract.DeploymentStatus, m *contract.MachineStatus) *contra
 		return nil
 	}
 	d := &st.Devices[i]
-	s := &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: m.State, SignedIn: []string{}, GPU: contract.TakeGPU(d.GPU)}
+	s := &contract.AddHubServer{DeviceID: d.DeviceID, Name: d.Name, State: m.State, SignedIn: []string{}, WaitsForYes: d.WaitsForYes != nil, GPU: contract.TakeGPU(d.GPU)}
 	for _, a := range d.Agents {
 		if a.OK {
 			s.SignedIn = append(s.SignedIn, a.Agent)
@@ -136,12 +143,16 @@ func (e *Env) addFailure(err error) *contract.AddFailureError {
 	if !errors.As(err, &ce) {
 		return &contract.AddFailureError{Code: contract.AddErrNoHub, Message: err.Error()}
 	}
-	f := &contract.AddFailureError{Code: string(ce.Code), Message: ce.Message}
+	f := &contract.AddFailureError{Code: string(ce.Code), Message: statustext.Safe(ce.Message)}
 	switch ce.Code {
 	case contract.CodeUnauthorized: // the owner removed this computer
 		f.Code = contract.AddErrNotSetUp
 	case contract.CodeForbidden: // a hub from before gives no code to a computer
 		f.Code = contract.AddErrHubTooOld
+	case contract.CodeInvalidState:
+		if ce.Details["state"] == "too_many" {
+			f.Message = fmt.Sprintf("it has %d servers. Remove one first", contract.MachinesMax)
+		}
 	case contract.CodePlatformQuotaExceeded: // setup puts it behind "Your hub did not take this server:"
 		body := ce.Body()
 		f.Message = strings.TrimSuffix(e.words().Limit(&body), onItsOwn)
