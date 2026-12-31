@@ -18,6 +18,7 @@ import {
   type TimestampMs,
 } from "./index.ts";
 import type { JoinClaim } from "./join.ts";
+import type { Signed } from "./signed.ts";
 
 /** The public half of a seal key: a P-256 point, 65 bytes uncompressed, base64url. */
 export type SealKey = string;
@@ -76,7 +77,7 @@ export function isValueName(name: string): boolean {
 // -- files and copies (values.md §4) --------------------------------------------------------------------------
 
 /** Who holds the private half: a device, or for an owner's key the passkey that opens it (§11). */
-export type SealTarget = DeviceId | PasskeyId;
+export type SealTarget = DeviceId | PasskeyId | "recovery";
 /** A project, named by its folder: `root` is "" for the space's own folder. */
 export interface ValuesProject {
   spaceId: SpaceId;
@@ -98,10 +99,32 @@ export interface SealedCopy {
   replaces: number;
   sealed: Sealed;
 }
+/** A copy in a workspace with a list of machines (§12.2): the text of `signed` is a `ValuesText`, its purpose `values`. */
+export interface SignedCopy {
+  signed: Signed;
+  replaces: number;
+}
+/** One sealed copy, by the computer that sealed it. */
+export interface ValuesText extends ValuesFileRef {
+  /** A machine of the list, or `recovery`: only the recovery code opens it. */
+  to: DeviceId | "recovery";
+  version: number;
+  edited: TimestampMs;
+  /** The names that the file had there and that were taken out: only these leave a file that came from other computers. */
+  out?: string[];
+  /** The computer that sealed it, when that one is about to be removed and another one signs its copy again. */
+  was?: DeviceId;
+  sealed: Sealed;
+}
+/** `GET /v1/values/recovery`: one copy of each file; `next` asks for the ones after it. */
+export interface RecoveryCopies {
+  copies: Signed[];
+  next?: string;
+}
 export interface PutValuesFileRequest extends ValuesFileRef {
   names: string[];
   /** Empty: only the names. */
-  copies: SealedCopy[];
+  copies: (SealedCopy | SignedCopy)[];
   /** When the file got its present text on this computer (§4.4): the later edit wins; 0 gives way to every other one. */
   edited?: TimestampMs;
   /** Why the file, which is there, is not sent (§4.1); then `names` and `copies` are empty. */
@@ -335,10 +358,7 @@ export interface ValuesAgainRequest extends ValuesProject {
   deviceId: DeviceId;
 }
 /** `GET /v1/values/mine/copy`: the bytes. The reader opens them with the place it asked for, never with one from an answer. */
-export interface MyValuesCopy {
-  version: number;
-  sealed: Sealed;
-}
+export type MyValuesCopy = { version: number; sealed: Sealed } | { signed: Signed };
 
 // -- the owner's yes (values.md §5) ---------------------------------------------------------------------------
 
