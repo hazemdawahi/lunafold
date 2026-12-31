@@ -1,0 +1,315 @@
+diff --git a/app/internal/runtime/cli/history.go b/app/internal/runtime/cli/history.go
+index 7962bc189..982ac11f0 100644
+--- a/app/internal/runtime/cli/history.go
++++ b/app/internal/runtime/cli/history.go
+@@ -881,7 +881,9 @@ func (p *past) restoreFolder(ctx context.Context, version int64, yes, asJSON, al
+ 			mine, known := isServer[by]
+ 			risk, name := strings.HasPrefix(by, contract.IDPrefixDevice) && (mine || !known), it.Entry.DeviceName
+ 			if p.back.Book != nil {
+-				if m, _, err := p.signedBy(ctx, it.Entry); err == nil {
++				if m, _, err := p.signedBy(ctx, it.Entry); err != nil {
++					risk, name = true, notByYours
++				} else {
+ 					risk, name = risk || m.Kind == contract.KindServer, m.Name
+ 				}
+ 			}
+diff --git a/app/internal/runtime/runner/runner.go b/app/internal/runtime/runner/runner.go
+index 32490ae47..02e08e59f 100644
+--- a/app/internal/runtime/runner/runner.go
++++ b/app/internal/runtime/runner/runner.go
+@@ -210,6 +210,9 @@ func Run(ctx context.Context, o Options) error {
+ 			return err
+ 		}
+ 	}
++	if r.book.Begun() {
++		tok.env.EnrollCode = "" // its key gets it a token, and what the hub answers to a code would take its lists away (forgetHub)
++	}
+ 	switch err := tok.resolve(ctx); {
+ 	case err != nil && r.book.Me() != "": // its key gets it a token at the first connection (trust.md §10.2)
+ 	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired):
+diff --git a/app/internal/sync/bringback.go b/app/internal/sync/bringback.go
+index 1e08a3462..8c4522e30 100644
+--- a/app/internal/sync/bringback.go
++++ b/app/internal/sync/bringback.go
+@@ -120,6 +120,19 @@ func (p Past) version(ctx context.Context, was contract.Entry, seq int64) (contr
+ 	return en, p.signed(&en)
+ }
+ 
++// pair reports whether a -wal belongs to the version db: both were signed at once. The numbers of the hub say it only without a list.
++func (p Past) pair(db, wal contract.Entry) bool {
++	if p.Book == nil {
++		return db.Version == wal.Version
++	}
++	return db.Signed != nil && wal.Signed != nil && db.Signed.By == wal.Signed.By && db.Signed.Stamp == wal.Signed.Stamp
++}
++
++// errNoRows: the writer of a database says that it has a -wal, and the hub does not give that one.
++func errNoRows() error {
++	return contract.NewError(contract.CodeBlobMissing, "the hub does not give the newest rows of this database (its -wal)")
++}
++
+ // ErrNotSigned: no machine of the list signed the version, so it does not go into the folder.
+ var ErrNotSigned = contract.NewError(contract.CodeForbidden, "no machine of the list signed this version")
+ 
+@@ -220,7 +233,11 @@ func (p Past) File(ctx context.Context, rel string, was contract.Entry, seq int6
+ 	if err != nil && !contract.IsCode(err, contract.CodeNotFound) {
+ 		return "", false, err
+ 	}
+-	two := err == nil && wal.Path == walOf(was.Path) && wal.Kind == contract.EntryFile && wal.Size > 0 && wal.Version == en.Version
++	two := err == nil && wal.Path == walOf(was.Path) && wal.Kind == contract.EntryFile && p.pair(en, wal)
++	if en.Wal && !two {
++		return "", false, errNoRows()
++	}
++	two = two && wal.Size > 0
+ 	switch {
+ 	case l.dbParts(rel) || two && stood.Kind != kindNone:
+ 		return "", false, database(map[string]any{"database": true})
+@@ -427,13 +444,16 @@ func (p Past) Folder(ctx context.Context, items []PastItem) (left []PastLeft, er
+ 		return left, pastError(err, stage)
+ 	}
+ 	var mu gosync.Mutex
+-	var taken []PastItem // the name of a newer item is in the way
++	var taken []PastItem                // the name of a newer item is in the way
++	came := map[string]contract.Entry{} // as they were signed
+ 	bring := func(ctx context.Context, it PastItem, to string) error {
+-		err := p.stage(ctx, l, joinPath(stage, to), it)
++		en, err := p.stage(ctx, l, joinPath(stage, to), it)
+ 		perr := pastError(err, it.Entry.Path)
+ 		mu.Lock()
+ 		defer mu.Unlock()
+ 		switch {
++		case err == nil:
++			came[to] = en
+ 		case errors.Is(err, errLocalChanged):
+ 			taken = append(taken, it)
+ 		case contract.IsCode(perr, contract.CodeParentNotDir):
+@@ -482,13 +502,24 @@ func (p Past) Folder(ctx context.Context, items []PastItem) (left []PastLeft, er
+ 		left = append(left, PastLeft{Path: it.Entry.Path, As: to})
+ 	}
+ 	// A database and its -wal are one version (state.md §8.3). An older -wal is from before a program closed the database.
+-	version := map[string]int64{}
+-	for _, it := range items {
+-		version[it.Entry.Path] = it.Entry.Version
++	for at, en := range came {
++		if wal, two := came[walOf(at)]; !en.Wal || two && p.pair(en, wal) {
++			continue
++		}
++		for _, half := range []string{at, walOf(at)} {
++			if _, there := came[half]; !there {
++				continue
++			}
++			if err := l.remove(joinPath(stage, half), false); err != nil && !isNotExist(err) {
++				return left, pastError(err, half)
++			}
++			delete(came, half)
++			left = append(left, PastLeft{Path: half, Err: errNoRows()})
++		}
+ 	}
+ 	for _, it := range items {
+ 		at := it.Entry.Path
+-		if db, _ := dbOf(at); version[db] == it.Entry.Version || !l.walHere(joinPath(stage, at)) {
++		if db, _ := dbOf(at); p.pair(came[db], came[at]) || !l.walHere(joinPath(stage, at)) {
+ 			continue
+ 		}
+ 		if err := l.remove(joinPath(stage, at), false); err != nil && !isNotExist(err) {
+@@ -521,25 +552,24 @@ func deadStage(name string) bool {
+ }
+ 
+ // stage writes one item to the place at, where nothing may be.
+-func (p Past) stage(ctx context.Context, l *localFS, at string, it PastItem) error {
++func (p Past) stage(ctx context.Context, l *localFS, at string, it PastItem) (en contract.Entry, err error) {
+ 	if it.Entry.Kind == contract.EntryDir {
+ 		if p.signed(&it.Entry) != nil {
+-			return nil // it comes with a file in it that checks out, and an empty one holds nothing of a person
++			return it.Entry, nil // it comes with a file in it that checks out, and an empty one holds nothing of a person
+ 		}
+ 		_, err := l.mkdir(at)
+-		return err
++		return it.Entry, err
+ 	}
+-	en, err := p.version(ctx, it.Entry, it.Seq)
+-	if err != nil {
+-		return err
++	if en, err = p.version(ctx, it.Entry, it.Seq); err != nil {
++		return en, err
+ 	}
+ 	if inGit(it.Entry.Path) { // git deletes an old object that nothing names yet, so it is new
+ 		if st, err := l.lstat(at); err != nil || st.Kind != kindNone {
+-			return cmp.Or(err, errLocalChanged)
++			return en, cmp.Or(err, errLocalChanged)
+ 		}
+-		return p.put(ctx, l, at, en, 0, nil)
++		return en, p.put(ctx, l, at, en, 0, nil)
+ 	}
+-	return p.put(ctx, l, at, en, en.MtimeMs, free)
++	return en, p.put(ctx, l, at, en, en.MtimeMs, free)
+ }
+ 
+ // land moves what stage has in dir to its place in dir.
+diff --git a/app/internal/sync/signed_again.go b/app/internal/sync/signed_again.go
+index c9fccbd44..754201243 100644
+--- a/app/internal/sync/signed_again.go
++++ b/app/internal/sync/signed_again.go
+@@ -609,6 +609,15 @@ type recoverWork struct {
+ 	Answers map[string]bool `json:"answers,omitempty"`
+ 	Stuck   bool            `json:"stuck,omitempty"`
+ 	Done    bool            `json:"done,omitempty"`
++	// Left are the entries that the first whole walk could not finish, by the content that they had then: his yes to the files of the hub
++	// is for that day. nil: no walk came to its end yet, and each entry counts.
++	Left map[string]string `json:"left"`
++}
++
++// takes reports whether an entry that nobody signed is one that the person took over.
++func (w recoverWork) takes(e *contract.Entry) bool {
++	id, left := w.Left[e.Path]
++	return w.Left == nil || left && id == e.ContentID
+ }
+ 
+ // recoverHub is what that walk needs besides.
+@@ -677,9 +686,11 @@ func (s *stampBook) takeOver(ctx context.Context, hub recoverHub, rules signedRu
+ 	}
+ 	var review []string
+ 	var stuck []error
++	left := map[string]string{}
+ 	for last := math.MaxInt; ; last = len(stuck) {
+ 		var err error
+-		if review, stuck, err = s.takeOverOnce(ctx, hub, rules, w); err != nil {
++		clear(left)
++		if review, stuck, err = s.takeOverOnce(ctx, hub, rules, w, left); err != nil {
+ 			return err
+ 		}
+ 		if len(stuck) == 0 || len(stuck) >= last {
+@@ -690,16 +701,19 @@ func (s *stampBook) takeOver(ctx context.Context, hub recoverHub, rules signedRu
+ 		return err
+ 	}
+ 	w.Review = slices.DeleteFunc(review, func(p string) bool { _, said := w.Answers[p]; return said })
+-	w.Stuck = len(stuck) > 0
++	w.Stuck, w.Left = len(stuck) > 0, left
+ 	w.Done = len(review) == 0 && !w.Stuck
+ 	return errors.Join(append(stuck[:min(len(stuck), linePaths)], s.setWork(keyRecover, w))...)
+ }
+ 
+-func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules signedRules, w recoverWork) (review []string, stuck []error, err error) {
+-	waits := func(err error) error { // for an error of one path
++func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules signedRules, w recoverWork, left map[string]string) (review []string, stuck []error, err error) {
++	waits := func(err error, of ...*contract.Entry) error { // for an error of one path
+ 		if ctx.Err() != nil || errors.Is(err, errWorkStopped) {
+ 			return err
+ 		}
++		for _, e := range of {
++			left[e.Path] = e.ContentID
++		}
+ 		stuck = append(stuck, err)
+ 		return nil
+ 	}
+@@ -725,7 +739,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 	look := func(items []incoming) error {
+ 		var again []incoming
+ 		for _, it := range items {
+-			if it.Entry == nil || known(it) || s.free[it.Path] {
++			if it.Entry == nil || known(it) || s.free[it.Path] || !w.takes(it.Entry) {
+ 				continue
+ 			}
+ 			if !hub.syncs(it.Path) || !wholeEntry(*it.Entry) {
+@@ -739,7 +753,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 			switch is {
+ 			case standsOwn:
+ 				if err := hub.beside(ctx, *it.Entry); err != nil {
+-					if err := waits(err); err != nil {
++					if err := waits(err, it.Entry); err != nil {
+ 						return err
+ 					}
+ 					continue
+@@ -748,10 +762,11 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 				continue
+ 			case standsNone:
+ 				if it.Entry.Kind != contract.EntryDir && asks(it.Path) { // a folder starts no program
++					left[it.Path] = it.Entry.ContentID
+ 					continue
+ 				}
+ 				if err := hub.land(ctx, *it.Entry); err != nil {
+-					if err := waits(err); err != nil {
++					if err := waits(err, it.Entry); err != nil {
+ 						return err
+ 					}
+ 					continue
+@@ -776,7 +791,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 			single = append(single, db)
+ 			continue
+ 		}
+-		if (known(db) || s.free[p]) && (known(wal) || s.free[wal.Path]) {
++		if (known(db) || s.free[p]) && (known(wal) || s.free[wal.Path]) || !known(db) && !w.takes(db.Entry) || !known(wal) && !w.takes(wal.Entry) {
+ 			continue
+ 		}
+ 		err := s.takeOverPair(ctx, hub, *db.Entry, *wal.Entry, asks)
+@@ -784,8 +799,11 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 		case errors.Is(err, errNotItsWal):
+ 			single, alone = append(single, db), append(alone, *db.Entry)
+ 		case errors.Is(err, errPairStays):
++			if slices.Contains(review, p) {
++				left[p], left[wal.Path] = db.Entry.ContentID, wal.Entry.ContentID
++			}
+ 		case err != nil:
+-			if err := waits(err); err != nil {
++			if err := waits(err, db.Entry, wal.Entry); err != nil {
+ 				return review, stuck, err
+ 			}
+ 		default:
+diff --git a/app/internal/sync/signed_keep.go b/app/internal/sync/signed_keep.go
+index 6afc40c8e..639e44f77 100644
+--- a/app/internal/sync/signed_keep.go
++++ b/app/internal/sync/signed_keep.go
+@@ -231,7 +231,7 @@ func (e *engine) nextWork(now time.Time) (func(w *slowWork) error, error) {
+ 			return func(w *slowWork) error {
+ 				err := e.stamps.takeOver(e.runCtx, &signedHub{e: e, w: w}, e.signed)
+ 				e.reviewWarning()
+-				return err
++				return errors.Join(err, e.endRecover())
+ 			}, nil
+ 		}
+ 		if from, err := e.stamps.againDue(now.UnixMilli()); err != nil {
+diff --git a/app/internal/sync/signed_say.go b/app/internal/sync/signed_say.go
+index 94e84471e..fb7cb8817 100644
+--- a/app/internal/sync/signed_say.go
++++ b/app/internal/sync/signed_say.go
+@@ -338,8 +338,9 @@ func (e *engine) recoverIfAsked() error {
+ 		return err
+ 	}
+ 	first := e.book.Since(0, "")
+-	if len(first) == 0 || strings.TrimSpace(string(hash)) != first[0].Hash {
+-		return nil // of a chain that is over
++	said := strings.Fields(string(hash))
++	if len(first) == 0 || len(said) == 0 || said[0] != first[0].Hash || slices.Contains(said[1:], e.ns) {
++		return nil // of a chain that is over, or this folder had its walk
+ 	}
+ 	if begun, err := e.stamps.beginRecover(e.nowMs(), first[0].Hash); err != nil || !begun {
+ 		return err
+@@ -348,6 +349,28 @@ func (e *engine) recoverIfAsked() error {
+ 	return e.saveStamps()
+ }
+ 
++// endRecover writes behind the yes that a whole walk of this folder is over: a sync database that begins anew begins no other one.
++func (e *engine) endRecover() error {
++	var w recoverWork
++	if ok, err := e.stamps.getWork(keyRecover, &w); err != nil || !ok || w.Left == nil {
++		return err
++	}
++	file := contract.RecoveredFile(e.s.deps.StateDir)
++	said, err := os.ReadFile(file)
++	if err != nil || slices.Contains(strings.Fields(string(said)), e.ns) {
++		return err
++	}
++	if err := e.saveStamps(); err != nil {
++		return err
++	}
++	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	_, err = f.WriteString("\n" + e.ns + "\n")
++	return errors.Join(err, f.Close())
++}
++
+ // recovered are the protected files of before `--recover` that nobody has here and that wait for `lunafold review` (state.md §18.8).
+ func (e *engine) recovered() []string {
+ 	if !e.signs() {
