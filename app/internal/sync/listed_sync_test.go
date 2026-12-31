@@ -209,18 +209,23 @@ func TestPermissionIsForOneFile(t *testing.T) {
 }
 
 // fromBefore are logins that synced before their names were on the list, each in a project of its
-// own: a listed file, files one and two folders deep in a listed folder, and a copy.
-var fromBefore = []string{"p1/.codex/auth.json", "p2/.config/gcloud/credentials.db", "p3/.azd/auth/msal/cache.bin", "p4/.codex copy/auth.json"}
+// own: a listed file, files one and two folders deep in a listed folder, and copies, one of them named in another language.
+var fromBefore = []string{"p1/.codex/auth.json", "p2/.config/gcloud/credentials.db", "p3/.azd/auth/msal/cache.bin", "p4/.codex copy/auth.json",
+	"p5/.aws — копия/config", "p6/.env-local/values"}
 
 // storeLogins gives each of them a version on the router. No commit writes such a name any more, so the
-// folder above it takes its name there.
+// folder above it takes its name there. A hub with signed changes took them from a computer whose list was shorter.
 func storeLogins(c *cluster, text string) {
 	c.t.Helper()
+	if c.signs != nil {
+		c.base.SetUnchecked(true)
+		defer c.base.SetUnchecked(false)
+	}
 	for _, p := range fromBefore {
 		project, rest, _ := strings.Cut(p, "/")
 		folder, file, _ := strings.Cut(rest, "/")
-		c.commitAs("wss_web", "Web", c.fileChange(project+"/new/"+file, text, contract.BaseAbsent()))
-		c.commitAs("wss_web", "Web", contract.Move(project+"/new", project+"/"+folder, contract.BaseAny(), contract.BaseAny()))
+		c.commitAs(c.web(), "Web", c.fileChange(project+"/new/"+file, text, contract.BaseAbsent()))
+		c.commitAs(c.web(), "Web", contract.Move(project+"/new", project+"/"+folder, contract.BaseAny(), contract.BaseAny()))
 	}
 }
 
@@ -229,9 +234,9 @@ func storeLogins(c *cluster, text string) {
 func updatedWith(t *testing.T, kind contract.DeviceKind) (*cluster, *device) {
 	t.Helper()
 	c := newCluster(t)
-	open := []string{"notes.txt", "p1/main.go", "p2/main.go", "p3/main.go", "p4/main.go"}
+	open := []string{"notes.txt", "p1/main.go", "p2/main.go", "p3/main.go", "p4/main.go", "p5/main.go", "p6/main.go"}
 	for _, p := range open {
-		c.commitAs("wss_web", "Web", c.fileChange(p, "synced", contract.BaseAbsent()))
+		c.commitAs(c.web(), "Web", c.fileChange(p, "synced", contract.BaseAbsent()))
 	}
 	storeLogins(c, "the login")
 	d := c.device("Dev", kind)
@@ -269,11 +274,13 @@ func updatedWith(t *testing.T, kind contract.DeviceKind) (*cluster, *device) {
 
 // After the update no device loses such a login, sends an edit or a delete of it, or takes the router's
 // version of it, whatever happened while the device was away; and the owner can still delete it there.
-func TestLoginFromBeforeTheListGrew(t *testing.T) {
+func TestLoginFromBeforeTheListGrew(t *testing.T) { asThePage(t, testLoginFromBeforeTheListGrew) }
+
+func testLoginFromBeforeTheListGrew(t *testing.T, _ string) {
 	deletes := func(recursive bool, paths ...string) func(*cluster, *device) {
 		return func(c *cluster, _ *device) {
 			for _, p := range paths {
-				c.commitAs("wss_web", "Web", contract.Delete(p, contract.BaseAny(), recursive))
+				c.commitAs(c.web(), "Web", contract.Delete(p, contract.BaseAny(), recursive))
 			}
 		}
 	}
@@ -284,7 +291,7 @@ func TestLoginFromBeforeTheListGrew(t *testing.T) {
 			}
 		}
 	}
-	projects := []string{"p1", "p2", "p3", "p4"}
+	projects := []string{"p1", "p2", "p3", "p4", "p5", "p6"}
 	cases := []struct {
 		meanwhile    string
 		do           func(*cluster, *device)

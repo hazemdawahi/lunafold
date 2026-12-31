@@ -39,6 +39,10 @@ type Folder struct {
 	// Was are the other places of the folder since the click: every path that it had on this disk, and every worktree that
 	// was seen beside it. Each is kept like Path until "Sync again" there, for conversations name it for good.
 	Was []string `json:"was,omitempty"`
+	// At is when this device wrote an entry of another computer, by its own clock (keep-here.md §10). Clicked: the owner said "Sync again"
+	// for it on this device.
+	At      int64 `json:"at,omitempty"`
+	Clicked bool  `json:"clicked,omitempty"`
 }
 
 // Holder is the other computer that keeps a folder.

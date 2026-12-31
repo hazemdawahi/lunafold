@@ -36,7 +36,7 @@ export const darwin: Platform = {
   startsIt: (_, paths) => paths.plist,
 
   async service({ io, paths }) {
-    const running = () => io.launchd.isLoaded(LAUNCHD_LABEL);
+    const running = () => io.launchd.runs(LAUNCHD_LABEL);
     return {
       async install(path) {
         const plist = buildPlist({
