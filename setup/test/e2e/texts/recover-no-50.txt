@@ -1,0 +1,12 @@
+
+  ☾ Lunafold 0.4.0
+
+  ! This takes your hub back: every phone,
+    browser and other device has to be connected
+    again. Jobs that run on your servers stop.
+    Do you have another computer in this
+    workspace, or your recovery code? Use that
+    instead: `npx lunafold`. Without them your
+    .env values are lost.
+  × Your hub stays as it is.
+  Nothing was changed.
