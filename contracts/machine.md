@@ -135,6 +135,7 @@ integration: docs/integration/decisions-machine.md.
 |---|---|---|
 | `/data/` | root 0755 | |
 | `/data/state/` | root 0700 | runner sync database, tailer checkpoints, `device-token` (0600, after enrollment or rotation), `health.json` (0600), `welcome.json`, `agentstate/` (the agent state sync's records, and in `base/` what the machine last took of the laptops' permissions, state.md §14.6), `agent-sign-in.json` (0600: when an agent last signed in here, `{"<agent>": <ms>}`, agents.md §3.10), `owner.json` (0600: the owner's passkeys and yes, auth.md §4.5; one that is not root's is never read); `claim` and `who` (0600: a new server's claim and how far it came, §6.5); for big files `data/`, `data.db` and the socket `data.sock` of the data pipe (data.md §5.1, §6.3; not switched on) |
+| `/data/status.json` | root 0644 | what `lunafold status` on the server prints (§1.8) |
 | `/data/state/values/` | root 0700 | `key` (0600): the private half of the machine's seal key; `<deploymentId>/`: what it was given of each environment file, in the clear (values.md §3.1, §6.2) |
 | `/data/cache/` | root 0700 | `npm/claude-code/`, `npm/acp/` root's npm caches of the agent software installs, emptied after each install that succeeded (§1.7) |
 | `/data/claude/` | root 0755 | `<version>/`: Claude Code, the pinned version and laptop versions (§1.7; the newest `claudeVersionsKept`, the laptop's and the pinned one kept); `.lock`; readable and executable by `luna` |
@@ -199,8 +200,11 @@ integration: docs/integration/decisions-machine.md.
   (§6, D-356), so the agents' homes with their login, and the space folders under `/Users`, stay when install.sh
   recreates the container. So does `/work`, which has a volume too (D-621). **Local:** unchanged. Space size on Fly is
   bounded by the volume (`flyVolumeSizeGb`, at most `flyFreeVolumeMaxGb` on Fly's Free plan), which also holds the agent
-  software, the state and the logs. A space whose size exceeds `machineSpaceMaxPercent` of the free space of
-  the filesystem holding the trees is not materialized: its sessions become `paused(space_too_large)` (CR-15). A server that
+  software, the state and the logs. A space of which more than `machineSpaceMaxPercent` of the free space of
+  the filesystem holding the trees is missing there, private projects aside, is not materialized (D-1666): its sessions become
+  `paused(space_too_large)` (CR-15). When a first copy was cut, only what is still missing counts, since the rest has its room
+  already (D-1617). The machine looks at its own disk every `rootLookIntervalMs`, and takes the space by itself once there is
+  room (D-1653). A server that
   has only the projects used on it (server-projects.md §3) counts each project that comes, by what of it is missing here,
   and never the whole folder: one that is too big does not start, and nothing else waits. Fly caps
   disk throughput (16 MiB/s on shared-cpu-2x, rootfs and volume alike), so cold-start materialization time is an open
@@ -227,7 +231,8 @@ integration: docs/integration/decisions-machine.md.
 | `HOME` | no | `local` only | absolute; the rewrite HOME of a local-provider runner (§1.3) |
 | `FLY_APP_NAME`, `FLY_MACHINE_ID`, `FLY_REGION` | no | — | injected by Fly; logged only |
 | `LUNAFOLD_ACP_AGENT_COMMAND` | no | no | **tests only** (IM-16): JSON argv replacing the adapter command (agents.md §2.2); the local provider sets it to the fake ACP agent. While it is set the runner skips the Claude Code alignment (§1.7) and the tool setup (agents.md §5) |
-| `LUNAFOLD_SESSIONS` | no | no | **tests only**: `on` = sessions of our own; anything else, or none = off (config.md §3, D-1080), and then §1.10 holds. Neither setup nor install.sh writes it |
+| `LUNAFOLD_SESSIONS` | no | no | **tests only**, and only with `LUNAFOLD_TEST_HOOKS=1`: `on` = sessions of our own; anything else, or none = off (config.md §3, D-1080), and then §1.10 holds. Neither setup nor install.sh writes it |
+| `LUNAFOLD_BIG_FILES` | no | no | **tests only**, and only with `LUNAFOLD_TEST_HOOKS=1`: `on` = the separate way for very large files (config.md §3, D-1375). Neither setup nor install.sh writes it |
 
 - Device token sources, in order: `/data/state/device-token` (enrolled or rotated earlier), then
   `LUNAFOLD_MACHINE_TOKEN`, then `LUNAFOLD_ENROLL_CODE` (exchanged once with `POST /v1/enroll`, the token kept in
@@ -236,13 +241,15 @@ integration: docs/integration/decisions-machine.md.
   as soon as the old token is revoked (recovery revokes every device token, auth.md §6). The runner asks
   again with its claim until a code gives a token or is refused for good (auth.md §3.1). Then it stays up and asks
   nothing more until it is started with another code (§1.5, status 3; §6.5).
-- The runner rotates a token that came from the environment or an enrollment once after it connects and keeps the new
-  one only in `/data/state/device-token` (auth.md §11).
+- Without a list of machines the runner rotates a token that came from the environment or an enrollment once after it connects and
+  keeps the new one only in `/data/state/device-token` (auth.md §11). With one it asks for a token with its key (trust.md §10.2), and
+  the router exchanges none (auth.md §13.2).
 - **A copied server** (D-403): a runner that gets `device.copied` runs on a copy of another server's `/data`, while that
-  server is connected. It ends all it runs (modes.md §5.5) and deletes `/data/state/leases.json` (the leases of the
-  first server). It takes the environment values that the first server was given out of its files and deletes that
-  server's seal key (values.md §6.4). Then it exchanges the code it got with `POST /v1/enroll`, keeps the new token in
-  `/data/state/device-token` and starts again as the new device, with a seal key of its own. Its files are checked
+  server is connected. With a list of machines (trust.md §3) that is only the router's word: the server ends all it runs, stops, and
+  changes nothing on its disk. A computer adds it again as a server of its own, and that list says what it may have (values.md
+  §12.5). Without a list it ends all it runs (modes.md §5.5), deletes `/data/state/leases.json` (the leases of the
+  first server), exchanges the code it got with `POST /v1/enroll`, keeps the new token in
+  `/data/state/device-token` and starts again as the new device. Its files are checked
   against the index as at any start. A start after a cut hears again that it is a copy, and goes on here. `claim` and
   `who` (§6.5) go with the leases: they are the first server's.
 - **Another hub** (D-634): `welcome.json` names the deployment that this state is of. When a code brings a token of
@@ -380,8 +387,8 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
 
 - `/data/state/health.json` = `{ "ts": int, "state": "starting"|"ready"|"draining"|"error", "routerConnected": bool,
   "leases": int, "version": string, "agentHome"?: string, "quiet"?: true, "sync"?: RunnerSync }` (0600), rewritten
-  every `runnerHealthIntervalMs` and at every state change. `RunnerSync` = the `spaces`, `guards`, `warnings` and
-  `agentFiles` of DaemonStatus (config.md §3), which `lunafold runner health` prints as `lunafold status` does on a
+  every `runnerHealthIntervalMs` and at every state change. `RunnerSync` = the `spaces`, `guards`, `warnings`,
+  `agentFiles` and `unsigned` (when there is any) of DaemonStatus (config.md §3), which `lunafold runner health` prints as `lunafold status` does on a
   computer. It is absent before anything runs. `quiet`: §7.9; `lunafold runner quiet` ends with 0 when it is there and
   `ts` is within 3 intervals, else with 1. `routerConnected` is true while the hub answers this runner, also while it
   waits for the owner's yes (§6.5), and a start begins with `false`. `agentHome` is the home the agents run in: the
@@ -389,6 +396,9 @@ lock and emptied after each install that succeeded) and never a secret. Each ins
   `<LUNAFOLD_DATA>/state/health.json` and exits 0 when `ts` is within 3 intervals and `routerConnected` is true, else 1
   (no health file, unreadable, stale or disconnected). The Dockerfile uses it as `HEALTHCHECK --interval=10s
   --start-period=90s` (`runnerHealthIntervalMs`, `machineStartTimeoutMs`; own machines).
+- `/data/status.json` (0644) has four of these fields: `ts`, `routerConnected`, `agentHome` and `sync`. A command
+  on the server cannot look into `/data/state`, and `lunafold status` there prints it, so `lunafold run gpu-box -- lunafold status` names what does not
+  sync on a server.
 - Logs: JSON lines on stdout/stderr (Fly log capture, `docker logs`), agent stderr under `/data/logs/agents/`. Agent
   software (§1.7): `info` "installed from the image's lockfile" and "claude code installed" `{package?, version,
   durationMs}`, "agent software ready" `{durationMs}`, "install stopped" `{package, version}` (the runner stops);
@@ -839,7 +849,7 @@ One short main function calls one function for each step, in this order:
 | Step | What it does |
 |---|---|
 | `look` | looks at the server (§6.2) and stops where §6.3, or §6 above, says so |
-| `docker` | only with `--install-docker`: installs Docker, or starts one that stands still (§6.4) |
+| `docker` | only with `--install-docker`, which is not in this version: installs Docker, or starts one that stands still (§6.4) |
 | `image` | pulls the image. An add keeps an image that is there, and a newer version that is there |
 | `files` | writes `machine.env` and `compose.yaml`; an add also writes the server's name (`LUNAFOLD_HOST_NAME`, §1.4) |
 | `start` | starts the container. An add leaves one alone that runs with these settings and this image |
@@ -855,7 +865,7 @@ One short main function calls one function for each step, in this order:
   only after the image, so after a download that stopped an older server runs on as it was, with its old settings.
 - The question about the sign-in (a first install at a terminal, without a key) comes right after the look and before
   the first change. An add has no such question: nobody is needed until the word or the sign-in.
-- **Without sessions of our own** (config.md §3; install.sh reads `LUNAFOLD_SESSIONS` from its own environment) the
+- **Without sessions of our own** (config.md §3; install.sh reads `LUNAFOLD_SESSIONS` and `LUNAFOLD_TEST_HOOKS` from its own environment) the
   question about the sign-in is left out, and so are the sign-ins at the end of a pasted line: it asks nothing at all.
   `--sign-in` works as below in both cases, since only an `add` with such sessions passes it, and ssh takes no variable
   along.
@@ -879,8 +889,8 @@ One short main function calls one function for each step, in this order:
 - Without `--report` an add says the same on the console. Behind `ok`: "{hostname}: {system}, {cpus} CPUs, {memory} GB
   memory. {line}", with the line of §6.3. Plain: "Looking at this server.", "Setting up Docker. This takes about a
   minute.", "Downloading Lunafold. This can take a few minutes.", "Starting Lunafold.", "Now answer on your dashboard.
-  It asks about this word:", at the end, after any sign-ins, "It is on your dashboard now. A project goes there with its
-  first job.", and after Ctrl-C (status 130) "The setup goes on here. Paste the same line again to see how it ended."
+  It asks about this word:", at the end, after any sign-ins, "It is on your dashboard now. For your projects, type this on your
+  computer:" with `npx lunafold add user@server` under it (whole-folder.md §2), and after Ctrl-C (status 130) "The setup goes on here. Paste the same line again to see how it ended."
   Behind `x`, where the work
   did not go on, also after Ctrl-C: "The setup stopped in the middle. Paste the same line again to go on." Behind `!`:
   "That sign-in did not finish. This opens it again:", with `sudo docker exec -it {container} lunafold agent login
@@ -1013,7 +1023,7 @@ command, which stands alone on the line under it.
 | `other_user` | `container` is `running`, `older` or `stopped`, `files` is `no` | Another user of this server set up Lunafold here. Add the server with that user. | | stop |
 | `leftover` | `volumes` is `yes`, `container` is `none`, `files` is `no` | This server has the files and sign-ins of an earlier Lunafold, and nothing says of which hub. Add the server again after this, which deletes them: | `sudo docker volume rm -f {volumes}` | stop |
 | `docker_missing` | `docker` is `missing`, `family` is `apt` | Docker is missing. | | install |
-| `docker_by_hand` | `docker` is `missing`, another `family` | Docker is missing. This installs it: | the one of §6.4 | wait |
+| `docker_by_hand` | `docker` is `missing`, another `family`; while `gpu_driver` sleeps (launch.md) every `family`, and also when `docker` is `stopped` | Docker is missing. This installs it: | the one of §6.4 | wait |
 | `docker_stopped` | `docker` is `stopped` | Docker is here but does not run. | | install |
 | `docker_password` | `docker` is `refused` | Docker is here. sudo asks for your password to use it. | | install |
 | `older` | `container` is `older` | Lunafold here is an older version. | | install |
@@ -1028,6 +1038,7 @@ A note stops nothing. It is told once, before an install:
 | `low_disk` | `disk_free_mb` is under `serverDiskLowMb`, `image` is not `yes`, `container` is not `older` | {disk} GB are free. That is enough to start, but little for big projects. |
 | `low_memory` | `memory_mb` is under `serverMemoryLowMb` | This server has {memory} GB of memory. Big jobs may need more. |
 | `sudo_password` | `root` is `password`, `docker` is `missing` or `stopped` | sudo on this server asks for your password. |
+| `docker_at_boot` | `docker` is `ok`, `sudo` or `refused`, systemd runs, `systemctl is-enabled docker.service` says `disabled`, and `power` sleeps (launch.md): awake, its helper has Docker start with the server | Docker does not start with this server, so Lunafold is away after a restart. As root, systemctl enable docker changes that. |
 
 A run that started to work ends with one of these. `no_root` ends it too, when sudo says no on the terminal, and
 `line_over` ends a pasted line before its first change:
@@ -1042,9 +1053,9 @@ A run that started to work ends with one of these. `no_root` ends it too, when s
 | `image_failed` | the image did not come: `{reason}` is the last part of the `reason` here, such as `connection refused` | The download of Lunafold stopped: {reason}. Add the server again to go on. | |
 | `files_failed` | the folder or a file cannot be written | Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again. | |
 | `start_failed` | the container does not start, or does not run `dockerAgainS` later: `{reason}` is the last error in its log then, or the last line that is none of the runner's own | Lunafold did not start: {reason}. This shows more: | `sudo docker logs --tail 20 {container}` |
-| `line_over` | §6.6 | This line does not work any more. Your dashboard shows what is next. | |
-| `refused` | §6.5 | This server was not let in. Your dashboard shows why. | |
-| `expired` | §6.5 | The hour of this line is over. Make a new one on your dashboard. | |
+| `line_over` | §6.6 | This line does not work any more. To add this server, type on your computer: npx lunafold add user@server | |
+| `refused` | §6.5 | This server was not let in. To try again, type on your computer: npx lunafold add user@server | |
+| `expired` | §6.5 | The hour of this line is over. To add this server, type on your computer: npx lunafold add user@server | |
 | `job_runs` | a job runs in the container, or a start waits there (below) | A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer: | `lunafold jobs` |
 | `old_work` | the container has nothing mounted at `/work` (below) | This server has the early version of Lunafold, and an update would delete its folder /work. Nothing changed. Add the server again after this, which saves that folder and takes the early version away: | `sudo docker stop -t 30 {container} && sudo docker cp {container}:/work old-work && sudo docker rm {container}` |
 
@@ -1066,6 +1077,11 @@ A run that started to work ends with one of these. `no_root` ends it too, when s
 
 ### 6.4 Docker on the server
 
+- **Not in this version** (launch.md, `gpu_driver`; D-1397): `--install-docker` is refused, and an add installs and starts
+  no Docker. `docker_by_hand` names the command for the person instead, on every system: the table below, and with `apt`
+  `sudo apt-get update && sudo apt-get install -y docker.io`. With a Docker that stands still its line is "Docker is here
+  but does not run. This starts it:" and its command `sudo systemctl enable --now docker`, on Alpine `sudo rc-update add
+  docker default && sudo rc-service docker start`. The add waits for it and goes on by itself. All else up to that table holds while it is awake.
 - Only with `--install-docker`, as root or through sudo, install.sh installs Docker or starts one that stands still. One
   that answers it never touches. No user joins the `docker` group (D-338). Docker stays when Lunafold goes.
 - It installs with apt-get alone, and only the system's own packages: no script, key or repository from elsewhere. It
@@ -1112,7 +1128,8 @@ A run that started to work ends with one of these. `no_root` ends it too, when s
   | `alpine` | `alpine` | `sudo setup-apkrepos -o; sudo apk add docker && sudo rc-update add docker default && sudo rc-service docker start` |
   | `other` | any other | https://docs.docker.com/engine/install/ |
 
-  Alpine has Docker in its community repository, which a new system has switched off: `setup-apkrepos -o` switches it on.
+  Awake, a server of the family `apt` gets Docker from install.sh and never sees its command. Its Docker starts at every
+  boot by itself. Alpine has Docker in its community repository, which a new system has switched off: `setup-apkrepos -o` switches it on.
   Before Alpine 3.20 it does not know `-o`, so what follows it runs in any case.
 
 ### 6.5 The word on the server
@@ -1179,17 +1196,21 @@ lacks one of them, or that is no release, offers no line. This is its form:
 
 `npx lunafold add <[user@]host>` adds the server; `lunafold add` is the same command and only starts it.
 
+While `gpu_driver` sleeps (launch.md) an add installs nothing on the server but Lunafold: it asks for no agreement (§6.8) and
+passes no `--install-docker`. One without `--no-gpu` passes `--gpu`, also where the hub shows the card as `off`: it takes
+back an earlier no, and is a yes to no driver (D-1398).
+
 1. `lunafold add --hub`: what the hub has now.
 2. One SSH connection, and the look over it (§6.2), with the install.sh of add's own package.
 3. One line, `<name>: <system>, <cpus> CPUs, <memory> GB memory.` An outcome that goes on stands behind it in the same
    line, any other on lines of its own. Then what §6.3 says is next.
 4. The GPU's look: `gpu.sh look` (§7.1), from add's own package, over the same connection, before an install and never
    where nothing else is missing, unless the hub shows the GPU as `off` and `--gpu` was typed. Then the agreement
-   (§6.8), only where Docker is installed or started, or where `gpu_needs` has `driver`. Where `--gpu` was typed and the
+   (§6.8). It names what changes there where Docker is installed or started, or where `gpu_needs` has `driver`. Before it, for a
+   server without files of Lunafold, the folder is compared with the free room (whole-folder.md §3). Where `--gpu` was typed and the
    look gave no answer, the agreement names the driver all the same.
-5. `lunafold add --code`, only for a server that the hub does not have ("Which server is this one?" below). Where the
-   hub's `connects` has no `server`, this comes before the agreement: a hub without room says so before the owner is
-   asked anything. Else it comes after it, since a no must leave no add in the hub's list.
+5. For a server that the hub does not have ("Which server is this one?" below), a hub without room (`connects` has no
+   `server`) says so before the owner is asked anything. No code is made: the server comes in by the list of machines.
 6. The install: `KEY=VALUE` lines and the script go through ssh's stdin as in §6, with `--env-stdin --report`, and
    `--install-docker` after the agreement. `--gpu` too when the driver was part of it or he typed it; `--no-gpu` when the
    owner said no to the driver or typed it. Else neither, also after a look at the GPU that gave no answer: the server
@@ -1209,8 +1230,12 @@ lacks one of them, or that is no release, offers no line. This is its form:
    line. After an install that went to its end, for a GPU that the look found, it waits up to `addLookTimeoutMs` for the
    hub's first word on it. A server that is away for the restart is waited for within the whole time. Ctrl-C and a lost
    connection end only the words. The GPU never changes the status of an add.
-10. The last lines, after an add that connected the server: "It is on your dashboard now." and "A project goes there with
-   its first job." The second one says why the list of projects on a new server is empty.
+10. The last lines, after an add that connected the server: "Your projects are on their way there." and "To see all your
+   computers and servers:" with the command `lunafold machines`.
+
+- **The yes to the whole folder** is the program's own question, after the install and before the server gets any file
+  (trust.md §17): `lunafold trust server` asks and signs the list that names the server. A no leaves Lunafold there, waiting
+  and without a file, and the next add asks again.
 
 - **No to the driver alone** is no end of the add: where only the driver needs the yes, the server is added without it.
 - **No saved progress.** Every run looks again and does the first thing that is missing. Where nothing is missing it
@@ -1241,9 +1266,9 @@ lacks one of them, or that is no release, offers no line. This is its form:
      computer has recorded an id for this address that the hub still has: it is that one. A record without an id says
      nothing.
   3. It tells none and nothing is recorded, but it has a Lunafold whose settings name this hub (`hub_there`): that
-     proves nothing, since the look itself names the hub to the server. It gets an install without a code and without a
+     proves nothing, since the look itself names the hub to the server. It gets an install without a
      key, has to tell its id, and is looked at again.
-  4. Anything else is a new server: it is empty, or the hub does not have the id that it tells. It gets a code.
+  4. Anything else is a new server: it is empty, or the hub does not have the id that it tells. It waits for the list.
 
   A server of 1 or 2 that is empty, or whose key the hub refused or let expire, has lost its key (`key_lost`). But while
   the hub shows that server `ready`, it works at another address, and what answers here is a new machine: a new server as
@@ -1318,11 +1343,11 @@ key (contracts/ts/src/agent-profiles.ts):
 | Stop | When | Line | Command |
 |---|---|---|---|
 | `not_set_up` | no installed program, or it answers `not_set_up` | This computer is not connected to a hub yet. Run this first: | `npx lunafold init` |
-| `old_program` | the installed program does not know `add --hub` | Lunafold on this computer is an older version. Run this, then add the server again: | `npx lunafold init` |
-| `hub_too_old` | `hub_too_old`: the hub's status has no `connects`, or none with `server` while it has no server and its provider is `own` or `none` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
+| `old_program` | the installed program does not know `add --hub`, or its answer has no `folder` | Lunafold on this computer is an older version. Run this, then add the server again: | `npx lunafold init` |
+| `hub_too_old` | `hub_too_old`: the hub's status has no `connects` or no `folder`, or none with `server` while it has no server and its provider is `own` or `none` | Your hub is an older version. Run this, then add the server again: | `npx lunafold init` |
 | `hub_away` | `no_hub`: the hub does not answer this computer | This computer cannot reach your hub. Check its internet, then add the server again. | |
 | `hub_refused` | the hub's own code, such as `invalid_state` where it has `machinesMax` servers: {reason} is its message | Your hub did not take this server: {reason}. | |
-| `key_lost` | the hub has this server, and the look finds no volume or no Docker here, or no `machine.env` where Docker tells it nothing; or its `who` is `refused` or `expired`, also after an install; and the hub does not show it `ready` | Your hub knows {server}, but this server lost its key. Remove {server} on your dashboard, then add it again. | |
+| `key_lost` | the hub has this server, and the look finds no volume or no Docker here, or no `machine.env` where Docker tells it nothing; or its `who` is `refused` or `expired`, also after an install; and the hub does not show it `ready` | Your hub knows {server}, but this server lost its key. Remove it with `lunafold remove {server}`, then add it again. | |
 | `no_name` | ssh finds no address for the name | There is no server named {typed}. Check the name, then add the server again. | |
 | `no_reply` | ssh waits in vain or finds no way there | {typed} does not answer. Check that it is on and lets SSH in, then add it again. | |
 | `ssh_closed` | ssh's `Connection refused` | {typed} is on, but SSH does not run there. When this works, add the server again: | `ssh {address}` |
@@ -1331,6 +1356,7 @@ key (contracts/ts/src/agent-profiles.ts):
 | `other_key` | the server's key is not the one that this computer knows | {address} shows another key than last time. If you made this server new, run this, then add it again: | `ssh-keygen -R '{host}'` |
 | `no_answer` | no answer to the look (§6.2), or an install that ends without a step | {address} answers, but not as a server does. This must print Linux: | `ssh {address} uname` |
 | `lost` | the connection does not come back | The connection to {name} was lost. The setup goes on there. Add the server again to see how it ended. | |
+| `no_room` | the folder is larger than `machineSpaceMaxPercent` of the free room (whole-folder.md §3) | {name} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most {most} %. Free some space or take a bigger disk, then add it again. | |
 | `not_online` | the hub does not show the server within `setupOwnMachineOnlineMs` | {name} is set up, but your hub does not show it yet. This shows why: | `ssh -t {address} 'sudo docker logs --tail 20 {container}'` |
 | `not_agreed` | the owner did not agree | Nothing changed on {name}. | |
 | `needs_yes` | nobody can answer, and there is no `--yes` | This needs your yes, and there is no terminal to say it on. Add --yes to the command. | |
@@ -1353,14 +1379,18 @@ After Ctrl-C the last line says what is so on the server then:
 
 ### 6.8 The agreement
 
+While `gpu_driver` sleeps (launch.md) there is no agreement, since nothing of the server itself changes.
+
 One sentence of at most `agreementWordsMax` words stands before the first change of the server itself, and only there:
 Docker is installed, a Docker that stands still is started, or NVIDIA's driver is installed (`gpu_driver`), which comes
 under NVIDIA's license and can need one restart. The line of the web app names all three, since nobody has looked at
-that server yet. Where only Lunafold's own folder, container and volumes
-come, nobody is asked. `agreement` (contracts/ts/src/server-add.ts) makes it for setup and for the web app from the
+that server yet. For Lunafold's own folder, container and volumes nobody is asked. `agreement` (contracts/ts/src/server-add.ts) makes it for setup and for the web app from the
 parts that apply: "Lunafold sets up Docker on build-box. Your provider bills this server." The bill is left out for an
 address in a private network, taken from the host that `ssh -G` names for an alias. `?` shows every change, a line each.
 At a terminal Enter agrees; `--yes` agrees without one.
+
+**What the server gets** is a question of its own, which the program asks after the install (trust.md §13.6, §17). So an add that
+installs Docker asks twice: about the server, then about the folder.
 
 ### 6.9 Pieces that run on the host
 
@@ -1550,6 +1580,14 @@ in square brackets is there only where it applies. A reader takes a state or rea
 | `amd_driver_missing` | Found on {name}: {card}. Linux's driver for it, amdgpu, does not run: {detail}. |
 | `amd_no_compute` | Found on {name}: {card}. Linux drives it for pictures only, so programs cannot compute on it. |
 
+While `gpu_driver` sleeps (launch.md) nothing is installed for a card and Docker's settings stay as they are. `found`, needs
+`toolkit`, has the line of `found`, needs nothing. Two more lines are others then, and each ends the setup:
+
+| While it sleeps | Line |
+|---|---|
+| no driver that works: `unavailable`, `system_unsupported` | Found on {name}: {card}, without a driver that works. Lunafold uses a card once its driver works, and this version installs none. |
+| containers cannot use it: `unavailable`, `toolkit_unsupported` | Found on {name}: {card}. Its driver works, but containers cannot use it yet, and this version changes nothing for that. NVIDIA's guide does: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html |
+
 ### 7.3 What it looks at
 
 - **The GPU.** A PCI function under `/sys/bus/pci/devices` of vendor `0x10de` (NVIDIA) and class `0x03…`, or of vendor
@@ -1668,6 +1706,8 @@ With an NVIDIA driver that works:
 1. **No change first:** each NVIDIA mode that Docker lists (the device `nvidia.com/gpu=all`, then the runtime `nvidia`)
    gets the small run (§7.6). The first that passes is the mode, and nothing was changed. A run that started and found
    the GPU unusable is `check_failed`; one that Docker could not start leads to the next step.
+   While `gpu_driver` sleeps (launch.md) this is all: where `nvidia-ctk` is there it waits up to `gpuDockerWaitS` for Docker
+   to list the device, and else the card is `toolkit_unsupported` with the line of §7.2.
 2. **Toolkit,** when `nvidia-ctk` is missing (`toolkit_unsupported` on another system than the three of §7.4): NVIDIA's
    repository in `/etc/apt/sources.list.d/nvidia-container-toolkit.list` with its key in
    `/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg`, the file names of NVIDIA's own guide, unless an apt
@@ -1762,6 +1802,9 @@ systemd, or for a container called `gpu`, whose folder is the one of §7.8, it d
 | neither, and no terminal | nothing is installed where `gpu_needs` has `driver`: state `off`, reason `not_agreed` |
 
 Where the driver works already, no yes is needed: the toolkit is added, or nothing.
+
+While `gpu_driver` sleeps (launch.md) no yes is asked for or kept. `--gpu` of install.sh reaches the piece as `--any-gpu`, which only takes
+back a kept `--no-gpu`.
 
 **The unit** runs `gpu-unit.sh run --name <name>` out of the pieces, after `docker.service`, and is wanted by
 `multi-user.target` and `docker.service`: it runs at each boot and at each start of Docker. It is `Type=simple`, since the

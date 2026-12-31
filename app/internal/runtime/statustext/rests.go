@@ -48,6 +48,19 @@ func (w Words) RestsLine(e *contract.ErrorBody) string {
 	return ""
 }
 
+// HubGone reports whether nobody has been at the hub's address for hubGoneAfterMs, though Cloudflare answers there.
+func HubGone(e *contract.ErrorBody) bool { return e != nil && e.Details["gone"] == true }
+
+// NoHub says why there is no connection where a person can do something about it, or knows then that he need not; "" when it is
+// the internet, or nobody knows yet.
+func (w Words) NoHub(e *contract.ErrorBody) string {
+	if HubGone(e) {
+		return "Your hub does not answer at its address any more. If you deleted it at Cloudflare: `" + contract.SetupCommand("uninstall") + "`, then `" +
+			contract.SetupCommand("") + "`. Your files stay."
+	}
+	return w.RestsLine(e)
+}
+
 // Again is when something that the hub did not take goes on.
 func (w Words) Again(e *contract.ErrorBody) string {
 	if until, _ := w.Rests(e); until != "" {

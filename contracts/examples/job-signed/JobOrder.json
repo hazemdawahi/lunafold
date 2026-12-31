@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "job.start",
+  "id": "r41",
+  "ts": 1798600001000,
+  "jobId": "job_01kdq0000000000000000000ff",
+  "ask": "q7mXv0yJb2n4T8sLwE1cRg",
+  "signed": {
+    "format": 1,
+    "key": 0,
+    "by": "dev_01kdq0000000000000000000ab",
+    "list": 7,
+    "chain": "1d3f9479e0934b37",
+    "with": "day",
+    "text": "{\"job\":\"job_01kdq0000000000000000000ff\",\"to\":\"dev_01kdq0000000000000000000bb\",\"spaceId\":\"spc_01kdq0000000000000000000cc\",\"cwd\":\"work/search-model\",\"command\":\"python train.py\",\"seq\":4812,\"git\":{\"name\":\"Ana\",\"email\":\"ana@example.com\"},\"agent\":\"Claude Code\",\"at\":1798600000000,\"until\":1798600300000}",
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
