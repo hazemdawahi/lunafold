@@ -43,6 +43,12 @@ beforeAll(async () => {
   await ok(commit(laptop, await put("a/notes.txt", "notes")));
 });
 
+it("a branch can have a listed name, and no other file of a .git can (D-1209)", async () => {
+  const ref = "0123456789012345678901234567890123456789\n";
+  await ok(commit(laptop, await put("a/.git/refs/heads/kubeconfig-new", ref), await put("a/.git/logs/refs/heads/KUBECONFIG-new", ref)));
+  await fails(commit(laptop, await put("a/.git/kubeconfig-new", "KEY=1")), 422, "never_synced_path");
+});
+
 describe("a copy of a listed name", () => {
   it.each([".env (conflict from MacBook 2026-12-21 101010)", "server.key.bak", ".config/doctl/config (1).yaml", "CREDENTIALS-2.json"])("%s is taken only from a computer that allows it", async (name) => {
     const path = `a/${name}`;
