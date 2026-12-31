@@ -32,11 +32,11 @@ func TestTheCommandsForSessionsWithoutSessions(t *testing.T) {
 		}
 	}
 	names := []string{"  lunafold mode", "  lunafold sessions", "  lunafold agent", "  lunafold bring-back", "  lunafold claude"}
-	for _, args := range [][]string{{"help"}, {"--help"}, {"no-such-command"}} {
+	for _, args := range [][]string{{"help", "--all"}, {"help"}, {"--help"}, {"no-such-command"}} {
 		_, on, onErr := run("on", args...)
 		_, off, offErr := run("", args...)
 		for _, name := range names {
-			if !strings.Contains(on+onErr, "\n"+name) {
+			if len(args) == 2 && !strings.Contains(on+onErr, "\n"+name) {
 				t.Errorf("%v with sessions does not name%s:\n%s", args, name, on+onErr)
 			}
 			if strings.Contains(off+offErr, "\n"+name) {
