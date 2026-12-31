@@ -1,12 +1,14 @@
 // The scripts for real machines that need no hub, each as a person runs it: the phone, the real agent's conversation file,
 // what is judged of a training, and what may stand in a file that is shown to others.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { E2E_ROOT } from "../../src/paths.ts";
 import { withoutSecrets } from "../lib/common.ts";
+import { timeRead } from "../hour.ts";
 import { checkTraining } from "../training.ts";
 import { compare } from "../transcript.ts";
 import { Script } from "./script.ts";
@@ -14,6 +16,7 @@ import { Script } from "./script.ts";
 let home: string;
 let folder: string;
 const result = (): string => readFileSync(join(home, "state", "results", readdirSync(join(home, "state", "results"))[0]!), "utf8");
+const dir = (): string => join(folder, "lunafold-training-test");
 const env = (): Record<string, string> => ({ HOME: home, LUNAFOLD_E2E_STATE_DIR: join(home, "state") });
 
 beforeEach(() => {
@@ -26,7 +29,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe("without --yes", () => {
-  it.each([["hub.ts", "--account", "x"], ["sleep.ts"], ["training.ts"], ["phone.ts"]])("%s says what it would do, and does nothing", async (name, ...args) => {
+  it.each([["hub.ts", "--account", "x"], ["sleep.ts"], ["training.ts"], ["hour.ts", "--server", "gpu-box"], ["phone.ts"]])("%s says what it would do, and does nothing", async (name, ...args) => {
     const script = new Script(name, args, { ...env(), LUNAFOLD_SESSIONS: "on" });
     expect(await script.end()).toBe(0);
     expect(script.out).toContain("Nothing was done. To start, add --yes.");
@@ -155,7 +158,6 @@ describe("a real agent's conversation file", () => {
 });
 
 describe("a training", () => {
-  const dir = (): string => join(folder, "lunafold-training-test");
   const log = (lines: string[], name = "log.txt"): void => {
     mkdirSync(dir(), { recursive: true });
     writeFileSync(join(dir(), name), `${lines.join("\n")}\n`);
@@ -194,6 +196,32 @@ describe("a training", () => {
   ])("is broken when %s", (_, lines, why) => {
     log(lines);
     expect(checkTraining(dir(), 1).broken.join("; ")).toMatch(why);
+  });
+});
+
+describe("the hour with a running command", () => {
+  it("needs a server with a name", async () => {
+    const script = new Script("hour.ts", ["--yes"], env());
+    expect(await script.end()).toBe(2);
+    expect(script.out).toContain("STOPPED: name your server with --server");
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("finds the last step in what another computer read, also as PowerShell writes it", () => {
+    const text = "sh training.sh 60 on gpu-box (job_1): runs since 10:00.\r\nIts output:\r\n1767100000 1 42\r\n1767100003 2 42\r\n";
+    expect(timeRead(Buffer.from(text))).toBe(1_767_100_003);
+    expect(timeRead(Buffer.from(`\ufeff${text}`, "utf16le"))).toBe(1_767_100_003);
+    expect(timeRead(Buffer.from("no command is called that"))).toBe(0);
+  });
+
+  // e2e/windows/training.test.ts does the same with training.ps1 on Windows.
+  it("notes what the command read", () => {
+    mkdirSync(dir());
+    copyFileSync(join(E2E_ROOT, "real", "training.sh"), join(dir(), "training.sh"));
+    writeFileSync(join(dir(), "input.bin"), "new");
+    const out = execFileSync("sh", [join(dir(), "training.sh"), "1", "0"], { env: { PATH: process.env.PATH ?? "" }, encoding: "utf8" });
+    expect(readFileSync(join(dir(), "read.txt"), "utf8")).toBe(`${createHash("sha256").update("new").digest("hex")}\n`);
+    expect(out).toBe(readFileSync(join(dir(), "log.txt"), "utf8"));
   });
 });
 
