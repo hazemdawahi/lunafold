@@ -7,6 +7,7 @@
     {"$ref": "#/$defs/ChangeSigned"},
     {"$ref": "#/$defs/MachineList"},
     {"$ref": "#/$defs/HeldDeletesText"},
+    {"$ref": "#/$defs/HereText"},
     {"$ref": "#/$defs/CompareRequest"},
     {"$ref": "#/$defs/CompareAnswer"},
     {"$ref": "#/$defs/TokenText"},
@@ -40,7 +41,8 @@
         "join-number",
         "join-ready",
         "deletes",
-        "yes-key"
+        "yes-key",
+        "here"
       ],
       "description": "trust.md §2.2"
     },
@@ -67,6 +69,11 @@
       },
       "description": "what the browser gives back; its challenge is the SHA-256 of the signed bytes",
       "unevaluatedProperties": false
+    },
+    "ListChain": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "the first 16 letters of the hash of the list that `list` names; absent in a list, in the steps of a join and in the box of a yes key"
     },
     "Signed": {
       "type": "object",
@@ -189,6 +196,12 @@
           "items": {"$ref": "#/$defs/Machine"},
           "contains": {"properties": {"kind": {"const": "computer"}}},
           "description": "at least one computer"
+        },
+        "lost": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "common.json#/$defs/DeviceId"},
+          "description": "the machines that this list takes off since the person lost them: what they wrote until then counts. Only a list of the recovery code says it (trust.md §16.1)"
         }
       },
       "description": "which machines belong to the workspace and what each may do (trust.md §3.1): the text of a Signed, purpose `list`. A reader ignores a field that it does not know",
@@ -305,6 +318,7 @@
         "expiresAt": {"$ref": "common.json#/$defs/TimestampMs"},
         "deviceId": {"$ref": "common.json#/$defs/DeviceId"},
         "on": {"type": "array", "items": {"$ref": "common.json#/$defs/DeviceName"}, "description": "the computers that are on, a hint"},
+        "icon": {"type": "array", "items": {"$ref": "common.json#/$defs/DeviceName"}, "description": "those of `on` that are a Mac or a Windows PC, a hint: Lunafold's icon can be there"},
         "answeredBy": {"$ref": "common.json#/$defs/DeviceId", "description": "whose `answer` it is, a hint"},
         "steps": {
           "type": "object",
@@ -380,6 +394,29 @@
         "sha256": {"$ref": "common.json#/$defs/Sha256", "description": "of the lines \"<K> <path>\" and a line feed, in the byte order of the paths"}
       },
       "description": "what the owner says yes to when many deletes wait on this computer: purpose `deletes`, never sent (state.md §18.7)",
+      "unevaluatedProperties": false
+    },
+    "HereText": {
+      "type": "object",
+      "required": ["kind", "nonce"],
+      "properties": {
+        "kind": {"enum": ["review", "sync-again", "jobs-on", "allow-secret", "open-page", "take-changes", "bring-values"]},
+        "spaceId": {"$ref": "common.json#/$defs/SpaceId"},
+        "path": {"$ref": "common.json#/$defs/RelPath", "description": "of `review` the file that waits, of `sync-again` the project"},
+        "pattern": {"type": "string", "minLength": 1, "maxLength": 512, "description": "of `allow-secret`: one line as in a .gitignore"},
+        "from": {"$ref": "common.json#/$defs/DeviceId", "description": "of `review` who wrote it, of `sync-again` the other computer that keeps the project, of `take-changes` the server"},
+        "count": {"type": "integer", "minimum": 1, "description": "of `take-changes`: how many files"},
+        "contentId": {"$ref": "common.json#/$defs/Sha256", "description": "of `review`: what the change that waits holds"},
+        "stamp": {"type": "integer", "minimum": 1, "description": "of `review`: the stamp of that change"},
+        "gone": {"const": true, "description": "that change deletes the file, or the files"},
+        "nonce": {"$ref": "#/$defs/Ask16", "description": "the program gives it out, and takes it once"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"enum": ["review", "sync-again"]}}}, "then": {"required": ["spaceId", "path"]}},
+        {"if": {"properties": {"kind": {"const": "allow-secret"}}}, "then": {"required": ["spaceId", "pattern"]}},
+        {"if": {"properties": {"kind": {"const": "take-changes"}}}, "then": {"required": ["from", "count"]}}
+      ],
+      "description": "what the owner allows on this computer alone: purpose `here`, never sent (trust.md §5.1)",
       "unevaluatedProperties": false
     },
     "CompareRequest": {

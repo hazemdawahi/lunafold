@@ -96,6 +96,8 @@ export interface JoinView {
   deviceId: DeviceId;
   /** The computers that are on. */
   on: DeviceName[];
+  /** Those of `on` that are a Mac or a Windows PC, where Lunafold's icon can be. Absent from an older hub. */
+  icon?: DeviceName[];
   answeredBy?: DeviceId;
   steps: { commit?: JoinCommit; answer?: JoinAnswer; open?: JoinOpen; ready?: JoinReady; no?: JoinNo };
   /** These five only with `in`, as in JoinDeviceResponse. */

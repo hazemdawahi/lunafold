@@ -276,7 +276,8 @@ into the file here or went out of it: it works out from them what each computer 
 sent, and that is gone or left out (§4.1) in a project that it looked through, goes once with `names: []`, and with
 `left` where it is still there: it counts for no question and no wait any more (§6.1), and what no computer fetched yet of
 one that is gone, or that git tracks now, is not brought any more. It deletes nothing on a machine: only the owner takes
-values back, and of a folder that moved the router hears from the file sync (§5.4).
+values back, and of a folder that moved the router hears from the file sync (§5.4). A start on a machine that has it still says so
+(config.md §3, `valuesGone`).
 
 A file that was once sent under a project inside another one is never sent under the project around it: a machine that
 writes in the space could delete the inner `.git` and so make its values part of the outer project. Once sent means:
@@ -286,7 +287,9 @@ that the owner merged into the one around it is let go with `values forget` (§4
 ### 4.5 A computer sends by itself
 
 The daemon looks at every project of `GET /v1/projects` that is `present` and on this computer's disk, however long ago
-it was used: after a `welcome`, after `values.changed`, when a file changed, and when `seal-keys.json` did. For a changed
+it was used, and at each place on that disk that the list lacks and whose files it sent or got before: a folder without
+`.git` where nobody worked yet is in no list, and its owner can give its values to a server all the same (D-1528). It looks after a
+`welcome`, after `values.changed`, after a new list of machines, when a file changed, and when `seal-keys.json` did. For a changed
 file it asks the disk every `valuesLookIntervalMs` for the size and time of each environment file it knows, and for the
 time of the folders that hold one, of the projects' own folders and of the folders around these. A folder there with a
 `.git` that the router does not list yet counts as a project. It reads nothing else, and asks the router nothing. A folder
@@ -302,6 +305,9 @@ of closed folders.
   while it was read, it waits for the next look. A file that was written anew with the same text is no reason to look.
 - Before a session leaves this computer (handoff.md §2.1, R4) it looks once without that wait, within the time of the flush:
   the agent on the other machine starts with the newest text.
+- Before a command starts on another device it sends the files of that project alone, without that wait (D-1501, config.md §3, `values`).
+  A project without such a file asks the router nothing. An empty file whose names the router has counts as one that did not go: a
+  program may be writing it.
 - One look asks the router once for the projects, once for `GET /v1/values` and once for the devices, for all projects
   together, and sends then what §4.4 says. When no file and nothing at the router changed, nothing is sent.
 - Where no machine's key is known, the names go alone, once. So the router can say which project has values (§6.1).
@@ -526,6 +532,10 @@ read, and the space's folder it was written to. When the values are out (§6.4),
 machine's key lives: an old copy must not come back as a new one. A machine that lost these records takes every value
 that differs from the new text for its own; deleting the file there gets the given ones.
 
+**A command does not start on older values in silence** (D-1507, jobs.md §13.4). While a new text waits to be written, a start of
+its project waits too. When the machine keeps another value of a name that it was given, that value wins, and the output of each
+command there begins with the name of the file. A name that is only the machine's own is not said.
+
 **A file that cannot be written**, since git tracks it there, a link stands in its place, it is too large or the disk is
 full, is a warning of the machine, `values_not_written` with the details `{spaceId, path, reason}` (files-api.md §3.2),
 until it is written or its values ended. `reason` is `tracked`, `link`, `too_large` or `failed`.
@@ -655,7 +665,7 @@ None of them prints a value.
 |---|---|---|
 | `lunafold values send [folder]` | computer | finds the files of the folder's project, seals and sends them (§4); prints per file how many values, and per machine what happened. Without a folder: the current one. A file that the owner lets sync (`lunafold spaces allow-secret`, config.md §1) is readable at the hub all the same, unless a `.gitignore` leaves it out (state.md §10.1); the command says so |
 | `lunafold values trust --ssh [user@]host [--name container]` | computer | pins a machine's key (§3.3) |
-| `lunafold values forget [folder]` | computer | §4.6; without a folder: the current one |
+| `lunafold values forget [folder]` | computer | §4.6; without a folder: the current one. It asks first, since the copies for the recovery code go too (§12.1). A file that is still on a computer goes up again |
 | `lunafold values bring` | computer | has the daemon take the values that wait for this computer now, also where it is managed or shared (§10.4), and names what it left as it was (§10.5). Where no daemon runs, or an older one, the command takes them itself |
 | `lunafold values allow <computer>` | computer | ends the hour of another computer (§10.3); only in a terminal, since a session's agent runs commands too |
 | `lunafold values make NAME... [--file path]` | both | §6.3; without `--file`: `.env` in the current folder |
@@ -883,7 +893,8 @@ the router sees by such a word that another computer still has something for thi
 
 **What a file lacks.** The router notes of each computer that has a file: since when (`at`, which no edit there moves), the
 latest `edited` of the copies that it took or compared its own file with, the names in the file, and the names that were in it
-before. The last ones were taken out there, and do not come back there. The names that a text replaced whole had, and that the
+before. The last ones were taken out there, and do not come back there. A computer that joined anew is another one: nothing
+counts as taken out of its files before that (D-1529). The names that a text replaced whole had, and that the
 new text has not, were taken out by nobody. A computer lacks each name that another computer's file has now and that its own
 never had, but for those that were taken out on the computer of the latest edit (`ValuesOn.lacks`; of a file with
 `valueNamesMax` names nobody knows it). One whose file stays as it is lacks nothing, and has `asIs`: names that it does not have
@@ -1076,6 +1087,7 @@ type ValuesText = {                       // the text of a Signed: purpose "valu
   to: Id | "recovery"; spaceId: Id; root: string; name: string
   version: number; edited: Ms             // below; §4.4
   out?: string[]                          // names that the file had there and that were taken out: only these leave it
+  found?: true                            // the computer found this text and saw no edit of it (below)
   was?: Id                                // a computer that is gone sealed it (§12.6)
   sealed: B64
 }
@@ -1096,9 +1108,18 @@ the values of every project come back with the code, also when nobody else has t
 **`version` is made like a stamp** (state.md §18.1): the larger of the computer's clock in ms and the highest one that it
 knows itself, from a copy that checked out, + 1. `replaces` is the router's number and only orders the storing. So a
 router cannot make a computer use up the numbers, and one that lost its storage takes the next copy. `edited` is the time
-of this computer's own clock. The clock counts for at most `stampClockMaxMs`, and **a higher number that a machine keeps counts only
-while the computer that signed it is on the list,** then it is 0: so a computer that was removed leaves no file behind that nobody
-can send any more.
+of this computer's own clock. The clock counts for at most `stampClockMaxMs`, and **a number more than `trustClockSlackMs` ahead of a
+machine's clock counts there only while the computer that signed it is on the list.** The machine keeps it beside the highest other one,
+which counts again after that: so a computer that was removed leaves no file behind that nobody can send any more. The router counts its
+own number so too.
+
+**`found`:** a computer that meets a text for the first time only knows the time that the disk says, and a router can have kept a newer
+text from it. So the reader takes a text that was found only when its `edited` is not later than the version of the copy that is there
+from another computer: a later one says nothing, since it may be from a clone or a copied folder. An edit that the computer saw has no
+`found`. What the reader keeps as `edited` is never later than its own clock at that moment.
+
+**A file without one name that has a value is no text.** A stub, a comment or an empty file is not sealed for anybody, takes the place of
+no copy, and is no word that the names are gone.
 
 **What a reader checks,** in this order. What fails is left alone, named with its place in the log and never with a
 value, and the other files go on.
@@ -1109,11 +1130,16 @@ value, and the other files go on.
    environment file.
 3. On a server its own `values` in the list have the project.
 4. `version` is above the highest that it took for this file (§6.1). It keeps that number for good, also when the project
-   went (`ended` says only that nothing is to be sent).
+   went (`ended` says only that nothing is to be sent). A server that has a text of another computer of the list also takes none whose
+   `edited` is earlier, and none that was only found, as above.
 5. The seal opens with the context of §2.2, all of it taken from this text.
 
 `edited` counts from the text, never from the router's answer. What the router says beside it (`mine`, names, times,
 `now`, `lacks`) orders the asking and is shown, no more.
+
+**What `lunafold status` says of a copy that was not used:** that no computer of the list signed it, or, when it is good by the last list
+that names its computer, `shop/.env was sent by MacBook-Pro, which you removed, so it was not used.` with the way to it. It names a file only
+when it has one there or a computer signed its place. While the router gives no lists at all it says nothing: nobody can tell then.
 
 ### 12.3 Opened with the recovery code
 
@@ -1121,13 +1147,23 @@ value, and the other files go on.
 `valueCopiesPerRequestMax`. There is one copy for each file. The computer that came in with the code (trust.md §16.1)
 does this while it still has the key:
 
-1. it checks each copy as in §12.2, 1, 2 (`to` is `recovery`) and 5;
+1. it checks each copy as in §12.2, 1, 2 (`to` is `recovery`) and 5. A copy of a computer that a list names as lost (trust.md §16.1)
+   counts too, and this computer signs it again with `was`, as in §12.6, so that a second recovery finds it. One of a computer that was
+   removed before counts for nothing, and the line names that computer;
 2. it seals the text for its own key at once and keeps that in `state/values/recovered/` (0600);
-3. when all are through it forgets the code. The files are written as any copy that comes to a computer (§10.5), each
-   once its project's folder is there, and only then the kept one goes.
+3. when all are through it forgets the code. Each file is written once its project's folder is there, and only then the kept one goes.
 
-The terminal says `The .env values of 12 projects came back.`, and for each file that failed its place and why. It names
-how old the newest edit is: a router in the wrong hands can hand out an older copy, and nobody could tell a new
+**The code replaces no file that is there.** Into one that is there it adds the names that the file lacks (§10.5). When a value differs,
+the whole text is written beside it as `.env.from-MacBook-Pro`, with the name of its computer. A copy with `was` changes nothing in a file
+that is there, and always lies beside it. Such a file is an environment file for every computer, by its name: it goes to no machine, only to
+the copy for `recovery`. Lunafold never deletes it. `lunafold status` names it until the file has all that is in it, or it is gone.
+
+**There is one copy of each file for the code: the one of the last edit.** When two computers have two texts of one file, the code opens one.
+So while a text that the code opened is not on this disk yet, this computer seals nothing of that file for `recovery`.
+
+The terminal says `The .env values of 12 projects came back.` when all of them are on the disk, else `Your code opened the .env values of 12
+projects.` and what they wait for. It says for each file that failed its place and why, and only how many no computer of the list signed:
+their places are words of the router. It names how old the newest edit is: a router in the wrong hands can hand out an older copy, and nobody could tell a new
 computer. A cut before 3 loses nothing: the copies are still at the router, and the next `lunafold yes --code` goes on.
 
 ### 12.4 A computer that somebody else manages
@@ -1138,7 +1174,9 @@ It finds that out as in §10.4 and says it in `join-ready` as `apart`. The other
 `lunafold values bring` there opens the question
 `Others can read what is on this computer. Bring your .env values all the same?`; the yes is a list with `{"all":true}`. A
 computer that finds it out later takes no more values from then on and says so. The list stays as it is, its files too,
-and after a `bring` it takes them again.
+and after a `bring` it takes them again. The list gives them already then, so the yes is that of `here`, kind `bring-values` (trust.md §5.1),
+with a finger or a password as every other one: a click is no yes, since an agent can click. The command asks and nobody checks. It stops an
+agent that uses `lunafold`, and no program that writes `state/values-here.json` itself.
 
 ### 12.5 A server that may have values, and one that may no longer
 
@@ -1158,18 +1196,32 @@ that was taken back: the given values leave the file, its own ones stay. A copie
 are empty, so the same rule covers it.
 
 **Nothing else takes a value out:** no `401`, no `4401`, no `device.copied`, no `ended`, no missing file in `mine`, no
-answer without lists. Which folder a space has on a server is still the router's word (machine.md §1.3): when it names another
-one, the given values leave the old file only once the project's folder is in the new one and the file can be written there.
+answer without lists. Which folder a space has on a server is still the router's word (machine.md §1.3). When it names another one, the
+values go into the new folder once the project is there, and the file in the old one stays as it is. The record names both, so a take-back
+or a removal takes them out of both.
+
+A project that stays private (keep-here.md) gets nothing new on a server. A take-back takes its values out there too.
+
+**A start waits for no copy of a computer that was removed.** It ends with `They were sent by MacBook-Pro, which you removed.` and the way to
+them: another computer that has the file, or `lunafold yes --code`.
 
 ### 12.6 A computer that is removed, and a new code
 
-- What a removed computer signed counts for nothing any more. Every other computer that has the file seals it again by
+- What a removed computer signed counts for nothing any more. Every other computer that has the file seals it again for the machines, by
   §4.4.
 - **A file that only the removed one had:** its copy for `recovery` would be lost. So the computer that signs the
   removal checks its signature by the list before the removal (§12.2, 1 and 2), and signs each good one again as it is, the same
   `sealed` and the same `version`, with `was`. One that does not check out stays as it is at the router and is named: everybody can
   seal for `recovery`, so without that check a router could have its own text signed. It cannot read what it signs.
-  Whoever opens it later is told `From My PC, which you removed on December 30.`
+  Whoever opens it later is told `Some are from My PC, which you removed on December 30.`
+- **It can be the only copy of a later edit.** `GET /v1/values` says `was` of such a copy. Another computer puts its own text over it only
+  when it knows that one: at a look before, its own text was of the same edit, with every value, or the person opened it here with the code. Else it
+  leaves the copy, and `lunafold status` says `MacBook-Pro, which you removed, had another shop/.env than this computer. To bring it:
+  lunafold yes --code`. The removal ends with the same words.
+- **The same holds for a computer's own copy with a version that its record does not know,** as after a backup of last month was put back
+  with Lunafold's own files: the later text can be at the router alone. Status says `This computer sent another shop/.env before than the
+  one here. To bring it: lunafold yes --code`. An answer that got lost looks the same only when the file was changed before the next look.
+- When the copies could not be signed again, the question of the removal says that the code does not bring them back after the yes.
 - **After a new recovery code** the copies for the old one stay until the same file has one for the new one (trust.md
   §16.3).
 
@@ -1178,7 +1230,8 @@ one, the given values leave the old file only once the project's folder is in th
 The rows of §8 about a router that somebody took over change so. It can no longer get a key into the place of a machine,
 get a yes with a touch that was meant for something else, write a line into a `.env` file, or have a server drop its
 values. It still sees names of values, places, times and rough sizes, can hold a copy back, and can hand an old copy to
-a computer that is new.
+a computer that is new. While it hides the list of a removal from a computer, that one still seals new values for the machine that was
+removed (trust.md §8).
 
 A program that runs as the owner on his computer reads the files there directly and can sign copies with the day key, so
 it can change the `.env` values of a server that may have them. It cannot give values to a machine that has no right to

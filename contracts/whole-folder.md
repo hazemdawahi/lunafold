@@ -15,11 +15,13 @@ The list of projects in server-projects.md is asleep: `contract.ServerProjectLis
 A server that has a list from before drops it with its yes, and the rest of the folder comes as a first copy (state.md
 §8.1). What lay there and differs stays beside it as a conflict copy.
 
-**The yes.** A server that somebody else could read holds everything, so the person is asked once, with numbers, before
-anything is installed there (machine.md §6.7, §6.8). The numbers are `folder` in `GET /v1/status`: `projects` are those
+**The yes.** A server that somebody else could read holds everything, so the person is asked once, with the sizes, before it
+gets any file (trust.md §17). The sizes come from `folder` in `GET /v1/status`: `projects` are those
 that are there, without the worktrees of one and without the linked folder itself; `bytes` are the sizes of all files.
 
-The router keeps the yes with the server: when it was said, and by which computer. It comes in two ways:
+The router keeps the yes with the server: when it was said, and by which computer. It comes with the signed list of machines
+that names the server with `files` `all` (trust.md §3, §17), and `npx lunafold add` takes this way alone. A hub without a
+list has two more:
 
 | Way | For |
 |---|---|
@@ -27,6 +29,8 @@ The router keeps the yes with the server: when it was said, and by which compute
 | `POST /v1/devices/{id}/whole-folder`, from a computer or with an admin token | a server that the router has already. The router then ends the server's connection with `1001`, and the `welcome` of the next one says the yes |
 
 No page and no server can say it, since only the add knows which machine it speaks with. Said again it changes nothing.
+With a list both are closed: a code makes no device (trust.md §10.2), and the route answers `403 forbidden`, details
+`{reason: "list"}`, for a server that waits.
 The yes ends when an admin's code gives the server a new token (auth.md §3): another machine can be behind it.
 A server that a provider makes for the hub (the local one of the tests, and Fly) has the yes from the start.
 
@@ -37,12 +41,12 @@ line that was pasted (auth.md §3.1).
 
 **The router** gives it nothing of the folder, not even a name, also when its program is older than this rule:
 
-- **Routes.** `GET /v1/health`, `/v1/settings`, `/v1/mode`, `/v1/devices`, `/v1/machine` and `POST
-  /v1/devices/{id}/rotate-token` answer. Every other route answers `403 forbidden`, details `{reason: "waits_for_yes"}`,
+- **Routes.** `GET /v1/health`, `/v1/settings`, `/v1/mode`, `/v1/devices`, `/v1/machine`, `/v1/trust` and `POST
+  /v1/devices/{id}/rotate-token` answer: the lists say who was removed, to this server too. Every other route answers `403 forbidden`, details `{reason: "waits_for_yes"}`,
   a route that comes later too.
 - **The device WebSocket.** The server may say how it is (`device.status`, `presence.*`, `device.poweroff_state`) and how a
   command from before ended (`job.ended`). Any other request gets the error above. It hears of nothing that has a
-  file, a name of one, a value or a command in it. Its `welcome` has no `wholeFolder` and no `kept`.
+  file, a name of one, a value or a command in it, and of a new list (`trust.changed`). Its `welcome` has no `wholeFolder` and no `kept`.
 - **Commands.** `PUT /v1/devices/{id}/jobs/{jobId}` answers `409 machine_unavailable`, details `{deviceId, reason:
   "waits_for_yes", address?}`. No tunnel to it opens.
 - `401` comes first: a server that was removed hears that, and empties its values (§4).
@@ -52,20 +56,25 @@ command. It changes nothing on its disk. So what a command wrote there, and nobo
 up after the yes as any new file. The runner is well meanwhile: `starting`, with `routerConnected`.
 
 **Everybody sees it.** The server's `Device` has `waitsForYes`, with the `address` that it was added at. A server
-reads no address. The words are `{server} waits for your yes. To give it: npx lunafold add {address}`,
-with `user@server` where nobody knows the address. They stand in `lunafold machines`, `lunafold status` and on the web
-app's page of the server, and a command for the server ends with them.
+reads no address. The words are `{server} waits for your yes. To give it, with its address: npx lunafold add user@server`.
+That add asks for the folder and signs it, also for a server that is on the list already (trust.md §17).
+They stand in `lunafold machines`, `lunafold status` and on the web app's page of the server, and a command for the
+server ends with them. **An address that the hub has is never in a command that a person types or copies** (D-1609): a hub
+that somebody took over would name a server of its own there. It is for the eye only, beside the server's name.
 
 ## 3. Room
 
-All or nothing. A first copy larger than `machineSpaceMaxPercent` of the free room is not begun (state.md §8.1).
+All or nothing. A first copy larger than `machineSpaceMaxPercent` of the free room is not begun (state.md §8.1). Counted is
+what comes (D-1666): no private project, also one that the hub had before it became private, and on the server nothing that is on
+its disk already, as after a first copy that was cut.
 
 - **Before the install** the add compares `folder.bytes` with the free room that the look found, and ends with both numbers
   (`no_room`, machine.md §6.7). A server that has files of Lunafold already is not measured there: nobody knows how much
   of the folder it has.
 - **On the server** the same rule stops the first copy with `space_too_large` and `insufficient_storage`, details
-  `{spaceBytes, freeBytes, limitName}`. The router shows the two numbers as `fileSync.noRoom` of the `Device`. The words are
+  `{spaceBytes, freeBytes, limitName}`, where `spaceBytes` is what is still missing there. The router shows the two numbers as `fileSync.noRoom` of the `Device`. The words are
   `{server} has too little room: your projects are {size}, and it has {free} free, of which Lunafold fills at most 40 %.`
+  Somebody who makes room there does nothing else: the server looks every `rootLookIntervalMs` and takes the folder (D-1653).
 - **A disk that gets full later** loses nothing: what does not fit waits, and is tried again. The server names
   the first file that waits and how many there are (`unsafe_path` with the rule `disk_full`, state.md §8).
 

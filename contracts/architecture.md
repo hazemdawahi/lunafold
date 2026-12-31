@@ -269,7 +269,8 @@ step.
 | `setup/` | C2 | npm package `lunafold` (imports `providers/` by relative path; ships `deploy/install.sh`) |
 | `e2e/` | integration step | E2E harness, local provider server |
 | `e2e/codex/` | A2 | the scripted model and the pinned packages of the nightly test with the published Codex (D-581) |
-| `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml`; A2 `codex.yml` | |
+| `e2e/agents/` | integration | Lunafold's tools in the published Claude Code and Codex, every night on three systems (D-1495) |
+| `.github/workflows/` | C1 `image.yml`; C2 `release.yml`; integration `ci.yml`, `agent-tools.yml`; A2 `codex.yml` | |
 
 ### 4.2 Release artifacts and versions
 
@@ -315,7 +316,8 @@ step.
   <[user@]host> [options]` the same with `add` (a dev build refuses both, exit 2).
 - `lunafold first-look` (C2 ↔ A3, D-640) tells setup what this computer knows before there is a hub. It is internal, so
   the help does not list it. It prints one JSON document and exits 0; a wrong command line is exit 2, anything else
-  exit 1 with nothing on stdout. It writes nothing and needs no config, no token and no hub, but for `--hub` and `--room`:
+  exit 1 with nothing on stdout. It writes nothing, but for a new token (`--hub`), and needs no config, no token and no hub, but for `--hub` and
+  `--room`:
   - `--cwd <dir> [--folder <dir>]` → `FirstLook` (schema config.json): the agents on this computer that work without an
     Add (agent-profiles.md §1), each with its sign-in, and the folders that setup may link, best first (config.md §7,
     "The linked folder"); with `--folder` only
@@ -327,10 +329,17 @@ step.
     only when it exists, belongs to this user, lies below the home folder on the same disk and may be linked.
   - `--size <dir> --max-bytes <n>` → `FolderSize`: the files, folders and bytes that would sync (state.md §10), by names
     and sizes alone. It stops at the first byte over `n` (`over`).
-  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none. Exit 3,
-    with nothing on stdout, says that the router refused the token (`401`): this computer was removed, or a recovery
-    signed it out, and it may join again (auth.md §4.7). Exit 4: the token is not there or cannot be read, as over SSH,
-    where a Mac's Keychain is locked. A router that does not answer is exit 1.
+  - `--hub` → `DeploymentStatus`: `GET /v1/status` with this computer's token, for a setup run that holds none. **A token that is not
+    there, or that the router refuses, is no word to the person:** while the day key stands in the newest list, the program signs for a new
+    one (trust.md §10.2), keeps it and goes on (D-1641). Every other answer is an exit status, with nothing on stdout but for 5:
+
+    | Exit | What it says | What setup does |
+    |---|---|---|
+    | 1 | the router does not answer | says so |
+    | 3 | this computer comes in again as a new one: it was removed, its day key or its list is gone while the router has a list, or the router has another list (trust.md §10.1, §11.5) | goes into the join |
+    | 4 | the token cannot be read, or a new one cannot be kept, as over SSH, where a Mac's Keychain is locked. Nothing was made anew | stops, and names no recovery |
+    | 5 | it is a copy of a computer that is on or asleep (trust.md §1): `{"copyOf":string}`, the name from its own list | says it in one sentence and goes into the join |
+    | 6 | nobody is at the router's address any more (config.md §3, "A hub that is gone") | says so |
   - `--projects <dir>` → `FolderProjects`: what syncs as one in a folder that setup may link, the last used first. That is
     each repository, a worktree with its own, and each folder directly below `dir` with a file or a session outside of a
     repository: plain folders of papers too. In a `dir` that is a repository itself it is nothing. `path` is relative to
@@ -339,8 +348,9 @@ step.
     folder was seen. The number of `FirstLook` counts the same, and `dir` when it is a repository. Setup shows them before
     the first upload (keep-here.md §9). It ends within `setupLookMs`.
   - `--room <dir>` → `RoomCheck`: what of the linked folder `dir` goes up for the first time, and whether the router has
-    room for it (state.md §2.6). It needs the config and the token, and reads `GET /v1/status`, and the index only when
-    not everything fits. A `dir` that is not linked is exit 2, a router that does not answer exit 1. It has no time limit of
+    room for it (state.md §2.6). It needs the config and the token, reads `GET /v1/status`, asks `POST /v1/blobs/missing`
+    for one blob, and reads the index only when not everything fits. A `dir` that is not linked is exit 2, a router that does
+    not answer, or whose bucket does not, exit 1. It has no time limit of
     its own: setup waits at most `setupRoomCheckMs`.
 - `lunafold join-check` (C2 ↔ A3, D-722) checks the owner's yes for a new computer (auth.md §4.7). It is internal, so
   the help does not list it. It reads one JSON object on stdin, never on a terminal: `yes`, `passkeys`, `host`,
@@ -414,7 +424,7 @@ backoff), the same `idempotencyKey` on every retry.
 | `UnsentPaths(ns string) []string` | those of them whose latest bytes are only on this device: files that changed since they were read, and on Windows files that another program holds (state.md §8.1); any of them makes `continuation.spaceComplete` false. `Unsent` marks what belongs to a SQLite database that a program has open (`Database`, state.md §8.3) | handoff.md §2.1 R4, state.md §4.1 |
 | `WaitApplied(ctx, ns string, seq int64) error` | returns once the local tree reflects ≥ `seq` | handoff.md §2.2 A2 |
 | `AppliedSeq(ns string) int64` | | |
-| `DownloadedBytes(ns string) int64` | blob bytes downloaded since `Start`; growth counts as handoff progress like `AppliedSeq` | handoff.md §2.2 A2 |
+| `DownloadedBytes(ns string) int64` | blob bytes that came since `Start`, over the line or from this disk (state.md §5.5); growth counts as handoff progress like `AppliedSeq` | handoff.md §2.2 A2 |
 | `Status() []NamespaceSyncStatus` | for `device.status` and the control socket | config.md §3, stream.md §7.6 |
 | `Warnings() []Warning`, `Guards() []LocalGuard` | the spaces' sync warnings (with `details.spaceId`) and local guards, merged into `device.status` and `DaemonStatus` | files-api.md §3.2, config.md §3 |
 | `OnGuardResolved(GuardResolvedMsg)` | restore local files unless `confirmed` | state.md §9 |
@@ -433,9 +443,17 @@ keeps its files (state.md §8.4, jobs.md §13.11):
 
 | Method | Semantics |
 |---|---|
-| `Hold(ctx, ns, folder string, begin func()) error` | between two rounds: asks `SyncDeps.Held`, and what waited for a command that is not named any more comes in with the next round, at once. Then, when the project of `folder` stands still already, or nothing of it waits (as `AppliedIn` means it) and every commit that the router told of is read, it calls `begin`, after which `Held` names `folder`, and answers nil: from then on nothing that changed elsewhere gets into that project. Else an error, and `begin` was not called: the caller asks again. `begin` does nothing when the caller went away meanwhile |
+| `Hold(ctx, ns, folder string, upTo int64, begin func()) (read int64, err error)` | between two rounds: asks `SyncDeps.Held`, and what waited for a command that is not named any more comes in with the next round, at once. Then, when the project of `folder` stands still already, or nothing of it waits (as `AppliedIn` means it) and the feed is read up to the commit `upTo`, it calls `begin`, after which `Held` names `folder`, and answers nil: from then on nothing that changed elsewhere gets into that project. Else an error, and `begin` was not called: the caller asks again. The first question of a start has `upTo` 0, for every commit that the router told of by then, and each later one gives the `read` of the answer before (D-1636). `begin` does nothing when the caller went away meanwhile |
 | `AppliedPast(ns, folder string) (seq int64, holds string)` | `AppliedIn` without what waits for a command, and for the whole project around `folder` (state.md §8.4), as `Hold` looks at it: how far a start has to wait |
-| `WaitsIn(ns, folder string) string` | the first name that waits for a command in the project around `folder` that stands still, the whole one (state.md §8.4) and not only the closest repository; empty with none |
+| `WaitsIn(ns, folder string) string` | the first name that waits for a command in the project around `folder` that stands still, the whole one (state.md §8.4) and not only the closest repository; an index of git's is not named (D-1638); empty with none |
+
+And two more (`nothere.go`), found in the same way:
+
+| Method | Semantics |
+|---|---|
+| `SyncerWaiting.WaitingIn(ns, folder string) []string` | all the names of which `WaitsIn` gives the first |
+| `SyncerHome.AtHome(ns, folder string) []HomeFiles` | the files at and below `folder`, with "" the whole space, that never leave this device, by reason (config.md §3, `stays`) |
+| `SyncerNotHere.NotHereIn(ns, folder string) []NotHere` | the files at, below and above `folder` that this device does not have, or has in an older version, although nothing of them is on its way: each with its path, its rule and the link above it (state.md §8.1). Sorted by path; what is below a named folder is left out |
 
 `SyncDeps.Held(ns) []string` gives the folders in which commands run that keep their files. The Syncer asks at the beginning of
 each round, under no lock of its own. A3 answers from the notes, which it read before `Start` (jobs.md §13.3), and calls the

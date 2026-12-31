@@ -167,7 +167,8 @@
         "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
         "reason": { "enum": ["root_missing", "batch_threshold", "server_threshold", "client_batch_threshold", "mass_change", "recent_other_writer"] },
         "deleteCount": { "$ref": "common.json#/$defs/Count" },
-        "confirmationId": { "anyOf": [ { "$ref": "common.json#/$defs/ConfirmationId" }, { "type": "null" } ] }
+        "confirmationId": { "anyOf": [ { "$ref": "common.json#/$defs/ConfirmationId" }, { "type": "null" } ] },
+        "changeCount": { "$ref": "common.json#/$defs/Count" }
       },
       "unevaluatedProperties": false
     },
@@ -194,7 +195,19 @@
         "pendingDownloads": { "$ref": "common.json#/$defs/Count" },
         "lastSyncAt": { "type": ["integer", "null"], "minimum": 0 },
         "waiting": { "$ref": "common.json#/$defs/SyncWaiting", "description": "absent when nothing waits" },
-        "lastError": { "$ref": "common.json#/$defs/ErrorBody", "description": "absent when there is none" }
+        "lastError": { "$ref": "common.json#/$defs/ErrorBody", "description": "absent when there is none" },
+        "stays": { "$ref": "#/$defs/HomeFilesList", "description": "files that never leave this computer; without ignored, and without elsewhere, of which there is a warning" },
+        "copies": { "$ref": "#/$defs/ConflictCopies", "description": "absent for none" }
+      },
+      "unevaluatedProperties": false
+    },
+    "ConflictCopies": {
+      "type": "object",
+      "required": ["count", "files"],
+      "description": "files of which two or more versions lie side by side, conflict copies beside the file that they are of (state.md §8)",
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "description": "of the files, not of the copies" },
+        "files": { "type": "array", "minItems": 1, "maxItems": 9, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "copies of the first three files by name, at most three of each, those of one file together" }
       },
       "unevaluatedProperties": false
     },
@@ -224,11 +237,23 @@
         "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" }, "description": "the agents' own files, one entry for each agent namespace" },
         "staying": { "type": "array", "items": { "$ref": "#/$defs/DaemonStaying" }, "description": "the agents of which sessions stay on this computer" },
         "unsigned": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "sentences for lunafold status: what came that none of the owner's machines signed, and what is wrong with their list" },
+        "yes": { "type": "array", "items": { "$ref": "#/$defs/WaitingYes" }, "description": "what waits for the person at this computer, the oldest first (trust.md §12)" },
         "hub": {
           "type": "object", "required": ["usedBytes", "limitBytes"], "description": "how full the router is; `lunafold status` asks it, the daemon does not know it",
           "properties": { "usedBytes": { "$ref": "common.json#/$defs/Bytes" }, "limitBytes": { "$ref": "common.json#/$defs/Bytes" } },
           "unevaluatedProperties": false
         }
+      },
+      "unevaluatedProperties": false
+    },
+    "WaitingYes": {
+      "type": "object",
+      "required": ["kind", "since", "text"],
+      "properties": {
+        "kind": { "enum": ["join", "values", "deletes", "again", "here", "news"] },
+        "id": { "type": "string", "minLength": 1 },
+        "since": { "$ref": "common.json#/$defs/TimestampMs" },
+        "text": { "type": "string", "minLength": 1 }
       },
       "unevaluatedProperties": false
     },
@@ -359,8 +384,24 @@
         "databases": { "$ref": "#/$defs/FlushPending", "description": "SQLite databases that a program here has open, then those that a killed program left in the middle of a change (unfinished), then the folders of database servers, which end in /: nothing waits for them, and pending does not count them" },
         "bigDatabases": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "those of databases that are big files and of which the router has an older version, at most pendingPathsMax: a start names them (job-start.json, databases)" },
         "secretSettings": { "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "Claude settings files of the project that hold a secret and so never leave this computer (state.md 10.3), at most pendingPathsMax: nothing waits for them, and pending does not count them" },
+        "stays": { "$ref": "#/$defs/HomeFilesList", "description": "files of the project that never leave this computer: nothing waits for them, and pending does not count them" },
+        "values": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "only with for: environment files of the project whose newest text the router did not take for that device, at most flushPendingMax" },
+        "valuesGone": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/RelPath" }, "description": "only with for: environment files of the project that that device got from here and that are gone here: they stay there, at most flushPendingMax" },
         "data": { "const": true, "description": "this computer has big files, and pending names those too" },
-        "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's, and databases that kept it (kept): the newest flushPendingMax of the project, each named once" }
+        "conflicts": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/FlushConflict" }, "description": "versions from here that lost their name to another device's, and databases that kept it (kept): flushPendingMax of the project, those that lost it first, each told once" },
+        "conflictsMore": { "type": "integer", "minimum": 1, "description": "only with conflicts: how many there are besides those that it names; they count as told too" }
+      },
+      "unevaluatedProperties": false
+    },
+    "HomeFilesList": { "type": "array", "minItems": 1, "maxItems": 7, "items": { "$ref": "#/$defs/HomeFiles" }, "description": "at most one entry for each why, in the order of the enum" },
+    "HomeFiles": {
+      "description": "what never leaves a computer for one reason (config.md §3); files are the first of count, and a folder ends in / and counts once",
+      "type": "object", "required": ["why", "count", "files"],
+      "properties": {
+        "why": { "enum": ["private", "values", "link", "elsewhere", "left", "server", "ignored"] },
+        "count": { "type": "integer", "minimum": 1 },
+        "files": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "description": "at most flushPendingMax",
+          "items": { "type": "string", "maxLength": 1025, "pattern": "^(?!/)(?!.*//)(?!(?:.*/)?\\.{1,2}(?:/|$))[^\\u0000-\\u001f\\u007f\\\\]+$", "description": "a RelPath, with / behind that of a folder" } }
       },
       "unevaluatedProperties": false
     },
@@ -369,7 +410,10 @@
       "type": "object", "required": ["path", "copy"],
       "properties": {
         "path": { "$ref": "common.json#/$defs/RelPath" }, "copy": { "$ref": "common.json#/$defs/RelPath" },
-        "kept": { "const": true, "description": "the other way round: a database kept its name, and copy is what a command that was started here made of it on the other machine (state.md §8.3)" }
+        "kept": { "const": true, "description": "the other way round: a database kept its name, and copy is what a command that was started here made of it on the other machine (state.md §8.3)" },
+        "with": { "const": "-wal", "description": "in ConflictCopies only: the ending of a file beside one of the two that belongs to it, the -wal of a database" },
+        "cut": { "const": true, "description": "in ConflictCopies only: the name was too long for the mark, so path is not the whole name of the first version, which may be gone" },
+        "versions": { "type": "integer", "minimum": 3, "description": "in ConflictCopies only: how many versions the file has when there are more than two" }
       },
       "unevaluatedProperties": false
     },
@@ -399,15 +443,16 @@
       "properties": {
         "refused": {
           "description": "of a check: the first path that is no result", "type": "object", "required": ["path", "why"],
-          "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "why": { "enum": ["outside", "git", "private", "builtin", "rule", "protected", "link"] } },
+          "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "why": { "enum": ["outside", "git", "private", "builtin", "rule", "protected", "link", "repository"] } },
           "unevaluatedProperties": false
         },
         "missing": {
           "description": "what the hub has below the paths and this disk has not, as far as this computer read the feed; path is the first of them", "type": "object", "required": ["count", "path", "size"],
           "properties": { "count": { "type": "integer", "minimum": 1 }, "path": { "$ref": "common.json#/$defs/RelPath" }, "size": { "type": "integer", "minimum": 0, "description": "of all of them" },
-            "rule": { "type": "string", "minLength": 1, "description": "why the first one cannot land: busy (a command runs in the project here), or the rule of its warning. Absent: it is on its way" } },
+            "rule": { "type": "string", "minLength": 1, "description": "why the first one is not here: busy (a command runs in the project here), deleted (it landed here and was deleted), or the rule of its warning. Absent: it is on its way" } },
           "unevaluatedProperties": false
-        }
+        },
+        "here": { "type": "integer", "minimum": 0, "description": "how many of the files that the hub has below the paths are on this disk; absent: it is a check" }
       },
       "unevaluatedProperties": false
     },
@@ -495,7 +540,10 @@
     "LocalProjectRequest": {
       "description": "control socket POST /v1/projects/keep and /v1/projects/sync-again (config.md §3)",
       "type": "object", "required": ["spaceId", "path"],
-      "properties": { "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "path": { "$ref": "common.json#/$defs/RelPath" } },
+      "properties": {
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" }, "path": { "$ref": "common.json#/$defs/RelPath" },
+        "yes": { "$ref": "trust.json#/$defs/Signed", "description": "of sync-again: the yes, purpose here (trust.md §5.1)" }
+      },
       "unevaluatedProperties": false
     },
     "DoctorCheck": {
@@ -577,14 +625,15 @@
       "unevaluatedProperties": false
     },
     "RoomCheck": {
-      "type": "object", "required": ["files", "bytes", "fits", "projects", "more", "tooLarge", "tooLargeMore"],
+      "type": "object", "required": ["files", "bytes", "fits", "projects", "more", "waiting", "waitingMore", "tooLarge", "tooLargeMore", "left", "leftMore"],
       "description": "`lunafold first-look --room`: what of the linked folder goes up for the first time, and whether the router has room for it (state.md §2.6)",
       "properties": {
         "files": { "$ref": "common.json#/$defs/Count" },
-        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "with blobOverheadBytes for each file" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes", "description": "with blobOverheadBytes for each chunk" },
         "roomBytes": { "$ref": "common.json#/$defs/Bytes", "description": "what first copies can still take; absent: the router did not say" },
         "storage": { "enum": ["do", "r2", "s3"] },
         "fits": { "type": "boolean", "description": "all of it goes; false also when nobody knows" },
+        "git": { "const": true, "description": "a repository is in the folder, so files can lie in it that git ignores and nobody counted" },
         "days": { "const": true, "description": "a free day of the router is too short for it" },
         "projects": {
           "type": "array", "maxItems": 40, "description": "the largest first",
@@ -594,22 +643,40 @@
               "path": { "$ref": "common.json#/$defs/RelPathOrRoot" },
               "files": { "$ref": "common.json#/$defs/Count" },
               "bytes": { "$ref": "common.json#/$defs/Bytes" },
-              "waits": { "const": true, "description": "no room is left for it when all goes up in the order of the sync" }
+              "inside": { "type": "integer", "minimum": 1, "description": "the projects below a plain folder: they stay on this computer with it" }
             },
             "unevaluatedProperties": false
           }
         },
         "more": { "$ref": "common.json#/$defs/Count", "description": "projects that are not in the list" },
+        "waiting": {
+          "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/RoomFile" },
+          "description": "what has no room when all goes up in the order of the sync, the largest first: a project, a file that goes alone, or the .git of a project"
+        },
+        "waitingMore": { "$ref": "common.json#/$defs/Count" },
         "tooLarge": {
-          "type": "array", "maxItems": 20, "description": "files over maxFileBytes, the largest first: they stay on this computer",
+          "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/RoomFile" },
+          "description": "files over maxFileBytes, the largest first: they stay on this computer"
+        },
+        "tooLargeMore": { "$ref": "common.json#/$defs/Count" },
+        "left": {
+          "type": "array", "maxItems": 20, "description": "files and folders that stay on this computer for another reason",
           "items": {
-            "type": "object", "required": ["path", "bytes"],
-            "properties": { "path": { "$ref": "common.json#/$defs/RelPath" }, "bytes": { "$ref": "common.json#/$defs/Bytes" } },
+            "type": "object", "required": ["path", "why"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1, "description": "as on the disk: a name that cannot sync is no RelPath" },
+              "why": { "enum": ["name", "unreadable", "database", "elsewhere"] }
+            },
             "unevaluatedProperties": false
           }
         },
-        "tooLargeMore": { "$ref": "common.json#/$defs/Count" }
+        "leftMore": { "$ref": "common.json#/$defs/Count" }
       },
+      "unevaluatedProperties": false
+    },
+    "RoomFile": {
+      "type": "object", "required": ["path", "bytes"],
+      "properties": { "path": { "$ref": "common.json#/$defs/RelPathOrRoot" }, "bytes": { "$ref": "common.json#/$defs/Bytes" } },
       "unevaluatedProperties": false
     },
     "FolderProjects": {

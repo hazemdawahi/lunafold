@@ -1,6 +1,6 @@
 // What a computer and the machine it commands sign for each other (contracts/jobs.md §15, contracts/schema/job-signed.json).
 // Each text is the `text` of a Signed. What stands beside it in a message counts for nothing.
-import type { Bytes, DeviceId, ErrorCode, Hardware, Os, RelPath, RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
+import type { Bytes, DeviceId, ErrorCode, Hardware, HomeFiles, Os, RelPath, RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
 import type { JobGitAuthor, JobStartResult } from "./job-start.ts";
 import type { JobId, JobReadResult, JobRef, JobStopResult } from "./jobs.ts";
 import type { Signed } from "./signed.ts";
@@ -22,8 +22,12 @@ export interface StartText {
   withoutEnv?: true;
   /** The command has to see each change of its project while it runs (jobs.md §13.11). Absent: it keeps the files that it started with. */
   live?: true;
+  /** The command may start with older files of its project, while newer ones wait on the device for another command (jobs.md §13.11). Absent: the start ends then. */
+  olderFiles?: true;
   /** Files and folders that come home when the command has ended although git ignores them (jobs.md §13.12). */
   results?: RelPath[];
+  /** What of the project never leaves the caller (jobs.md §14.3). */
+  stays?: HomeFiles[];
   /** Only for a server. */
   git?: JobGitAuthor;
   agent?: string;

@@ -65,6 +65,8 @@
         "wasData": { "type": "integer", "minimum": 1, "description": "the router's answers only: a big file had this path, and ended as this version, with this entry or before it (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" },
         "result": { "const": true, "description": "the result of a command that was asked for by its name: a device writes it although git ignores the path (state.md §10.5)" },
+        "cut": { "const": true, "description": "only with result: its command was cut off soon after it wrote it, so it can be half of a file; a device keeps the one before beside it (state.md §10.5)" },
+        "wal": { "const": true, "description": "this SQLite database went up with its -wal, in one commit and with one stamp: one that signs changes lands neither without the other (state.md §18.11)" },
         "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" },
         "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "what the machine that wrote it signed, as it came (state.md §18). Absent: nothing did" }
       },
@@ -72,9 +74,10 @@
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
           "then": { "required": ["crc32", "contentId"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "target": false } } },
         { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
-          "then": { "required": ["contentId", "target"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "exec": { "const": false }, "chunks": false, "crc32": false } } },
+          "then": { "required": ["contentId", "target"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "exec": { "const": false }, "chunks": false, "crc32": false, "wal": false } } },
         { "if": { "properties": { "kind": { "const": "dir" } }, "required": ["kind"] },
-          "then": { "properties": { "etag": { "type": "null" }, "size": { "const": 0 }, "exec": { "const": false }, "chunks": false, "crc32": false, "contentId": false, "target": false, "result": false } } }
+          "then": { "properties": { "etag": { "type": "null" }, "size": { "const": 0 }, "exec": { "const": false }, "chunks": false, "crc32": false, "contentId": false, "target": false, "result": false, "wal": false } } },
+        { "dependentRequired": { "cut": ["result"] } }
       ],
       "unevaluatedProperties": false
     },
@@ -131,6 +134,8 @@
         "fromData": { "type": "integer", "minimum": 1, "description": "the file was a big file until now, at this version (data.md §4.1): with this commit it is an ordinary one again (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" },
         "result": { "const": true, "description": "devices only: the result of a command that was asked for by its name (state.md §10.5)" },
+        "cut": { "const": true, "description": "only with result: it can be half of a file (state.md §10.5)" },
+        "wal": { "const": true, "description": "this SQLite database goes up with its -wal in this commit (state.md §18.11)" },
         "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "the other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1)" },
         "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "this device's signature over the change (state.md §18.1)" }
       },
@@ -138,8 +143,9 @@
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
           "then": { "required": ["chunks", "crc32"], "properties": { "target": false } } },
         { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
-          "then": { "required": ["target"], "properties": { "chunks": false, "crc32": false } } },
-        { "not": { "required": ["result", "neverSyncOverride"] } }
+          "then": { "required": ["target"], "properties": { "chunks": false, "crc32": false, "wal": false } } },
+        { "not": { "required": ["result", "neverSyncOverride"] } },
+        { "dependentRequired": { "cut": ["result"] } }
       ],
       "unevaluatedProperties": false
     },

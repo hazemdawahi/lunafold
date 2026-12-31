@@ -834,6 +834,8 @@
         "seq": { "$ref": "common.json#/$defs/Seq" },
         "withoutEnv": { "const": true },
         "live": { "const": true, "description": "jobs.md §13.11" },
+        "olderFiles": { "const": true, "description": "jobs.md §13.11" },
+        "stays": { "$ref": "config.json#/$defs/HomeFilesList", "description": "what of the project never leaves the caller: the output begins with it (jobs.md §13.7)" },
         "git": { "$ref": "job-start.json#/$defs/JobGitAuthor", "description": "only to a server" },
         "results": { "$ref": "job-start.json#/$defs/JobResultPaths" },
         "from": { "$ref": "jobs.json#/$defs/JobFrom", "description": "made by the router from the caller's token" },

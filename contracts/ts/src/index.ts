@@ -149,6 +149,7 @@ export const DEFAULTS = {
   reconnectBaseMs: 1000,
   reconnectFactor: 2,
   reconnectMaxMs: 30000,
+  hubGoneAfterMs: 600000,
   reconnectResetAfterMs: 60000,
   viewerSocketsMax: 32,
   viewerMaxSessionSubscriptions: 64,
@@ -204,6 +205,7 @@ export const DEFAULTS = {
   guardConfirmationTtlDays: 7,
   uploadConcurrency: 4,
   busyFileSyncMs: 60000,
+  goneLookMs: 250,
   syncCallGiveUpMs: 120000,
   toolListTimeoutMs: 20000,
   blobSendTries: 3,
@@ -227,6 +229,7 @@ export const DEFAULTS = {
   syncProblemsMax: 20,
   syncTellIntervalMs: 1000,
   rootLookIntervalMs: 60000,
+  trayLookIntervalMs: 300000,
   syncPauseMs: 7200000,
   syncPauseMaxMs: 86400000,
   historyListRows: 20,
@@ -466,10 +469,15 @@ export const DEFAULTS = {
   trustClockSlackMs: 300000,
   orderValidMs: 300000,
   yesPageTtlMs: 600000,
+  hereWaitsMax: 20,
+  reviewLinesMax: 60,
+  reviewLineMaxChars: 200,
+  reviewAroundLines: 2,
   yesPasswordMinChars: 8,
   yesArgonPasses: 3,
   yesArgonMemoryKib: 65536,
   yesArgonLanes: 4,
+  bringBackLookMs: 2000,
   trustRetriesMax: 3,
   trustAnswerMaxBytes: 1_048_576,
   trustAskAgainMs: 3_600_000,
@@ -487,6 +495,7 @@ export const DEFAULTS = {
   runAnswerMs: 45000,
   runSendMaxMs: 60000,
   runFirstLookMs: 10000,
+  runHeldLookMs: 5000,
   runsWaitingMax: 8,
   runWaitMaxMs: 86400000,
   runSetupWaitMs: 900000,
@@ -548,6 +557,7 @@ export const DEFAULTS = {
   runnerCalmMs: 600000,
   runnerLeaveMs: 2000,
   runnerAskMs: 10000,
+  runnerToldMs: 1000,
   jobsStopMaxMs: 28000,
   jobReadMaxBytes: 65536,
   jobFindMaxChars: 100,
@@ -1426,6 +1436,10 @@ export interface Entry {
   neverSyncOverride?: true;
   /** The result of a command that was asked for by its name: a device writes it although git ignores the path (state.md §10.5). */
   result?: true;
+  /** Only with `result`: its command was cut off soon after it wrote it, so it can be half of a file. A device keeps the one before. */
+  cut?: true;
+  /** This SQLite database went up with its -wal, in one commit and with one stamp: neither lands without the other (state.md §18.11). */
+  wal?: true;
   /** Whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
   /** What the machine that wrote it signed (state.md §18), as it came. Absent: nothing did. */
@@ -1466,6 +1480,10 @@ export interface PutChange {
   neverSyncOverride?: true;
   /** Devices only: the result of a command that was asked for by its name (state.md §10.5). */
   result?: true;
+  /** Only with `result`: it can be half of a file. */
+  cut?: true;
+  /** This SQLite database goes up with its -wal in this commit (state.md §18.11). */
+  wal?: true;
   /** The other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1). */
   bytesFrom?: WriterId;
   /** This device's signature over the change (state.md §18.1). */
@@ -1769,9 +1787,14 @@ export const listedOrCopy = (path: RelPath, listed: (p: RelPath) => boolean): bo
   const of = withoutCopyEnding(path);
   return of !== path && listedOrCopy(of, listed);
 };
+/**
+ * `path` without what is below a folder `refs` in a `.git`: the names of branches and tags, and of their logs. Such a file holds
+ * the id of a commit, whatever its name is, so the branch `kubeconfig-new` syncs (state.md §10.3, D-1209).
+ */
+export const aboveRefs = (path: RelPath): RelPath => path.replace(/((?:^|\/)\.git\/(?:.*?\/)??refs)\/.*$/s, "$1");
 /** state.md §10.3 (space paths). */
 export const isNeverSynced = (path: RelPath) =>
-  listedOrCopy(path, (p) => matchRules(p, RULES.neverSynced, RULES.neverSyncedExceptions));
+  listedOrCopy(path, (p) => matchRules(aboveRefs(p), RULES.neverSynced, RULES.neverSyncedExceptions));
 /** state.md §10.4 (space paths), as the router and the web app see it. */
 export const isProtected = (path: RelPath) => matchRules(path, RULES.protected, RULES.protectedExceptions);
 export interface Redaction {
@@ -2399,6 +2422,8 @@ export interface LocalGuard {
   reason: "root_missing" | "batch_threshold" | GuardReason;
   deleteCount: Count;
   confirmationId: ConfirmationId | null;
+  /** Of the hub's guard, with `mass_change` alone. */
+  changeCount?: Count;
 }
 export interface DaemonRouterStatus {
   connected: boolean;
@@ -2436,6 +2461,16 @@ export interface DaemonSpaceStatus extends SyncDetails {
   waiting?: SyncWaiting;
   /** Absent when there is none. */
   lastError?: ErrorBody;
+  /** Files that never leave this computer; without `ignored`, and without `elsewhere`, of which there is a warning. */
+  stays?: HomeFiles[];
+  /** Files of which two or more versions lie side by side (state.md §8); absent for none. */
+  copies?: ConflictCopies;
+}
+export interface ConflictCopies {
+  /** Of the files, not of the copies. */
+  count: Count;
+  /** Copies of the first three files by name, at most three of each, those of one file together. */
+  files: FlushConflict[];
 }
 export interface DaemonLease {
   sessionId: SessionId;
@@ -2459,8 +2494,18 @@ export interface DaemonStatus {
   staying?: DaemonStaying[];
   /** Sentences for `lunafold status`: what came that none of the owner's machines signed, and what is wrong with their list. */
   unsigned?: string[];
+  /** What waits for the person at this computer, the oldest first (trust.md §12). Absent when nothing does. */
+  yes?: WaitingYes[];
   /** How full the router is. `lunafold status` asks it, and leaves this out without an answer; the daemon does not know it. */
   hub?: { usedBytes: Bytes; limitBytes: Bytes };
+}
+/** `news` is no question: another computer changed the list, and nobody saw it here yet. `text` names no command that answers it. */
+export interface WaitingYes {
+  kind: "join" | "values" | "deletes" | "again" | "here" | "news";
+  /** Of the request, the job, the space or the machine. */
+  id?: string;
+  since: TimestampMs;
+  text: string;
 }
 /** `sessions` of them were edited or forked, or the agent's program here is `tooOld` for any. */
 export interface DaemonStaying {
@@ -2561,10 +2606,32 @@ export interface FlushResponse {
   bigDatabases?: RelPath[];
   /** Claude settings files of the project that hold a secret and so never leave this computer, at most `pendingPathsMax`: nothing waits for them. */
   secretSettings?: RelPath[];
+  /** Files of the project that never leave this computer: nothing waits for them, and `pending` does not count them. */
+  stays?: HomeFiles[];
+  /** Only with `for`: environment files whose newest text the router did not take for that device, at most `flushPendingMax`. */
+  values?: RelPath[];
+  /** Only with `for`: environment files that that device got from here and that are gone here. They stay there, at most `flushPendingMax`. */
+  valuesGone?: RelPath[];
   /** This computer has big files, and `pending` names those too. */
   data?: true;
   /** Files of the project that this computer and another device changed: at most `flushPendingMax`, each told once. */
   conflicts?: FlushConflict[];
+  /** How many there are besides those of `conflicts`. They count as told too. */
+  conflictsMore?: number;
+}
+/**
+ * Why files never leave a computer: their names say that they can hold a key or a password; environment files whose values do not
+ * travel either, such as one that git tracks (only in a flush with `for`, and in a start); a symlink that leads out of the linked
+ * folder, or names its whole path; Windows keeps them at another place; git ignored them in a folder that another device renamed or
+ * deleted; a database server keeps its files there (only in the status); an ignore file names them, or the owner keeps their folder.
+ */
+export type HomeWhy = "private" | "values" | "link" | "elsewhere" | "left" | "server" | "ignored";
+/** At most one for each `why`, in that order. A folder ends in `/` and counts once. */
+export interface HomeFiles {
+  why: HomeWhy;
+  count: number;
+  /** The first of them, at most `flushPendingMax`. */
+  files: RelPath[];
 }
 /** The own version of `path` stands in `copy` now. */
 export interface FlushConflict {
@@ -2572,6 +2639,12 @@ export interface FlushConflict {
   copy: RelPath;
   /** The other way round: a database kept its name, and `copy` is what a command that was started here made of it there. */
   kept?: true;
+  /** In ConflictCopies only: the ending of a file beside one of the two that belongs to it, the -wal of a database. */
+  with?: "-wal";
+  /** In ConflictCopies only: the name was too long for the mark, so `path` is not the whole name of the first version, which may be gone. */
+  cut?: true;
+  /** In ConflictCopies only: how many versions the file has when there are more than two. */
+  versions?: number;
 }
 /** Control `GET /v1/sync/applied?namespace=&folder=` (config.md §3): what of the project of a folder has arrived here. */
 export interface AppliedResponse {
@@ -2591,12 +2664,14 @@ export interface SyncResultsRequest {
   paths: RelPath[];
   check?: true;
 }
-export type ResultRefusal = "outside" | "git" | "private" | "builtin" | "rule" | "protected" | "link";
+export type ResultRefusal = "outside" | "git" | "private" | "builtin" | "rule" | "protected" | "link" | "repository";
 export interface SyncResultsResponse {
   /** Of a check: the first path that is no result. */
   refused?: { path: RelPath; why: ResultRefusal };
   /** What the hub has below the paths and this disk has not. `rule` is why the first one cannot land; absent: it is on its way. */
   missing?: { count: number; path: RelPath; size: number; rule?: string };
+  /** How many of the files that the hub has below the paths are on this disk. Absent: it is a check. */
+  here?: number;
 }
 /** `rule` is that of its warning, such as `no_permission`. */
 export interface RefusedFile {
@@ -2669,6 +2744,8 @@ export interface LocalProjects {
 export interface LocalProjectRequest {
   spaceId: SpaceId;
   path: RelPath;
+  /** Of sync-again: the yes, purpose `here` (trust.md §5.1). */
+  yes?: Signed;
 }
 export interface DoctorCheck {
   id: string;
@@ -2767,7 +2844,7 @@ export interface FolderSize {
 }
 /**
  * `lunafold first-look --room`: what of the linked folder goes up for the first time, and whether the router has room for it
- * (state.md §2.6). Bytes are counted with `blobOverheadBytes` for each file.
+ * (state.md §2.6). Bytes are counted with `blobOverheadBytes` for each chunk.
  */
 export interface RoomCheck {
   files: Count;
@@ -2777,23 +2854,44 @@ export interface RoomCheck {
   storage?: StorageKind;
   /** All of it goes. False also when nobody knows. */
   fits: boolean;
+  /** A repository is in the folder, so files can lie in it that git ignores and nobody counted. */
+  git?: true;
   /** A free day of the router is too short for it. */
   days?: true;
   /** The largest first, at most `setupKeepListMax`; `more` counts the others. */
   projects: RoomProject[];
   more: Count;
-  /** Files over `maxFileBytes`, the largest first, at most `syncProblemsMax`: they stay on this computer. */
-  tooLarge: { path: RelPath; bytes: Bytes }[];
+  /**
+   * What has no room when all goes up in the order of the sync: a project, a file that goes alone, or the `.git` of a project.
+   * The largest first, at most `syncProblemsMax`, as in the next two lists; `waitingMore` counts the others.
+   */
+  waiting: RoomFile[];
+  waitingMore: Count;
+  /** Files over `maxFileBytes`, the largest first: they stay on this computer. */
+  tooLarge: RoomFile[];
   tooLargeMore: Count;
+  /** Files and folders that stay on this computer for another reason. */
+  left: { path: string; why: RoomWhy }[];
+  leftMore: Count;
 }
+/** A project with all of its files. */
 export interface RoomProject {
   /** `""`: the linked folder itself. */
   path: RelPathOrRoot;
   files: Count;
   bytes: Bytes;
-  /** No room is left for it when all goes up in the order of the sync. */
-  waits?: true;
+  /** The projects below a plain folder: they stay on this computer with it. */
+  inside?: Count;
 }
+export interface RoomFile {
+  path: RelPathOrRoot;
+  bytes: Bytes;
+}
+/**
+ * `name`: no name for every system. `unreadable`: this user may not read it. `database`: the folder of a database server.
+ * `elsewhere`: on Windows, it leads to another place, or its contents are in a cloud.
+ */
+export type RoomWhy = "name" | "unreadable" | "database" | "elsewhere";
 /**
  * `lunafold first-look --projects`: what syncs as one in a folder that setup may link, the last used first: repositories
  * (worktrees with theirs), and folders directly below it with a file or a session outside of one.
@@ -4778,6 +4876,8 @@ export interface DeploymentStatus {
   agentSessions?: true;
   /** What a test woke beside sessions (launch.md §2); absent in this version. */
   awake?: SleepingFeature[];
+  /** The number of the newest signed list of machines (trust.md §3); absent while the hub has none. With it auth.md §13 counts. */
+  list?: number;
   /** What waits or runs on the devices, or ended lately; absent when there is none (jobs.md §10). */
   jobs?: JobView[];
   /** What a server gets with the person's yes (whole-folder.md §1). Absent from an older router, which asks for none. */

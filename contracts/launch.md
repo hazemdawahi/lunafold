@@ -1,7 +1,7 @@
 # launch.md: what this version has, and what sleeps
 
 Implemented by B1 (`router/src/control/launch.ts`), A3 (`runtime/cli`, `runtime/daemon`, `runtime/runner`,
-`runtime/wsclient`), B2 and C2. Sources: DECISIONS.md D-1390 to D-1395; config.md §3 ("Sessions of our own").
+`runtime/wsclient`), B2 and C2. Sources: DECISIONS.md D-1390 to D-1399; config.md §3 ("Sessions of our own").
 
 Lunafold keeps one folder the same on a person's computers and servers, and runs commands on them. Some features of
 these contracts are built and not in this version: they **sleep**. Their code, their tests and their contracts stay. No
@@ -20,7 +20,7 @@ say about a sleeping feature holds only while it is awake.
 | `page_files` | a page changes a file: edit, upload, new, rename, move, delete, restore, choose one of two versions, erase | files-api.md §7 and §8 |
 | `push` | notifications on a phone | push.md |
 | `ready` | projects and computers get ready by themselves: packages, languages, databases, setup scripts | environment.md §2 to §11 |
-| `gpu_driver` | the installation of a graphics card's driver on a server | machine.md §7 |
+| `gpu_driver` | what is installed or changed on a server itself: Docker, a graphics card's driver, NVIDIA's Container Toolkit and Docker's settings for the card | machine.md §6.4 and §7 |
 | `copies` | own copies of a project | copies.md |
 | `fly` | a server that Lunafold rents at Fly.io | machine.md §3 |
 | `budgets` | limits for run time and for what an API costs in a day | config.md §6 |
@@ -29,7 +29,8 @@ The list is `SLEEPING` in `contracts/ts/src/launch.ts` and `Features` in `app/in
 have a switch of their own and stand in their own contracts: the separate way for big files (data-moves.md) and a server
 with a list of projects (server-projects.md).
 
-A card that already works on a server is used as before. `.venv/bin` of a project and `~/.local/bin` stay on the `PATH`
+A Docker that runs, and a card that containers can use, are used as before. Where one is missing, Lunafold names the
+step that the person does, and changes nothing (machine.md §6.4 and §7.2). `.venv/bin` of a project and `~/.local/bin` stay on the `PATH`
 of a command on a server: they belong to the command, not to `ready`.
 
 ## 2. Awake, for tests
@@ -38,8 +39,10 @@ of a command on a server: they belong to the command, not to `ready`.
 also not by `all`: it has `LUNAFOLD_SESSIONS`. A name that nobody knows wakes nothing.
 
 - **It is for tests and no setting.** Setup never writes it, and no screen, command or route changes it.
-- **The program and setup** read it from their own environment, and only with `LUNAFOLD_TEST_HOOKS=1` beside it.
-- **The router** has it as a variable that the test harness gives to `wrangler dev`.
+- **The program, setup and `install.sh`** read it and `LUNAFOLD_SESSIONS` from their own environment, and only with
+  `LUNAFOLD_TEST_HOOKS=1` beside them. So a file of a project that sets one of them alone wakes nothing.
+- **The router** has both as variables that the test harness gives to `wrangler dev`. A router that somebody deploys by
+  hand with one of them has those routes and screens again. Its devices still have nothing of it.
 - **Nobody follows another one's word.** A device wakes nothing because a router says so, and a router nothing because a
   device names a capability.
 - **The page** follows its router, which serves it: `DeploymentStatus.awake` (files-api.md §14.1) names what is awake
@@ -175,5 +178,7 @@ Every command and option that is not here is in this version.
 `claude` itself with the same arguments, as in config.md §3.
 
 Options of setup: `--adapter` of `init` and `--key` of `add` belong to `sessions`; `--fly-plan`, `--region` and
-`--machine fly` to `fly`; `--gpu` of `add` to `gpu_driver`. `--no-gpu` stays: it leaves a card alone. Of `install.sh`,
-`--sign-in` belongs to `sessions`, `--gpu` to `gpu_driver` and `--at-home` to `power`.
+`--machine fly` to `fly`; `--gpu` of `add` to `gpu_driver`. `--no-gpu` stays: it leaves a card alone, and the next `add`
+without it takes that back. Of `install.sh`, `--sign-in` belongs to `sessions`, `--install-docker` to `gpu_driver` and
+`--at-home` to `power`. Its `--gpu` is in no help and installs nothing: setup's `add` passes it to take back an earlier
+`--no-gpu`.

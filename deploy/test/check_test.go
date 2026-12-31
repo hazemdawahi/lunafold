@@ -568,6 +568,10 @@ var notes = map[string]func(s *server){
 		s.stoppedDocker()
 		s.write("sudo", "opensesame\n")
 	},
+	"docker_at_boot": func(s *server) {
+		s.env = append(s.env, "LUNAFOLD_AWAKE=gpu_driver") // awake, power has Docker start with the server
+		s.write("docker/at_boot", "disabled\n")
+	},
 }
 
 // working puts the lock of an add on the server whose process, this test, still works.
@@ -722,6 +726,7 @@ func TestAddDecidesByTheTable(t *testing.T) {
 		{"low_disk", func(l look) bool { return under(l, "disk_free_mb", limit("serverDiskLowMb")) && noImage(l) }},
 		{"low_memory", func(l look) bool { return under(l, "memory_mb", limit("serverMemoryLowMb")) }},
 		{"sudo_password", func(l look) bool { return is(l, "root", "password") && is(l, "docker", "missing", "stopped") }},
+		{"docker_at_boot", func(l look) bool { return false }}, // only while power sleeps, and here all is awake
 	}
 	table := contractTable(t, "6.3", "Outcome", "When", "Line", "Command", "Next")
 	outcomes := len(table)

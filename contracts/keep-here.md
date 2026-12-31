@@ -92,6 +92,8 @@ from before stays there. A lease that this device has of it goes back with a `le
 | `sessions` | the private sessions of §2, rule 2, and the plans and task lists that they name: `plans/<file>`, `tasks/<listId>` |
 | `was` | optional: the other places of the folder since the click, relative to the linked one. Each path that it had on this disk, and each worktree that was seen beside it. All of them are kept like `path`, until "Sync again" there |
 | `by` | `null`: the owner clicked on this computer. Else `{deviceId, name}` of the computer that keeps the folder: the entry came with the router's list (§6). This device's own id: the owner said "Sync again" here, and the folder is on its way back (§7) |
+| `at` | optional, with `by`: when this device wrote the entry, by its own clock. Only what a computer signed later ends it (§10) |
+| `clicked` | optional, with `by`: the owner said "Sync again" on this computer, which signs that itself (§10) |
 
 One process writes the list: the daemon or the runner, or a command while neither runs. Every other command leaves out what the
 daemon leaves out, and only reads it.
@@ -213,7 +215,8 @@ closed folder in `projects`.
 
 ## 7. Sync again
 
-On any computer, never on a page or a phone. It asks one question, because the folder goes up.
+On any computer, never on a page or a phone. It asks one question, because the folder goes up. **Its answer is the owner's yes, with
+his finger or his password** (trust.md §5.1, `here`): the background program opens nothing without it, whoever asks.
 
 - A folder that the router never had: the marks and the entry go, and it goes up like a new one.
 - Else the router is asked to open it first. Without its yes nothing changes. After it the project is open for all.

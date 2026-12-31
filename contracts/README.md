@@ -398,7 +398,7 @@ COULD = only if time remains. Every item names the section that defines it; test
   PowerProviders, PowerErrors and SealVectors examples match both languages' constants and functions.
 - MUST E2E harness: router under `wrangler dev`, a laptop instance and a runner instance with different HOME and space
   paths (`rewrite`), the fake ACP agent, the local provider (machine.md §5; DESIGN §14).
-- MUST the demo loop above, plus a phone edit over WebDAV landing on both devices.
+- MUST the demo loop above, plus a phone edit over WebDAV at a hub without a list of machines (webdav.md §13).
 - SHOULD deploy smoke test on a real workers.dev (WebDAV methods, BIC with client User-Agents); rclone scripted client.
 - COULD the chaos list from PLAN ahead of its own phase. (Done in that phase: `e2e/chaos/`, `make chaos`, outside
   `make test`; docs/chaos/REPORT.md.)

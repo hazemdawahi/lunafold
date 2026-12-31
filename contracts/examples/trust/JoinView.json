@@ -5,6 +5,9 @@
   "on": [
     "MacBook Air"
   ],
+  "icon": [
+    "MacBook Air"
+  ],
   "steps": {
     "commit": {
       "name": "My-PC",

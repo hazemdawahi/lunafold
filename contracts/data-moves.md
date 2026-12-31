@@ -46,7 +46,7 @@ Without `LUNAFOLD_BIG_FILES=on` (config.md §3) every file is an ordinary one (D
 whatever the other one says:
 
 - **A device** has no data layer: it opens no `data.db`, says neither `data` nor `data_relay`, makes no key for servers and sends no
-  message of §3. A command for it (jobs.md §13) waits for the file sync alone.
+  message of §3. It answers one that comes with `not_supported {capability: "data"}`. A command for it (jobs.md §13) waits for the file sync alone.
 - **The router** says no `data`, counts no device as one that has big files, plans nothing and writes no row of §4 but the end of a
   record. A message of §3 gets `not_supported {capability: "data"}`, and the connection goes on. So do `for=data` on a tunnel, the
   page's `GET /v1/data`, `POST /v1/data/bring` and `/forget`, and `GET /v1/data/missing` with another device in `on`. Without `on`, or

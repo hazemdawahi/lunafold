@@ -124,7 +124,7 @@ export type JobNotStarted = (typeof JOB_NOT_STARTED)[number];
  * What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. `changes` (§13.11): while it
  * runs, something that changed elsewhere in its project waits there; after the end, something did when it began, for another command.
  */
-export const JOB_NOTES = ["sleeps", "packages", "env", "left", "changes"] as const;
+export const JOB_NOTES = ["sleeps", "packages", "env", "left", "changes", "deletes"] as const;
 export type JobNote = (typeof JOB_NOTES)[number];
 
 /** The computer that asked for a job, and its agent when it said its name. */
@@ -166,6 +166,8 @@ export interface JobRef {
   notes?: JobNote[];
   /** It ended without a command. */
   notStarted?: JobNotStarted;
+  /** With `notStarted`: newer files of its project wait there for another command, and a start with `olderFiles` would run without them. */
+  olderFiles?: true;
   from?: JobFrom;
   /** The device's last commit of this space after the end, once every result was told to the router. */
   endSeq?: Seq;
@@ -174,8 +176,8 @@ export interface JobRef {
   results?: JobResults;
 }
 
-/** Why a file below a named path did not go home (jobs.md §13.12). `no_room` waits, the others never go. */
-export const JOB_RESULT_WHYS = ["no_room", "too_large", "private", "unreadable", "link", "repository", "rule"] as const;
+/** Why a file below a named path did not go home (jobs.md §13.12). `no_room` waits, the others do not go. `missing`: the named path is not there. */
+export const JOB_RESULT_WHYS = ["no_room", "too_large", "private", "unreadable", "database", "taken", "link", "repository", "rule", "missing"] as const;
 export type JobResultWhy = (typeof JOB_RESULT_WHYS)[number];
 
 /** The results that a start named (jobs.md §13.12). A folder ends in `/`. */
@@ -219,7 +221,7 @@ export interface JobSpan {
 interface JobPart extends JobSpan {
   size: Bytes;
   text: string;
-  /** What is kept no more of `from` to `to`. */
+  /** What is kept no more of `from` to `to`, and of what stands between the byte that was asked for and `from`. */
   gone?: JobSpan;
 }
 

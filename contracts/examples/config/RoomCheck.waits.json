@@ -6,11 +6,22 @@
   "fits": false,
   "days": true,
   "projects": [
-    { "path": "search-model", "files": 900, "bytes": 47000000000, "waits": true },
+    { "path": "search-model", "files": 900, "bytes": 47000000000 },
+    { "path": "notes", "files": 10, "bytes": 20000000, "inside": 2 },
     { "path": "demo", "files": 122100, "bytes": 990000000 },
     { "path": "", "files": 2, "bytes": 10000000 }
   ],
   "more": 0,
+  "waiting": [
+    { "path": "search-model/data/part-1.bin", "bytes": 4000000000 },
+    { "path": "search-model/.git", "bytes": 3100000000 }
+  ],
+  "waitingMore": 9,
   "tooLarge": [{ "path": "search-model/data/train.bin", "bytes": 6200000000 }],
-  "tooLargeMore": 0
+  "tooLargeMore": 0,
+  "left": [
+    { "path": "demo/pgdata", "why": "database" },
+    { "path": "demo/what\\ever.txt", "why": "name" }
+  ],
+  "leftMore": 0
 }

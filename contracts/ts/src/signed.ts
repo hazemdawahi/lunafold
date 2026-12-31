@@ -26,6 +26,7 @@ export const SIGNED_PURPOSES = [
   "join-ready",
   "deletes",
   "yes-key",
+  "here",
 ] as const;
 export type SignedPurpose = (typeof SIGNED_PURPOSES)[number];
 
@@ -97,6 +98,10 @@ export interface SignedChange {
   override: boolean;
   /** `result` of the entry. */
   result: boolean;
+  /** `cut` of the entry, only with `result`. */
+  cut: boolean;
+  /** `wal` of the entry, only of a file. */
+  wal: boolean;
 }
 
 const whole = (n: number): string => {
@@ -133,8 +138,14 @@ export const changeBytes = (workspace: string, head: SignedHead, c: SignedChange
     whole(c.mtimeMs),
     c.bytesFrom,
     c.override ? "1" : "0",
-    c.result ? "1" : "0",
+    resultPart(c),
+    c.wal ? "1" : "0",
   );
+
+const resultPart = (c: SignedChange): string => {
+  if (c.cut && !c.result) throw new Error("signed: only a result can be cut off");
+  return c.cut ? "2" : c.result ? "1" : "0";
+};
 
 /** Which machines belong to the workspace and what each may do (trust.md §3.1): the text of a `Signed`, purpose `list`. */
 export interface MachineList {
@@ -145,6 +156,8 @@ export interface MachineList {
   spaces: ListSpace[];
   recovery: RecoveryKeys;
   machines: Machine[];
+  /** The machines that this list takes off since the person lost them. Only a list of the recovery code says it (trust.md §16.1). */
+  lost?: DeviceId[];
 }
 
 /** A linked folder. */

@@ -29,11 +29,17 @@ goes, or when a server may have `.env` values. Everything else signs and checks 
   less code. So the day key is never what an agent must not do: that needs the yes key.
 - **A lost day or seal key** (the file is gone): the machine makes new keys and asks to come in again, as a new
   machine (§4). Its files stay as they are. It never takes a key from the hub. **`--recover`, `init --new` and each new join make
-  new keys too,** also where old ones lie: a copied disk may have those. Only a join that was cut goes on with its own (§15.3).
+  new keys too,** also where old ones lie: a copied disk may have those. Only a join that was cut goes on with its own (§15.3). The
+  new keys lie beside the old ones, which count until a list with the new ones is here (§10.1; D-1656).
 - **A copied key** (a copied disk): both copies are the same machine to everybody. The hub notices two at once (`device.copied`)
   and the second one stops, keeps all its files and says that it has to be added: `npx lunafold` there makes new keys. It takes
-  nobody's place, since the other copy goes on (§15.2, `was`). Two that sign at once do no harm to a file: §3.6 decides by the
-  stamps, as between two machines.
+  nobody's place, since the other copy goes on (§15.2, `was`). It notes that it is a copy in `state/trust/copy` (§10.1), so a join that
+  was cut after it made its new keys takes nobody's place either. The note goes when the hub takes this computer, and while the other one is neither
+  on nor asleep it counts for nothing: an old Mac that was given away leaves its place to the new one (D-1642). Two that sign at once do no harm to a file: §3.6 decides by the
+  stamps, as between two machines. Which of the two the hub took first says nothing of which is the older one, so each is told of the other. The
+  one that stopped says `Nothing syncs here: when this computer last looked, another one with its key was connected as Desk.`, and names `npx lunafold`,
+  which gives it a place of its own. The one that goes on says for as long as the hub has its warning `duplicate_instance`: `Another computer had the
+  same key as this one, and it was stopped.` Both name `lunafold remove`, for a copy that is not the owner's.
 - **A changed key** for a known id counts only when a new list says so. A key that the hub names counts for nothing.
 - `state/trust/lists.json` holds the lists that the machine took. Whoever can write it is the same user: he can make
   *this* computer trust something, never another one.
@@ -95,6 +101,7 @@ asked. The yes of a password is one signature, `sig`.
 | `values` | the day key of a computer | one sealed copy of a `.env` file: values.md §12.2 |
 | `join-commit`, `join-number`, `join-ready` | the first two are hashed and not signed; the third with the day key of the new computer | §4.2 |
 | `deletes` | the yes key of this computer, and never sent | the yes to many deletes on this computer: state.md §18.7 |
+| `here` | the yes key of this computer, and never sent | the yes to one thing on this computer alone (`HereText`, §5.1) |
 | `yes-key` | not signed and never sent | binds the box of a locked yes key: §13.4 |
 
 An unknown purpose is an unknown message: nothing of it is used.
@@ -115,7 +122,8 @@ Parts after `list`, each one a field of the entry that the hub stores anyway (`c
 | 8 | mtimeMs | `0` for `gone` |
 | 9 | bytesFrom | state.md §4.1 |
 | 10 | override | `neverSyncOverride` |
-| 11 | result | `1`: a command made this file and somebody named it as its result, so it lands although git ignores the path (jobs.md §15.1). `0` for `dir`, `gone` and every other file. It opens no other rule |
+| 11 | result | `1`: a command made this file and somebody named it as its result, so it lands although git ignores the path (jobs.md §15.1). `2`: such a result that can be half of a file, since its command was cut off soon after it wrote it (`cut`, state.md §10.5). `0` for `dir`, `gone` and every other file. It opens no other rule |
+| 12 | wal | `1`: this file is a database, and its `-wal` went up in the same commit (`wal`, state.md §18.11). `0` for everything else |
 
 - **`contentId` is a hash of the names and sizes of the stored pieces** (state.md §2.3) or of the link's target. **The reader works
   it out from the pieces that it got and compares,** before it looks at the signature. So the size, the target and each stored
@@ -137,13 +145,14 @@ it in `app/internal/contract/signed_test.go`, Node with WebCrypto in `contracts/
 
 - the seeds and public halves of two day keys, a yes key and a passkey, with the day key's signature beside the passkey's;
 - a recovery code with its 20 bytes and both keys that come out of it (§4.3);
-- a new file, a delete by a server, a result by a server, list 1 by the recovery code, list 2 with a server by a passkey and once
-  more by a locked yes key, a request for a token, and both hashes of a join with its number.
+- a new file, a delete by a server, a result by a server and one that was cut off, a database that went up with its `-wal`, list 1 by the recovery code, list 2 with a server by a passkey and once
+  more by a locked yes key, a request for a token, and both hashes of a join with its number;
+- a yes to a server's change, for one computer alone (`here`). A second program in another language made this one, and all changes.
 
 The bytes of the first one, `|` for the NUL; the file is `hello` and a line feed:
 
 ```
-lunafold/signed/1|change|dep_01kdq0000000000000000000aa|0|dev_01kdq0000000000000000000bb|2.6a9f91ea98f63e42|spc_01kdq0000000000000000000dd|work/shop/café.txt|file|0|1798600000000|2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04|0|1798599999000||0|0
+lunafold/signed/1|change|dep_01kdq0000000000000000000aa|0|dev_01kdq0000000000000000000bb|2.6a9f91ea98f63e42|spc_01kdq0000000000000000000dd|work/shop/café.txt|file|0|1798600000000|2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04|0|1798599999000||0|0|0
 ```
 
 ## 3. The list of machines
@@ -173,6 +182,7 @@ lunafold/signed/1|change|dep_01kdq0000000000000000000aa|0|dev_01kdq0000000000000
 | `folders` | where the space lies on a computer, as it was when that computer signed a list the last time: its own go into each list that it signs. Only a new server reads it: it takes the folder of the computer that added it (machine.md), and keeps that one whatever a later list says. An old one changes nothing |
 | `files` | on a server alone, and only `all`: it has the whole folder, both ways, without what stays on one computer (keep-here.md). Absent: it gets no file, and no change of it counts. A computer always has everything |
 | `values` | of which projects it may have the `.env` values: `{"all":true}`, or `{"only":[…]}` these. A computer has `all`. A server begins with none |
+| `lost` | the ids of the machines that this list takes off since the person lost them; absent: none. Only a list of the recovery code says it (§16.1), and no later list repeats it. What such a machine wrote until then still counts (state.md §18.8) |
 
 - **What a kind may do:** a computer sends commands and stops to every machine of the list, and may change files everywhere. A
   server takes commands and gives none. It adds no machine and says no yes.
@@ -203,7 +213,7 @@ hub empties it. **Whoever stands in it counts for nothing here,** also when the 
 took another computer's list in the place of a removal (§11.3). Each list that this computer signs leaves him out.
 
 Then the machine writes the list and `dropped` down before it uses them. Each computer tells its owner what changed, worked out from the two lists by
-itself: "My PC joined. Not you? Remove it."
+itself: `My PC joined. Not you? Type: lunafold remove "My PC"` (§11.4)
 
 ### 3.3 Every list needs a yes
 
@@ -318,7 +328,8 @@ for good. The whole of it, case by case: state.md §18.
 1. `N` → hub → `T`: its name, `day` and `seal`, and `commit` = SHA-256 of the bytes `join-commit` (by the request's id, list `0`;
    parts: day, seal, name, nonceN). nonceN is 32 random bytes and is not sent yet.
 2. `T` → `N`: its newest list as a `Signed`, and nonceT, 32 random bytes. It answers one `commit` only once, and by itself only as
-   in §15.3.
+   in §15.3. **A request has one `commit` for good:** another one after the answer ends it, and nobody is let in. Whoever knows nonceT
+   could look for a `commit` whose six digits fit.
 3. `N` → `T`: nonceN. `T` checks `commit`; wrong: the join is over.
 4. `N` makes its yes key and sends `join-ready` (by the request's id, list `0`), signed by its day key.
 5. Both show the number: the bytes `join-number` (by the request's id, list `0`; parts: day, seal, name, the hash of `T`'s list,
@@ -331,7 +342,8 @@ for good. The whole of it, case by case: state.md §18.
 
 - **Six digits are enough because each side is bound before it sees the other's number.** A hub in the middle has to name its own
   keys and `commit` before it knows nonceT, and cannot see nonceN before it gave its own nonceT. So it has one try for each time
-  that a person runs `npx lunafold` to join, 1 in 1,000,000. Without step 1 it could try keys until the digits fit, and 6 digits
+  that a person runs `npx lunafold` to join, or `lunafold yes`, 1 in 1,000,000. So a request that ends without a yes is the last one
+  of that `lunafold yes`, and a clock that goes back makes no second nonceT. Without step 1 it could try keys until the digits fit, and 6 digits
   would take it a second.
 - **Both sides ask.** Without "The same" on `N` a hub could show `N` a workspace of its own while the person says no on `T`, and `N`
   would take its files and commands.
@@ -365,8 +377,18 @@ for good. The whole of it, case by case: state.md §18.
 |---|---|
 | a new computer; a new server; a removal; `.env` values for a server, or for a computer that somebody else manages; taking them back; a new recovery code; another yes key | a list |
 | many deletes that this computer holds back (state.md §18.7) | `deletes`, for this computer alone |
+| a server's change to a protected file, `lunafold review accept` (state.md §10.4); "Sync again" for a project that stays on one computer (keep-here.md §7); letting other computers start commands here, `lunafold jobs on`; letting a file with a secret's name sync, `lunafold spaces allow-secret`; a code for the page of the hub, `lunafold open` when it needs one (§13.7); many changes of a server that the hub holds, `lunafold sync confirm <id>` (state.md §9); `.env` values on a computer that others can read, `lunafold values bring` (values.md §12.4) | `here`, for this computer alone |
 
-**None for** a command, a job that comes home, or any change of a file.
+**None for** a command, a job that comes home, or any change of a file. **None for less:** a no, `lunafold review reject`,
+`lunafold sync reject <id>`, `lunafold projects --keep-here` and `lunafold jobs off`.
+
+**The text of `here`** is `HereText` `{ "kind": "review"|"sync-again"|"jobs-on"|"allow-secret"|"open-page"|"take-changes"|"bring-values", "spaceId"?, "path"?, "pattern"?, "from"?,
+"count"?, "contentId"?, "stamp"?, "gone"?, "nonce" }`. The background program makes it, `POST /v1/here` (config.md §3), from what waits there,
+with 16 random bytes as `nonce`. `from` is the machine that wrote the change, or that keeps the project. For a change that waits, the text
+names its content and its stamp. **The background program checks the yes, right before it does the thing:** the signature by the yes key
+of this very computer, a text that it gave out itself and takes once, and that what waits is still the same. Another change by
+then is `409 conflict`, and nothing is taken. Without a good yes: `403 forbidden`, `rule: needs_yes`. For `jobs-on`, `allow-secret`,
+`open-page` and `bring-values` (both without a space or a path) and `take-changes` (`from` the server, `count` its files) the command asks and nobody checks: §19 says what that is worth. On a computer that never had a list nothing asks.
 
 **Every question is made on the computer that shows it,** from its own list, its own files, and for a join from what the two
 computers checked. The hub has no questions: its page shows that a computer wants to join and that something waits, says on which
@@ -378,8 +400,12 @@ computer to answer, and has no button and no number of a join.
   most `yesPageTtlMs`; the secret is 32 random bytes. It listens on the loopback addresses only.
 - It answers only a `Host` of `localhost:<its port>`, only with the secret, and a `POST` only with its own `Origin`. CSP: nothing
   from outside, no frame may hold it. Nothing on it comes from the hub but names, which are shown as text.
-- It shows one thing at a time: what changes, worked out from the very bytes that are signed, for whom, and who asked.
-- **It opens only after the person did something:** a click on the notice or the icon, or a command in a terminal. So a page that
+- It shows one thing at a time: what changes, worked out from the very bytes that are signed, for whom, and who asked where that is
+  known. Of `here` it is only known when: `Asked at 3:12.`
+- **The page types nothing into another program.** Its port is free again when the program ends, and another program can take it. So
+  every answer carries `Lunafold-Page`, 32 random bytes that stand in the page itself. An answer without it: the page says that it is
+  over, empties its fields and asks no more.
+- **It opens only after the person did something:** a click at Lunafold's icon, or a command in a terminal. So a page that
   comes by itself is not Lunafold's.
 
 ### 5.3 How the program knows that it is the person
@@ -406,8 +432,8 @@ computer to answer, and has no button and no number of a join.
   `08987058-cadc-4b81-b6e1-30de50dcbe96`, `9ddd1817-af5a-4672-a2b9-3e3dd95000a9`, `6028b017-b1d4-4c02-b4b3-afcdafc96bb2`; Chrome
   on a Mac `adce0002-35bc-c60a-648b-0b25f1f05503`; Edge on a Mac `771b48fd-d3d4-4f74-9232-fc157ab0507a`; Google Password Manager
   `ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4`. Not tried yet with each browser.
-- A yes is good for the bytes that it names and nothing else, so it has no end time of its own: a list has its number, and
-  `deletes` its paths with their stamps.
+- A yes is good for the bytes that it names and nothing else, so it has no end time of its own: a list has its number,
+  `deletes` its paths with their stamps, and `here` its random number.
 
 ## 6. Every message and every answer
 
@@ -542,7 +568,7 @@ The names in this section are fixed. "Needs" can be replaced by a fake with the 
 | **S2** keys and list | new `app/internal/signing/` (`keys.go`, `list.go`, `book.go`, `recovery.go`); hub: new `router/src/control/lists.ts`; `runtime/values/`, `runtime/runner/{values,tokens,paths}.go`; `runtime/owner/owner.go` goes | S5 for a yes |
 | **S3** commands and output | `runtime/starts/`, `runtime/jobhost/`, `jobs/tools/there.go`, `runtime/cli/run.go`; hub: `job-start.ts`, `jobs.ts`; the refusals of §6.1 on both kinds of machines | S2 `Book` |
 | **S4** changes | `app/internal/sync/`, `runtime/node/keep.go`; hub: `files/`, `routes-files.ts`, `files-rpc.ts`, `keep.ts` | S2 `Book`; S5 for `deletes` |
-| **S5** the yes | new `runtime/yes/` (page, passkey, password; the check from `runtime/owner/verify.go`), `runtime/cli/yes.go`, the notice and the icon's line | nothing |
+| **S5** the yes | new `runtime/yes/` (page, passkey, password; the check from `runtime/owner/verify.go`), `runtime/cli/yes.go`, the icon's line | nothing |
 | **S6** installation and updates | `setup/src/steps/{binary,common,own-machine,again}.ts`, `setup/src/lib/release.ts`, `deploy/install.sh`; hub: the line in `app.ts` and `adds.ts` goes | nothing |
 | **B** joining and the code | `setup/src/join/`, `setup/src/add/`, `setup/src/run/`, `runtime/owner/join.go`, `runtime/cli/{join,add}.go`; hub: `joins.ts`, `routes-joins.ts` | S2, S5 |
 
@@ -592,15 +618,20 @@ log.
 | File | On | Content |
 |---|---|---|
 | `key` | all | the seed of the day key, 32 bytes as B64, one line |
+| `key.new` | all | the day key of a way in that is not over, with `values/key.new`, its seal key (D-1656). They count for nothing until `lists.json` has a list with them: that write is the moment, and then they take the place of `key` and `values/key`. A program that was ended in between does it at its next look |
 | `yes` | a computer whose yes is a password | §13.4. `yes.new` beside it is the next one, until the newest list names its key (§13.5) |
-| `lists.json` | all | `{"v":1,"workspace":Id,"me":Id,"lists":[Signed],"unsent"?:int,"dropped"?:[{"id":Id,"name":string,"day":B64,"seal":B64}]}`: every list that it took, the oldest first. `unsent` is the number of the first one that the hub has not taken yet (§11.3). `dropped` are the machines that were taken off (§3.2): a new join writes other `lists` and keeps `dropped` |
-| `join.json` | a computer | what it bound itself to when it answered a join by itself: request, nonce, hash of its list (§15.3) |
+| `lists.json` | all | `{"v":1,"workspace":Id,"me":Id,"lists":[Signed],"unsent"?:int,"dropped"?:[{"id":Id,"name":string,"day":B64,"seal":B64}],"undone"?:[{"hash":hex,"old":MachineList,"new":MachineList}]}`: every list that it took, the oldest first. `unsent` is the number of the first one that the hub has not taken yet (§11.3). `dropped` are the machines that were taken off (§3.2): a new join writes other `lists` and keeps `dropped`. `undone` are lists of this computer that went nowhere, until the person has heard of it (§11.3) |
+| `join.json` | a computer | what it bound itself to when it answered a join: request, `commit`, nonce and its list (§4.2, §15.3). An entry goes when it is `joinRequestTtlMs` away, before or after |
+| `told` | a server | the moment of the last `lunafold runner trust` that went well (§17, 5): one that the hub refused for good starts again by it (machine.md §1.5) |
+| `copy` | a computer | one line, the id of the machine that this one is a copy of (§1). It counts only while `me` of `lists.json` is that id |
 | `news.json` | a computer | the words of §11.4 that nobody has seen yet |
 
 - **A file that cannot be read or parsed is not taken for a missing one.** The machine then uses nothing that is signed and signs
-  nothing. It changes no file and says `~/.lunafold/state/trust/lists.json cannot be read. Nothing was changed.`
+  nothing. It changes no file and says `~/.lunafold/state/trust/lists.json cannot be read. Nothing was changed.` A join stops there too, before it makes a key.
 - **`key` or `lists.json` is missing:** it makes new keys and asks to come in as a new machine, in the place of the one that it
-  was (`was`, §15.2). It never takes a list from the hub in their place.
+  was (`was`, §15.2), also where its token still works. Until a list with the new keys is here it stays who it was: a no, a cut, a full disk or a hub that lied once take nothing. It never takes a list from the hub in their place. `lunafold status` says `This computer is on no list yet, so
+  nothing syncs here. Your files stay here. Type: npx lunafold`, and that leads into the join, on the computer that made the hub too
+  (D-1641).
 - A computer whose own signed list no longer names it keeps `lists.json` and deletes `key` and `values/key`: a key that was taken
   off a list never comes back.
 
@@ -625,11 +656,14 @@ type TokenResponse = { token: string; device: Device }                          
 - Refused: `401 unauthorized` with `reason`: `not_on_list` (and `lists`, §11.1), `signature`, or `clock` (and `now`, the hub's
   time). A wrong signature counts as a wrong code (auth.md §10). After `clock` the machine asks once more with the hub's time as
   `at`: a wrong clock keeps nobody out, and the time proves nothing to a machine.
-- **A machine asks for one** when it has none, and once after a `401` or `4401` that is no `device.copied`. After a no it stops,
+- **A machine asks for one** when it has none, also in setup's first look (architecture.md §4.2), and once after a `401` or `4401` that is no `device.copied`. A `401` to any request with the token that counts now closes the connection and opens it anew, so that the
+  answer there decides: another program of this computer can have asked for a token, and the socket that is open would go on with the old one. For the same token it does so
+  again only after `reconnectMaxMs`, doubled each time up to `trustAskAgainMs`. A Keychain that is locked then says nothing: the program looks again each `reconnectMaxMs`. After a no it stops,
   keeps its files, values, keys and its token (§3.5), and asks again at each start and every `trustAskAgainMs`.
 - **The hub's devices are the machines of the newest list.** With a new list it makes the missing ones, with the id and the name
   of the list, and ends the token and the sealed copies of those that are gone, all in the transaction that keeps the list.
   `Device.name` and `kind` are the list's.
+- **A machine that the hub alone has taken off** is a device again at the hub's next start, and gets a token when it asks (auth.md §13.2). A removal is a list.
 - So no code that lets a machine in is left (auth.md §13), and after `--recover` or a lost token a machine of the list comes back
   by itself.
 
@@ -641,9 +675,9 @@ type TokenResponse = { token: string; device: Device }                          
 |---|---|---|
 | `GET /v1/trust?after=<n>` | each device's token; the page; an admin token | `200 {"lists":[Signed],"more"?:true}`: those with a number above `after` (0: from the first one), in order, as many as fit into `trustAnswerMaxBytes` and always one. No list yet: `{"lists":[]}` |
 | `PUT /v1/trust/{n}` with a `Signed` | a computer's token | `204`, also for the very same text once more |
-| `GET /v1/join-requests/{id}/trust?after=<n>`, `PUT /v1/join-requests/{id}/trust/{n}` | an open request with its claim (§15.1); the `PUT` only for a list that the recovery key signed | as the two above |
+| `GET /v1/join-requests/{id}/trust?after=<n>`, `PUT /v1/join-requests/{id}/trust/{n}` | a request with its claim (§15.1), open or `in`; the `PUT` only while it is open, for a list that the recovery key signed | as the two above; `GET` once it is `no` or `ended`: `410 expired` |
 | `POST /v1/trust/token` | §10.2 | |
-| `POST /v1/trust/new` with a `Signed` | the admin token of a recovery (§16.4) | `204` |
+| `POST /v1/trust/new` with a `Signed` | the admin token of a recovery (§16.4), for one first list | `204`, also for the very same text once more; `403 forbidden {reason: "recovery"}` for another one, or without a recovery |
 
 `PUT` is checked as a machine checks (§3.2), the signature too: a wrong list would end the token of every machine. In this order:
 
@@ -689,13 +723,20 @@ A computer makes one list at a time and holds a lock on `state/trust/` for it. T
 - **`409 conflict`:** another computer was quicker. This one gets that list. When it follows the list from before `unsent`, nobody
   else has seen `unsent`: it goes, the other one is taken, and it begins again at 1, at most `trustRetriesMax` times. The person is
   asked again at once, with the words of step 4. A list that does not check out changes nothing: §11.5.
+- **When nobody sits there any more,** the person hears what did not go through, at the icon, in `lunafold status` and first of all in
+  `lunafold yes`, until he answered: `Your last yes on this computer did not go through: a new recovery code. The one that you had before
+  still counts, the new one opens nothing. Do it once more.` Or `a new key for your yes. The one from before still counts`, `gpu-box was
+  not let in`, `a right was not taken back: gpu-box`, `a right was not given: gpu-box`. The words come from the difference between that
+  list and the one that it followed. It is no news of another computer (§11.4). While a list with a new code is not at the hub:
+  `Your new recovery code is not with your hub yet. Keep both codes until it is.`
 - **A removal does not go with it.** The machine is in `dropped`, so it counts for nothing here from the first yes on, also after a
   restart and with nobody there. The question stays until it is answered (§12): `MacBook Pro is still on the list of your other
   machines: another computer changed it at the same moment. Here it counts for nothing already.` It has the button `Remove MacBook
   Pro` and no other one: whoever wants that machine back removes it and adds it again.
 - **`413`, `422` or `too_many`:** the hub never takes it, so it goes, and the page says why. Only one that takes a machine away
-  stays and is sent again at each connection: nobody undoes a removal by saying no.
-- **No answer, a `403` or a `5xx`:** it is sent again at each connection until the hub has it. The page says "It counts on this
+  stays and is sent again: nobody undoes a removal by saying no.
+- **No answer, a `403` or a `5xx`:** it is sent again until the hub has it: at each connection, and while one stays open after
+  `reconnectMaxMs`, then after twice as long each time, at most `trustAskAgainMs` (D-1643). The background program does it, also for a list that `lunafold remove` made. The page says "It counts on this
   computer. Your other machines hear of it when your cloud account answers." So a hub that refuses a removal cannot stop it here.
 - **The hub's newest list is an older one of this computer's own chain,** with the same hash: its storage went back. `unsent` is that
   number + 1 again, and the computer sends its newer ones. A server sends none.
@@ -706,22 +747,26 @@ A computer makes one list at a time and holds a lock on `state/trust/` for it. T
 
 ### 11.4 The news
 
-Each computer compares the list that it had with the one that it takes, and shows a notice of the system for each change that it
-did not make itself. It stays at Lunafold's icon and in `lunafold status` until the person has seen it: at the icon, on the page or in
-a terminal. An agent that runs `lunafold status` (no terminal) has not seen it for him. A click opens the question that takes it
-back. A server shows none.
+Each computer compares the list that it had with the one that it takes, and says each change that it did not make itself at
+Lunafold's icon and in `lunafold status` (§12). It stays there until the person has seen it: `lunafold yes` says it in his terminal, a
+click at the icon says it on the page, and both wait for his `OK`. What comes while he reads stays for the next time. `lunafold status`
+alone has not shown it to him, since an agent can run that. A server
+says none.
+
+What can be taken back names its command, `Not you? Type: lunafold remove gpu-box`, with quotes around a name that a shell would cut.
+It is left out once that machine is on no list any more: there is nothing to remove then.
 
 | Change | Words |
 |---|---|
-| a new computer | `My PC joined. Not you? Remove it.` By the code: `My PC joined with the recovery code. Not you? Remove it.` |
-| a new server | `gpu-box was added on MacBook Air. Not you? Remove it.` |
+| a new computer | `My PC joined. Not you? …` By the code: `My PC joined with the recovery code. Not you? …` |
+| a new server | `gpu-box was added on MacBook Air. Not you? Type: lunafold remove gpu-box` |
 | a machine is gone | `My PC was removed on MacBook Air.` |
 | more values | `gpu-box may now use the .env values of search-model.`, all: `… of all your projects.` |
-| a new recovery code | `A new recovery code was made on MacBook Air. The old one lets nobody in any more. Not you? Remove MacBook Air.` |
-| another yes key | `MacBook Air has a new key for your yes. Not you? Remove MacBook Air.` |
+| a new recovery code | `A new recovery code was made on MacBook Air. The old one lets nobody in any more. Not you? Type: lunafold remove "MacBook Air"` |
+| another yes key | `MacBook Air has a new key for your yes. Not you? …` |
 | less of anything | `gpu-box may do less now.` |
 | `folders` alone | nothing |
-| any other difference | `The list of machines was changed on MacBook Air. Not you? Remove MacBook Air.` |
+| any other difference | `The list of machines was changed on MacBook Air. Not you? …` |
 
 ### 11.5 Two lists
 
@@ -750,16 +795,28 @@ A question lies on the computer that shows it, in the memory of its program, and
 | Question | Made when |
 |---|---|
 | a computer wants to join | the hub says that a join is open and its `commit` is there (§15.2) |
-| `.env` values for a server | the signed report of a server has a job that waits for `env` (jobs.md §15) **and whose start this computer signed**: the project is the one of that start, never one that the server names. Or `lunafold values allow <server> [<project>]` |
+| `.env` values for a server | the signed report of a server has a job that waits for `env` (jobs.md §15) **and whose start this computer signed**: the project is the one of that start, never one that the server names. The program that signs such a start notes it before it sends it (`state/asked/<jobId>.json`, config.md §1) |
 | `.env` values for a computer that somebody else manages | `lunafold values bring` there (values.md §12.4) |
 | many deletes | this computer holds them back (state.md §18.7) |
+| what `here` allows (§5.1) | its command ran where nobody could say yes, or somebody clicked "Sync it" at the icon. At most `hereWaitsMax` wait, and the same thing asked twice is one question. One more is refused, `409 queue_full`: `20 questions wait here already. Answer them first: lunafold yes`. None that waits ever goes for another one. It goes with a restart: the change of a server still waits in `lunafold review` |
 | a machine that was removed here and is on the newest list all the same | it is in `dropped` and in the list (§11.3) |
-| a new server, a removal, a new code | the person's own command here |
+| a new server, a removal, a new code, `lunafold values allow` | the person's own command here: it asks at once, and nothing waits after it |
 
-- A notice comes once for each question, `My PC wants to join.` Notices get lost, so the line at Lunafold's icon and in `lunafold
-  status` is what counts: it stays until the question is answered or over.
-- The first answer counts. Elsewhere the question goes when the new list is there.
-- **After a no** the same question for the same job does not come again.
+- **Where it is seen:** `lunafold status` has one line for each, `My PC wants to join. To answer, type: lunafold yes`, the oldest
+  first, and Lunafold's icon has one line above all others: the words of the one thing, or `2 things wait for your yes`. A click on it
+  opens the page. Both stay until the question is answered or over. There is no notice of the system.
+- `yes` of the daemon's status (config.md §3) has them, and what the person has not seen of §11.4. The daemon makes it from this
+  computer's list, files and notes. It asks the hub for reports only while a start is noted that can still wait, every
+  `jobProgressMs` at first and at last every `runRetryMaxMs`.
+- **`lunafold yes`** asks all of it, one after the other, the kind of the oldest first. When the background program does not run, it asks
+  what the files here say and ends with `Lunafold does not run on this computer, so more can wait than it knows. To start it: lunafold
+  daemon start`, never with `Nothing waits for your yes.` On a computer that was taken off the list it says that and how to come back.
+- **The icon is named only where it is:** the program that shows it holds a lock on `state/icon`. On a computer without it, on a
+  server and over SSH the words name the command alone.
+- The first answer counts. Elsewhere the question goes when the new list is there. A terminal in which somebody types a password at
+  that moment says `This question is over. Press Enter.`, shows nothing of what is typed until then, and drops it.
+- **After a no** the same question for the same job does not come again: its note goes. The job goes on waiting there, and the answer
+  names the command that ends it.
 
 ## 13. The page for a yes
 
@@ -769,16 +826,20 @@ A question lies on the computer that shows it, in the memory of its program, and
   system has it, on `::1` too. Else a program of somebody else could answer for `localhost` on the other one.
 - **The address stands in no list of processes:** the program opens the browser in the way in which setup opens the link with a
   setup code (auth.md §3).
-- **It opens** when the person clicked the notice or the icon, or typed `npx lunafold`, `lunafold yes` or a command that needs a
-  yes in a terminal. Under an agent (`CLAUDECODE` is set, or the caller has no terminal) it does not open. The command then says
-  `Say yes at Lunafold's icon.` or, where there is no icon, `Say yes with lunafold yes in a terminal of your own.`, and exits 1. An
-  agent that hides from that gains nothing: it has no finger.
+- **It opens** when the person clicked the line at the icon, or typed `npx lunafold`, `lunafold yes` or a command that needs a
+  yes in a terminal. Under an agent it does not open: the caller has no terminal, or one of the variables is set that agents set for
+  what they start, `CLAUDECODE`, `CODEX_CI`, `GEMINI_CLI`, `OPENCODE` and `QWEN_CODE` (one list, in the program and in setup). Then one line more says
+  why, since a person's own terminal can have it from the program that opened it: `This looks like an agent's shell (CLAUDECODE is set).
+  Open a new terminal window and type it there.` The command names
+  itself, `this needs your yes. Run it in a terminal of your own: lunafold remove gpu-box`, and exits 2. Where a question waits for it
+  (§12), it names the icon and `lunafold yes`, and exits 1. An agent that hides from that gains nothing: it has no finger.
 - One page for one program that asks (D-1413). It shows its questions one after the other, the oldest first.
 - It closes `yesPageTtlMs` after the last answer or opening. The question stays.
 
 ### 13.2 Routes on `http://localhost:<port>`
 
-`<s>` is the secret. Another path, method or `Host`, and a `POST` without the page's own `Origin`: `404` with an empty body.
+`<s>` is the secret. Another path, method or `Host`, and a `POST` without the page's own `Origin`: `404` with an empty body. Every other
+answer has the header `Lunafold-Page` (§5.2).
 
 | Route | Answer |
 |---|---|
@@ -863,7 +924,8 @@ Another browser, a new system or a forgotten password: this computer has no yes 
 be given on another computer of the list. To have one here again: `lunafold yes --new-key` makes a new key (§13.3 or §13.4) and
 signs the list that names it with the old key where it still works, else, with `--code`, with the recovery code. Until that list is
 there a new password key lies in `yes.new`, so a cut never costs the old one. Without both, add this computer again (§15): another
-computer says the yes to that.
+computer says the yes to that. The page names the first way where a passkey does not answer. The question for the code names the last one
+where another computer is on the list: `On another computer of yours, type: lunafold remove "MacBook Air". Then here: npx lunafold`.
 
 ### 13.6 The words
 
@@ -876,12 +938,33 @@ sentence (jobs.md §14). `asked` is there when an agent did: `Claude on this com
 | a new server | `Add gpu-box?` `It gets your whole folder, 48 GB, but no .env values. What runs there can change your files. Projects that you keep on one computer stay out.` | `Add gpu-box`, `No` |
 | `.env` values | `Let gpu-box use the .env values of search-model?` `6 values in 2 files. Everything that runs on gpu-box can read them.` | `Only search-model`, `All projects on gpu-box`, `No` |
 | many deletes | state.md §18.7 | |
+| a server's change to a protected file | `Take the change of shop/.vscode/tasks.json from gpu-box?` `Programs on this computer act on this file by themselves, so it waits for you.` `To see it first, type: lunafold review` For a delete: `Delete shop/.vscode/tasks.json here too?` `It was deleted on gpu-box.` | `Take it` or `Delete it`, `No` |
+| "Sync again" | `Sync own again?` `It goes to your hub and to all your machines.` Where another computer keeps it: `… to all your machines but MacBook Air.` | `Sync it`, `No` |
+| `lunafold jobs on` | `Let your other computers run commands on this computer?` `What they start here can read and change all that you can.` | `Let them`, `No` |
+| `lunafold spaces allow-secret` | `Sync the files that ".env.shared" names?` `Their names look like secrets. Your hub can read them, and your other computers get them.` `Now: shop/.env.shared.` | `Sync them`, `No` |
+| `lunafold open`, when it needs a code | `Let a browser on this computer make a passkey for your page?` `With the passkey it sees your machines, your files and your jobs, from anywhere.` | `Let it`, `No` |
 | remove | §18 | |
 | a new recovery code | §16.3 | |
 | less | `Take the .env values of search-model away from gpu-box?` | `Take them away`, `No` |
 | this computer's folders are others than its list says, as one more line of any of these | `This computer's folder is /Users/ana/dev.` | |
 
 `No` is always a click. Less comes from `lunafold values take-back <server> [<project>]`.
+
+### 13.7 The page of the hub (D-1612 to D-1614)
+
+`lunafold open` and `Open Lunafold`, the first item below the lines at the icon, open the page of the hub (auth.md §13.1).
+
+- **The command asks for the person's yes before it asks the hub for a code:** purpose `here`, kind `open-page`, with nothing but its random number. An
+  agent can type the command too, with a `PATH` and a browser of its own. The words: `Let a browser on this computer make a passkey for your
+  page?` `With the passkey it sees your machines, your files and your jobs, from anywhere.` `Let it`, `No`. The command itself
+  reads the answer, so this is a guard as strong as that of `jobs-on`: a program that runs as the person can read the computer's token itself.
+- **Without a terminal of the person** it exits 2, opens nothing and asks the hub for no code. It says `this needs your yes.`, then
+  `Click Open Lunafold at Lunafold's icon, or run it in a terminal of your own: lunafold open`. Where no icon runs, or where the hub has a passkey already, the command alone. Nothing waits after it.
+- **The click needs no yes:** it is the person's, the icon runs in the environment that the background program gives it (config.md §7),
+  and the browser asks for the finger when it makes the passkey. When the page does not open, the icon's status line says why.
+- **On a PC and on Linux** a file that only the user can read sends the browser on (§13.1). The command waits until the hub has a new passkey
+  and takes the file away, after a minute at the latest. One that a program left, since it ended before that, goes the next time: when a page opens, and
+  when the icon starts. On a PC the opener is `rundll32.exe` in the folder that Windows itself names, never one of the `PATH`.
 
 ## 14. The first computer
 
@@ -891,14 +974,14 @@ sentence (jobs.md §14). `asked` is there when an agent did: `Claude on this com
    are names; no key comes from it.
 2. The program makes the day key and the seal key, then 20 random bytes in memory. The local page shows the code with `Copy` and
    `Save as a file`: `This is your recovery code. It opens your .env values and lets a new computer in when all others are off.
-   Keep it where you keep your passwords. We cannot show it again.`, and the line of §4.3. The button is `I saved it`.
+   Keep it where you keep your passwords. We cannot show it again.`, `Only this code counts from now on. If you saved one before, throw it away.`, and the line of §4.3. The button is `I saved it`.
 3. The button makes the yes key (§13.3).
 4. List 1: this computer, the space, the recovery keys, no `before`; signed by the recovery key, `by` `recovery`, `list` `1`.
    It is written as `unsent` first, then sent (`PUT /v1/trust/1`). Only then the bytes of the code go from memory, and the program
    begins to send files, each one signed.
 
-- **Cut before the button:** nothing counts, and the next run shows a new code: "The code of before counts for nothing." Cut after
-  it: the next run sends the same `unsent` text, and the code that was saved counts.
+- **Cut before list 1 is written down,** also after the button: nothing counts, and the next run shows a new code. Its line says that the
+  one from before is for nothing. Cut after it: the next run sends the same `unsent` text, and the code that was saved counts.
 - **`409 conflict` at list 1:** somebody else began. This one stops, keeps nothing of its list, and says `Another computer began
   here: MacBook Air. Is it yours? Then run npx lunafold again. If not, somebody is in your Cloudflare account. The code that you
   just saved counts for nothing.` It never goes on as a join by itself: the name is the hub's word.
@@ -919,6 +1002,7 @@ type JoinOpenResponse = { requestId: Id; host: string; expiresAt: Ms; deployment
 
 - **No token.** The request with its claim opens its own steps and the two routes for lists below it (§11.1). It opens no file. The
   token comes by §10.2, once a list names the key of this computer.
+- **Each join makes the hub begin anew,** so all lines of the workspace are cut for about a second and come back by themselves.
 - `deviceId` is `dev_` and the ULID of the request. A request lives `joinRequestTtlMs`. A new number is a new request.
 - A computer that was here before asks in the same way, with new keys (§10.1, §11.5).
 
@@ -939,15 +1023,16 @@ The hub is a letter box: it keeps the first text of each step and hands out all 
 `410 expired`; `401 code_invalid` for a wrong claim. `GET /v1/join-requests/{id}`, with the claim or a computer's token:
 
 ```json
-{"state":"asks","expiresAt":1798600600000,"deviceId":"dev_…","on":["MacBook Air"],"steps":{"commit":{"name":"My-PC","day":"…","seal":"…","commit":"…"}}}
+{"state":"asks","expiresAt":1798600600000,"deviceId":"dev_…","on":["MacBook Air"],"icon":["MacBook Air"],"steps":{"commit":{"name":"My-PC","day":"…","seal":"…","commit":"…"}}}
 ```
 
-`state`: `asks`, `in` (a list names `deviceId` with that `day`), `no`, `ended`. The rest is shown and decides nothing: `on`, the
-computers that are on and may say yes; `answeredBy`, the id behind `answer`; and with `in` the space with `place`, `madeOn` and
+`state`: `asks`, `in` (a list names `deviceId` with that `day`), `no`, `ended` (its time is over, or a later list took that computer off). **A request that is over reads nothing more:** with `no` and `ended`, `on` and `icon` are empty and `steps` has at most the `no`. The rest is shown and decides nothing: `on`, the
+computers that are on and may say yes; `icon`, those of them where Lunafold's icon can be, a Mac or a PC; `answeredBy`, the id behind `answer`; and with `in` the space with `place`, `madeOn` and
 `madeAt`, where its folder lies and when it was linked, and the `plan` of the Cloudflare account.
 
-**`was`** is the id that this computer had. It sends it only when its own day key is gone and its newest list still names that id. A
-copied disk still has its key, so it sends none: the other copy goes on under that id. `T` never takes itself off for it.
+**`was`** is the id that this computer had. It sends it only when its own day key is gone, and the list that came (of `answer`, or the newest one of the hub) still names that id with the day key that this computer had: after
+`--recover` the id can be another computer's. A
+copied disk sends none, also when it has its new keys already (`state/trust/copy`, §1): the other copy goes on under that id. `T` never takes itself off for it.
 
 Both sides ask every
 `joinPollMs` while the question is open. `joins.changed` goes to every computer and page with each step, and a computer finds the
@@ -959,19 +1044,21 @@ open requests in `joins` of `GET /v1/status`. It looks there after each `welcome
 
 ### 15.3 What each side does and shows
 
-1. **N** sends `commit`. While there is no `answer` it says `Open Lunafold on a computer that is on: MacBook Air.` Under it stands
-   one more way, `No computer is on? Use your recovery code` (§16.1). When `on` is empty that one stands first, with `Your hub says
-   that no computer of yours is on. Is one on? Open Lunafold there: that is the safer way.`
-2. **T** gets the notice `My-PC wants to join.` **When T is the only computer in `on`, its daemon answers at once,** the first request
+1. **N** sends `commit`. While there is no `answer` it says `On MacBook Air: click Lunafold's icon, or type: lunafold yes`, and only
+   `On MacBook Air: type lunafold yes` where none of them is in `icon`. Under it stands one more way, `No computer is on? Use your recovery code` (§16.1). When `on` is empty that one stands first, with `Your hub says
+   that no computer of yours is on. Is one on? Open Lunafold there: that is the safer way.` The names are the hub's word: only those
+   that a list could have are shown, at most five, else `your other computer`.
+2. **T** says `My-PC wants to join.` at its icon and in `lunafold status`. **When T is the only computer in `on`, its daemon answers at once,** the first request
    in each `joinRequestTtlMs` and no other, and keeps in `join.json` what it bound itself to. So the number is there when the
    person comes. Else, and for each further request, T answers when the person opens the question. `answer` has T's newest list
-   and a new nonce, once for each request. A second computer whose person opens it gets the `409`: `This is open on MacBook Air.`
+   and a new nonce, once for each request. A computer whose connection ended with the hub's own restart is still in `on`. A second
+   computer whose person opens it gets the `409`: `This is open on MacBook Air.`
 3. **N** reads the list's form, that its workspace is the one of the request and that it names nobody whom N dropped (§11.5), and
    sends `open`. It does not know the list to be true: the number says so. Then it makes its yes key and sends `ready`.
 4. **T** checks `commit` against `day`, `seal`, `name` and the nonce, and `ready` with that `day`. Wrong: `no` with `code`, and
    `Something changed what your computers sent to each other. Nobody was let in. Try once more. If it happens again, change the
    password of your Cloudflare account.`
-5. **N shows the number:** `739 815` `Open Lunafold's icon on MacBook Air: does it show the same number? Say yes there, and here.`
+5. **N shows the number:** `739 815` `On MacBook Air: click Lunafold's icon, or type: lunafold yes` `Does it show the same number? Say yes there, and here.`
    `Only its own window counts: the address begins with localhost, and it asks for your finger or password. A number on any other page
    is false.` with `The same` and `Not the same`. **T**, when the person opens it: `Does My-PC show 739 815 too?` `It gets your projects and their .env values, and
    can start commands on your machines.` with `Yes, let it in` and `No`. The two may be pressed in any order.
@@ -1018,20 +1105,32 @@ Only when no computer of the list is on, or the person chose it. N has its reque
    `This is an older code. A newer one was made on MacBook Air on December 30.` None: `This is not the code of this workspace.`
    The two last ones change nothing.
 4. **It shows who comes along,** since the hub can show an older list, with a machine on it that he removed since:
-   `These machines come along: MacBook Air, MacBook Pro, gpu-box. Did you remove one of them, or lose it? Take it out here.` There is
+   `These machines come along: MacBook Air, since December 1; MacBook Pro, since May 4, 2025; gpu-box, since December 30. Did you remove one of them, or lose it? Take it out here.` There is
    one button for each name, `Take out MacBook Pro`, and `All of these are mine`. Whom he takes out stands in the new list no more
    and goes into `dropped`; nobody else leaves, `was` neither. Whoever is in `dropped` already is out before he looks: `MacBook Pro
-   was removed here, so it does not come along.`
+   was removed here, so it does not come along.` **For each one that he takes out it asks why,** since the list looks the same in both cases and only
+   he knows: `Take out MacBook Pro`, with `Did you lose MacBook Pro, or did it break? Then what it wrote until now comes to this computer, and it gets nothing any
+   more.` and `Did you remove it before? Then your cloud account shows an old list, and what only it wrote is not used.` The buttons are
+   `I lost it, or it broke`, `I removed it before` and `Back`.
 5. N makes its yes key, then a list with itself as in §15.3, 6, signed by the recovery key, `by` `recovery`, and sends it. **In it
    each server has `values` `{"only":[]}`:** an older list can name a right that he took back since. The first job that needs them
-   asks once more (§12). `409`: once more from 2; the person is asked only about names that he has not seen.
+   asks once more (§12). Whom he lost stands in its `lost`. `409`: once more from 2; the person is asked only about names that he has not seen.
 6. It opens the values (values.md §12.3), then the code and both keys go from memory. The computer that this one was before goes
    when this one has its first copy, by a question here (§18). One line stays until another machine was on and compared (state.md
    §18.10): `No other computer was on, so nobody can say whether your cloud account shows the newest state.`
 
+**What a lost machine wrote** (D-1672). When the only computer is gone, nobody was there to take what it had sent, and without more its files
+and values would be gone with it. So its changes count once more on every machine that takes this list, until that machine
+has looked at everything that the hub has (state.md §18.8), and so do the values that it sealed for the code (values.md §12.3). `contract.LostSince`
+says of whom: of the lists that the code signed since this machine looked the last time. For one that comes in later with the code, the lost ones
+of up to `historyRetentionDays` before count too, since the first new computer can have broken before it was done. No command of a
+lost machine counts, and no delete of a lost server. After the wrong
+answer `I removed it before`, `lunafold restore <path>` puts what the hub still has into `kept/files/` (state.md §18.9).
+
 **`lunafold yes --code`** on a computer of the list does one thing: it opens the `.env` values that only the code can open, also after a
 join that was cut in 6. It signs nothing, and an older code of this workspace is good for it too (§16.3). On a computer that is on no
-list it says `This computer is on no list yet. Type: npx lunafold`.
+list it says `This computer is on no list yet. Type: npx lunafold`. Each sentence that says that values could not be opened names it: at the end of a
+join with the code, for each file that did not come back, and after a new code.
 
 ### 16.2 What it signs
 
@@ -1040,9 +1139,13 @@ saw dropped (§3.2, 5): such a machine keeps its own list and says so.
 
 ### 16.3 A new code
 
-`lunafold yes --new-code`, in a terminal. The local page shows the new code as in §14 with `I saved it`, then the yes. The list has the new public halves; `sig` or `yes` is the yes, `recoverySig`
+`lunafold yes --new-code`, in a terminal. The local page shows the new code as in §14 with `I saved it`, with other last words: `It counts
+after your yes. Keep the one from before until then.` It opens also where the yes is a password: a code in a terminal stays there for
+whoever reads it later. Then comes the yes, `Use the new recovery code?`, with `Say yes only if you saved this code yourself just now.` The list has the new public halves; `sig` or `yes` is the yes, `recoverySig`
 the new recovery key over the same bytes. With the old code the old recovery key signs in place of the yes. After it
-`Your old code lets nobody in any more. Throw it away.`
+`The new code counts. Your old code lets nobody in any more.` While the hub has not got the list: `Keep both codes until this is with your
+hub: lunafold status says when.` (§11.3). Then `Throw it away.`, or with another computer on the list `Keep the old one until all your
+computers were on: it opens the .env values that only they have.`
 
 The values are sealed for the new one by each computer, file by file; the hub drops a copy for the old one only when the same file
 has one for the new one. So a value that only a computer has which is off stays readable with the old code until then, and the
@@ -1058,7 +1161,7 @@ of the hub:
    code as in §14. Its button makes a new yes key. A list with `n` 1, no `before` and this computer alone, signed by the new
    recovery key.
 2. `POST /v1/trust/new` with it. The hub puts the lists of before aside for good and begins anew. It ends every token but this
-   one's.
+   one's. With that the right of the recovery's admin token is over, also when it is changed for another one: it begins no second list and ends no passkey.
 3. The files come and are signed again: state.md §18.8. What is on this disk with another text stays, and the hub's one is put
    beside it.
 
@@ -1076,7 +1179,8 @@ of the hub:
    it asks the hub for anything. Without a list it stays up, takes and sends nothing, and `who` says `state=waits`.
 2. `docker exec <container> lunafold runner keys` over the same SSH:
    `{"v":1,"day":B64,"seal":B64,"hostname":string,"workspace"?:Id,"device"?:Id}`, the two last ones when it has a list. Its `day` is
-   in the newest list already: nothing is signed, go on at 5. **Its `day` is in `dropped` of this computer:** it was removed while it
+   in the newest list already, with `files` `all`: nothing is signed, go on at 5. In the list without `files`, 3 asks `Give gpu-box your
+   whole folder?` and 4 signs `files` `all` for that same machine. **Its `day` is in `dropped` of this computer:** it was removed while it
    was off and has not heard of it. Then `lunafold runner keys --new` makes it forget both keys, make new ones and wait for a list,
    as after a removal (§18), and answers as above. `runner keys` does the same by itself when the server knows that it was removed.
 3. The question of §13.6, with the size of the folder and the room on the server from the look. Without enough room nothing is
@@ -1095,7 +1199,8 @@ of the hub:
 - **A cut between 4 and 5** leaves a server in the list that never came. `lunafold machines` shows it as `never connected`. The
   next add finds its key in the list and goes on at 5.
 - **`.env` values:** the add does not ask. The first job that needs them does (§12).
-- **An agent's shell** gets as far as 3: the question waits at the icon, and the server waits without a list.
+- **An agent's shell** gets as far as 3. Nothing is signed then, and the server waits without a list. The same command in a terminal
+  of the person goes on from there.
 
 ## 18. Removing a machine
 
@@ -1144,16 +1249,67 @@ An agent runs as the person on a computer, or as the user of the container on a 
 
 | It can | It cannot |
 |---|---|
-| read and change files that are on that machine; from a computer, start and stop commands on the other machines | let a machine in, remove one, give `.env` values to a server: each needs a finger or a password. When it deletes many files, they wait for the same |
-| make a question appear, by running a command that needs a yes | answer it, open its page, or see the recovery code |
+| read and change files that are on that machine; from a computer, start and stop commands on the other machines | let a machine in, remove one, give `.env` values to a server, take a server's change that waits, open a project that stays on one computer: each needs a finger or a password. When it deletes many files, they wait for the same |
+| make a question appear, by a start that needs `.env` values, by many deletes or by a command that needs `here` (§5.1); hear which command its person has to type | answer it: that needs the finger or the password |
 | from a server: nothing on another machine | start a command elsewhere, or change a folder that stays on one computer |
 
 - **The wait for many deletes is a guard against a mistake,** not against a program that wants harm: it stands in Lunafold's program,
   and whoever runs as the person can read the day key and sign deletes himself. Then the older versions are what is left (state.md
   §18.9).
-- What waits is said in Lunafold's own words, `gpu-box needs your yes to use the .env values of search-model. It waits at
-  Lunafold's icon.` The agent goes on with what it has.
+- What waits is said in Lunafold's own words, `gpu-box needs your yes to use the .env values of search-model.`, with
+  the way to give it (jobs.md §15.8). The agent goes on with what it has.
+- **What each yes is worth against a program that runs as the person** depends on who checks it. A list is checked by the hub and by every
+  machine: no program gets around it. `here` for a held change and for "Sync again" is checked by the background program: no
+  command and no local door gets around it, and what is left is to change Lunafold's own files or program. The two settings,
+  `lunafold jobs on` and `lunafold spaces allow-secret`, are lines of `config.json`, which every program of the person can write: there the
+  yes of the command is a guard against a mistake, as with many deletes. `--yes` does not stand for it, and no other flag does.
+- **A terminal that an agent makes itself, without the variables, is a terminal.** There it can open the page, read the address, and with
+  `lunafold yes --new-code` see a new code and press `I saved it`. It gets no further than the question for the finger or the password,
+  which says `Say yes only if you saved this code yourself just now.` It can also show the person a false window and ask for his password
+  there: so he says yes only when he asked for something himself.
+- **A private project is private to Lunafold.** An agent can copy its files into another folder, as any program of the person can.
 - `lunafold mcp` has no tool that asks for more rights.
+
+**Every door, from an agent's shell** (D-1596). "Nothing" in the last column: it gives no machine more than it had.
+
+| Door | What it does there | What it cannot, and what holds it |
+|---|---|---|
+| `status`, `machines`, `projects`, `devices`, `jobs`, `jobs read`, `history`, `review`, `sync` without a word, `back`, `doctor`, `version`, `first-look`, `join-check` | reads and shows. `doctor` also has the background program look again | nothing |
+| `run`, `jobs stop`, `stop <job id>`; `run`, `jobs_list`, `jobs_read`, `jobs_wait` and `jobs_stop` of `lunafold mcp` | starts, reads and stops commands on the owner's machines: what Lunafold is for | no `.env` values that the person did not give that server, and no start on a computer with `runJobs` false: that machine checks both |
+| `jobs off`, `projects --keep-here`, `review reject`, `sync reject`, `sync pause\|resume\|flush\|rescan`, `values forget` | less, or the same once more | nothing |
+| `review accept` | makes the question | taking the server's change: the background program checks the yes. An agent may write such a file itself, and that is then a change of this computer |
+| `projects --sync-again` | makes the question | sending the folder: the same check |
+| `jobs on`, `spaces allow-secret` | makes the question | the command asks; the file is open to every program of the person (above) |
+| `open` | opens the plain page of the hub, where the browser asks for a passkey | a code for a new passkey: the command asks. The computer's token is open to every program of the person (above) |
+| `sync confirm` | nothing | the background program checks the yes, `deletes`; a guard against a mistake (above) |
+| `yes`, `yes --new-key`, `yes --new-code`, `remove`, `values allow`, `values take-back`; `trust server`, which `add` calls | nothing | each is a new list. The hub and every machine take it only with the signature of a yes key or of the recovery code |
+| `trust first`, `trust new` | nothing where the workspace has a list | the hub takes one first list; a new one needs the owner's sign-in at Cloudflare (§16.4) |
+| `trust join`, `trust code` | nothing on a computer that is in | a yes on another computer, or the recovery code |
+| `add` | reads the server and says what it would change | the list, as above. The old ways, a code for a server and a server's folder by the hub's word, answer `403`, `reason: list` once there is a list |
+| `devices revoke` | makes a request at the hub | the owner says yes to it in the web app |
+| `values send` | seals the values for the machines that may have them already | another machine: its key gets no copy |
+| `values bring` | takes what waits for this computer | on a computer that somebody else manages: a new list, or `here` where the list gives them already |
+| `values make` | writes random values into a `.env` here and shows none | nothing: every program of the person can write that file |
+| `restore` | writes an older version into the folder, as a change of this computer. What was there goes to `kept/files/` first | nothing: also a version that waits for review is only a text that the agent could write itself |
+| `daemon`, `tray`, `startup`, `hooks uninstall`, `keychain set`, `data-link`, `runner`, `claude` | starts and stops Lunafold's own programs and the agent, and writes Lunafold's own files | nothing: the keys of the list stay as they are, and a token alone signs nothing |
+| `mode`, `sessions`, `agent`, `bring-back`, `hooks install`, `hook`, `start`, `stop <server>`, `at-home`, `machine`, `ports`, `copies` | they answer that this version does not have them (launch.md) | |
+| `setup` and `npx lunafold`: `init` and `join` with `--folder`, `--keep-here`, `--send-what-fits`, `--space-name`, `--device-name`, `--account-id`, `--subdomain`, `--domain`, `--plan`, `--storage`, `--no-modify-path`, `--dry-run`, `--verbose`, and the few that the help leaves out | sets up a computer, or its own settings once more | getting in: `trust first`, `join` and `code`, as above. No option answers for them |
+| `npx lunafold add` with `--name`, `--gpu`, `--no-gpu`, `--verbose`, `--yes`, `--dev`, `--image` | changes the server by the person's own SSH, as the agent could | the folder for it: `--yes` agrees to what changes on the server, never to the list |
+| `npx lunafold --recover`, `init --new` | begins, with the person's sign-in at Cloudflare | the old list: the recovery code (§16) |
+| `npx lunafold uninstall`, `--purge` | asks, and takes Lunafold and its keys off this computer | the folder and the hub stay |
+
+The local doors of the background program (config.md §3) answer to every program of the person, so each has the check of its command:
+
+| Local doors | What holds them |
+|---|---|
+| `GET` of `status`, `events`, `back`, `sessions`, `sync/applied`, `sync/deletes`, `projects`, `review`, `review/change`, `here`; `POST` of `doctor`, `sync/flush`, `sync/pause`, `sync/resume`, `sync/rescan`, `sync/read`, `sync/reject`, `shutdown`, `projects/keep`, `here`, `here/no` | they read, or do less or the same |
+| `POST /v1/review` with `accept`, `POST /v1/projects/sync-again` | the yes, `here` |
+| `POST /v1/sync/deletes` with a yes | the yes, `deletes` |
+| `POST /v1/sync/results` | it only looks whether paths can be results. A result goes around `.gitignore` alone (§2.3, 11): one at a protected path waits for review all the same |
+| `POST /v1/sync/seen` | it only starts the time after which files that were kept are cleaned (`setupKeptDays`). A guard against a mistake |
+| `POST /v1/values/bring` | it takes only values that the list lets this computer have |
+| `/v1/mode`, `/v1/hooks`, `/v1/wrapper`, `/v1/servers`, `/v1/ports`, `/v1/back/look` | they sleep |
+| `/v1/test/…` | only there with the switch of the tests |
 
 ## 20. A workspace from before this file
 

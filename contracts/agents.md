@@ -1031,7 +1031,9 @@ that does not parse is left alone, with a warning, and tried again at the next s
 - A number that is higher already stays. A computer where managed settings name the key is left alone.
 - It is written once for each choice of the owner. Whoever sets another number afterwards keeps it.
 - Lunafold remembers what stood there (`~/.lunafold/state/keep-sessions.json`). `lunafold hooks uninstall`, which
-  `uninstall` runs, puts it back when the file still says 3650.
+  `uninstall` runs, puts it back when the file still says 3650. While `agent_state` sleeps (launch.md) it leaves the number:
+  setup calls it at an update too, nothing would set the number again, and Claude Code would delete the older
+  conversations, which may be on this computer alone (D-1399).
 - The key goes to the servers with the other settings (state.md §14.1), and to another computer only where it is longer
   than there (state.md §13.7). A file that has it already, by the owner's hand, from another computer or by a sync of
   his own, is left alone, and nothing is put back.

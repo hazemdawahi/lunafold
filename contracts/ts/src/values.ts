@@ -112,6 +112,8 @@ export interface ValuesText extends ValuesFileRef {
   edited: TimestampMs;
   /** The names that the file had there and that were taken out: only these leave a file that came from other computers. */
   out?: string[];
+  /** Its computer found this text, and did not see the edit: where a later text is, this one brings nothing. */
+  found?: true;
   /** The computer that sealed it, when that one is about to be removed and another one signs its copy again. */
   was?: DeviceId;
   sealed: Sealed;
@@ -155,6 +157,8 @@ export interface ValuesCopy {
   at: TimestampMs;
   /** `edited` of the request that brought it; absent when that had none. */
   edited?: TimestampMs;
+  /** Of the copy for the recovery code: the computer that made it, when another one signed it again (§12.6). */
+  was?: DeviceId;
 }
 export interface ValuesFile extends ValuesFileRef {
   /** Empty: no computer has the file any more, or none that it sends (§4.4). */

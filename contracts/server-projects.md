@@ -250,7 +250,8 @@ linked folder, without the folders that stay on one computer (keep-here.md). Wit
 - **The list of machines says it in one field,** `files: "all"`, given with the owner's yes. A server without it gets no index, no feed and no piece, and no change
   of it counts. One that was connected before gets nothing more by itself.
 - **It has everything or nothing.** `SyncDeps.OnlyUsed` is false on every machine. A server asks without `within` and reports no `projects`. When it has no room for the
-  folder (`machineSpaceMaxPercent`) it takes nothing and says so (`space_too_large`).
+  folder (`machineSpaceMaxPercent`) it takes nothing and says so (`space_too_large`). It looks at its disk every `rootLookIntervalMs`, and takes the folder by itself once
+  there is room.
 - **What it may do:** change files in the folder, signed with its own key. **What it may not:** change anything in a folder that stays on a computer, send
   `neverSyncOverride`, sign for another machine, start a command elsewhere, change the list, or have `.env` values without a yes of their own.
 - **Its deletes** are those of a machine with the whole folder: §5 is not asked, and state.md §18.7 holds many deletes back on the server itself.

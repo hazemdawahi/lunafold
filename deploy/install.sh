@@ -3,8 +3,8 @@
 # directory and starts the lunafold-machine container with Docker. Run it again to change the image or a setting.
 #
 # On the host, the printed one-liner holds only the router URL and the enrollment code. It asks nothing. Only with
-# LUNAFOLD_SESSIONS=on in its environment, which tests set, it asks how Claude signs in: Enter for the owner's Claude
-# plan, whose sign-in opens at the end, or an API key, which is not echoed:
+# LUNAFOLD_SESSIONS=on and LUNAFOLD_TEST_HOOKS=1 in its environment, which tests set, it asks how Claude signs in: Enter
+# for the owner's Claude plan, whose sign-in opens at the end, or an API key, which is not echoed:
 #   curl -fsSL <url of this file> | sh -s -- --router-url https://<router> --enroll-code lfe_... --image <image>
 #
 # Over SSH, secrets travel on stdin, never on a command line: ssh user@host 'sh -s' reads LUNAFOLD_INSTALL_DEFER=1, this
@@ -819,6 +819,13 @@ lf_decide() {
   if lf_short_of_disk "$serverDiskLowMb"; then fact_notes="$fact_notes low_disk"; fi
   if [ -n "$fact_memory_mb" ] && [ "$fact_memory_mb" -lt "$serverMemoryLowMb" ]; then fact_notes="$fact_notes low_memory"; fi
   case $fact_root:$fact_docker in password:missing | password:stopped) fact_notes="$fact_notes sudo_password" ;; esac
+  case $fact_docker in
+    ok | sudo | refused)
+      # While power is awake its helper has Docker start with the server.
+      if ! lf_awake power && [ -d "$look_root/run/systemd/system" ] &&
+        [ "$($ask_limit systemctl is-enabled docker.service 2> /dev/null)" = disabled ]; then fact_notes="$fact_notes docker_at_boot"; fi
+      ;;
+  esac
   fact_notes=${fact_notes# }
 
   case $fact_root:$fact_docker in
@@ -848,8 +855,9 @@ lf_decide() {
     case $fact_docker:$fact_container:$fact_files:$fact_volumes in
       *:running:no:* | *:older:no:* | *:stopped:no:*) fact_outcome=other_user ;;
       *:none:no:yes) fact_outcome=leftover ;;
-      missing:*) if [ "$fact_family" = apt ]; then fact_outcome=docker_missing; else fact_outcome=docker_by_hand; fi ;;
-      stopped:*) fact_outcome=docker_stopped ;;
+      # Nothing is installed or started on the server itself while that sleeps (contracts/launch.md).
+      missing:*) if [ "$fact_family" = apt ] && lf_awake gpu_driver; then fact_outcome=docker_missing; else fact_outcome=docker_by_hand; fi ;;
+      stopped:*) if lf_awake gpu_driver; then fact_outcome=docker_stopped; else fact_outcome=docker_by_hand; fi ;;
       refused:*) fact_outcome=docker_password ;;
       *:older:*) fact_outcome=older ;;
       *:stopped:*) fact_outcome=stopped ;;
@@ -871,7 +879,7 @@ lf_decide_add() {
   fi
   # And what the owner says of the graphics card, in an add from his computer.
   if [ "$here$report" = connected1 ]; then
-    case "$lf_options " in *' --gpu '* | *' --no-gpu '*) fact_outcome=not_connected ;; esac
+    case "$lf_options " in *' --gpu '* | *' --any-gpu '* | *' --no-gpu '*) fact_outcome=not_connected ;; esac
   fi
   if [ "$add$report" = 10 ] && [ "$enroll_code" != "$old_enroll" ] && [ "$here" != docker_password ] && lf_goes_on && lf_line_over; then
     if [ "$here" = connected ]; then fact_outcome=connected; else fact_outcome=line_over; fi
@@ -949,6 +957,7 @@ lf_words() {
     low_disk) words="$((fact_disk_free_mb / 1024)) GB are free. That is enough to start, but little for big projects." ;;
     low_memory) words="This server has $(((fact_memory_mb + 1023) / 1024)) GB of memory. Big jobs may need more." ;;
     sudo_password) words='sudo on this server asks for your password.' ;;
+    docker_at_boot) words='Docker does not start with this server, so Lunafold is away after a restart. As root, systemctl enable docker changes that.' ;;
     'done') words='Lunafold runs on this server.' ;;
     sudo_again) words='sudo on this server asks for the password each time, which this setup cannot answer. Add the server with root.' ;;
     docker_conflict)
@@ -974,9 +983,18 @@ lf_words() {
       words='Lunafold runs here but does not reach your hub yet. This shows why:'
       command="sudo docker logs --tail 20 $name"
       ;;
-    line_over) words='This line does not work any more. Your dashboard shows what is next.' ;;
-    refused) words='This server was not let in. Your dashboard shows why.' ;;
-    expired) words='The hour of this line is over. Make a new one on your dashboard.' ;;
+    line_over)
+      words='This line does not work any more. To add this server, type on your computer:'
+      command='npx lunafold add user@server'
+      ;;
+    refused)
+      words='This server was not let in. To try again, type on your computer:'
+      command='npx lunafold add user@server'
+      ;;
+    expired)
+      words='The hour of this line is over. To add this server, type on your computer:'
+      command='npx lunafold add user@server'
+      ;;
     job_runs)
       words='A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer:'
       command='lunafold jobs'
@@ -1540,7 +1558,9 @@ lf_settings() {
     case $1 in
       --sign-in) [ -n "$(lf_agents_on)" ] || asleep=1 ;;
       --at-home) lf_awake power || asleep=1 ;;
-      --gpu) lf_awake gpu_driver || asleep=1 ;;
+      --install-docker) lf_awake gpu_driver || asleep=1 ;;
+      # An add without --no-gpu. While no driver comes it takes back an earlier no, and is no yes for a later version.
+      --gpu) lf_awake gpu_driver || { lf_options="$lf_options --any-gpu" && shift && continue; } ;;
     esac
     [ -z "$asleep" ] || lf_die "$1: Not in this version."
     case $1 in
@@ -1568,6 +1588,7 @@ lf_settings() {
       -h | --help)
         words=$LUNAFOLD_INSTALL_USAGE
         lf_awake power || words=$(printf '%s\n' "$words" | sed '/^  --at-home /d')
+        lf_awake gpu_driver || words=$(printf '%s\n' "$words" | sed '/^  --install-docker /d')
         [ -n "$(lf_agents_on)" ] || words=$(printf '%s\n' "$words" | sed '/^  --sign-in /d')
         printf '%s\n' "$words"
         exit 0
@@ -1886,7 +1907,7 @@ lf_take_back() {
 
 # The agents that are on: none without sessions of our own (contracts/machine.md §1.10).
 lf_agents_on() {
-  if [ "${LUNAFOLD_SESSIONS:-}" = on ]; then echo claude; fi
+  if [ "${LUNAFOLD_TEST_HOOKS:-}:${LUNAFOLD_SESSIONS:-}" = 1:on ]; then echo claude; fi
 }
 
 # After Enter at the question the owner chose his plan just now, so a login that the volumes may still hold does not
@@ -2024,7 +2045,7 @@ lf_piece_root() {
     for word in $(cat "$home/options" 2> /dev/null) "$@"; do
       case $word in
         --at-home) not='' ;;
-        --gpu) not=--no-gpu ;;
+        --gpu | --any-gpu) not=--no-gpu ;;
         --no-gpu) not=--gpu ;;
         --admin) not=--no-admin ;;
         --no-admin) not=--admin ;;
@@ -2035,7 +2056,7 @@ lf_piece_root() {
       for one in $old; do
         case $one in "$word" | "$not") ;; *) options="$options $one" ;; esac
       done
-      options="$options $word"
+      [ "$word" = --any-gpu ] || options="$options $word"
     done
     [ "$#" = 0 ] || { echo "$options" > "$home/options.new" && mv -f "$home/options.new" "$home/options"; }
   }

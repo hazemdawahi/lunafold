@@ -1,5 +1,5 @@
 // The start of a command on another device of the owner (contracts/jobs.md §13, contracts/schema/job-start.json).
-import type { RelPath, RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
+import type { HomeFiles, RelPath, RelPathOrRoot, Seq, SpaceId, TimestampMs } from "./index.ts";
 import type { JobId, JobNote, JobWait } from "./jobs.ts";
 
 /** The author that git uses in the folder on the computer that asks. One that breaks the rules is left out and refuses nothing. */
@@ -24,6 +24,10 @@ export interface JobStartRequest {
   withoutEnv?: true;
   /** The command has to see each change of its project while it runs (jobs.md §13.11). Absent: it keeps the files that it started with. */
   live?: true;
+  /** The command may start with older files of its project, while newer ones wait on the device for another command (jobs.md §13.11). Absent: the start ends then. */
+  olderFiles?: true;
+  /** `FlushResponse.stays` without `ignored`: what of the project never leaves the caller. The output begins with it. */
+  stays?: HomeFiles[];
   /** Only for a server. */
   git?: JobGitAuthor;
   /** Files and folders that come home when the command has ended although git ignores them, at most `runResultsMax` (jobs.md §13.12). */

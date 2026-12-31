@@ -101,7 +101,8 @@
         "sealKey": { "anyOf": [ { "$ref": "#/$defs/SealKey" }, { "type": "null" } ], "description": "null: no bytes are kept for the machine's key any more, or the project moved, and the version goes on from here" },
         "by": { "$ref": "common.json#/$defs/DeviceId" },
         "at": { "$ref": "common.json#/$defs/TimestampMs" },
-        "edited": { "$ref": "common.json#/$defs/TimestampMs", "description": "that of the request that brought it" }
+        "edited": { "$ref": "common.json#/$defs/TimestampMs", "description": "that of the request that brought it" },
+        "was": { "$ref": "common.json#/$defs/DeviceId", "description": "of the copy for the recovery code: the computer that made it, when another one signed it again" }
       },
       "unevaluatedProperties": false
     },
@@ -343,6 +344,7 @@
         "version": { "$ref": "#/$defs/CopyVersion" },
         "edited": { "$ref": "common.json#/$defs/TimestampMs" },
         "out": { "$ref": "#/$defs/ValueNames", "description": "the names that the file had there and that were taken out" },
+        "found": { "const": true, "description": "its computer found this text and did not see the edit: over a later one it brings nothing" },
         "was": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that sealed it, when that one is about to be removed" },
         "sealed": { "$ref": "#/$defs/Sealed" }
       },
