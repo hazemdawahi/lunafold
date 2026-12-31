@@ -178,7 +178,7 @@ func TestAHookWaitsNoLongerForAStart(t *testing.T) {
 
 func TestStartupIsHidden(t *testing.T) {
 	r := newRig(t, false)
-	_, _, help := r.run(t, "", "help")
+	_, _, help := r.run(t, "", "help", "--all")
 	if _, there := commands()["startup"]; !there || slices.Contains(strings.Fields(help), "startup") {
 		t.Fatalf("there: %v; the help: %s", there, help)
 	}
