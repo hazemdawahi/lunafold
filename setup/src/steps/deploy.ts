@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { DASHBOARD } from "../constants.ts";
 import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf } from "../io/cloudflare-api.ts";
 import type { WranglerDeployResult } from "../io/types.ts";
@@ -14,7 +14,8 @@ import { TEMP_PREFIXES, withSecretsFile, withTempDir } from "../lib/temp.ts";
 import { newBootstrapToken, sha256Hex } from "../lib/tokens.ts";
 import { buildWranglerConfig, configSha256, WORKER_ASSETS_DIR, WORKER_MAIN, type WorkerMachine } from "../lib/wrangler-config.ts";
 import { begunHere, hasHub, uploadEnded } from "../state.ts";
-import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
+import { isVersion, older } from "./again.ts";
+import { ask, cloudflareFor, deletes, guarded } from "./cloudflare.ts";
 import { machineImage, need, routerFor, type Trouble, untilEnter, wranglerFor } from "./common.ts";
 import { installShPath } from "./own-machine.ts";
 import { lookForHubs, nameRefused, nameTaken, noOtherHub } from "./router-host.ts";
@@ -52,6 +53,29 @@ async function installSha256(ctx: Ctx): Promise<string> {
   return sha256Hex(installer ?? "");
 }
 
+/**
+ * An older version never goes over a newer one: another computer can have updated the hub since this run looked. The same
+ * version twice is nothing. The version stands in the Worker's settings; without it the hub is from before that, and older. Only
+ * where Cloudflare gives no settings the hub's own word counts, and a silent one is not known. `--recover` asks no hub: it can
+ * be in wrong hands.
+ */
+async function noneNewer(ctx: Ctx, accountId: string, name: string): Promise<void> {
+  const { io, opts, paths, pkg } = ctx;
+  const its = await ask(ctx, (cf) => cf.workerSettings(accountId, name));
+  let runs = its?.vars.LUNAFOLD_HUB_VERSION;
+  if (its === null && !opts.recover) {
+    const said = await io.look.hub(paths.bin);
+    if (said === null || typeof said === "string") {
+      throw new SetupError("hub_silent", "Setup does not know which version your hub runs: Cloudflare and the hub did not say it. It stays as it is.", "run the same command again.");
+    }
+    runs = said.routerVersion;
+  }
+  if (!older(pkg.version, runs)) return;
+  const what = `This is Lunafold ${pkg.version}, and your hub runs ${runs} by now: another computer updated it.`;
+  if (!opts.recover) throw new SetupError("package_older", what, "`npx lunafold@latest init`");
+  throw new SetupError("package_older", what, ["`npx lunafold@latest --recover`", "Is there no newer Lunafold? Then somebody else changed your hub. Your files stay on your computers. Delete the hub, and make a new one with `npx lunafold`:", ...deletes(ctx, accountId, name)].join("\n"));
+}
+
 /** `workspace`: the name that the hub carries now, for a recovery, which has no other. */
 export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record<string, unknown>> {
   const { state } = ctx;
@@ -71,6 +95,7 @@ export async function workerConfig(ctx: Ctx, workspace?: string): Promise<Record
     workspace: state.bootstrap?.spaceName ?? workspace ?? need(state.folder, "folder").name,
     madeOn: router.madeOn ?? need(state.deviceName, "device name"),
     installSha256: await installSha256(ctx),
+    version: ctx.pkg.version,
     sessions: sessionsOn(ctx),
   });
 }
@@ -129,7 +154,8 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
   }
   router.madeOn = there?.vars.LUNAFOLD_MADE_ON || router.madeOn || need(state.deviceName, "device name");
   const config = await workerConfig(ctx, there?.vars.LUNAFOLD_WORKSPACE || undefined);
-  Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
+  // One from an earlier version stays: without it the keys that the hub keeps could never be read again.
+  if (awakeOn(ctx)("power")) Object.assign(secrets, startKeySecret(exists ? there : "none", io.random.bytes));
 
   const upload = (upgrade: boolean) => (): Promise<WranglerDeployResult> =>
     withTempDir(io.fs, io.sys.tmpdir, TEMP_PREFIXES.deploy, async (dir) => {
@@ -157,6 +183,7 @@ export async function deployRouter(ctx: Ctx, meanwhile = ""): Promise<void> {
       // The upload before this one may have made the hub before it failed.
       const made = exists || (n > 1 && (await uploaded()));
       if (!made) ctx.made?.delete("hub");
+      if (exists && !ctx.dryRun) await noneNewer(ctx, accountId, router.workerName);
       result = await guarded(ctx, upload(made), exists ? "Updating your hub" : `Making your hub.${meanwhile}`);
       break;
     } catch (e) {
@@ -302,7 +329,7 @@ export async function checkRouterVersion(ctx: Ctx): Promise<void> {
     if (io.clock.now() >= deadline) {
       throw new SetupError(
         "router_version_mismatch",
-        `Your hub at ${routerUrl(ctx)} reports version ${version ?? "(none)"}, but setup ${pkg.version} deployed it.`,
+        `Your hub at ${routerUrl(ctx)} reports ${isVersion(version) ? `version ${version}` : "no version"}, but setup ${pkg.version} deployed it.`,
         "use a published release, or build router/ with `--define LUNAFOLD_ROUTER_VERSION:'\"<version>\"'` before `npm run package-assets`.",
       );
     }

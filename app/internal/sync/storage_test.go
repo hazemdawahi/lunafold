@@ -508,7 +508,7 @@ func TestStorageQueries(t *testing.T) {
 	if _, err := s.History(ctx, "spc_A", contract.HistoryOptions{Path: "a", Limit: 500, BeforeSeq: 8}); err != nil {
 		t.Fatal(err)
 	}
-	del, err := s.Deleted(ctx, "spc_A", contract.DeletedOptions{Prefix: "docs/", Cursor: "c1", Limit: 50})
+	del, err := s.Deleted(ctx, "spc_A", contract.DeletedOptions{Prefix: "docs/", Cursor: "c1", Limit: 50, Chunks: true})
 	if err != nil || len(del.Items) != 1 || del.Items[0].Path != "gone.txt" {
 		t.Fatalf("Deleted = %+v, %v", del, err)
 	}
@@ -539,7 +539,7 @@ func TestStorageQueries(t *testing.T) {
 		{"/v1/ns/spc_A/index", url.Values{"prefix": {"a b/"}, "cursor": {"a b/a"}, "limit": {"10"}}},
 		{"/v1/ns/spc_A/changes", url.Values{"since": {"5"}, "limit": {"100"}, "compact": {"1"}}},
 		{"/v1/ns/spc_A/history", url.Values{"path": {"a"}, "limit": {"100"}, "beforeSeq": {"8"}}},
-		{"/v1/ns/spc_A/deleted", url.Values{"prefix": {"docs/"}, "cursor": {"c1"}, "limit": {"50"}}},
+		{"/v1/ns/spc_A/deleted", url.Values{"prefix": {"docs/"}, "cursor": {"c1"}, "limit": {"50"}, "chunks": {"1"}}},
 		{"/v1/ns/spc_A/restore", url.Values{}},
 		{"/v1/ns/spc_A/restore", url.Values{}},
 		{"/v1/devices", url.Values{}},
