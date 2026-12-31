@@ -19,13 +19,14 @@ import (
 // computer it reads and stops one by its id (run.go).
 func runJobsHere(ctx context.Context, e *Env, args []string) error {
 	do, name := "", ""
+	args, _, from := fromByte(args)
 	switch {
 	case len(args) == 1 && args[0] == "--json":
 		do = args[0]
 	case len(args) > 1 && (args[0] == "read" || args[0] == "stop"):
 		do, name = args[0], strings.Join(args[1:], " ")
 	case len(args) > 0:
-		return usageError{"expected nothing, --json, read <name> or stop <name>"}
+		return usageError{"expected nothing, --json, read <name> [--from <byte>] or stop <name>"}
 	}
 	st, dir, err := e.jobStore()
 	if err != nil {
@@ -72,7 +73,7 @@ func runJobsHere(ctx context.Context, e *Env, args []string) error {
 		return fmt.Errorf("no command is called %q here: `lunafold jobs` lists them", name)
 	case do == "read":
 		show(named[0]) // the newest: reading another one does no harm, and the line says which it is
-		out, err := st.Read(ctx, named[0].JobID, contract.JobRead{})
+		out, err := st.Read(ctx, named[0].JobID, contract.JobRead{From: from, Follow: true})
 		if err != nil {
 			return err
 		}
@@ -80,7 +81,16 @@ func runJobsHere(ctx context.Context, e *Env, args []string) error {
 		if out.Text != "" && !strings.HasSuffix(out.Text, "\n") {
 			e.printf("\n")
 		}
-		if out.From > 0 {
+		if from != nil {
+			e.printf("(bytes %d to %d of %d", out.From, out.To, out.Size)
+			if out.Gone != nil {
+				e.printf("; those from %d to %d are kept no more", out.Gone.From, out.Gone.To)
+			}
+			if out.To < out.Size {
+				e.printf("; the next ones: lunafold jobs read %s --from %d", named[0].JobID, out.To)
+			}
+			e.printf(")\n")
+		} else if out.From > 0 {
 			e.printf("(the last part of %d bytes: all of it, as it was printed, is in %s)\n", out.Size, filepath.Join(dir, named[0].JobID, "out.log"))
 		}
 		return nil

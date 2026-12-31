@@ -9,7 +9,7 @@ import { COMPUTER, HUB, machineRow, save } from "./machines-cases.ts";
 // (storage.laptop.spec.ts).
 
 const GB = 1e9;
-const WAITS = { bytes: 4.7 * GB, files: 41_200, for: "room", deviceId: COMPUTER };
+const WAITS = { bytes: 4.7 * GB, files: 41_200, for: "room", deviceId: COMPUTER, names: ["video", "shop/site"], more: 3 };
 /** 3 GB of the 3.5 GB that a hub without a bucket has, and older work that waits. */
 const FULL = { kind: "do", usedBytes: 3 * GB, waiting: WAITS };
 const OWN = { storageBudgetBytes: 3.5 * GB };
@@ -35,6 +35,7 @@ export async function theCard(page: Page, mock: MockClient, browserName: string)
   await home(page, mock);
   await expect(card(page).getByRole("heading", { level: 2 })).toHaveText("Not all your work fits in the hub");
   await expect(card(page)).toContainText("4.7 GB of your work needs a place.");
+  await expect(card(page)).toContainText("Waiting: video, shop/site and 3 more. Your hub holds 3 GB of 3.5 GB.");
   await expect(add(page)).toHaveText("Add storageCloudflare's R2, free up to 10 GB. One form with a payment method.");
   await expect(keep(page)).toHaveText("Keep it on my machinesFree. Only Studio MacBook has it, so a lost Studio MacBook loses it.");
   await expect(card(page).getByRole("button")).toHaveCount(2);

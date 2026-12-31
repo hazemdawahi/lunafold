@@ -2,15 +2,15 @@
 // new hub, and its address: `<worker>.<subdomain>.workers.dev`, or a custom domain (D-47).
 import { HAS } from "../commands.ts";
 import { DASHBOARD, DEFAULT_WORKER_NAME } from "../constants.ts";
-import { DEFAULTS } from "../contract.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { DEFAULTS, type Plan } from "../contract.ts";
+import { awakeOn, type Ctx, persist, routerUrl } from "../context.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { bucketOf, CF } from "../io/cloudflare-api.ts";
-import type { AccountWorker, CloudflareAccount, WorkerSettings } from "../io/types.ts";
+import type { AccountWorker, CloudflareAccount, Io, WorkerSettings } from "../io/types.ts";
 import { rand4, rand6 } from "../lib/names.ts";
 import { withRetry } from "../lib/retry.ts";
 import { platformOf } from "../platform/index.ts";
-import { begunHere, hasHub, uploadEnded } from "../state.ts";
+import { begunHere, hasHub, type SetupState, uploadEnded } from "../state.ts";
 import { oneLine } from "../ui/look.ts";
 import { ask, cloudflareFor, guarded } from "./cloudflare.ts";
 import { machineName, need } from "./common.ts";
@@ -118,6 +118,20 @@ export function joinWord(hub: Hub): string {
   return /^[\w.-]+$/.test(name) ? name : `"${name}"`;
 }
 
+/** The account has one hub already: this computer joins it in the same run (steps/start.ts). */
+export class HubThere extends Error {
+  /** undefined: the one of this computer's record. */
+  readonly hub: Hub | undefined;
+  constructor(hub?: Hub) {
+    super("the account has a hub");
+    this.hub = hub;
+  }
+}
+
+/** The person said something about a hub that is still to be made. */
+const forNewHub = ({ opts }: Ctx): boolean =>
+  [opts.workerName, opts.subdomain, opts.domain, opts.storage, opts.plan, opts.spaceName, opts.keepHere].some((it) => it !== undefined);
+
 /** A stop: setup neither takes a hub over nor makes a second one by itself. */
 function hubsThere(ctx: Ctx, hubs: Hub[]): SetupError {
   const [first] = hubs as [Hub, ...Hub[]];
@@ -125,12 +139,8 @@ function hubsThere(ctx: Ctx, hubs: Hub[]): SetupError {
   const guessed = ctx.session.cloudflareGuess !== undefined;
   const list = hubs.map((h) => described(ctx, h));
   const all = one ? list[0] : `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
-  const madeOn = one ? told(first, "LUNAFOLD_MADE_ON") || "Its computer" : "A computer";
   const back = `\`npx lunafold --recover${one && guessed ? ` --account-id ${first.account.id}` : ""}\``;
-  const again =
-    madeOn === ctx.state.deviceName
-      ? `Made on ${platformOf(ctx.io).thisComputer}? ${back} goes on with it. Every other device then has to be connected again.`
-      : `${madeOn} is gone? ${back} takes ${one ? "the" : "its"} hub back. Every other device then has to be connected again.`;
+  const again = `Neither another computer in it nor your recovery code? ${back} takes ${one ? "the" : "its"} hub back. Your .env values are lost then, and every other device has to be connected again.`;
   return new SetupError(
     "hub_exists",
     `${guessed ? "Your Cloudflare accounts have" : "This Cloudflare account has"} ${one ? "a hub" : `${hubs.length} hubs`} already: ${all}.`,
@@ -231,9 +241,34 @@ function hubToRecover(ctx: Ctx, seen: Seen): Hub {
   return hub;
 }
 
+// What a Worker says of its hub, for a computer that did not make it.
+
+export const planOf = ({ settings }: Hub): Plan => (settings.vars.LUNAFOLD_PLAN === "paid" ? "paid" : "free");
+
+/** Its name and address stay, and the keys of its storage where it has some. */
+export function routerOf({ clock }: Pick<Io, "clock">, { name, origin, settings }: Hub): NonNullable<SetupState["router"]> {
+  const host = origin.replace(/^https:\/\//, "");
+  return {
+    workerName: name,
+    host,
+    customDomain: !host.endsWith(".workers.dev"),
+    ...(settings.bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: clock.now() } : {}),
+  };
+}
+
+/** The server that its variables name. */
+export function machineOf({ settings: { vars } }: Hub): Required<Pick<SetupState, "machine">> & Pick<SetupState, "fly"> {
+  const provider = vars.LUNAFOLD_MACHINE_PROVIDER;
+  if (provider !== "fly" && provider !== "own") return { machine: { provider: "none", name: "" } };
+  const machine = { provider, name: machineName(provider) } as const;
+  if (provider === "own") return { machine };
+  const { FLY_APP_NAME: app, FLY_MACHINE_ID: machineId, FLY_REGION: region = "" } = vars;
+  return { machine, fly: { plan: vars.FLY_PLAN === "paid" ? "paid" : "free", orgSlug: "", region, ...(app && machineId ? { app, machineId } : {}) } };
+}
+
 /** What the record knows of the hub from before, and of all that hung on it. The folder and this computer's name stay. */
-export function forgetHub({ state }: Ctx): void {
-  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined"] as const) {
+export function forgetHub({ state }: Pick<Ctx, "state">): void {
+  for (const part of ["bucket", "router", "machine", "fly", "own", "credential", "bootstrap", "joined", "taken"] as const) {
     delete state[part];
   }
   state.done = {};
@@ -270,7 +305,7 @@ export async function hubOfThisComputer(ctx: Ctx): Promise<void> {
     delete state.cloudflare;
     return;
   }
-  if (opts.newHub && state.done.passkey === undefined && state.joined === undefined) return;
+  if (opts.newHub && state.done.trust === undefined && state.joined === undefined) return;
   const here = platformOf(io).thisComputer;
   throw new SetupError("hub_here", `T${here.slice(1)} has a hub already: ${routerUrl(ctx)}`, `take it off ${here} first: \`npx lunafold uninstall\``);
 }
@@ -324,31 +359,25 @@ export async function hubInAccount(ctx: Ctx): Promise<void> {
     const seen = await guarded(ctx, () => lookForHubs(ctx), `Looking at your account${session.cloudflareGuess === undefined ? "" : "s"}`);
     if (opts.recover) {
       const hub = hubToRecover(ctx, seen);
-      const { vars, bindings } = hub.settings;
-      const host = hub.origin.replace(/^https:\/\//, "");
       // Its name, address, storage and plan stay (the storage comes with steps/storage.ts).
-      state.router = {
-        workerName: hub.name,
-        host,
-        customDomain: !host.endsWith(".workers.dev"),
-        recovering: true,
-        ...(bindings.some((b) => b.name === "S3_SECRET_ACCESS_KEY") ? { s3SecretsSetAt: io.clock.now() } : {}),
-      };
+      state.router = { ...routerOf(io, hub), recovering: true };
       uploadEnded(state, hub.account.id, hub.name);
       // Its server, on a computer that knows nothing of it.
-      const provider = vars.LUNAFOLD_MACHINE_PROVIDER;
-      if (state.machine === undefined && (provider === "fly" || provider === "own")) state.machine = { provider, name: machineName(provider) };
+      const { machine } = machineOf(hub);
+      if (state.machine === undefined && machine.provider !== "none") state.machine = machine;
       // A recovery that was cut has written down what it found. Any other record can be about another hub.
       if (!record?.recovering || record.workerName !== hub.name) {
         delete state.bucket;
         delete cloudflare.storage;
         delete cloudflare.ownStorage;
       }
-      cloudflare.plan = opts.plan ?? (vars.LUNAFOLD_PLAN === "paid" ? "paid" : "free");
+      cloudflare.plan = opts.plan ?? planOf(hub);
       await persist(ctx);
       io.out.success(`Found your hub: ${described(ctx, hub)}.`);
       return;
     }
+    const [only, ...others] = seen.hubs;
+    if (only !== undefined && others.length === 0 && !forNewHub(ctx) && !ctx.dryRun) throw new HubThere(only);
     noOtherHub(ctx, seen);
     session.workersKnown = seen.names;
   }
@@ -425,6 +454,9 @@ async function addressName(ctx: Ctx, accountId: string): Promise<string> {
   return name;
 }
 
+export const hostStays = (host: string): SetupError =>
+  new SetupError("host_change_unsupported", `Your hub is at ${host}, and a sign-in works at that address alone.`, "leave --domain out, or set up a new hub.");
+
 /** The hub's name and address. A hub that exists keeps both. */
 export async function routerHost(ctx: Ctx): Promise<void> {
   const { io, opts, state } = ctx;
@@ -449,11 +481,7 @@ export async function routerHost(ctx: Ctx): Promise<void> {
   const recorded = exists && ctx.dryRun ? before?.host : undefined;
   const host = domain ?? recorded ?? `${workerName}.${await addressName(ctx, accountId)}.workers.dev`;
   if (before !== undefined && before.host !== host && (state.bootstrap !== undefined || opts.recover)) {
-    throw new SetupError(
-      "host_change_unsupported",
-      `Your hub is at ${before.host}, and a sign-in works at that address alone.`,
-      "leave --domain out, or set up a new hub.",
-    );
+    throw hostStays(before.host);
   }
   state.router = { ...before, workerName, host, customDomain: domain !== null, ...(zoneId === undefined ? {} : { zoneId }) };
   if (zoneId === undefined) delete state.router.zoneId;
@@ -465,7 +493,7 @@ export async function routerHost(ctx: Ctx): Promise<void> {
   if (domain !== null && before === undefined) {
     io.out.info("Passkeys work at this address alone: with another one later, you make them again.");
     // webdav.md §11: on the owner's own zone a configuration rule can skip Browser Integrity Check for WebDAV clients.
-    io.out.info(
+    if (awakeOn(ctx)("file_apps")) io.out.info(
       `If a WebDAV app gets Cloudflare error 1010 at https://${host}/dav/, add a configuration rule to this zone that turns off Browser Integrity Check for URI paths starting with /dav/: ${DASHBOARD.bicGuide}`,
     );
   }

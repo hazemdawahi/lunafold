@@ -256,7 +256,8 @@ func TestAtHome(t *testing.T) {
 	defer func() { sameNetwork = wakelan.Same }()
 	run := func(args ...string) (int, string, string) {
 		var out, errs bytes.Buffer
-		code := Run(context.Background(), Env{Args: append([]string{"at-home"}, args...), Stdout: &out, Stderr: &errs, Home: t.TempDir()})
+		code := Run(context.Background(), Env{Args: append([]string{"at-home"}, args...), Stdout: &out, Stderr: &errs, Home: t.TempDir(),
+			Environ: []string{"LUNAFOLD_TEST_HOOKS=1", contract.EnvAwake + "=all"}})
 		return code, out.String(), errs.String()
 	}
 	for _, where := range []wakelan.Where{wakelan.Yes, wakelan.Maybe, wakelan.No} {

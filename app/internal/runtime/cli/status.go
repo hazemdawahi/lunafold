@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/agents/manager"
@@ -15,6 +16,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/daemon"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 // requestTimeout bounds one control-socket request of an interactive command.
@@ -33,6 +35,9 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	}
 	_, asJSON := f["json"]
 	last := ""
+	servers := sync.OnceValue(func() []string { return e.serversWait(ctx) }) // once: --watch prints often
+	var standstills []string
+	var asked time.Time // --watch prints often, and what waits comes and goes
 	show := func(st contract.DaemonStatus) error {
 		if asJSON {
 			return e.printJSON(st)
@@ -41,6 +46,17 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		text := *e
 		text.Stdout, text.columns = &b, e.width
 		text.printStatus(st)
+		if st.Router.Connected {
+			for _, line := range servers() {
+				text.printf("%s\n", line)
+			}
+			if asked.IsZero() || time.Since(asked) >= contract.RootLookIntervalMs*time.Millisecond {
+				standstills, asked = e.standstills(ctx), time.Now()
+			}
+			for _, line := range standstills {
+				text.printf("%s\n", line)
+			}
+		}
 		if back, err := e.askBack(ctx); err == nil { // an older daemon does not know
 			if back.Facts != nil && back.Restore != nil && back.Restore.State != contract.RestoreEverything {
 				text.printBack(back)
@@ -61,6 +77,9 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 		}
 		last = b.String()
 		e.printf("%s", last)
+		if e.Interactive && e.Live { // else an agent or a script read it. An older daemon does not know the question
+			_ = e.client().SyncControl(ctx, "seen", nil)
+		}
 		return nil
 	}
 	if _, watch := f["watch"]; watch {
@@ -81,7 +100,25 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if st.Router.Connected {
+		st.Hub = e.hubUse(ctx)
+	}
 	return show(st)
+}
+
+// hubUse asks the hub how full it is; nil without an answer within ackTimeoutMs.
+func (e *Env) hubUse(ctx context.Context) *contract.HubUse {
+	ctx, cancel := context.WithTimeout(ctx, contract.AckTimeoutMs*time.Millisecond)
+	defer cancel()
+	api, _, err := e.api(ctx)
+	if err != nil {
+		return nil
+	}
+	hub, err := api.Status(ctx)
+	if err != nil || hub.Storage == nil {
+		return nil
+	}
+	return &contract.HubUse{UsedBytes: hub.Storage.UsedBytes, LimitBytes: hub.Limit()}
 }
 
 func (e *Env) words() statustext.Words {
@@ -95,13 +132,14 @@ func (e *Env) words() statustext.Words {
 // printStatus says how this computer is: one line when all is well, else one more for each thing that is not.
 func (e *Env) printStatus(st contract.DaemonStatus) {
 	if st.Router.Stopped {
-		e.printf("%s\n", stoppedLine(st.Router.LastError))
+		of := signing.Open(e.paths().StateDir).CopyOf().Name
+		e.printf("%s\n", stoppedLine(st.Router.LastError, cmp.Or(of, "another computer")))
 	}
 	level, lines := folderLines(st, e.words(), runtime.GOOS)
 	if !st.Router.Stopped {
 		first := "Connected."
 		if !st.Router.Connected {
-			first, level = cmp.Or(e.words().RestsLine(st.Router.LastError), "Not connected."), ""
+			first, level = cmp.Or(e.words().NoHub(st.Router.LastError), "Not connected."), ""
 			if n := filesUp(st.Spaces); n > 0 {
 				first += " " + statustext.Count(n, "file waits", "files wait") + " to go up."
 			}
@@ -117,7 +155,10 @@ func (e *Env) printStatus(st contract.DaemonStatus) {
 		}
 		e.printf("%s\n", first)
 	}
-	lines = append(lines, e.noFolder(st.Spaces)...)
+	for _, w := range st.Yes {
+		lines = append(lines, statustext.WaitLine(w))
+	}
+	lines = append(append(lines, e.noFolder(st.Spaces)...), st.Unsigned...)
 	for _, l := range lines {
 		e.printf("%s\n", l)
 	}
@@ -141,8 +182,8 @@ func lastLevel(spaces []contract.DaemonSpaceStatus, w statustext.Words) string {
 }
 
 // stoppedLine says why the connection ended for good, and the way back. Setup knows whether this computer made its hub or
-// joined it, and names the rest of the way.
-func stoppedLine(why *contract.ErrorBody) string {
+// joined it, and names the rest of the way. of is the machine that this one is a copy of.
+func stoppedLine(why *contract.ErrorBody, of string) string {
 	code := contract.CodeUnauthorized
 	if why != nil {
 		code = why.Code
@@ -151,8 +192,8 @@ func stoppedLine(why *contract.ErrorBody) string {
 	case contract.CodeUnauthorized, contract.CodeForbidden:
 		return "This computer was removed from your workspace. Nothing syncs until you set it up again: `npx lunafold init`."
 	case contract.ErrorCode(contract.WarnDuplicateInstance):
-		return "Another Lunafold is connected as this computer, here or on a copy of it. Nothing syncs here until you stop that one and restart this one: " +
-			"`lunafold daemon stop`, then `lunafold daemon start`."
+		return "This computer is a copy of " + of + ", which is connected and goes on. Nothing syncs here, and your files stay. To add this one as a computer " +
+			"of its own: `" + contract.SetupCommand("") + "`."
 	}
 	return "Not connected any more: this Lunafold does not fit your hub. Nothing syncs until you update it: `npx lunafold init`."
 }
@@ -209,6 +250,10 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 			secrets[fmt.Sprint(id, "\x00", warn.Details["path"])], held[id] = true, true
 			continue
 		}
+		if statustext.Asked(st.Yes, warn) { // a line of its own says it, with the way to answer
+			held[id] = true
+			continue
+		}
 		if line, waits := statustext.Warning(warn, name(st.Spaces[i])); line != "" {
 			files[id], held[id] = append(files[id], line), held[id] || waits
 		}
@@ -230,6 +275,9 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 		up := max(s.PendingUploads-refused, 0)
 		if first != nil {
 			up = max(up-first.Files, 0)
+			if first.For == contract.WaitForRoom && first.More != nil {
+				more += *first.More
+			}
 		}
 		moving := func() {
 			if !st.Router.Connected {
@@ -260,7 +308,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 				good = append(good, f)
 			}
 		case contract.SyncPausedRootMissing:
-			lines = append(lines, "The folder "+f+" is missing.")
+			lines = append(lines, w.NoFolder(s))
 		case contract.SyncPaused:
 			if !statustext.Paused(s) {
 				lines = append(lines, "The folder "+f+" is too big for this disk.")
@@ -291,14 +339,28 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 			if g.SpaceID != s.SpaceID || g.Reason == contract.LocalGuardRootMissing {
 				continue
 			}
-			lines = append(lines, f+": "+statustext.Count(g.DeleteCount, "deletion waits", "deletions wait")+" for your answer.")
+			lines = append(lines, f+": "+statustext.GuardLine(g))
 			if g.ConfirmationID != nil {
 				id := statustext.Safe(*g.ConfirmationID)
 				lines = append(lines, fmt.Sprintf("  `lunafold sync confirm %s` applies the held changes, `lunafold sync reject %s` drops them", id, id))
 			}
 		}
 	}
-	if line := waitLine(st.Spaces, w, goos); line != "" {
+	var home []string // what never leaves this computer keeps nothing from being in sync
+	for _, s := range st.Spaces {
+		for _, h := range s.Stays {
+			line := strings.TrimSpace(statustext.AtHome(h, "this computer", name(s)) + " " + statustext.AtHomeWayOut(h.Why))
+			if h.Why == contract.HomePrivate { // Talk.key is a talk
+				line += " One that holds no secret can go to your other computers: lunafold spaces allow-secret " + statustext.Safe(s.SpaceID) + ` "its name"`
+			}
+			home = append(home, line)
+		}
+	}
+	line := waitLine(st.Spaces, w, goos)
+	if h := st.Hub; h != nil && (line != "" || h.UsedBytes*100 >= h.LimitBytes*contract.StorageWarnPercent) {
+		lines = append(lines, "Your hub holds "+statustext.Size(h.UsedBytes)+" of "+statustext.Size(h.LimitBytes)+".")
+	}
+	if line != "" {
 		lines = append(lines, line)
 	}
 	if n := int64(len(fileLines)); n > contract.SyncProblemsMax {
@@ -312,7 +374,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
 	if n := int64(len(secrets)); n > 0 {
 		lines = append(lines, statustext.Count(n, "file waits", "files wait")+" for your answer in the app.")
 	}
-	lines = append(append(lines, agentLines(st, w)...), stayLines(st.Staying)...)
+	lines = append(append(append(lines, home...), agentLines(st, w)...), stayLines(st.Staying)...)
 	var is []string
 	if len(good) > 0 {
 		is = append(is, strings.Join(good, " and ")+" "+map[bool]string{true: "is", false: "are"}[len(good) == 1]+" in sync.")
@@ -368,17 +430,29 @@ func stayLines(staying []contract.DaemonStaying) (out []string) {
 	return out
 }
 
-// waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5).
-func waitLine(spaces []contract.DaemonSpaceStatus, w statustext.Words, goos string) string {
+// waitLine says in one line what waits on this computer for the hub, and why; "" when nothing does (state.md §2.5). What has no
+// room has a line with its name each (the warning no_room), so only what waits for the next day is named here.
+func waitLine(spaces []contract.DaemonSpaceStatus, words statustext.Words, goos string) string {
 	var room int64
 	var day *contract.SyncWaiting
+	var names []string
+	named := false
 	for _, s := range spaces {
 		switch w := s.Waiting; {
 		case w == nil:
 		case w.For == contract.WaitForDay:
 			day = w
+			for _, p := range w.Names {
+				if names = append(names, statustext.Safe(p)); p == "" {
+					names[len(names)-1] = "the files in " + words.Folder(s.Path)
+				}
+			}
+			if w.More != nil {
+				names = append(names, statustext.Number(*w.More)+" more")
+			}
 		default:
 			room += max(w.Bytes, 1)
+			named = named || len(w.Names) > 0
 		}
 	}
 	here := "computer"
@@ -386,14 +460,22 @@ func waitLine(spaces []contract.DaemonSpaceStatus, w statustext.Words, goos stri
 		here = "Mac"
 	}
 	switch {
+	case named:
+		return fmt.Sprintf("Your hub is full. %s wait on this %s.", statustext.Size(room), here)
 	case room > 0:
 		return fmt.Sprintf("Your hub is full. %s of older projects wait on this %s.", statustext.Size(room), here)
 	case day != nil:
-		until, _ := w.Rests(statustext.DayError(day))
-		if until == "" {
-			return "The rest waits to go up. It tries again."
+		line := "The rest waits to go up. It tries again."
+		if until, _ := words.Rests(statustext.DayError(day)); until != "" {
+			line = "The rest goes up " + until + ", when Cloudflare's free day starts again."
 		}
-		return "The rest goes up " + until + ", when Cloudflare's free day starts again."
+		if last := len(names) - 1; last > 0 {
+			names = []string{strings.Join(names[:last], ", ") + " and " + names[last]}
+		}
+		if len(names) > 0 {
+			line += fmt.Sprintf(" It is %s: %s.", statustext.Size(max(day.Bytes, 1)), names[0])
+		}
+		return line
 	}
 	return ""
 }
@@ -515,7 +597,7 @@ func runDoctor(ctx context.Context, e *Env, args []string) error {
 			if !c.OK {
 				mark = strings.ToUpper(c.Severity)
 			}
-			e.printf("%-5s %-18s %s\n", mark, c.ID, c.Message)
+			e.printf("%-5s %-18s %s\n", mark, c.ID, statustext.Safe(c.Message))
 			if !c.OK && c.Fix != nil {
 				e.printf("      fix: %s\n", *c.Fix)
 			}
@@ -532,7 +614,7 @@ func runDoctor(ctx context.Context, e *Env, args []string) error {
 // localDoctor runs the checks from disk when the daemon is down.
 func (e *Env) localDoctor(ctx context.Context) []contract.DoctorCheck {
 	p := e.paths()
-	in := daemon.DoctorInput{BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
+	in := daemon.DoctorInput{BackgroundOnly: e.backgroundOnly(), Sleeping: e.sleeping(), Secrets: e.Secrets, Probes: daemon.DoctorProbes{Command: e.Command}, Agents: manager.OnComputer(p.Root, p.StateDir)}
 	cfg, err := e.loadConfig()
 	in.ConfigErr = err
 	if err == nil {

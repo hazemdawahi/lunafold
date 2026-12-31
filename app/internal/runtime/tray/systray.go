@@ -18,8 +18,8 @@ import (
 )
 
 // Run shows the tray until Quit is clicked or ctx ends. systray needs the main thread on macOS,
-// so Run must be called from the main goroutine.
-func Run(ctx context.Context, d Daemon) error {
+// so Run must be called from the main goroutine. openYes opens the page of what waits for the person, and returns at once.
+func Run(ctx context.Context, d Daemon, openYes func()) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var shown, late atomic.Bool
@@ -31,17 +31,19 @@ func Run(ctx context.Context, d Daemon) error {
 			}
 		}).Stop()
 	}
-	systray.Run(func() { shown.Store(true); ready(ctx, cancel, d) }, func() {})
+	systray.Run(func() { shown.Store(true); ready(ctx, cancel, d, openYes) }, func() {})
 	if late.Load() {
 		return errors.New("Windows has no taskbar yet") // the supervisor starts the tray again
 	}
 	return nil
 }
 
-func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
+func ready(ctx context.Context, cancel context.CancelFunc, d Daemon, openYes func()) {
 	systray.SetTitle("Lunafold")
 	systray.SetTooltip("Lunafold")
 	look(Menu{Status: "Starting..."})
+	waits := systray.AddMenuItem("", "lunafold yes") // above all others
+	waits.Hide()
 	status := systray.AddMenuItem("Starting...", "")
 	status.Disable()
 	notes := make([]*systray.MenuItem, MaxNotes)
@@ -51,9 +53,12 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 		notes[i].Hide()
 	}
 	systray.AddSeparator()
-	projects := addProjects(ctx, NewProjects(d))
+	addOpen(ctx, status)
+	list := NewProjects(d)
+	list.OpenYes = openYes
+	projects := addProjects(ctx, list)
 	pause := systray.AddMenuItem(Menu{}.PauseItem(), "lunafold sync pause/resume")
-	quit := systray.AddMenuItem("Quit tray", "")
+	quit := systray.AddMenuItem("Quit (lunafold tray brings it back)", "")
 
 	var mu sync.Mutex
 	var cur Menu
@@ -67,6 +72,12 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 		mu.Unlock()
 		systray.SetTitle(m.Title)
 		look(m)
+		if m.Yes != "" {
+			waits.SetTitle(m.Yes)
+			waits.Show()
+		} else {
+			waits.Hide()
+		}
 		status.SetTitle(m.Status)
 		for i, it := range notes {
 			if i < len(m.Notes) {
@@ -100,6 +111,8 @@ func ready(ctx context.Context, cancel context.CancelFunc, d Daemon) {
 				return
 			case <-quit.ClickedCh:
 				cancel()
+			case <-waits.ClickedCh:
+				openYes()
 			case <-pause.ClickedCh:
 				mu.Lock()
 				paused := cur.Paused
