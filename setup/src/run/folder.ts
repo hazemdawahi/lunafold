@@ -27,6 +27,15 @@ const folded = (path: string): string => (onWindows() ? path.toLowerCase() : pat
 /** `dir` itself or in it. */
 export const within = (dir: string, path: string): boolean => folded(path) === folded(dir) || folded(path).startsWith(folded(dir.endsWith(sep) ? dir : `${dir}${sep}`));
 
+/** The folders that a Mac opens to a program only after its person allowed that. */
+const ASKED_BY_MACOS = ["Documents", "Desktop", "Downloads"];
+
+/** Right before the background program starts: whoever does not know this question says no, and then nothing syncs. */
+export function sayMacAsks({ io }: Ctx, path: string): void {
+  const its = platformOf(io).os === "darwin" ? ASKED_BY_MACOS.find((name) => within(join(io.sys.home, name), path)) : undefined;
+  if (its !== undefined) io.out.info(`macOS asks now if Lunafold may open your ${its} folder. Choose Allow, or nothing syncs.`);
+}
+
 /** A path as a person writes it: `~` is home, and one that is not absolute starts where he is. */
 export const absolute = ({ io: { sys } }: Ctx, path: string): string => resolve(sys.cwd, (onWindows() ? /^~(?=[\\/]|$)/ : /^~(?=\/|$)/).test(path) ? join(sys.home, path.slice(1)) : path);
 
@@ -153,7 +162,9 @@ async function lineOf(ctx: Ctx, look: FirstLook | null, folder: LookFolder, inCl
   const it = `Your folder: ${tilde(io.sys.home, path)}`;
   const known = look?.complete === true && projects > 0;
   const all = known ? `${it}, ${projects} project${projects === 1 ? "" : "s"}` : it;
-  const made = why === "new" && (await io.fs.stat(path)) === null ? `${it}, a new folder` : it;
+  // Before the sign-in nobody knows of a workspace that is there, and that one has its own place.
+  const unless = ctx.state.bootstrap !== undefined || ctx.opts.newHub ? "" : ", unless you have a workspace already";
+  const made = why === "new" && (await io.fs.stat(path)) === null ? `${it}, a new folder${unless}` : it;
   if (inCloud !== undefined) return `${why === "new" ? made : all}. ${cloudMoves(ctx, inCloud)}`;
   switch (why) {
     case "named":
@@ -186,9 +197,9 @@ async function linkFound(ctx: Ctx, look: FirstLook, folder: LookFolder, inCloud?
   return chosen(folder);
 }
 
-/** Files of the folder can be at the hub: the program that sends them has run here, or a passkey was there to start it. */
+/** Files of the folder can be at the hub: the program that sends them has run here, or this computer was in the list, and nothing kept it from starting. */
 export const wasSent = ({ joined, done, adapterVersionsInUse }: Ctx["state"]): boolean =>
-  joined !== undefined || done.launchd !== undefined || done.passkey !== undefined || adapterVersionsInUse !== undefined;
+  joined !== undefined || done.launchd !== undefined || done.trust !== undefined || adapterVersionsInUse !== undefined;
 
 /** A workspace stays in its folder: one in another folder is a second one, with a hub of its own. */
 const anotherHub = (path: string): string =>
@@ -243,7 +254,7 @@ export async function chooseFolder(ctx: Ctx, look: FirstLook | null, stays = was
  * How many folders of it would sync, counted behind the screen, because it can take its time: Linux watches each by itself,
  * up to a limit. Its size does not matter (D-807). 0: nobody knows.
  */
-export async function countFolders(ctx: Ctx, { path }: Chosen): Promise<number> {
+export async function countFolders(ctx: Ctx, { path }: Partial<Chosen> & { path: string }): Promise<number> {
   const { fs, look } = ctx.io;
   if (platformOf(ctx.io).os !== "linux" || (await fs.stat(path)) === null) return 0;
   // A dry run has not installed what counts.
