@@ -40,7 +40,7 @@ func TestSetupRunsTheWizardOfThisVersion(t *testing.T) {
 		errOut.String() != "lunafold setup: development build; run setup from the repository (setup/)\n" {
 		t.Fatalf("dev build: %d %q %q", code, argv, errOut)
 	}
-	e, _, errOut = r.env("")
+	e, _, errOut = r.env("", "help", "--all")
 	if Run(context.Background(), e); !strings.Contains(errOut.String(), "lunafold setup [setup options]") {
 		t.Fatalf("usage: %q", errOut)
 	}

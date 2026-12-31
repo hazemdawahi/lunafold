@@ -64,6 +64,15 @@ func Supervise(ctx context.Context, o SuperviseOptions) error {
 	s.run = func(ctx context.Context, name string) int {
 		cmd := proc.Command(ctx, o.Program, name)
 		cmd.Stdout, cmd.Stderr, cmd.Env = out, out, o.Env
+		if name == "tray" {
+			cmd.Args = append(cmd.Args, IconUntilEOF)
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				s.say("lunafold %s did not start: %v", name, err)
+				return -1
+			}
+			defer in.Close()
+		}
 		if name == "daemon" { // told to end, the supervisor stops the daemon as `lunafold daemon stop` does
 			cmd.Cancel = func() error { return control.NewClient(o.Paths.Socket).Shutdown(context.Background()) }
 			cmd.WaitDelay = time.Duration(contract.SleepFlushBudgetMs)*time.Millisecond + 10*time.Second
@@ -85,7 +94,14 @@ func Supervise(ctx context.Context, o SuperviseOptions) error {
 	trayCtx, endTray := context.WithCancel(ctx)
 	var tray sync.WaitGroup
 	if o.Tray {
-		tray.Go(func() { s.keep(trayCtx, "tray", 0) }) // 0: its owner quit it
+		tray.Go(func() {
+			for trayCtx.Err() == nil {
+				s.keep(trayCtx, "tray", 0) // 0: its person quit it
+				_ = os.Remove(o.Paths.IconMark)
+				for sleepUnlessTold(trayCtx, time.Hour, o.Paths.IconMark) == nil { // `lunafold tray` brings it back
+				}
+			}
+		})
 	}
 	s.keep(ctx, "daemon", 0, ExitAlreadyRunning)
 	endTray()
