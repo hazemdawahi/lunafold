@@ -1,0 +1,59 @@
+# The published Claude Code and the published Codex with Lunafold's tools, every night on each system: the newest one of each, and
+# the oldest that Lunafold names (e2e/agents/package.json). Each gets the tools with the line of docs/guide/your-agent.md, and a
+# scripted model has it start commands on a second computer (e2e/agents/tools.test.ts).
+# No account, no key, no secret: the models are stand-ins on 127.0.0.1. On Linux there is no other address, and on a Mac and on
+# Windows the proxy that the agents are given refuses all others.
+# Not part of make test, which tries the tools with a small client of our own (e2e/test/run-there.test.ts).
+#
+# A failed job is the report: what an agent does with the tools has changed. The guide and contracts/jobs.md §14 say what it did.
+# The run itself never fails, since GitHub sends a mail for each one that does: look at its jobs.
+name: agent-tools
+
+on:
+  schedule:
+    - cron: "37 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: 22.22.1
+  GOTOOLCHAIN: local
+
+jobs:
+  tools:
+    name: tools (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true # no mail, see above
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false # programs of other makers run here: nothing that they could change goes to another run
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      # Codex's sandbox makes user namespaces, which Ubuntu 24.04 keeps from programs without an AppArmor profile.
+      - name: Let Codex's sandbox start
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install both versions of each, and try the tools in them
+        run: e2e/agents/run.sh

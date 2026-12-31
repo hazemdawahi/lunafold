@@ -8,6 +8,8 @@ import { caseInsensitiveIn } from "../../files/pathRules.ts";
 import { baseName, crumbs, joinPath, nameProblem, parentOf } from "../../files/paths.ts";
 import { ruleText } from "../../files/ruleText.ts";
 import { formatStored } from "../../lib/format.ts";
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { useBigFiles } from "../../state/bigFiles.ts";
 import { useMachines } from "../../state/machines.ts";
 import { placeOf } from "../../state/places.ts";
@@ -127,6 +129,9 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
   const top = !Tabs && atTop && project?.root ? project : null;
   /** One computer keeps it for itself: the hub has the old copy, which nobody can change. */
   const closed = project?.keptOn !== undefined;
+  /** Whether files are added and folders made here: where that sleeps the folder is only read (contracts/launch.md). */
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
+  const takes = awake && !closed;
   const projectsLoaded = useProjectsLoaded();
   const outer = atTop && dir !== "" ? projectAt(ns, parentOf(dir), projects) : null;
   const up = dir === "" || (atTop && (outer === null || outer.root === "")) ? "#/projects" : href(["files", ns], { path: parentOf(dir) || undefined });
@@ -146,7 +151,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
   const locks = (page?.locks ?? []).filter((l) => holds(l, now, me));
   const listed =
     bigKnown && (page || onlyBig)
-      ? withBigFiles(folderRows(page?.entries ?? [], locks.filter((l) => l.path !== dir), all), big, { whole: !!view && !view.more, upTo: page?.nextCursor ? (page.entries.at(-1)?.path ?? null) : null, max: bigMax })
+      ? withBigFiles(folderRows(page?.entries ?? [], locks.filter((l) => l.path !== dir), all, !awake), big, { whole: !!view && !view.more, upTo: page?.nextCursor ? (page.entries.at(-1)?.path ?? null) : null, max: bigMax })
       : null;
   const rows = listed?.rows ?? null;
   const more = listed?.more ? () => setBigMax((n) => n + BIG_ROWS) : page?.nextCursor ? folder.more : null;
@@ -171,7 +176,8 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
   const openPath = route.parts[0] === "file" && route.parts[1] === ns ? route.query.get("path") : doc?.ns === ns ? doc.path : null;
 
   const slide = useSlide<HTMLDivElement>();
-  const over = useFileDrop(dir, (items) => void items.then((list) => upload(ns, dir, list)).catch(reportError));
+  const dropped = useFileDrop(dir, (items) => void (awake && items.then((list) => upload(ns, dir, list)).catch(reportError)));
+  const over = dropped && awake;
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const list = e.currentTarget.files;
     if (list) void upload(ns, dir, itemsFromFiles(dir, list)).catch(reportError);
@@ -180,7 +186,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
 
   const menuRows = (
     <>
-      {closed ? null : (
+      {!takes ? null : (
         <>
           <MenuRow icon={Upload} onClick={() => fileInput.current?.click()}>
             Upload files
@@ -261,13 +267,17 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
       backHref={up}
       actions={
         <>
-          {closed ? null : uploadButton}
+          {takes ? uploadButton : null}
           {menu}
         </>
       }
     >
-      <input ref={fileInput} type="file" multiple hidden onChange={pick} />
-      <input ref={folderInput} type="file" hidden {...{ webkitdirectory: "" }} onChange={pick} />
+      {awake ? (
+        <>
+          <input ref={fileInput} type="file" multiple hidden onChange={pick} />
+          <input ref={folderInput} type="file" hidden {...{ webkitdirectory: "" }} onChange={pick} />
+        </>
+      ) : null}
       {over ? <DropHere name={own} /> : null}
       {/* A phone has the tabs at the top of a project and its path below that, as high; a wider window has both in one row.
           So the rows under them start at the same place in every folder. */}
@@ -309,7 +319,7 @@ export function FilesScreen({ ns, dir, show = null, Tabs }: { ns: string; dir: s
               <EmptyState
                 title={EMPTY.folder}
                 action={
-                  closed ? null : (
+                  !takes ? null : (
                     <Button variant="outline" onClick={() => fileInput.current?.click()}>
                       <Upload aria-hidden="true" className="size-[18px]" />
                       Add files
