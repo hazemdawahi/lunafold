@@ -30,7 +30,7 @@ func TestNothingOfAKeptProjectGoes(t *testing.T) {
 	d.edit(t, "shop/.env", "KEY=s3cret-one\n")
 	d.ticks(t, 4)
 	d.welcome(t)
-	d.asked(t, "before the click", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "before the click", "projects", "values", "put shop/.env")
 
 	kept.Set("shop", contract.KeepStopping)
 	d.edit(t, "shop/.env", "KEY=s3cret-two\n")

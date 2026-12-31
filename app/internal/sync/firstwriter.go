@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
@@ -32,11 +33,12 @@ func (e *engine) firstOwn(ctx context.Context, it applyItem) (own applyItem, wai
 	if en.Kind == contract.EntryDir {
 		op = contract.OpMkdir
 	}
-	return applyItem{seq: en.Version, path: it.path, op: op, entry: en, writer: en.DeviceID, initial: it.initial}, false
+	return applyItem{seq: en.Version, path: it.path, op: op, entry: en, writer: en.DeviceID, initial: it.initial,
+		signedItem: signedItem{k: e.passed[en.Signed].k}}, false
 }
 
 // ownInHistory is the newest version of p before seq that no machine wrote, with its chunks; nil when there is none, or
-// when it is a delete.
+// when it is a delete. With a Book only versions that check out count, and their machine is the one that signed (state.md §18.14).
 func (e *engine) ownInHistory(ctx context.Context, p string, seq int64) (*contract.Entry, error) {
 	for before := seq; ; {
 		cctx, cancel := context.WithTimeout(ctx, opTimeout)
@@ -46,10 +48,22 @@ func (e *engine) ownInHistory(ctx context.Context, p string, seq int64) (*contra
 			return nil, err
 		}
 		for _, v := range page.Versions {
-			if e.reviewable(ctx, p, v.DeviceID) {
+			by, signed := v.DeviceID, v.Signed
+			if e.signs() {
+				if v.Entry != nil {
+					signed = v.Entry.Signed
+				}
+				if by = ""; signed != nil {
+					by = signed.By
+				}
+			}
+			if e.reviewable(ctx, p, by, cmp.Or(v.Entry, &contract.Entry{})) { // a delete counts like what came after it
 				continue
 			}
 			if v.Entry == nil || v.Op == contract.HistoryMoveOut {
+				if e.signs() && e.checkIn(incoming{Path: p, Signed: signed}).Why != "" {
+					continue
+				}
 				return nil, nil
 			}
 			cctx, cancel := context.WithTimeout(ctx, opTimeout)
@@ -58,7 +72,15 @@ func (e *engine) ownInHistory(ctx context.Context, p string, seq int64) (*contra
 			if err != nil {
 				return nil, err
 			}
-			return &en, nil
+			if !e.signs() {
+				return &en, nil
+			}
+			c := e.checkIn(incoming{Path: p, Entry: &en, Signed: en.Signed})
+			if c.Why != "" || e.reviewable(ctx, p, c.By.ID, &en) {
+				continue
+			}
+			e.passed[en.Signed] = passing{c.K, c.By.Kind == contract.KindServer}
+			return signerOn(&en, c.By), nil
 		}
 		if page.NextBeforeSeq == nil || *page.NextBeforeSeq >= before {
 			return nil, nil
