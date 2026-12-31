@@ -21,12 +21,14 @@ var builtinPatterns = mustPatterns(".DS_Store", "._*", ".Spotlight-V100/", ".Tra
 	".parcel-cache/", "*.swp", "*.swo", "*~", ".#*", "#*#", "~$*", ".~lock.*#", tmpPrefix+"*")
 
 // gitInternalPatterns are never synced inside a .git directory (state.md §12.1); relative to it.
-var gitInternalPatterns = mustPatterns("*.lock", "/gc.pid", "/objects/pack/tmp_*", "/objects/incoming-*",
-	"/objects/*/tmp_obj_*", "/fsmonitor--daemon/", "/fsmonitor--daemon.ipc", "/hooks/", "/lunafold-conflicts/",
-	// Files that git and other tools make there for a moment (D-1078), and git's list of its packs. Not objects/pack/.tmp-*: git
-	// can leave a pack under that name for good, and then it has the only copy of what is in it.
-	"/objects/tmp_objdir-*", "/objects/pack/multi-pack-index*", "/worktrees/*/index.t3-refresh", "/t3-checkpoint-index*",
-	"/.paseo-watcher-canary-*")
+var gitInternalPatterns = append(mustPatterns("*.lock", "/gc.pid", "/fsmonitor--daemon/", "/fsmonitor--daemon.ipc", "/hooks/",
+	// Files that git and other tools make there for a moment (D-1078).
+	"/lunafold-conflicts/", "/worktrees/*/index.t3-refresh", "/t3-checkpoint-index*", "/.paseo-watcher-canary-*"), gitObjectPatterns...)
+
+// gitObjectPatterns are those among the objects of a repository, a submodule's too: what git makes there for a moment, and its list of
+// its packs. Not objects/pack/.tmp-*: git can leave a pack under that name for good, and then it has the only copy of what is in it.
+var gitObjectPatterns = mustPatterns("/objects/pack/tmp_*", "/objects/incoming-*", "/objects/*/tmp_obj_*", "/objects/tmp_objdir-*",
+	"/objects/pack/multi-pack-index*")
 
 // isRuleFile reports whether p is a rule file whose content changes the rules.
 func isRuleFile(p string) bool {
@@ -238,7 +240,9 @@ func (r *rules) decide(f *frame, p string, isDir bool) decision {
 
 func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	d := decision{}
-	builtin := lastMatch(builtinPatterns, p, isDir) > 0
+	gitDir, inner, inGit := gitDirOf(p)
+	ref := inGit && strings.Contains("/"+inner+"/", "/refs/")
+	builtin := lastMatch(builtinPatterns, p, isDir) > 0 && !(inner != "" && (ref || isDir) && namesRef(baseOf(p)))
 	if builtin {
 		d = decision{excluded: true, reason: "builtin"}
 	}
@@ -246,7 +250,10 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	// folder "Secrets" or "ſecrets" is the "secrets/" a .gitignore names). Only the spelled
 	// patterns re-include.
 	k, gitKeyed, lunafoldKeyed := f.keyed(p, isDir)
-	gitDir, inner, inGit := gitDirOf(p)
+	own, ownKey := f.lunafold, f.lunafoldKey
+	if inner != "" {
+		own, ownKey = aboutGit(own, gitDir), aboutGit(ownKey, ignoreKey(gitDir, f.fold))
+	}
 	if (!inGit || p == gitDir) && !builtin {
 		spelled := gitLeavesOut(f.git, p, isDir)
 		if spelled || (gitKeyed || contract.HoldsForceIncluded(parentOf(k))) && gitLeavesOut(f.gitKey, k, isDir) {
@@ -256,9 +263,9 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 			}
 		}
 	}
-	switch m := lastMatch(f.lunafold, p, isDir); {
-	case m == 1, lunafoldKeyed && lastMatch(f.lunafoldKey, k, isDir) == 1:
-		d = decision{excluded: true, reason: "lunafoldignore"}
+	switch m := lastMatch(own, p, isDir); {
+	case m == 1, lunafoldKeyed && lastMatch(ownKey, k, isDir) == 1:
+		d = decision{excluded: true, reason: reasonOwnLine}
 	case m == -1:
 		d = decision{}
 	}
@@ -266,7 +273,10 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 	if !isDir && strings.HasPrefix(baseOf(p), tmpPrefix) {
 		return decision{excluded: true, reason: "builtin"}
 	}
-	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 {
+	if inGit && inner != "" && lastMatch(gitInternalPatterns, inner, isDir) > 0 && !(isDir && inSubmodule(inner)) { // git's locks there are files, and a submodule can have such a name
+		return decision{excluded: true, reason: "git_internal"}
+	}
+	if i := strings.LastIndex(inner, "/objects/"); inSubmodule(inner) && !ref && (i >= 0 && lastMatch(gitObjectPatterns, inner[i+1:], isDir) > 0 || !isDir && baseOf(p) == "gc.pid") {
 		return decision{excluded: true, reason: "git_internal"}
 	}
 	if r.listed(p) {
@@ -277,6 +287,27 @@ func (r *rules) decideName(f *frame, p string, isDir bool) decision {
 		}
 	}
 	return d
+}
+
+// namesRef reports whether name, of a ref or of a folder in a .git, is one that somebody gave a branch, a submodule or a worktree. What a
+// system or an editor leaves there (.DS_Store, desktop.ini, main~) is none.
+func namesRef(name string) bool {
+	return !strings.HasPrefix(name, ".") && !strings.Contains(name, "~") && !disposable(name)
+}
+
+// reasonOwnLine is the reason of what a line in .lunafoldignore leaves out.
+const reasonOwnLine = "lunafoldignore"
+
+// aboutGit are the lines of ps that count inside gitDir: those that name a .git, and those that match gitDir itself, such as "*". Any other
+// line is about files, and git has names of its own there: "build/" and the branch build/windows, "logs/" and .git/logs (state.md §10.1,
+// D-1209).
+func aboutGit(ps []pattern, gitDir string) (out []pattern) {
+	for _, q := range ps {
+		if strings.Contains(q.re.String(), `\.git`) || q.match(gitDir, true) {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // overrideEntry reports whether a laptop syncs a never-synced path anyway because its entry
