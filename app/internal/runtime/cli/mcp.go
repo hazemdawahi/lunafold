@@ -26,7 +26,7 @@ func runMCP(ctx context.Context, e *Env, args []string) error {
 		}
 		there := e.there(ctx, false)
 		defer there.Close()
-		return tools.Serve(ctx, e.Stdin, e.Stdout, tools.Options{There: there, Version: e.Version})
+		return tools.Serve(ctx, e.Stdin, e.Stdout, tools.Options{There: there, Version: e.Version, Sleeping: e.sleeping()})
 	}
 	run, err := jobs.OpenRun(path)
 	if err != nil {

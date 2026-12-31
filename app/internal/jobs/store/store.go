@@ -222,6 +222,7 @@ func (s *Store) look(ctx context.Context, id string, k *known) (*contract.Job, e
 func (s *Store) Read(ctx context.Context, jobID string, r contract.JobRead) (contract.JobOutput, error) {
 	var out contract.JobOutput
 	err := s.output(jobID, func(o *output, j contract.Job) (err error) {
+		o.runs = j.State == contract.JobRunning
 		out, err = o.read(ctx, r, s.masker(j))
 		return err
 	})
