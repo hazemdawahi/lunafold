@@ -730,10 +730,10 @@ func TestSyncIdleIsTrue(t *testing.T) {
 	if testing.Short() {
 		seeds = 40
 	}
-	for seed := range seeds {
+	for seed := firstSeed(); seed < firstSeed()+uint64(seeds); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
-			newTruthStory(t, uint64(seed)).run()
+			newTruthStory(t, seed).run()
 		})
 	}
 }
