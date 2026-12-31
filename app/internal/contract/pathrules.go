@@ -35,7 +35,8 @@ var (
 		".gemini/antigravity*/*-secrets.json", ".local/share/opencode/*auth.json", ".local/share/opencode/*.db*",
 		".copilot/config.json", ".copilot/providers.json", ".copilot/mcp-oauth-config/", ".copilot/mcp-secrets/",
 		".grok/auth.json*", ".grok/mcp_credentials.json", ".grok/.*.tmp",
-		".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".config/gh/hosts.yml",
+		".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".lunafold/state/trust/",
+		".lunafold/state/values/", "lunafold-recovery-code*", ".config/gh/hosts.yml",
 		".config/git/credentials*", ".config/gcloud/", "application_default_credentials.json",
 		".config/configstore/firebase-tools.json", "*-firebase-adminsdk-*.json", ".azure/msal_token_cache.*",
 		".azure/service_principal_entries.*", ".azd/auth/", ".wrangler/config/", ".cloudflared/*.json", ".oci/config",
@@ -73,6 +74,9 @@ var (
 		".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini",
 	}
 	PrivateExceptions = []string{"*.env.example", "*.env.sample", "*.env.template"}
+	// gitRunsPatterns are the names in a folder of git by which it runs something or reads its settings elsewhere, and the short
+	// names that a Windows disk gives them (CONFIG~1.WOR). git takes no "~" in the name of a branch.
+	gitRunsPatterns = []string{"config", "config.worktree", "commondir", "gitdir", "info", "hooks", "sequencer", "rebase-merge", "rebase-apply", "rr-cache", "*~*"}
 	// forceIncludedPatterns are the agents' own files in a project, which sync even when git ignores them (state.md §10.1
 	// step 3), of every profile. Only devices need them, so PathRules.json does not have them.
 	forceIncludedPatterns = ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.ForceInclude })
@@ -113,13 +117,22 @@ var (
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
 	private           = compileRules(PrivatePatterns, PrivateExceptions, true)
+	gitRuns           = compileRules(gitRunsPatterns, nil, false)
+	gitRunsFolded     = compileRules(gitRunsPatterns, nil, true)
 	forced            = compileRules(forceIncludedPatterns, nil, false)
 	forcedFolded      = compileRules(forceIncludedPatterns, nil, true)
 )
 
+// IgnoredAgentFiles: the agents' own files in a project sync although git ignores them (state.md §10.1 step 3). It is off, as
+// FeatureAgentState is: what git ignores stays. The program sets it once, before anything reads a rule, and only a test turns it on.
+var IgnoredAgentFiles = false
+
 // IsForceIncluded reports whether a space path is an agent's own file in a project, or in a folder of one (state.md §10.1
-// step 3), as spelled; with folded, p is a folded path or a disk key.
+// step 3), as spelled; with folded, p is a folded path or a disk key. Never without IgnoredAgentFiles.
 func IsForceIncluded(p string, folded bool) bool {
+	if !IgnoredAgentFiles {
+		return false
+	}
 	if folded {
 		return forcedFolded.match(p)
 	}
@@ -127,8 +140,11 @@ func IsForceIncluded(p string, folded bool) bool {
 }
 
 // HoldsForceIncluded reports whether files of the folder p can be force-included while the folder itself is not: ".codex",
-// of which only two files are.
+// of which only two files are. Never without IgnoredAgentFiles.
 func HoldsForceIncluded(p string) bool {
+	if !IgnoredAgentFiles {
+		return false
+	}
 	name := strings.ToLower(path.Base(p))
 	return slices.ContainsFunc(forcedFolded.patterns, func(pat []string) bool {
 		return len(pat) > 1 && pat[1] != "**" && pat[0] == name
@@ -232,6 +248,7 @@ const (
 // IsNeverSyncedFold is IsNeverSynced compared under f. A copy counts as the name it is a copy of; an
 // ending takes no name off the list (D-561).
 func IsNeverSyncedFold(p string, f RuleFold) bool {
+	p = aboveRefs(p, f)
 	if matchFold(neverSynced, neverSyncedFolded, p, f) {
 		return true
 	}
@@ -239,8 +256,33 @@ func IsNeverSyncedFold(p string, f RuleFold) bool {
 	return q != p && IsNeverSyncedFold(q, f)
 }
 
+// aboveRefs is p without what is below a folder refs in a ".git": the names of branches and tags, and of their logs. Such a file holds the id
+// of a commit, whatever its name is, so the branch "kubeconfig-new" syncs (state.md §10.3, D-1209).
+func aboveRefs(p string, f RuleFold) string {
+	is := func(s, name string) bool { return s == name || f != FoldNone && strings.EqualFold(s, name) }
+	for i, in := 0, false; ; {
+		n := strings.IndexByte(p[i:], '/')
+		if n < 0 {
+			return p
+		}
+		s := p[i : i+n]
+		if i += n; in && is(s, "refs") {
+			return p[:i]
+		}
+		in = in || is(s, ".git")
+		i++
+	}
+}
+
 // IsProtectedFold is IsProtected compared under f.
 func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, protectedFolded, p, f) }
+
+// IsProtectedInGit reports whether inner, a path in the repository of a submodule or in what git keeps about a linked worktree, is
+// protected there, compared under f: where it would be in a ".git", and where anything on it has a name by which git runs something. A
+// submodule can be named "x/refs/y", and its config is then in the place of a branch of the submodule "x".
+func IsProtectedInGit(inner string, f RuleFold) bool {
+	return IsProtectedFold(".git/"+inner, f) || matchFold(gitRuns, gitRunsFolded, strings.TrimPrefix(inner, "objects/info/"), f)
+}
 
 // IsNeverSyncedHere is IsNeverSynced for a path on this computer's own disk that no space's syncer
 // checks (agent state, event redaction): on macOS and Windows, whose volumes fold names by default,
