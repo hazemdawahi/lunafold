@@ -44,7 +44,7 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	if len(pos) != 0 || len(f) > 1 {
-		return usageError{"one of --watch, --look, --off, --on, --json and --undo, or none"}
+		return usageError{"one option at most"}
 	}
 	if _, ok := f["off"]; ok {
 		return e.getReady(false)
@@ -70,7 +70,7 @@ func runBack(ctx context.Context, e *Env, args []string) error {
 			Restore *contract.RestoreReport `json:"restore"`
 		}{b.Restore})
 	}
-	off := e.readyOff()
+	off := e.readyOff() && e.sleeping().Awake(contract.FeatureReady)
 	switch {
 	case b.Facts != nil:
 		e.printBack(b)
