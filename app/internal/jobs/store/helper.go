@@ -157,6 +157,7 @@ type Remote struct {
 
 	mu     sync.Mutex
 	h      *helper // the last one
+	asks   int     // the questions that have it, or wait until it has begun
 	closed bool
 	logged string // why there was no helper
 }
@@ -174,21 +175,16 @@ func Connect(start func() *exec.Cmd, o Options) *Remote {
 }
 
 // Rest ends a helper that nobody asks anything now: the next question starts another one. So it costs no memory while no job
-// runs.
+// runs. One that only begins stays for whoever waits for it.
 func (r *Remote) Rest() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.h == nil {
+	if r.h == nil || r.asks > 0 {
 		return
 	}
-	r.h.mu.Lock()
-	asked := len(r.h.open) > 0
-	r.h.mu.Unlock()
-	if !asked { // who asks just now hears that it has ended, and asks the next one
-		_ = r.h.cmd.Process.Kill()
-		<-r.h.ended
-		r.h = nil
-	}
+	_ = r.h.cmd.Process.Kill()
+	<-r.h.ended
+	r.h = nil
 }
 
 // Close ends the helper. What it was writing is whole or not there, so nobody waits for it.
@@ -349,17 +345,17 @@ func (h *helper) ask(ctx context.Context, q question, changed func()) (answer, e
 
 // ask asks the helper, and once more when that one ends before it has answered: every question may be asked twice.
 func (r *Remote) ask(ctx context.Context, q question, changed func()) (a answer, err error) {
+	r.asking(1)
+	defer r.asking(-1)
 	for range 2 {
 		var h *helper
 		if h, err = r.running(); err != nil {
 			return a, err
 		}
 		// A suspended one would use up the time of the question, and the owner's first Stop would end nothing. The look ends with the
-		// question: Rest counts what is asked, and leaves the helper for another round otherwise.
+		// question.
 		asks, stop := context.WithCancel(context.Background())
-		looked := make(chan struct{})
 		look := time.AfterFunc(r.answer/10, func() {
-			defer close(looked)
 			select {
 			case <-h.ready:
 				r.check(asks, r.answer/10)
@@ -367,9 +363,8 @@ func (r *Remote) ask(ctx context.Context, q question, changed func()) (a answer,
 			}
 		})
 		a, err = h.ask(ctx, q, changed)
-		if stop(); !look.Stop() {
-			<-looked
-		}
+		look.Stop()
+		stop()
 		if !errors.Is(err, errEnded) {
 			break
 		}
@@ -378,6 +373,12 @@ func (r *Remote) ask(ctx context.Context, q question, changed func()) (a answer,
 		go r.check(context.Background(), r.answer/2)
 	}
 	return a, err
+}
+
+func (r *Remote) asking(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asks += n
 }
 
 // check ends a helper that answers nothing any more: a program of its user can have suspended it, and then no question would
@@ -439,7 +440,7 @@ func (r *Remote) Clean(ctx context.Context) error {
 func (r *Remote) Watch(ctx context.Context, changed func()) error {
 	ctx, stop := context.WithCancel(ctx)
 	var checks sync.WaitGroup
-	defer checks.Wait() // else Rest finds a question that nobody asks any more
+	defer checks.Wait()
 	defer stop()
 	checks.Go(func() {
 		tick := time.NewTicker(r.answer)

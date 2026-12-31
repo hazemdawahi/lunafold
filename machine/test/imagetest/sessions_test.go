@@ -20,12 +20,34 @@ import (
 // does in the other position a job does here. The hub follows the same variable (routerfixture).
 var sessionsOn = os.Getenv(routerfixture.SessionsVariable) == "on"
 
-// sessionsEnv is what each program of Lunafold gets of it.
+// bigFilesOn: with LUNAFOLD_TEST_BIG_FILES=on the separate way for very large files is awake, which people do not get (config.md §3).
+var bigFilesOn = os.Getenv(routerfixture.BigFilesVariable) == "on"
+
+// allAwake: what else sleeps in this version (contracts/launch.md) is awake, together with the sessions, or alone with the
+// value awake. The hub follows the same variable.
+var allAwake = sessionsOn || os.Getenv(routerfixture.SessionsVariable) == "awake"
+
+// sessionsEnv is what each program of Lunafold gets of all three.
 func sessionsEnv() []string {
+	var env []string
 	if sessionsOn {
-		return []string{"LUNAFOLD_SESSIONS=on"}
+		env = append(env, "LUNAFOLD_SESSIONS=on")
 	}
-	return nil
+	if bigFilesOn {
+		env = append(env, "LUNAFOLD_BIG_FILES=on")
+	}
+	if allAwake {
+		env = append(env, "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_AWAKE=all")
+	}
+	return env
+}
+
+// needAwake is for a test that is only about what sleeps in this version. It runs every night (D-1394).
+func needAwake(t *testing.T) {
+	t.Helper()
+	if !allAwake {
+		t.Skip("about what sleeps in this version; " + routerfixture.SessionsVariable + "=on or awake runs this test")
+	}
 }
 
 func needSessions(t *testing.T) {

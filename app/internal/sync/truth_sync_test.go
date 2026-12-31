@@ -126,6 +126,37 @@ func TestSyncPendingSurvivesAScanElsewhere(t *testing.T) {
 }
 
 // What waits and then may not go up any more is not owed.
+// A folder became a file on another machine, and its commit came while an edit of a file in the folder went up. The edit is in the copy, and
+// nothing waits any more: the small look after the refusal says so. Before, only a full look did, an hour later.
+func TestSyncPendingEndsWhereAFolderBecameAFile(t *testing.T) {
+	_, a, b := syncedPair(t, map[string]string{"docs/a.txt": "0\n", "docs/b.txt": "0\n"})
+	var once gosync.Once
+	b.st.mu.Lock()
+	b.st.onCommit = func(contract.CommitRequest) error {
+		once.Do(func() {
+			a.remove("docs")
+			a.write("docs", "a file now\n")
+			a.flush()
+		})
+		return nil
+	}
+	b.st.mu.Unlock()
+	b.write("docs/a.txt", "of b\n")
+	b.flush()
+	eventually(t, 30*time.Second, "nothing waits", func() bool {
+		st := b.s.Status()[0]
+		return st.State == contract.SyncIdle && st.PendingUploads == 0
+	})
+	b.mustRead("docs", "a file now\n")
+	names, err := filepath.Glob(b.abs("docs (conflict from Beta *)/a.txt"))
+	if err != nil || len(names) != 1 {
+		t.Fatalf("the edit is not beside it: %q %v", names, err)
+	}
+	if got, err := os.ReadFile(names[0]); string(got) != "of b\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
 func TestSyncPendingEndsWhenAFileIsIgnored(t *testing.T) {
 	r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"keep.txt": "k"}))
 	lift := r.d.refuseFile("big.log")
@@ -730,10 +761,10 @@ func TestSyncIdleIsTrue(t *testing.T) {
 	if testing.Short() {
 		seeds = 40
 	}
-	for seed := range seeds {
+	for seed := firstSeed(); seed < firstSeed()+uint64(seeds); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
-			newTruthStory(t, uint64(seed)).run()
+			newTruthStory(t, seed).run()
 		})
 	}
 }
