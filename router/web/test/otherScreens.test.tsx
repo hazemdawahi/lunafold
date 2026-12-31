@@ -130,7 +130,7 @@ describe("Machines", () => {
   });
 
   it("a server without a project says so in the list and on its page, once the hub names the servers of a project", () => {
-    const words = "No projects yet. One comes with its first job.";
+    const words = "No projects yet.";
     const said = () => {
       render(<MachinesScreen />, root);
       const list = root.textContent!.split(words).length - 1;
@@ -192,6 +192,16 @@ describe("the setup link", () => {
     expect(root.textContent).toContain("Create a passkey on this computer.");
     expect(texts("button")).toEqual(["Use Windows Hello"]);
     expect(root.textContent).toContain("A security key or your phone works too");
+  });
+
+  it("offers the sign-in first where the hub has a passkey already", () => {
+    agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0");
+    vi.stubGlobal("PublicKeyCredential", class {});
+    show(<SetupScreen link={{ code: "ABCD-EFGH", malformed: false, hasPasskey: true }} />);
+    vi.unstubAllGlobals();
+    expect(texts("h1")).toEqual(["Lunafold"]);
+    expect(root.textContent).toContain("Sign in with your passkey, or make one for this browser.");
+    expect(texts("button")).toEqual(["Sign in with Touch ID", "Make a passkey for this browser"]);
   });
 
   it("speaks of the device on a phone that opened the link", () => {

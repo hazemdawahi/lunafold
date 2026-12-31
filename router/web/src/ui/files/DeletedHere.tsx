@@ -5,6 +5,8 @@ import { filesApi } from "../../api/routes.ts";
 import { dayAndTime } from "../../files/fileWords.ts";
 import { eraseForGood, restoreDeleted } from "../../files/versions.ts";
 import { DOT } from "../../lib/format.ts";
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { useKept } from "../../state/kept.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
@@ -47,6 +49,7 @@ export function DeletedHere({ ns, dir, now, open, onOpen, gone }: { ns: string; 
   // The first page, once for each visit of the folder: with all of them on it the row can say how many there are.
   const res = useKept<DeletedPage>(`deleted:${ns}:${dir}`, () => filesApi.deleted(ns, dir));
   const { reload, setData } = res;
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   const before = useRef(gone);
   useEffect(() => {
     if (before.current !== gone) reload();
@@ -108,14 +111,18 @@ export function DeletedHere({ ns, dir, now, open, onOpen, gone }: { ns: string; 
                     </>
                   }
                 >
-                  <ActionButton label={`Restore ${escapeRemote(inside(dir, it.path))}`} className={PLAIN_BUTTON} onClick={() => restore(it)}>
-                    Restore
-                  </ActionButton>
-                  <Menu label={`More about ${escapeRemote(inside(dir, it.path))}`} title="Deleted file">
-                    <MenuRow icon={Eraser} danger opens onClick={async () => (await erase(ns, it)) && reload()}>
-                      Erase for good
-                    </MenuRow>
-                  </Menu>
+                  {awake ? (
+                    <>
+                      <ActionButton label={`Restore ${escapeRemote(inside(dir, it.path))}`} className={PLAIN_BUTTON} onClick={() => restore(it)}>
+                        Restore
+                      </ActionButton>
+                      <Menu label={`More about ${escapeRemote(inside(dir, it.path))}`} title="Deleted file">
+                        <MenuRow icon={Eraser} danger opens onClick={async () => (await erase(ns, it)) && reload()}>
+                          Erase for good
+                        </MenuRow>
+                      </Menu>
+                    </>
+                  ) : null}
                 </ItemRow>
               ))}
             </Items>
