@@ -1,58 +1,52 @@
 # Try the early version
 
-Run Lunafold today from source, on your Mac, Linux and Windows computers and, if you want, one server. The other pages
-describe it as it launches. Not here yet: WSL2, more servers, Codex, other agents on a server, and jobs that outlast the
-agent. Also ports, Stop and Start, own copies for parallel sessions, and projects that get ready by themselves.
+Run Lunafold today from source, on your Mac, Linux and Windows computers. The other pages describe it as it launches.
 
-- **Your computer:** macOS 13 or later, Linux, or Windows 11, with Go 1.27.5, Node.js 22.19 or later, and Claude Code
-  2.1.327 or later. A Windows PC also needs Git for Windows, and runs no agent but Claude yet. Use PowerShell there. We
-  only tried Windows on GitHub's machines, without the real Claude.
-- **Cloudflare:** a free account, without a card.
-- **A server, if you want one:** Linux, an SSH user who can use `sudo`, and an Anthropic API key. No Claude plan, GPU,
-  Auto mode or Bypass permissions there yet. On a real one we only tried a newer image, without the real Claude.
+**Try it with a copy of a small folder,** not with work that exists only once. We still find and repair faults in the sync.
+Protect your Cloudflare account too. Today, whoever gets into it can read and change your files, start commands on your
+machines, and get at your `.env` values.
 
-## Build and set up
+## You need
 
-```sh
-git clone https://github.com/hazemdawahi/lunafold.git
-cd lunafold
-# builds the web app, the hub and setup, and uploads nothing
-node setup/scripts/from-source.mjs
-```
+- macOS 13 or later, Linux, or Windows 11. On Windows, use PowerShell.
+- Git, [Go](https://go.dev/dl/) 1.27.5 and Node.js 22.19 or later.
+- A free Cloudflare account, without a card.
 
-Keep this folder: repair and removal run from it. Sync a folder such as `~/dev/my-app`, not your home folder, iCloud
-Drive or OneDrive. You can't change it later, but a server can come at any time:
+## Build it and set it up
 
-```sh
-node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
-```
+1. Get the code, and build it. This uploads nothing:
 
-- `<ref>` is the older server image: `image.reference` in `release-digests.json`, from the newest GitHub release.
-- Add a server with `node setup/dist/cli.js add user@server --dev "$PWD" --image <ref> --key`. It asks for the API key.
-- No SSH to it? Add `--own-one-liner --image <ref>` to the first command, and follow the steps it prints.
-- Scan the QR code with your phone. If setup stops, run its command again. It goes on from there.
-- Another computer? Build Lunafold there too, then run `node setup/dist/cli.js join --dev "$PWD"`. Your files,
-  conversations, Claude setup, tools, packages and `.env` values come. Sign-ins don't. Untried on real computers.
+   ```sh
+   git clone https://github.com/hazemdawahi/lunafold.git
+   cd lunafold
+   node setup/scripts/from-source.mjs
+   ```
 
-## How it works today
+2. Set up your computer, with a folder for the test:
 
-- Start Claude with `lunafold claude` in your folder, so it can move. On a server, its Auto mode becomes Accept edits.
-- Sessions wait while their computer sleeps. To move one, tap its machine. `lunafold bring-back <sessionId>` brings one back.
-- A new session starts where the project's last one ran. For a new project, the web app's settings name the machine.
-- Your phone can't send prompts to a session that's open in a terminal. A question waits 1 hour for your answer.
-- What Claude runs in the background ends soon after its reply. A command with a log file and `&` at its end goes on.
-- On your server, ask Claude to install what the project needs, such as `node_modules/`. It can't install system packages.
-- Did an older build set up your server? Its next update loses files that aren't in the web app yet: look there first.
-- Two machines committed on one branch? Both stay. Commit your files, then merge a branch like `main-from-MacBook-1a2b3c4d`.
-- Delete a folder only while no other machine changes files in it.
+   ```sh
+   node setup/dist/cli.js init --dev "$PWD" --folder ~/dev/my-app
+   ```
 
-## Repair or remove
+3. On another computer, build it the same way. Then join:
 
-- Can't sign in anywhere, or `lunafold doctor` fails `keychain`? Run `node setup/dist/cli.js init --dev "$PWD" --recover`.
-  With a server, add `--image <ref>`. It signs out every device, deletes every passkey and shows a new code to scan.
-- `lunafold doctor` fails `claude_agent_acp`? Run `node setup/dist/cli.js init --dev "$PWD" --adapter`.
-- Remove it once everything synced: `node setup/dist/cli.js uninstall` also prints how to remove your server and hub.
+   ```sh
+   node setup/dist/cli.js join --dev "$PWD"
+   ```
+
+Keep the `lunafold` folder: updates and the removal run from it. If setup stops, run its command again.
+
+## Not in this code yet
+
+**Servers.** The server image that's published is older than this code and runs no commands.
+
+`lunafold help` shows what your build has. We tried Windows only on GitHub's machines, and no computer yet with a closed lid.
+
+## Remove it
+
+Run `node setup/dist/cli.js uninstall` in the `lunafold` folder. It also prints how you delete your hub.
 
 ## Next
 
-- [Fix a problem](troubleshooting.md): when a step or a session fails.
+- [Set up your first computer](setup.md): how it goes on the launch day.
+- [Fix a problem](troubleshooting.md): when a step fails.

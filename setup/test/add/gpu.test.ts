@@ -62,7 +62,7 @@ describe("the question", () => {
       const w = withGpu(needs, []);
       Object.assign(w.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
       expect(await w.add()).toBe(0);
-      expect(asked(w)).toBe(0);
+      expect([asked(w), w.hub.yeses]).toEqual([0, 1]); // the folder is the program's question (contracts/trust.md §17)
       expect(flags(w)).toEqual([null]);
     }
   });
@@ -92,7 +92,9 @@ describe("the question", () => {
     const nobody = withGpu("driver", []);
     nobody.terminal = false;
     const ready = { docker: "sudo", image: "no", container: "none", volumes: "no" };
-    Object.assign(nobody.server.facts, ready);
+    // The hub has it, with the yes to the whole folder: only the driver is left to ask for.
+    Object.assign(nobody.server.facts, { docker: "sudo", image: "no", container: "older", files: "yes", volumes: "yes", who: "connected", device: "dev_1" });
+    nobody.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
     nobody.hub.gpu = [{ after: 0, is: gpu({ state: "off", reason: "not_agreed", line: "Found." }) }];
     expect(await nobody.add()).toBe(0);
     expect(text(nobody)).not.toContain("NVIDIA");
@@ -253,7 +255,9 @@ describe("after the add", () => {
 
     const off = withGpu("driver", []);
     off.terminal = false;
-    Object.assign(off.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
+    // The hub has it, with the yes to the whole folder.
+    Object.assign(off.server.facts, { docker: "sudo", image: "no", container: "older", files: "yes", volumes: "yes", who: "connected", device: "dev_1" });
+    off.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
     off.server.signedIn = [{ agent: "claude", at: 0 }];
     off.hub.gpu = [{ after: 3_000, is: gpu({ state: "off", reason: "not_agreed", line: "Found." }) }];
     expect(await off.add()).toBe(0);

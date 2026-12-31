@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,4 +106,21 @@ func TestDaemonWithoutSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { st, _ := c.Status(t.Context()); return st.Router.Connected && st.Awake })
+}
+
+// Without the agent's settings and conversations (contracts/launch.md) doctor asks nothing about an agent.
+func TestDoctorAsleepLooksAtNoAgent(t *testing.T) {
+	in := DoctorInput{BackgroundOnly: true, DaemonUp: true, Secrets: fakes.NewSecrets(), Sleeping: contract.SleepingIn(nil),
+		Adapter: ownChecks{Adapter: fakes.NewAdapter(), checks: []contract.DoctorCheck{{ID: "claude_version", OK: false, Severity: "error"}}}}
+	in.Probes.Command = func(_ context.Context, name string, args ...string) (string, error) {
+		t.Errorf("doctor runs %s %v", name, args)
+		return "", errors.New("no")
+	}
+	var ids []string
+	for _, c := range Doctor(t.Context(), in) {
+		ids = append(ids, c.ID)
+	}
+	if got := strings.Join(ids, ","); got != "config,keychain,daemon,router" {
+		t.Errorf("doctor looks at %s", got)
+	}
 }

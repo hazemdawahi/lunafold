@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	gosync "sync"
@@ -221,6 +222,99 @@ func TestAWriteIntoTheFileThatCameOut(t *testing.T) {
 			d.mustRead("a.txt", "theirs")
 		})
 	}
+}
+
+// Another computer deletes a file, alone or with its folder, that a program here opened right before, and the program writes a moment
+// after the file left its place. It stays for swapLook, for such a program, and what was written is back at its name.
+func TestAWriteIntoTheFileThatGoes(t *testing.T) {
+	for _, gone := range []string{"sub/a.txt", "sub"} {
+		for _, writes := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s goes/writes=%v", gone, writes), func(t *testing.T) {
+				for try := 1; ; try++ {
+					d, _ := swapped(t)
+					d.write("sub/a.txt", "first")
+					d.flush()
+					var f *os.File
+					var out time.Time
+					var written atomic.Bool
+					late := false
+					atTheDisk(t, func(call string, after bool, names ...string) {
+						switch {
+						case call == "move" && names[0] == "a.txt" && !after:
+							var err error
+							if f, err = os.OpenFile(d.abs("sub/a.txt"), os.O_WRONLY, 0); err != nil {
+								t.Error(err)
+							}
+						case call == "move" && names[0] == "a.txt":
+							out = time.Now()
+							go func(f *os.File) {
+								defer f.Close()
+								if time.Sleep(swapLook / 5); writes { // the first look at it is over
+									_, _ = f.WriteString("mine, a little later")
+									written.Store(true)
+								}
+							}(f)
+						case call == "remove" && !after && isAside(names[0]):
+							late = late || writes && !written.Load()
+							if stood := time.Since(out); stood < swapLook {
+								t.Errorf("what went stood there for %v only", stood)
+							}
+						}
+					})
+					d.c.commitAs("dev_beta", "Beta", contract.Delete(gone, contract.BaseVersion(d.c.mustEntry(gone).Version), gone == "sub"))
+					d.apply()
+					d.flush()
+					d.rescan()
+					diskCall.Store(nil)
+					switch {
+					case out.IsZero():
+						t.Fatal("nothing went")
+					case late && !t.Failed() && try < 20:
+						continue // this machine was slower than swapLook
+					case writes:
+						d.bothKeep("sub", "mine, a little later")
+						d.mustRead("sub/a.txt", "mine, a little later")
+					case d.exists(gone):
+						t.Errorf("%s is there", gone)
+					}
+					if d.exists("sub") {
+						d.noTemps("sub")
+					}
+					return
+				}
+			})
+		}
+	}
+}
+
+// The files of a big delete wait together for that look, and not one after the other. Their folder goes too.
+func TestManyFilesGoTogether(t *testing.T) {
+	d, _ := swapped(t)
+	const n = 120
+	for i := range n {
+		d.write(fmt.Sprintf("sub/deep/f%d.txt", i), "text")
+	}
+	d.flush()
+	out, most := 0, 0
+	atTheDisk(t, func(call string, after bool, names ...string) {
+		switch {
+		case call == "move" && after && isAside(names[1]):
+			out++
+			most = max(most, out)
+		case call == "remove" && after && isAside(names[0]):
+			out--
+		}
+	})
+	d.c.commitAs("dev_beta", "Beta", contract.Delete("sub", contract.BaseVersion(d.c.mustEntry("sub").Version), true))
+	d.apply()
+	if out != 0 || most < 2 {
+		t.Errorf("%d are out still, and at most %d were at once", out, most)
+	}
+	if d.exists("sub") {
+		t.Errorf("sub is there, with %q", d.names("sub"))
+	}
+	d.flush()
+	d.noTemps("")
 }
 
 func (d *device) reads(rel, text string) bool { got, _ := d.read(rel); return got == text }
@@ -519,13 +613,22 @@ func TestWhatASwapLeftIsSettled(t *testing.T) {
 	d.write("sub/secret.txt", "stays here")
 	d.write(".claude/settings.json", "{}")
 	d.rescan()
-	was := func(name string) string { return asideName(noMark, other, name) }
-	d.write(was("back.txt"), "nothing has its place")
-	d.write(was("same.txt"), "the same")
-	d.write(was("taken.txt"), "mine")
-	d.write("sub/"+was(".gitignore"), "secret.txt\nbuild\n")
+	// A swap moves a whole file to such a name. A file written there could be met by a look while it is still empty.
+	left := func(dir, name, text string) {
+		whole := filepath.Join(t.TempDir(), "whole")
+		if err := os.WriteFile(whole, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(whole, d.abs(dir+asideName(noMark, other, name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left("", "back.txt", "nothing has its place")
+	left("", "same.txt", "the same")
+	left("", "taken.txt", "mine")
+	left("sub/", ".gitignore", "secret.txt\nbuild\n")
 	secret := `{"env":{"ANTHROPIC_API_KEY":"sk-ant-api03-0000000000000000000000000000"}}`
-	d.write(".claude/"+was("settings.json"), secret)
+	left(".claude/", "settings.json", secret)
 	d.write(asidePrefix+"of somebody else", "not ours")
 	for n, brought := range map[string]bool{"new.txt": true, "old.txt": false} { // by its own mark
 		d.write("tmp", n)
