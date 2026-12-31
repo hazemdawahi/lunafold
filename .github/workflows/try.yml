@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go vet ./internal/jobs/tools ./internal/runtime/nod", "os": "ubuntu-24.04", "run": "cd app && go vet ./internal/jobs/tools ./internal/runtime/node && go test -race -count=1 ./internal/jobs/tools && go test -count=1 -run 'Storage|Stall|Slow|SideBySide|Upload|Lines' ./internal/sync && go test -count=1 -run 'Sending|Jobs|Run|Asked' ./internal/runtime/cli ./internal/runtime/daemon && go test -count=1 ./internal/runtime/node && cd .. && make contracts 2>&1 | tail -30", "shell": "bash"}, {"name": "linux 2: export LUNAFOLD_E2E_KEEP 1  export LUNAFOLD_E2E_REQUIRE_SCEN", "os": "ubuntu-24.04", "run": "export LUNAFOLD_E2E_KEEP=1; export LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json > /tmp/r.log 2>&1 || { tail -30 /tmp/r.log; exit 1; }; make web-build > /tmp/w.log 2>&1 || { grep \"check-build:.*over\" /tmp/w.log || tail -20 /tmp/w.log; }; mkdir -p /tmp/bin; (cd app && go build -tags lunafold_wire -o /tmp/bin/lunafold ./cmd/lunafold && go build -o /tmp/bin/fake-acp-agent ./cmd/fake-acp-agent) || exit 1; one() { slot=$1; cfg=$2; shift 2; mkdir -p /tmp/jb$slot; ( cd e2e; LUNAFOLD_E2E_PORT_BASE=$((17900 + slot * 1000)) LUNAFOLD_E2E_STATE_DIR=/tmp/jb$slot LUNAFOLD_E2E_BIN_DIR=/tmp/bin npx vitest run --config $cfg \"$@\" ) > /tmp/o$slot.log 2>&1; echo \"== $* : exit $?\" | tee -a /tmp/o$slot.log; }; tell() { bad=0; for f in /tmp/o?.log; do grep -q \": exit 0\" $f || { bad=1; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -vE '^\\s*$' | tail -n 90 | cut -c1-330; }; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -E '^ +(✓|×)|was behind|exit |Tests ' | cut -c1-260; done; exit $bad; }; for i in 1 2 3; do one $i vitest.chaos.config.ts chaos/jobs-line.test.ts & done; wait; for i in 1 2 3; do echo \"-- $i\"; grep -rhE 'router silent|no progress|stalled' /tmp/jb$i --include='*.log' | cut -c1-260 | head -20; done; tell", "shell": "bash"}, {"name": "linux 3: export LUNAFOLD_E2E_REQUIRE_SCENARIOS 1  make e2e/node_modul", "os": "ubuntu-24.04", "run": "export LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json > /tmp/r.log 2>&1 || { tail -30 /tmp/r.log; exit 1; }; make web-build > /tmp/w.log 2>&1 || { grep \"check-build:.*over\" /tmp/w.log || tail -20 /tmp/w.log; }; mkdir -p /tmp/bin; (cd app && go build -tags lunafold_wire -o /tmp/bin/lunafold ./cmd/lunafold && go build -o /tmp/bin/fake-acp-agent ./cmd/fake-acp-agent) || exit 1; one() { slot=$1; cfg=$2; shift 2; mkdir -p /tmp/jb$slot; ( cd e2e; LUNAFOLD_E2E_PORT_BASE=$((17900 + slot * 1000)) LUNAFOLD_E2E_STATE_DIR=/tmp/jb$slot LUNAFOLD_E2E_BIN_DIR=/tmp/bin npx vitest run --config $cfg \"$@\" ) > /tmp/o$slot.log 2>&1; echo \"== $* : exit $?\" | tee -a /tmp/o$slot.log; }; tell() { bad=0; for f in /tmp/o?.log; do grep -q \": exit 0\" $f || { bad=1; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -vE '^\\s*$' | tail -n 90 | cut -c1-330; }; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -E '^ +(✓|×)|was behind|exit |Tests ' | cut -c1-260; done; exit $bad; }; for i in 1 2 3; do one $i vitest.chaos.config.ts chaos/jobs-line-start.test.ts & done; wait; tell", "shell": "bash"}, {"name": "linux 4: export LUNAFOLD_E2E_REQUIRE_SCENARIOS 1  make e2e/node_modul", "os": "ubuntu-24.04", "run": "export LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; make e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json > /tmp/r.log 2>&1 || { tail -30 /tmp/r.log; exit 1; }; make web-build > /tmp/w.log 2>&1 || { grep \"check-build:.*over\" /tmp/w.log || tail -20 /tmp/w.log; }; mkdir -p /tmp/bin; (cd app && go build -tags lunafold_wire -o /tmp/bin/lunafold ./cmd/lunafold && go build -o /tmp/bin/fake-acp-agent ./cmd/fake-acp-agent) || exit 1; one() { slot=$1; cfg=$2; shift 2; mkdir -p /tmp/jb$slot; ( cd e2e; LUNAFOLD_E2E_PORT_BASE=$((17900 + slot * 1000)) LUNAFOLD_E2E_STATE_DIR=/tmp/jb$slot LUNAFOLD_E2E_BIN_DIR=/tmp/bin npx vitest run --config $cfg \"$@\" ) > /tmp/o$slot.log 2>&1; echo \"== $* : exit $?\" | tee -a /tmp/o$slot.log; }; tell() { bad=0; for f in /tmp/o?.log; do grep -q \": exit 0\" $f || { bad=1; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -vE '^\\s*$' | tail -n 90 | cut -c1-330; }; sed 's/\\x1b\\[[0-9;]*m//g' $f | grep -E '^ +(✓|×)|was behind|exit |Tests ' | cut -c1-260; done; exit $bad; }; for i in 1 2 3; do one $i vitest.chaos.config.ts chaos/jobs-line-dead.test.ts chaos/jobs-line-down.test.ts & done; wait; tell", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
