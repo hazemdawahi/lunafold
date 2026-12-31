@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -120,6 +121,7 @@
 <tr><td><code>lunafold machines</code></td><td>Lists your machines, with their CPU, memory, disk and graphics card</td></tr>
 <tr><td><code>lunafold remove &lt;name&gt;</code></td><td>Removes a machine. The files it has stay on it</td></tr>
 <tr><td><code>lunafold yes</code></td><td>Shows what waits for your yes. <code>--new-code</code> makes a new recovery code</td></tr>
+<tr><td><code>lunafold open</code></td><td>Opens your hub&#39;s page in your browser, with your machines and jobs. <code>--new</code> lets in a browser that is new there</td></tr>
 <tr><td><code>lunafold jobs off</code>, <code>lunafold jobs on</code></td><td>Stops other machines from starting commands on this computer, or allows it again</td></tr>
 <tr><td><code>npx lunafold uninstall</code></td><td>Takes Lunafold off this computer. Your folder and your hub stay</td></tr>
 </tbody>
@@ -135,8 +137,8 @@
 <tr><td><code>lunafold projects</code></td><td>Your projects. <code>--keep-here &lt;name&gt;</code> keeps one on this computer only, <code>--sync-again &lt;name&gt;</code> ends that</td></tr>
 <tr><td><code>lunafold sync pause</code>, <code>lunafold sync resume</code></td><td>Pauses sync on this computer for 2 hours, or as long as you say, such as <code>--for 30m</code></td></tr>
 <tr><td><code>lunafold sync flush</code>, <code>lunafold sync rescan</code></td><td>Sends your changes now, or looks at the whole folder again</td></tr>
-<tr><td><code>lunafold sync confirm &lt;id&gt;</code></td><td>After a big delete: <strong>deletes the files on all your machines</strong></td></tr>
-<tr><td><code>lunafold sync reject &lt;id&gt;</code></td><td>After a big delete: keeps the files, and brings them back</td></tr>
+<tr><td><code>lunafold sync confirm</code></td><td>After a big delete: <strong>deletes the files on all your machines</strong></td></tr>
+<tr><td><code>lunafold sync reject</code></td><td>After a big delete: keeps the files, and brings them back</td></tr>
 <tr><td><code>lunafold review</code></td><td>Shows changes from a server that could run a program here. You accept or reject each one</td></tr>
 <tr><td><code>lunafold values bring</code></td><td>Brings your <code>.env</code> values to a computer that a company manages</td></tr>
 </tbody>

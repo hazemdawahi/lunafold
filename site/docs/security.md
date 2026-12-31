@@ -24,6 +24,8 @@ Your files stay on your machines and in your own Cloudflare account. There's no 
 
 - **A computer** gets in after a yes on one that's in already, or with your recovery code.
 - **A server** gets in when you connect it over your own SSH. It gets your folder after your yes.
+- **A browser** gets in from one of your computers. Type `lunafold open`, or click **Open Lunafold** at its icon on a Mac or a
+  Windows PC. One more browser needs `lunafold open --new`. You sign in with your fingerprint, face or screen lock. The page shows your files, machines and jobs, and changes none.
 - **For a yes,** you use your fingerprint, your PIN or your Lunafold password. An agent has none of them. Say yes only when you asked for
   something yourself.
 

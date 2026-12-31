@@ -190,7 +190,7 @@ describe("the calls of ssh", () => {
 });
 
 describe("what goes through it", () => {
-  const env = { ANTHROPIC_API_KEY: KEY };
+  const env = { ...new World().env, ANTHROPIC_API_KEY: KEY };
 
   it("is install.sh as setup streams it, with one line after it", async () => {
     const w = new World();

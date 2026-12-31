@@ -8,7 +8,7 @@ lunafold status
 lunafold doctor
 ```
 
-Shell can't find `lunafold`? Open a new terminal, or use `~/.lunafold/bin/lunafold`.
+Shell can't find `lunafold`? Open a new terminal, or use `~/.lunafold/bin/lunafold`, on Windows in PowerShell.
 
 ## Something doesn't sync
 
@@ -33,7 +33,7 @@ rules.
 - **The machine is off or asleep.** Did Lunafold say that nothing was started? Wake it, and run the command again.
 - **The files aren't there yet.** Keep this computer on until Lunafold says that you can close it.
 - **A server waits for your yes to the folder.** Run `npx lunafold add user@server` again, and agree.
-- **A server waits for your yes to `.env` values.** Click Lunafold's notice, or run `lunafold yes`.
+- **A server waits for your yes to `.env` values.** Click Lunafold's icon, or run `lunafold yes`.
 - **A tool or a package is missing there.** Install it [in front of your command](https://lunafold-snowy.vercel.app/docs/jobs.md#start-it).
 
 ## A server doesn't answer

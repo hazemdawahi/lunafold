@@ -15,6 +15,9 @@
     It opens in your browser now. Save it, then confirm.
   ✓ Your recovery code is saved. This computer is in your list of
     machines.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0 GB.
+    What Git ignores, such as node_modules, stays on this
+    computer.
 
   Stopped. What exists now: Lunafold's program and settings in
   ~/.lunafold, this computer's key in the Keychain, hooks for

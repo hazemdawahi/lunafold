@@ -10,11 +10,13 @@
 #   server <file>   makes a Linux of its own in WSL2 out of the exported server image: the server of the next two
 #   launch          the launch in one run, with that server (e2e/windows/launch.test.ts), as this user, who is signed in
 #   stories <seed>  random stories of the same three machines, with new numbers from there on (e2e/windows/stories.test.ts)
-#   day-round <name>    what the six call. `day-build <folder>` takes the programs of a packed release and builds only the test's own
+#   agents          the published Claude Code and Codex with Lunafold's tools (e2e/agents), as the user who is signed in
+#   first           the first computer from the packed release of `day-build <folder>` (setup/test/clean/inside.ts), as a new user
+#   day-round <name>    what the seven call. `day-build <folder>` takes the programs of a packed release and builds only the test's own
 #   many <kind>     the random tests of the file sync itself with new numbers, until its time is over: storm, git or folders
 # It adds users and switches Developer Mode and the virus scan, and the day changes the registry and the home folder of its
 # user: only for a machine that is thrown away afterwards.
-param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'jobs', 'jobs-user', 'server', 'launch', 'stories', 'day-round', 'many')][string]$What, [string]$Arg = '')
+param([Parameter(Mandatory)][ValidateSet('build', 'admin', 'user', 'round', 'day-build', 'day', 'day-user', 'jobs', 'jobs-user', 'agents', 'server', 'launch', 'stories', 'first', 'first-round', 'day-round', 'many')][string]$What, [string]$Arg = '')
 $ErrorActionPreference = 'Stop'
 if ($What -notin 'round', 'day-round' -and -not $env:GITHUB_ACTIONS) { throw 'this changes the machine: it runs on GitHub only' }
 
@@ -206,12 +208,14 @@ function DayBuild {
         go build -trimpath -tags lunafold_tray -ldflags $b[1] -o "$work\day\bin\$($b[0]).exe" ./cmd/lunafold
         if ($LASTEXITCODE) { throw "$($b[0]) does not build" }
     }
-    foreach ($p in 'fake-acp-agent', 'lf-unix-proxy') {
+    foreach ($p in 'fake-acp-agent', 'fake-owner', 'lf-unix-proxy') {
         go build -o "$work\day\bin\$p.exe" "./cmd/$p"
         if ($LASTEXITCODE) { throw "$p does not build" }
     }
+    go build -o "$work\day\bin\agent-program.exe" ..\e2e\agents\program.go
+    if ($LASTEXITCODE) { throw 'agent-program does not build' }
     Pop-Location
-    foreach ($d in 'contracts', 'e2e', 'machine', 'providers', 'router', 'setup') {
+    foreach ($d in 'contracts', 'docs\guide', 'e2e', 'machine', 'providers', 'router', 'setup') {
         robocopy $d "$work\day\src\$d" /E /NFL /NDL /NJH /NJS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
     }
@@ -290,21 +294,24 @@ function DayRound([string]$name) {
     Set-Location "$work\day\src\e2e"
     # Their scenes stand more on their own than those of the day, and one push has to show all that is red.
     $file = switch -Wildcard ($name) {
-        'jobs-*' { 'windows/jobs.test.ts --bail 0' }
+        'agents-*' { 'agents/tools.test.ts' }
+        'jobs-*' { 'windows/jobs.test.ts windows/training.test.ts --bail 0' }
         'launch' { 'windows/launch.test.ts --bail 0' }
         'stories-*' { 'windows/stories.test.ts' }
         default { 'windows/day.test.ts' }
     }
     if (Test-Path "$work\day\release") { $env:LUNAFOLD_E2E_RELEASE = "$work\day\release" }
     $env:LUNAFOLD_STORY_MINUTES, $env:LUNAFOLD_STORY_SEED = "$storyMinutes", ($name -replace '^stories-')
-    whoami /groups | Select-String 'S-1-16-' | Set-Content "$out\about.txt"
-    cmd /c "node node_modules\vitest\vitest.mjs run --config windows\vitest.config.ts $file > $out\day.txt 2>&1"
+    $config = if ($name -like 'agents-*') { 'agents' } else { 'windows' }
+    $env:LUNAFOLD_REAL_AGENTS = "$work\day\agents\newest;$work\day\agents\oldest"
+    & "$env:SystemRoot\System32\whoami.exe" /groups | Select-String 'S-1-16-' | Set-Content "$out\about.txt"
+    cmd /c "node node_modules\vitest\vitest.mjs run --config $config\vitest.config.ts $file > $out\day.txt 2>&1"
     Set-Content "$out\exit" $LASTEXITCODE
 }
 
 function DayReport([string]$name) {
     $out = "$work\out\day-$name"
-    foreach ($file in 'about.txt', 'day.txt') { if (Test-Path "$out\$file") { Get-Content "$out\$file" -Tail 400 } }
+    foreach ($file in 'about.txt', 'day.txt') { if (Test-Path "$out\$file") { Get-Content "$out\$file" -Tail $(if ($name -like 'agents-*') { 2000 } else { 400 }) } }
     $exit = if (Test-Path "$out\exit") { (Get-Content "$out\exit").Trim() } else { 'none' }
     if ($exit -ne '0') { Write-Output "::error::the day of a PC ($name) ended with $exit"; exit 1 }
 }
@@ -354,6 +361,27 @@ function AsPerson([string]$name) {
     Unregister-ScheduledTask 'the-day-of-a-pc' -Confirm:$false
 }
 
+# First plays the internet of a first computer on this PC. An administrator has to let it: the PC trusts its authority, and every user
+# may name its hosts. The rest is the person's.
+function First {
+    $inside = "$work\day\src\setup\test\clean\inside.ts"
+    node --experimental-transform-types --no-warnings $inside pc trust
+    if ($LASTEXITCODE) { throw 'this PC does not trust the authority of the test' }
+    icacls 'C:\lf-world' /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
+    icacls "$env:SystemRoot\System32\drivers\etc\hosts" /grant '*S-1-5-32-545:M' /Q | Out-Null
+    AsUser 'first-round' 'day-first' "Zo$([char]0xEB) Person"
+}
+
+function FirstRound([string]$name) {
+    $on = $env:GITHUB_ACTIONS
+    OwnFolders
+    $env:GITHUB_ACTIONS = $on
+    $env:LUNAFOLD_E2E_BIN_DIR = "$work\day\bin"
+    Set-Location "$work\day\src"
+    cmd /c "node --experimental-transform-types --no-warnings setup\test\clean\inside.ts pc first $work\day\release > $work\out\day-$name\day.txt 2>&1"
+    Set-Content "$work\out\day-$name\exit" $LASTEXITCODE
+}
+
 # OwnFolders gives this process the folders of the user it runs as: it was started with the variables of the administrator,
 # and GetFolderPath answers from these.
 function OwnFolders {
@@ -379,10 +407,13 @@ switch ($What) {
     'day-user' { AsUser 'day-round' 'day-user' "Zo$([char]0xEB) Person"; DayReport 'user' }  # and a letter outside ASCII
     'jobs' { AsPerson 'jobs-signed-in'; DayReport 'jobs-signed-in' }
     'jobs-user' { AsUser 'day-round' 'day-jobs-user' "Zo$([char]0xEB) Person"; DayReport 'jobs-user' }
+    'agents' { AsPerson 'agents-signed-in'; DayReport 'agents-signed-in' }
     'server' { Server }
     'launch' { AsPerson 'launch'; DayReport 'launch' }
     'stories' { AsPerson "stories-$Arg"; DayReport "stories-$Arg" }
     'many' { Many $Arg }
+    'first' { First; DayReport 'first' }
+    'first-round' { try { FirstRound $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\day-$Arg\error.txt"; exit 1 } }
     'day-round' { try { OwnFolders; DayRound $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\day-$Arg\error.txt"; exit 1 } }
     'round' { try { OwnFolders; Round $Arg } catch { "$_ $($_.ScriptStackTrace)" | Set-Content "$work\out\$Arg\error.txt"; exit 1 } }
 }

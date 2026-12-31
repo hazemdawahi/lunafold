@@ -13,7 +13,7 @@ const SAME = ['price cost costs pay bill money', 'remove uninstall delete', 'log
 const ALSO = {
   '/docs/setup': 'install installation get started begin', '/docs/computers': 'another new second computer laptop desktop add join',
   '/docs/servers': 'server vps cloud docker gpu add connect', '/docs/jobs': 'run command remote job background training results',
-  '/docs/env-files': 'environment env variables vars dotenv .env values secrets', '/docs/for-coding-agents': 'mcp claude codex agent tools',
+  '/docs/env-files': 'environment env variables vars dotenv .env values secrets', '/docs/your-agent': 'mcp claude codex t3 agent tools approval permission', '/docs/for-coding-agents': 'mcp claude codex agent tools',
   '/docs/recovery': 'backup history versions restore undo conflict', '/docs/remove-a-machine': 'revoke lost stolen hacked',
   '/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card limit size', '/docs/what-syncs': 'sync private ignore folder',
 };

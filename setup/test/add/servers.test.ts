@@ -228,6 +228,14 @@ describe("several servers", () => {
     expect(w.hub.servers.map((s) => s.state)).toEqual(["ready", "ready", "ready"]);
   });
 
+  it.each(["line_over", "refused", "expired"])("a command for this computer is not sent to the server: %s", async (outcome) => {
+    const w = await added("sam@build-box");
+    Object.assign(w.server.facts, { container: "older" });
+    w.server.ends = { at: "start", outcome };
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("npx lunafold add user@server");
+  });
+
   it("a job on the server stays, and nothing is written down", async () => {
     const w = await added("sam@build-box", ATTIC);
     Object.assign(w.server.facts, { container: "older" });

@@ -47,6 +47,7 @@ import {
   ENDS,
   fill,
   LEFT,
+  LIST,
   notesOf,
   OUTCOMES,
   outcomeOf,
@@ -165,6 +166,8 @@ class Add {
   #keys: Key[] = [];
   /** What `gpu.sh look` found, null where it gave no answer; not set before that. */
   #gpu: Gpu | null | undefined;
+  /** `--gpu` or `--no-gpu`. While no driver comes, an add with neither takes back an earlier no, and is a yes to nothing (launch.md §7). */
+  readonly #typedGpu: boolean | undefined;
   /** What install.sh is told of the GPU. */
   #wantsGpu: boolean | undefined;
   /** An install of this run went to its end there, with a GPU that it is to set up. */
@@ -184,7 +187,8 @@ class Add {
     this.#awake = awakeOn({ io: { sys: io } });
     this.#ssh = connection(io, options.address, (errors) => this.#verbose(errors));
     this.#started = io.clock.now();
-    this.#wantsGpu = options.gpu;
+    this.#typedGpu = options.gpu ?? (this.#awake("gpu_driver") ? undefined : true);
+    this.#wantsGpu = this.#typedGpu;
     this.#name = options.name ?? nameIn(options.address) ?? host;
     this.#host = { host, user: "", known: host };
     this.#interrupt = new Promise((_, reject) => {
@@ -281,8 +285,8 @@ class Add {
     if (agents.length > 0) await this.#seen();
     // More than an hour was a night in between.
     this.#say("full", this.#installed && took < DEFAULTS.enrollmentCodeTtlMs ? SAYS.full : SAYS.full_later, { time: duration(took) });
-    this.#say("info", SAYS.next);
     if (this.#first("projects")) this.#say("info", SAYS.projects);
+    this.#show("info", { line: SAYS.next, command: LIST });
     await this.#follow();
   }
 
@@ -292,6 +296,8 @@ class Add {
     const patience = awake(clock, DEFAULTS.addLookAgainMs + DEFAULTS.addLookTimeoutMs);
     const again = (): Promise<void> => this.#or(clock.sleep(DEFAULTS.addLookAgainMs));
     let waits: string | null = null;
+    /** The line that it waits under. */
+    let shown = "";
     let early = 0;
     /** When Docker was here for the first time and did not run yet, after the command that the owner was shown. */
     let since: number | null = null;
@@ -331,12 +337,13 @@ class Add {
         throw new Stopped(this.#told(row, {}, true));
       }
       const waited = patience();
-      const starts = waits === "docker_by_hand" && outcome === "docker_stopped" && waited - (since ??= waited) < DEFAULTS.dockerStartWaitS * 1000;
+      const starts = waits === "docker_by_hand" && look.docker === "stopped" && waited - (since ??= waited) < DEFAULTS.dockerStartWaitS * 1000;
       if (row.next === "wait" || starts) {
         this.#describe();
-        if (waits !== outcome && !starts) {
+        if ((waits !== outcome || shown !== row.line) && !starts) {
           this.#show("info", this.#told(row, {}, true));
           waits = outcome;
+          shown = row.line;
         }
         this.#waiting(waits === "busy" ? WAITS.busy : WAITS.docker_by_hand);
         if (waited > DEFAULTS.enrollmentCodeTtlMs) throw this.#stop("waited_long");
@@ -349,10 +356,10 @@ class Add {
       const tellsHome = server?.noPlan === "not_seen" && (await this.#atHome(look));
       // The one thing that --gpu and --no-gpu change where nothing is missing.
       const off = server?.gpu?.state === "off";
-      const changesGpu = !this.#installed && (this.#options.gpu === true ? off : this.#options.gpu === false && server?.gpu !== undefined && !off);
+      const changesGpu = !this.#installed && (this.#typedGpu === true ? off : this.#typedGpu === false && server?.gpu !== undefined && !off);
       if (row.next === "sign-in" && this.#keys.length === 0 && !tellsHome && !changesGpu) return { device: look.device, replaced: false };
       // A no of before counts until he types --gpu.
-      if (this.#options.gpu !== false && (this.#options.gpu || !off) && this.#first("gpu")) await this.#lookForGpu();
+      if (this.#typedGpu !== false && (this.#typedGpu || !off) && this.#first("gpu")) await this.#lookForGpu();
       this.#describe(row.line);
       for (const note of notesOf(look)) if (this.#first(note)) this.#say("note", note);
       const replaced = server?.state === "ready";
@@ -394,7 +401,7 @@ class Add {
    * The server that runs now and waits for a list (contracts/trust.md §17): its keys, the owner's yes, and the list. One that is
    * in the list already, as after a cut, is asked nothing about. Answers its id.
    */
-  async #letIn(look: Look, password: boolean): Promise<string> {
+  async #letIn(look: Look, password: boolean, renew = false): Promise<string> {
     const calls = {
       call: (command: string, how: Omit<SshCall, "args">) => this.#call(command, how),
       raw: (text: string) => {
@@ -404,9 +411,9 @@ class Add {
       },
     };
     this.#waiting(WAITS.prepare);
-    let said = await askKeys(calls, look, password);
+    let said = await askKeys(calls, look, password, renew);
     // Its container has only just started, or the connection was lost.
-    for (; said.keys === null; said = await askKeys(calls, look, password)) {
+    for (; said.keys === null; said = await askKeys(calls, look, password, renew)) {
       if (++this.#tries > DEFAULTS.addReconnectMax) throw this.#trustStop("no_keys");
       this.#waiting(WAITS.start);
       await this.#or(this.#io.clock.sleep(DEFAULTS.addLookAgainMs));
@@ -421,6 +428,8 @@ class Add {
     this.#asked += this.#io.clock.now() - since;
     if (!answer.ok) {
       const { what, fix } = answer;
+      // It was removed here and has not heard of it, so it comes back as a new one.
+      if (answer.code === "dropped" && !renew) return this.#letIn(look, password, true);
       const line = `${plainWords(what)}.${fix === undefined ? "" : ` To go on: ${cleaned(fix)}`}`;
       throw new Stopped({ line }, answer.code === "no" ? "not_agreed" : undefined);
     }
@@ -430,19 +439,20 @@ class Add {
     await this.#remember({ deviceId: answer.deviceId });
     this.#waiting(WAITS.start);
     for (;;) {
-      const { status, taken, older } = await giveList(calls, look, password, answer.send);
+      const { status, taken, older, dropped } = await giveList(calls, look, password, answer.send);
       if (taken) break;
       if (older) throw this.#trustStop("older");
+      if (dropped !== undefined) throw this.#trustStop("dropped", dropped);
       if (status !== null && status !== 255) throw this.#trustStop("not_taken");
       await this.#again(status);
     }
     this.#tries = 0;
-    if (!answer.files) this.#say("note", TRUST.no_files.line);
+    if (!answer.files && this.#first("projects")) this.#say("note", TRUST.no_files.line); // and not that they are on their way
     return answer.deviceId;
   }
-  #trustStop(what: Exclude<keyof typeof TRUST, "no_files">): Stopped {
+  #trustStop(what: Exclude<keyof typeof TRUST, "no_files">, other = ""): Stopped {
     const row: Row = TRUST[what];
-    const values = { name: this.#name, address: this.#options.address };
+    const values = { name: this.#name, address: this.#options.address, other };
     return new Stopped({ line: fill(row.line, values), ...(row.command !== undefined && { command: fill(row.command, values) }) });
   }
 
@@ -454,7 +464,7 @@ class Add {
     const io = this.#io;
     const server = this.#server;
     const { script, image } = this.#releaseThere();
-    const part = look.outcome === "docker_missing" ? "docker_install" : look.outcome === "docker_stopped" ? "docker_start" : null;
+    const part = !this.#awake("gpu_driver") ? null : look.outcome === "docker_missing" ? "docker_install" : look.outcome === "docker_stopped" ? "docker_start" : null;
     const password = look.root === "password" && look.docker !== "ok";
     if (password && !io.terminal) throw this.#stop("no_password");
     if (server?.gpu !== undefined) this.#gpuAt = server.gpu.at;
@@ -847,7 +857,7 @@ class Add {
       if (!old) words = gpu.state !== "setting_up" ? WAITS.gpu_restart : gpu.reason === "waits_for_quiet" ? WAITS.gpu_quiet : WAITS.gpu;
       quiet = old && this.#server?.state === "ready" ? (quiet ?? now) : null;
       if (now >= DEFAULTS.addGpuWaitMs || (quiet !== null && now - quiet >= DEFAULTS.addLookTimeoutMs)) {
-        return went ? this.#say("info", SAYS.gpu_goes_on) : this.#quiet();
+        return went ? this.#show("info", { line: fill(SAYS.gpu_goes_on, { name: this.#name }), command: LIST }) : this.#quiet();
       }
       this.#waiting(words);
       await this.#or(clock.sleep(DEFAULTS.cliPollIntervalMs));

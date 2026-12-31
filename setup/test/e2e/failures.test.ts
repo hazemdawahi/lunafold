@@ -936,10 +936,37 @@ describe("uninstall", () => {
     expect(out).toContain("security delete-generic-password -s lunafold -a device-token");
     expect(out).toContain("To delete the cloud side too, in your Cloudflare account Owner's Account (this deletes your synced files and history there):");
     // The person's own wrangler runs it, which can be signed in to another account.
-    expect(out).toContain(`  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${w.hub}\n`);
+    expect(out).toContain(`  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${w.hub}\n`);
     expect(out).toContain(`fly apps destroy ${w.flyApp().name}`);
     await w.uninstall(["--purge"]);
     expect([...w.fs.files.keys()].some((k) => k.startsWith(`${HOME}/.lunafold`))).toBe(false);
+  });
+
+  // Another machine's version took their place in the folder, and a text of a person is never deleted by itself.
+  it.each([
+    [1, "the file", "The file in ~/.lunafold/kept/files stays: another machine's version took its place, and the text may stand nowhere else. Look at it, then delete that folder by hand."],
+    [3, "the 3 files", "The 3 files in ~/.lunafold/kept/files stay: another machine's version took their place, and the text may stand nowhere else. Look at them, then delete that folder by hand."],
+  ])("--purge leaves the texts that a change replaced here, and says so before and after: %i", async (n, some, stays) => {
+    const w = new World();
+    await w.init();
+    const texts = Array.from({ length: n }, (_, i) => `${HOME}/.lunafold/kept/files/spc_1/2026-12-0${i + 1}/app/notes.md`);
+    for (const p of texts) w.fs.writeSync(p, "an evening's work");
+    w.fs.writeSync(`${HOME}/.lunafold/kept/other/a`, "Lunafold's own");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.output()).toContain(`\`npx lunafold uninstall --purge\` removes it too, but not ${some} in ~/.lunafold/kept/files.`);
+    for (let run = 0; run < 2; run++) {
+      await w.uninstall(["--purge"]);
+      expect(w.prompt.asked.at(-1)).toContain(`and all of ~/.lunafold but ${some} in ~/.lunafold/kept/files? Your folder and your hub stay.`);
+      expect(w.output()).toContain(stays);
+      expect(w.output()).not.toContain("Removed ~/.lunafold.");
+      expect([...w.fs.files.keys()].filter((k) => k.startsWith(`${HOME}/.lunafold`))).toEqual(texts);
+      expect(texts.map((p) => w.fs.text(p))).toEqual(texts.map(() => "an evening's work"));
+    }
+    // By hand, as the line says: then nothing holds the folder.
+    for (const p of texts) w.fs.files.delete(p);
+    await w.uninstall(["--purge"]);
+    expect(w.fs.isDir(`${HOME}/.lunafold`)).toBe(false);
   });
 
   // data.md §5.1
@@ -1005,7 +1032,7 @@ describe("uninstall", () => {
       expect(w.worker().deploys).toBeGreaterThanOrEqual(deploys);
       await w.uninstall(args);
       expect(w.output()).toContain(
-        `The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`,
+        `The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${hub}\n`,
       );
       // The hub never heard of this computer.
       expect(w.output()).not.toMatch(/still lets|Remove the lunafold entries/);
@@ -1021,7 +1048,7 @@ describe("uninstall", () => {
       const { hub } = w;
       await w.uninstall(args);
       const out = w.output();
-      expect(out).toContain(`(this deletes your synced files and history there):\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`);
+      expect(out).toContain(`(this deletes your synced files and history there):\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${hub}\n`);
       expect(out).toContain("Your hub still lets this Mac in. To end that, run this on another computer of yours: `lunafold remove ");
       expect(out).toMatch(new RegExp(`Your account keeps its address ${w.cf.subdomain}\\.workers\\.dev\\. It is free\\.`));
       expect(out).not.toContain("was cut");

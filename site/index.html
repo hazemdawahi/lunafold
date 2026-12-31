@@ -99,14 +99,14 @@
           <div class="say"><h3>In the evening</h3><p>You train on the PC at home, from your laptop.</p></div>
           <div class="term" role="img" aria-label="The terminal: lunafold run My PC, with the results from checkpoints and the command python train.py. It answers: python train.py runs on My PC since 22:14. You can close this computer.">
             <p><b>$</b> lunafold run "My PC" --results checkpoints/ -- python train.py</p>
-            <p class="gap">python train.py runs on My PC since 22:14. You can close this computer.</p>
+            <p class="gap">"python train.py" runs on My PC since 22:14. You can close this computer.</p>
           </div>
         </article>
         <article class="card">
           <div class="say"><h3>The next morning</h3><p>The results are in your folder.</p></div>
           <div class="term" role="img" aria-label="The terminal: lunafold jobs. It answers: python train.py on My PC ended after 3 h 12 min, done. checkpoints is here, with 3 files and 412 MB.">
             <p><b>$</b> lunafold jobs</p>
-            <p class="gap">python train.py on My PC: ended after 3 h 12 min, done.</p>
+            <p class="gap">"python train.py" on My PC: ended after 3 h 12 min, done.</p>
             <p>checkpoints/ is here: 3 files, 412 MB.</p>
           </div>
         </article>
@@ -149,7 +149,7 @@
         <details><summary>What do I need?</summary><p>A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer. It needs Node.js 22.19 or later, and you need your own free Cloudflare account. A server needs Linux, Docker and SSH. <a href="/docs/setup">All steps</a>.</p></details>
         <details><summary>How does a new computer get in?</summary><p>Run <code>npx lunafold</code> on it, and <a href="/docs/computers">say yes</a> on a computer that's in already. Is none of them on? Use your recovery code. You get it when you set up the first one.</p></details>
         <details><summary>Do I need Git or an AI agent?</summary><p>No. Any folder with ordinary files works, and you type commands yourself. If you use Git, your branches, worktrees and submodules come along.</p></details>
-        <details><summary>Which agents work?</summary><p>Any agent that can use MCP tools, such as Claude Code or Codex, and any agent that can type a command. You start your agent as you do now. Its settings, sign-in and conversations stay on each computer.</p></details>
+        <details><summary>Which agents work?</summary><p>Any agent that can use MCP tools, such as Claude Code or Codex, also in T3 Code: you <a href="/docs/your-agent">add them with one line</a>. An agent that can type a command works too. You start your agent as you do now. Its settings, sign-in and conversations stay on each computer.</p></details>
         <details><summary>What stays on its machine?</summary><p>What <code>.gitignore</code> skips, folders such as <code>node_modules</code>, and files that hold keys, by their name, such as <code>*.pem</code>. The results of a job come to you when you name their folder, even if Git ignores it. <a href="/docs/what-syncs">What syncs</a>.</p></details>
         <details><summary>What can a command do on my server?</summary><p>It runs in <a href="/docs/servers">Lunafold's own container</a>, and can install packages for its own user. It can't use Docker, install a driver or start a system service. A graphics card that already works on the server can be used.</p></details>
         <details><summary>How is this different from Git, Syncthing or SSH?</summary><p>Keep Git for your history and your team. Lunafold also brings what you didn't commit. Syncthing syncs files, but runs no commands. With SSH, your files have to be there first.</p></details>

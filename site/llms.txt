@@ -24,6 +24,7 @@
 - [Run a command on another machine](https://lunafold-snowy.vercel.app/docs/jobs.md): Start a command on your desktop or your server, with your files as they are now.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): Every ordinary file in your folder is the same on all your machines.
 - [Use your .env values on every machine](https://lunafold-snowy.vercel.app/docs/env-files.md): Your .env files reach your other machines encrypted, and a server gets them only after your yes.
+- [Use it from your agent](https://lunafold-snowy.vercel.app/docs/your-agent.md): Let Claude Code, Codex or T3 Code run commands on your other machines, after you type one line.
 - [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): Run commands on a person's other machines, check their setup, and know what to leave to them.
 
 ## When something happens

@@ -83,13 +83,18 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
         return []; // a program that is broken holds nothing up
       }
     },
+    async mayNotRead(bin, folder) {
+      try {
+        const r = await exec.run(bin, ["status", "--json"], { timeoutMs: DEFAULTS.setupHttpTimeoutMs, reads: true });
+        const { spaces } = asObject(JSON.parse(r.code === 0 && r.timedOut !== true ? r.stdout : "{}"));
+        const all = Array.isArray(spaces) ? (spaces.map(Object) as { path?: unknown; state?: unknown; lastError?: { code?: unknown } | null }[]) : [];
+        return all.some((s) => s.path === folder && s.state === "paused_root_missing" && s.lastError?.code === "forbidden");
+      } catch {
+        return false;
+      }
+    },
     async agentLogin(bin, host, ifNeeded) {
       return (await exec.run(bin, ["agent", "login", "claude", "--on", host, ...(ifNeeded ? ["--if-needed"] : [])], { inherit: true })).code === 0;
-    },
-    async valuesTrust(bin, host) {
-      // One SSH connection and one question to the router.
-      const r = await exec.run(bin, ["values", "trust", "--ssh", host], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs });
-      return r.code === 0 && r.timedOut !== true;
     },
     atHome: (bin, ip, gateway) => atHome(exec.run, bin, ip, gateway),
     openDataWay: (bin, script, server) => openDataWay(exec.run, bin, script, server),
@@ -112,9 +117,15 @@ export function trustAnswer(r: Pick<ExecResult, "code" | "stdout">): TrustAnswer
 
 export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
   const domain = `gui/${uid}`;
-  const isLoaded = async (label: string) => (await exec.run("/bin/launchctl", ["print", `${domain}/${label}`])).code === 0;
+  const print = (label: string) => exec.run("/bin/launchctl", ["print", `${domain}/${label}`]);
+  const isLoaded = async (label: string) => (await print(label)).code === 0;
   return {
     isLoaded,
+    // One that ended by itself stays loaded and has no number of a process.
+    async runs(label) {
+      const { code, stdout } = await print(label);
+      return code === 0 && /^\s*pid = \d+$/m.test(stdout);
+    },
     async bootout(label) {
       if (!(await isLoaded(label))) return;
       const r = await exec.run("/bin/launchctl", ["bootout", `${domain}/${label}`]);
@@ -406,12 +417,14 @@ export function look(exec: Exec): Look {
         bin,
         ["--room", folder],
         DEFAULTS.setupRoomCheckMs,
-        (o) => typeof o.fits === "boolean" && [o.files, o.bytes, o.more, o.tooLargeMore].every((n) => typeof n === "number") && [o.projects, o.tooLarge].every(Array.isArray),
+        (o) => typeof o.fits === "boolean" && [o.files, o.bytes, o.more, o.waitingMore, o.tooLargeMore, o.leftMore].every((n) => typeof n === "number") && [o.projects, o.waiting, o.tooLarge, o.left].every(Array.isArray),
       ),
     async hub(bin) {
       const r = await run(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs);
       if (r.code === 3) return "refused";
       if (r.code === 4) return "no_key";
+      if (r.code === 5) return "copied";
+      if (r.code === 6) return "gone";
       return read(r, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces));
     },
   };

@@ -141,6 +141,7 @@ export function dryRunIo(real: Io): Io {
       subdomainAvailable: async () => true,
       createWorkersSubdomain: async (_a, n) => would(`register ${n}.workers.dev`),
       workerExists: async () => false,
+      deleteWorker: async (_a, n) => would(`delete the Worker ${n}`),
       workerStorage: async () => null,
       async listBuckets() {
         would("ask Cloudflare whether R2 is on: then your hub keeps its files there, else in its own storage");
@@ -273,14 +274,15 @@ export function dryRunIo(real: Io): Io {
       hooksInstall: async () => (would("run `lunafold hooks install`"), []),
       hooksUninstall: async () => (would("run `lunafold hooks uninstall`"), []),
       running: (bin) => real.lunafold.running(bin),
+      mayNotRead: (bin, folder) => real.lunafold.mayNotRead(bin, folder),
       atHome: async () => false,
       agentLogin: async (_bin, host, ifNeeded) => (would(`run \`lunafold agent login claude --on ${host}${ifNeeded ? " --if-needed" : ""}\``), true),
-      valuesTrust: async (_bin, host) => (would(`run \`lunafold values trust --ssh ${host}\``), true),
       openDataWay: async (_bin, _script, { host }) => (would(`put Lunafold's key for big files on ${host}`), ""),
       closeDataWays: async () => (would("take Lunafold's keys for big files off your servers"), []),
     },
     launchd: {
       isLoaded: async () => false,
+      runs: async () => false,
       bootout: async (l) => would(`launchctl bootout ${l}`),
       bootstrap: async (p) => would(`launchctl bootstrap ${p}`),
     },

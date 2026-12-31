@@ -5,9 +5,10 @@ import { parseAdd } from "../../src/add/args.ts";
 import { parseOptions, usage } from "../../src/args.ts";
 import { awakeOn } from "../../src/context.ts";
 import { main } from "../../src/main.ts";
+import { DOCKER_START } from "../../src/add/words.ts";
 import { World as AddWorld } from "../add/world.ts";
 import { found, look, sam } from "../helpers/sam.ts";
-import { HOME, World } from "../helpers/world.ts";
+import { freshFlyAnswers, HOME, World } from "../helpers/world.ts";
 import { JoinWorld } from "../join/world.ts";
 
 const NAMES = ["LUNAFOLD_SESSIONS", "LUNAFOLD_TEST_HOOKS", "LUNAFOLD_AWAKE"];
@@ -15,6 +16,7 @@ const NAMES = ["LUNAFOLD_SESSIONS", "LUNAFOLD_TEST_HOOKS", "LUNAFOLD_AWAKE"];
 const SETTINGS: [string, Record<string, string>][] = [
   ["no setting", {}],
   ["LUNAFOLD_AWAKE without the test hooks", { LUNAFOLD_AWAKE: "all" }],
+  ["LUNAFOLD_SESSIONS without the test hooks", { LUNAFOLD_SESSIONS: "on" }],
   ["the test hooks alone", { LUNAFOLD_TEST_HOOKS: "1" }],
 ];
 const asleep = <W extends { env: Record<string, string | undefined> }>(w: W, env: Record<string, string> = {}): W => {
@@ -72,7 +74,7 @@ describe("a new computer", () => {
     expect([w.hooksInstalled, w.hooksUninstalled]).toEqual([0, 0]);
     expect(w.state().done).not.toHaveProperty("hooks");
     expect(w.worker().secrets).not.toHaveProperty(START_KEY);
-    expect(JSON.stringify(w.worker().config)).not.toContain("LUNAFOLD_AWAKE");
+    expect(JSON.stringify(w.worker().config)).not.toMatch(/LUNAFOLD_(AWAKE|SESSIONS)/);
     expect(w.output()).not.toMatch(SLEEPS);
     // Again: still nothing.
     w.out.length = 0;
@@ -152,39 +154,99 @@ describe("a computer of an earlier version", () => {
     await w.uninstall();
     expect(w.prompt.asked.join("\n")).toContain("hooks");
     expect(w.hooksUninstalled).toBe(1);
+    // A conversation of an earlier version can be in the hub alone, and nothing shows it there.
+    const all = "files, their older versions, and any conversations of an earlier version";
+    expect(w.output()).toContain(`(this deletes your synced ${all} there):`);
 
-    const other = asleep(sam());
+    // Its account has R2 off: the hub keeps the files itself, and deleting it deletes them.
+    const made = new World();
+    made.cf.notEntitled = Number.POSITIVE_INFINITY;
+    const other = asleep(sam(made));
     await other.init();
     other.prompt.on(/^Remove /, true);
     await other.uninstall();
     expect(other.prompt.asked.join("\n")).not.toContain("hooks");
+    expect(other.output()).toContain(`That deletes the ${all} in it too, at once.`);
+    expect(other.output().replaceAll(all, "")).not.toMatch(SLEEPS);
+  });
+
+  it("hears at each update that nothing stops its server at Fly.io any more, and only where there is one", async () => {
+    const w = freshFlyAnswers(new World());
+    await w.init(["--plan", "paid"]);
+    const { name } = w.flyApp();
+    asleep(w).out.length = 0;
+    await w.init();
+    expect(w.output()).toContain("Nothing stops your server at Fly.io any more, so it goes on and costs money.");
+    expect(w.output()).toContain(`fly apps destroy ${name}`);
+
+    const without = await earlier();
+    await without.init();
+    expect(without.output()).not.toContain("Fly.io");
   });
 });
 
 describe("a server", () => {
   const HOME_NETWORK = { home_ip: "192.168.1.20/24", home_gateway: "aa:bb:cc:dd:ee:01" };
   const installs = (w: AddWorld) => w.calls.flatMap((c) => c.stdin ?? []).filter((s) => s.includes("--env-stdin"));
-
-  it("on this computer's own network is told of no start, and no driver is asked for or named", async () => {
+  const DOCKER = { docker: "sudo", image: "no", container: "none", volumes: "no" };
+  /** A server that a person adds, and what is there. */
+  const person = (facts: Record<string, string>): AddWorld => {
     const w = asleep(new AddWorld());
     w.sessions = false;
-    Object.assign(w.server.facts, HOME_NETWORK);
+    Object.assign(w.server.facts, facts);
+    return w;
+  };
+
+  it("on this computer's own network is told of no start, and no driver is asked for or named", async () => {
+    const w = person({ ...DOCKER, ...HOME_NETWORK });
     w.networks.add("192.168.1.20/24 aa:bb:cc:dd:ee:01");
     w.server.gpu = { state: "found", needs: "driver toolkit" };
-    w.answers = ["", ""];
     expect(await w.add()).toBe(0);
     expect(installs(w).length).toBeGreaterThan(0);
-    expect(installs(w).join("\n")).not.toMatch(/ --(at-home|gpu|sign-in)\b/);
+    expect(installs(w).join("\n")).not.toMatch(/ --(at-home|install-docker|sign-in)\b/);
     expect(w.lines().join("\n")).not.toMatch(/driver|NVIDIA's license|--gpu|stop and start/);
   });
 
   it("whose card works is set up without a question for it", async () => {
-    const w = asleep(new AddWorld());
-    w.sessions = false;
-    Object.assign(w.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
+    const w = person(DOCKER);
     w.server.gpu = { state: "found", needs: "toolkit" };
     expect(await w.add()).toBe(0);
     expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
-    expect(installs(w).join("\n")).not.toMatch(/ --(no-)?gpu\b/);
+  });
+
+  it("without Docker is changed by its owner alone: the add names each command, waits and goes on by itself", async () => {
+    // What install.sh says while it installs and starts none (contracts/machine.md §6.3).
+    const w = person({ docker: "missing", outcome: "docker_by_hand" });
+    const { facts } = w.server;
+    const since = w.clock.time;
+    w.before = () => {
+      const minutes = (w.clock.time - since) / 60_000;
+      if (minutes > 10 && facts.outcome !== undefined) {
+        Object.assign(facts, DOCKER);
+        delete facts.outcome;
+      } else if (minutes > 2 && facts.docker === "missing") facts.docker = "stopped";
+    };
+    expect(await w.add()).toBe(0);
+    const said = w.lines().join("\n");
+    expect(said).toContain("Docker is missing. This installs it:");
+    expect(said).toContain("ssh -t sam@build-box 'sudo apt-get update && sudo apt-get install -y docker.io'");
+    expect(said).toContain(DOCKER_START.line);
+    expect(said).toContain(`ssh -t sam@build-box '${DOCKER_START.command}'`);
+    expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
+    expect([installs(w).length, w.server.dockerInstalls, w.server.started]).toEqual([1, 0, 1]);
+    expect(installs(w).join("\n")).not.toContain("--install-docker");
+  });
+
+  it("whose card was left alone gets it back with a plain add, and stays so with --no-gpu", async () => {
+    for (const [typed, sent] of [[undefined, 1], [false, 0]] as const) {
+      const w = person(DOCKER);
+      w.server.gpu = { state: "found", needs: "" };
+      expect(await w.add({ gpu: false })).toBe(0);
+      expect(installs(w).join("\n")).toMatch(/ --no-gpu\b/);
+      w.hub.gpu = [{ after: 0, is: { state: "off", reason: "turned_off", maker: "nvidia", card: "NVIDIA L4", count: 1, line: "Left alone.", at: 5 } }];
+      expect(await w.add(typed === undefined ? {} : { gpu: typed })).toBe(0);
+      expect(installs(w).filter((s) => / --gpu\b/.test(s)).length, String(typed)).toBe(sent);
+      expect(installs(w).length).toBe(sent);
+    }
   });
 });

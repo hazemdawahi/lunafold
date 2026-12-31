@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents" aria-current="page">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -93,14 +94,8 @@
       <div>
         <article class="docs-article">
 <p>Run commands on a person&#39;s other machines, check their setup, and know what to leave to them.</p>
-<h2 id="give-your-agent-the-tools">Give your agent the tools <a class="docs-anchor" href="#give-your-agent-the-tools" aria-label="Link to this heading">#</a></h2>
-<p>Lunafold has an MCP server. A person adds it once on each computer, in a terminal.</p>
-<p>For Claude Code:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">claude mcp add --scope user lunafold -- lunafold mcp
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
-<p>For Codex:</p>
-<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">codex mcp add lunafold -- lunafold mcp
-</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<h2 id="your-tools">Your tools <a class="docs-anchor" href="#your-tools" aria-label="Link to this heading">#</a></h2>
+<p>Lunafold has an MCP server. A person adds it with <a href="/docs/your-agent#add-the-tools">one line</a> on each computer.</p>
 <div class="docs-table">
 <table>
 <thead>
@@ -133,6 +128,7 @@ Without the quotes, your own shell runs <code>npm test</code> here, on this comp
 isn&#39;t there isn&#39;t out yet: say so. Names of files are private, so take them out before you post anything.</p>
 <h2 id="leave-to-the-person">Leave to the person <a class="docs-anchor" href="#leave-to-the-person" aria-label="Link to this heading">#</a></h2>
 <ul>
+<li>The yes to <code>run</code>, when your program asks for it. After a no, don&#39;t type <code>lunafold run</code> instead.</li>
 <li>Every yes: a new machine, <code>.env</code> values, removing a machine, <code>lunafold sync confirm</code> and <code>lunafold review</code>.</li>
 <li>The recovery code. Never ask for it, print it or save it. Setup shows it only in the person&#39;s own browser or terminal.</li>
 <li><code>npx lunafold</code>, <code>uninstall</code> and <code>--recover</code>. Explain the command, and let them type it.</li>
@@ -153,7 +149,7 @@ isn&#39;t there isn&#39;t out yet: say so. Names of files are private, so take t
     <nav class="docs-toc" aria-label="On this page">
       <p class="docs-label">On this page</p>
       <ul>
-        <li><a href="#give-your-agent-the-tools">Give your agent the tools</a></li>
+        <li><a href="#your-tools">Your tools</a></li>
         <li><a href="#run-a-command-well">Run a command well</a></li>
         <li><a href="#check-a-setup">Check a setup</a></li>
         <li><a href="#leave-to-the-person">Leave to the person</a></li>

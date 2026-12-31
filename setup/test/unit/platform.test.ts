@@ -8,6 +8,7 @@ import { buildPlist } from "../../src/lib/launchd-plist.ts";
 import { START_LINE } from "../../src/lib/shell-path.ts";
 import { buildUnit } from "../../src/lib/systemd-unit.ts";
 import { platformOf } from "../../src/platform/index.ts";
+import { privateAgain } from "../../src/steps/again.ts";
 import { keychain, launchAgent, making } from "../../src/steps/laptop.ts";
 import { checkPlatform } from "../../src/steps/preflight.ts";
 import { runUninstall } from "../../src/steps/uninstall.ts";
@@ -40,7 +41,7 @@ describe("which computers may be set up", () => {
     });
     expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" })).toMatchObject({
       code, message: "Lunafold does not set up Linux inside Windows.", why: undefined,
-      hint: "run the same command in PowerShell on this PC, with `npx.cmd` in place of `npx`.",
+      hint: "move your projects to a folder on this PC's own drive, such as C:\\Users\\you\\dev. Then run the same command in PowerShell, with `npx.cmd` in place of `npx`.",
     });
     // Uninstall takes away what is there all the same.
     expect(await refuse({ platform: "linux", arch: "amd64", osRelease: "6.6.87.2-microsoft-standard-WSL2" }, true)).toBeNull();
@@ -138,7 +139,7 @@ describe("a Mac", () => {
     const w = new World();
     let loaded = false;
     w.onExec = ({ args }) => {
-      if (args[0] === "print") return { code: loaded ? 0 : 113 };
+      if (args[0] === "print") return loaded ? { code: 0, stdout: "gui/501/x = {\n\tstate = running\n\n\tpid = 501\n}\n" } : { code: 113 };
       loaded = args[0] === "bootstrap";
       return {};
     };
@@ -538,6 +539,10 @@ describe("uninstall on Linux", () => {
     Object.assign(ctx.state, { joined: { plan: "free", place: "dev" }, router: { workerName: "lunafold-ab12cd", host: "h", customDomain: false }, bucket: { name: "b" }, bootstrap, deviceName: "pc", done: { ...ctx.state.done, trust: 1 } });
     pc.w.fs.writeSync(ctx.paths.state, JSON.stringify(ctx.state));
     pc.said();
+    // A hub that is silent may let it in: only one that says that it does not is believed.
+    pc.w.keychain.set("device-token", "a token");
+    const client = pc.w.router.client.bind(pc.w.router);
+    pc.w.router.client = (url) => ({ ...client(url), status: () => Promise.reject(new Error("fetch failed")) });
     await pc.uninstall();
     const said = pc.said().join("\n");
     expect(said).toContain("Your hub stays, with everything in it: this computer only joined it.");
@@ -602,5 +607,35 @@ describe("the watch limit of Linux", () => {
 
   it("a Mac has no such limit", async () => {
     expect(await watches(61_240, "8192", { platform: "darwin" })).toEqual([]);
+  });
+});
+
+describe("a key on Linux that other users can read", () => {
+  const TOKEN = `${HOME}/.lunafold/secrets/device-token`;
+  const with_ = async (mode: number) => {
+    const ctx = await pc.background();
+    ctx.state.deviceName = "pc";
+    pc.w.fs.mkdirSync(`${HOME}/.lunafold/secrets`, 0o700);
+    pc.w.fs.writeSync(TOKEN, "a token", mode);
+    pc.ran();
+    pc.said();
+    return ctx;
+  };
+
+  it("is made private again, and the person hears what that does not undo", async () => {
+    await privateAgain(await with_(0o644));
+    expect(pc.ran()).toEqual([`chmod go-rwx ${TOKEN}`]);
+    expect(pc.said().join("\n")).toContain('Other users of this computer could read your key. It is private again. If you do not trust them: type `lunafold remove "pc"` on another computer, then `npx lunafold` here.');
+  });
+
+  it("is left alone when it is private, a link, or another user's", async () => {
+    await privateAgain(await with_(0o600));
+    const ctx = await with_(0o644);
+    pc.w.fs.owners.set(TOKEN, 0);
+    await privateAgain(ctx);
+    pc.w.fs.owners.delete(TOKEN);
+    pc.w.fs.links.add(TOKEN);
+    await privateAgain(ctx);
+    expect([pc.ran(), pc.said()]).toEqual([[], []]);
   });
 });

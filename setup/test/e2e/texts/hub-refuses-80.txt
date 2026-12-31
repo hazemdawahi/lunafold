@@ -8,10 +8,15 @@
   ✓ Found dev, made on Owners-MacBook-Pro on Jan 15. This Mac
     joins it.
   ✓ This computer is Owners-MacBook-Pro in dev.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0 GB.
+    What Git ignores, such as node_modules, stays on this
+    computer.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
 
-  ○ ◕  Almost full: your hub does not see this Mac yet.
-  Next: run `~/.lunafold/bin/lunafold doctor`. It says what is
-  wrong.
+  ○ ●  Full moon: this computer is in dev.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.

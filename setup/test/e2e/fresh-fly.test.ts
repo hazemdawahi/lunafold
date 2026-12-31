@@ -49,6 +49,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
         LUNAFOLD_MACHINE_PROVIDER: "fly",
         LUNAFOLD_WORKSPACE: "notes",
         LUNAFOLD_MADE_ON: "Owners-MacBook-Pro",
+        LUNAFOLD_HUB_VERSION: "1.2.3",
         LUNAFOLD_INSTALL_SHA256: createHash("sha256").update(INSTALL_SH).digest("hex"),
         FLY_APP_NAME: appName,
         FLY_MACHINE_ID: machine?.id,
@@ -131,7 +132,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.hooksInstalled).toBe(1);
     const plist = w.fs.text(`${HOME}/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist`) ?? "";
     expect(plist).toContain("<string>/Users/owner/.lunafold/bin/lunafold</string><string>daemon</string>");
-    expect(plist).toContain("<key>KeepAlive</key><true/>");
+    expect(plist).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     expect(plist).toContain("/Users/owner/.lunafold/logs/launchd.err.log");
     expect(w.loaded.has("com.github.hazemdawahi.lunafold")).toBe(true);
 

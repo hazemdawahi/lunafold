@@ -17,11 +17,11 @@ It works in both directions. Changes you make offline sync when you're back onli
 - **What each machine makes for itself,** such as `node_modules/`, `.venv/` and `__pycache__/`.
 - **Files that hold keys,** by their name, such as `*.pem`, `*.key`, `credentials.json` and `*.tfstate`. Copy them yourself.
   A Keynote talk ends in `.key` too: export it as PDF or PowerPoint. `.env` files have [their own way](https://lunafold-snowy.vercel.app/docs/env-files.md).
-- **Git hooks,** because they run programs.
+- **Git hooks,** because they run programs. Sockets and pipes stay too: they aren't files.
 - **Your agents' settings, sign-ins and conversations.** A `CLAUDE.md` or `AGENTS.md` in a project is a file, so it syncs.
 
-Lunafold doesn't list these. Is another file too big, or is there no room? `lunafold status` on its machine names it. It
-also says why, and what you can do.
+`lunafold status` doesn't list what a rule skips, but it names the files that hold keys, and how to sync one anyway. Is
+a file too big, or is there no room? It names that one too, says why, and what you can do.
 
 ## Skip more, or less
 

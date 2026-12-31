@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, type GpuReport } from "../../../contracts/ts/src/index.ts";
 import { GPU_LOOK, gpuReader } from "../../src/add/facts.ts";
-import { LEFT, SAYS, WAITS } from "../../src/add/words.ts";
+import { LEFT, LIST, SAYS, WAITS } from "../../src/add/words.ts";
 import { World } from "./world.ts";
 
 // A server's GPU in an add (contracts/machine.md §6.7, §6.8, §7.9): one look, one question for all that changes, and then
@@ -62,13 +62,13 @@ describe("the question", () => {
       const w = withGpu(needs, []);
       Object.assign(w.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
       expect(await w.add()).toBe(0);
-      expect(w.events.filter((e) => e.kind === "ask").map((e) => e.text)).toEqual([SAYS.agree_again]); // for the folder
+      expect([asked(w), w.hub.yeses]).toEqual([0, 1]); // the folder is the program's question (contracts/trust.md §17)
       expect(flags(w)).toEqual([null]);
     }
   });
 
   it("ends nothing with a no to the driver alone", async () => {
-    const w = withGpu("driver", ["", "?", "no"]); // Enter for the folder, which has a question of its own then
+    const w = withGpu("driver", ["?", "no"]);
     Object.assign(w.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
     expect(await w.add()).toBe(0);
     expect(text(w)).toContain(said(SAYS.no_driver));
@@ -212,7 +212,7 @@ describe("after the add", () => {
     const lines = w.lines();
     expect(lines.at(-1)).toBe(gpu().line);
     // What comes next stands there first.
-    expect(lines.indexOf(SAYS.projects)).toBe(lines.length - 2);
+    expect(lines.slice(-4, -1)).toEqual([SAYS.projects, SAYS.next, LIST]);
     const seen = waits(w);
     expect(seen.slice(-2)).toEqual([said(WAITS.gpu), said(WAITS.gpu_restart)]);
     // Another setup can run meanwhile, and the server has one login less.
@@ -239,7 +239,7 @@ describe("after the add", () => {
       if (waits(w).at(-1) === said(WAITS.gpu_restart)) w.stop.abort();
     };
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toBe(SAYS.projects);
+    expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     for (const line of Object.values(LEFT)) expect(text(w)).not.toContain(said(line));
     // The same command goes on telling.
     w.before = null;
@@ -270,7 +270,7 @@ describe("after the add", () => {
     const since = w.clock.time;
     expect(await w.add()).toBe(0);
     expect(waits(w).at(-1)).toBe(said(WAITS.gpu_quiet));
-    expect(w.lines().at(-1)).toBe(said(SAYS.gpu_goes_on));
+    expect(w.lines().slice(-2)).toEqual([said(SAYS.gpu_goes_on), LIST]);
     expect(w.clock.time - since).toBeLessThan(DEFAULTS.addGpuWaitMs + 5 * MIN);
   });
 
@@ -278,7 +278,7 @@ describe("after the add", () => {
     const w = withGpu();
     const since = w.clock.time;
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toBe(SAYS.projects);
+    expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     expect(w.clock.time - since).toBeLessThan(DEFAULTS.addLookTimeoutMs + 4 * MIN);
   });
 

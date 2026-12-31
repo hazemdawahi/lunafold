@@ -157,6 +157,8 @@ export interface Ctx {
   dryRun: boolean;
   /** Both from openRun; absent where a test runs single steps. */
   exit?: ExitWork;
+  /** Writes in place of `persist` what this computer keeps of a record that is not its own (steps/hub-care.ts). */
+  save?: () => Promise<void>;
   made?: Set<Made>;
 }
 
@@ -176,8 +178,8 @@ export function pathsFor(home: string, platform: string = process.platform): Pat
   };
 }
 
-/** For tests: sessions of our own (config.md §3). Exactly `on`; anything else, or none, is off. */
-export const sessionsOn = ({ io }: { io: { sys: Pick<SystemInfo, "env"> } }): boolean => io.sys.env.LUNAFOLD_SESSIONS === "on";
+/** For tests: sessions of our own (config.md §3). Exactly `on`, and only with the test hooks; anything else is off. */
+export const sessionsOn = ({ io }: { io: { sys: Pick<SystemInfo, "env"> } }): boolean => io.sys.env.LUNAFOLD_TEST_HOOKS === "1" && io.sys.env.LUNAFOLD_SESSIONS === "on";
 
 /** What is awake of what sleeps in this version (launch.md §2). For tests: the variable counts only with their hooks. */
 export const awakeOn = ({ io }: { io: { sys: Pick<SystemInfo, "env"> } }): Awake =>
@@ -191,6 +193,7 @@ export const wranglerJs = ({ toolsDir }: Pick<Paths, "toolsDir">, at = join(tool
 const saving = new WeakMap<SetupState, Promise<void>>();
 /** One save after another: of two at once the older text could land last. */
 export const persist = (ctx: Ctx): Promise<void> => {
+  if (ctx.save !== undefined) return ctx.save();
   ctx.state.setupVersion = ctx.pkg.version;
   const save = () => saveState(ctx.io.fs, ctx.paths.state, ctx.state);
   const saved = (saving.get(ctx.state) ?? Promise.resolve()).then(save, save);

@@ -24,7 +24,7 @@ describe("what `lunafold first-look` says", () => {
     size: { files: 1, folders: 2, bytes: 3, over: false },
     hub: { deploymentId: "dep_1", devices: [], spaces: [] },
     projects,
-    room: { files: 2, bytes: 5, roomBytes: 9, storage: "do", fits: true, projects: [], more: 0, tooLarge: [], tooLargeMore: 0 },
+    room: { files: 2, bytes: 5, roomBytes: 9, storage: "do", fits: true, projects: [], more: 0, waiting: [], waitingMore: 0, tooLarge: [], tooLargeMore: 0, left: [], leftMore: 0 },
   };
   const ASKS = {
     first: ["--cwd", "/dev/app", "--folder", "/dev"],
@@ -53,6 +53,8 @@ describe("what `lunafold first-look` says", () => {
   it("a key that is not there is told from a hub that refuses it", async () => {
     expect(await ask("hub", { code: 3 })).toBe("refused");
     expect(await ask("hub", { code: 4 })).toBe("no_key");
+    expect(await ask("hub", { code: 5, stdout: '{"copyOf":"MacBook"}' })).toBe("copied");
+    expect(await ask("hub", { code: 6 })).toBe("gone");
   });
 });
 
@@ -93,14 +95,6 @@ describe("lunafold CLI calls", () => {
     const args = ["agent", "login", "claude", "--on", "me@box"];
     expect(ran).toEqual([args, [...args, "--if-needed"]].map((a) => ({ cmd: "/b/lunafold", args: a, opts: { inherit: true } })));
     for (const code of [1, 2, 127, 255]) expect(await lunafoldCli(fakeExec(() => ({ code })).exec).agentLogin("/b", "box", true)).toBe(false);
-  });
-  it("values trust: this computer reads the server's key, for a while at most, and a failure is only told (values.md §3.3)", async () => {
-    const { exec, ran } = fakeExec();
-    expect(await lunafoldCli(exec).valuesTrust("/b/lunafold", "me@box")).toBe(true);
-    expect(ran).toEqual([{ cmd: "/b/lunafold", args: ["values", "trust", "--ssh", "me@box"], opts: { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs } }]);
-    for (const end of [{ code: 1 }, { code: 127 }, { code: 0, timedOut: true }]) {
-      expect(await lunafoldCli(fakeExec(() => end).exec).valuesTrust("/b", "box")).toBe(false);
-    }
   });
   it("data-link: the script goes in over stdin, one word says why there is no way, and an older program has none (data-moves.md §10)", async () => {
     const server = { host: "me@box", deviceId: "dev_1" };
@@ -154,6 +148,13 @@ describe("launchd", () => {
     await launchd(race.exec, 501, clock).bootout("label");
     const stuck = fakeExec((r) => (r.args[0] === "print" ? { code: 0 } : { code: 3 }));
     await expect(launchd(stuck.exec, 501, clock).bootout("label")).rejects.toMatchObject({ code: "launchd_failed" });
+  });
+  it("one that `lunafold daemon stop` ended is loaded and does not run", async () => {
+    const clock = { now: () => 0, sleep: async () => undefined };
+    const said = (code: number, stdout = "") => launchd(fakeExec(() => ({ code, stdout })).exec, 501, clock).runs("label");
+    expect(await said(0, "gui/501/label = {\n\tstate = running\n\n\tprogram = /b/lunafold\n\tpid = 4711\n}\n")).toBe(true);
+    expect(await said(0, "gui/501/label = {\n\tstate = not running\n\n\tprogram = /b/lunafold\n\tlast exit code = 0\n}\n")).toBe(false);
+    expect(await said(113)).toBe(false);
   });
 });
 

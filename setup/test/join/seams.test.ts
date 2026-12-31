@@ -30,7 +30,7 @@ it("an answer of the program is a yes only with exit 0 and ok, and a no only wit
 
 it("a hub refuses this computer only where the program says so, and it is asked once", async () => {
   const status = '{"deploymentId":"dep_1","devices":[],"spaces":[]}';
-  for (const [code, stdout, says] of [[3, "", "refused"], [0, status, JSON.parse(status)], [0, "", null], [1, status, null], [143, "", null]] as const) {
+  for (const [code, stdout, says] of [[3, "", "refused"], [4, "", "no_key"], [5, '{"copyOf":"Air"}', "copied"], [6, "", "gone"], [0, status, JSON.parse(status)], [0, "", null], [1, status, null], [143, "", null]] as const) {
     const { exec, ran } = fakeExec(() => ({ code, stdout }));
     expect(await look(exec).hub("/b")).toEqual(says);
     expect(ran.map((r) => r.args)).toEqual([["first-look", "--hub"]]);

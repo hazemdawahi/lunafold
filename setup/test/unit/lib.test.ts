@@ -145,7 +145,7 @@ describe("tar", () => {
 });
 
 describe("launchd plist", () => {
-  it("runs `lunafold daemon` with KeepAlive, escapes values, and passes plutil", () => {
+  it("runs `lunafold daemon`, again after a crash and not after `lunafold daemon stop`, escapes values, and passes plutil", () => {
     const xml = buildPlist({
       binary: "/Users/o/.lunafold/bin/lunafold",
       logsDir: "/Users/o/.lunafold/logs",
@@ -154,6 +154,7 @@ describe("launchd plist", () => {
       env: { CLAUDE_CONFIG_DIR: "/Users/o/claude & co" },
     });
     expect(xml).toContain("<key>Label</key><string>com.github.hazemdawahi.lunafold</string>");
+    expect(xml).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     expect(xml).toContain("<string>/Users/o/.lunafold/bin:/opt/homebrew/bin:/usr/bin</string>");
     expect(xml).toContain("<key>CLAUDE_CONFIG_DIR</key><string>/Users/o/claude &amp; co</string>");
     if (process.platform === "darwin") {

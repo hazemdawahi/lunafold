@@ -14,6 +14,10 @@ export const TRUST = {
   no_keys: { line: "Lunafold on {name} did not say its keys. Add the server again. If it says the same, this shows why:", command: "ssh -t {address} 'sudo docker logs --tail 20 lunafold-machine'" },
   not_taken: { line: "{name} did not take your yes. Add the server again to go on from there." },
   older: { line: "{name} has a newer list of your machines than this computer. Open Lunafold here, wait until it is in sync, and add it again." },
+  dropped: {
+    line: "{name} heard that {other} was removed, and here it is still on your list. Remove it here first:",
+    command: 'lunafold remove "{other}"',
+  },
   no_files: { line: "{name} is added, but it gets none of your files." },
 } satisfies Record<string, Row>;
 
@@ -55,7 +59,7 @@ export interface TrustCalls {
 }
 
 /** One question to the runner in its container, and all that came back. `password`: only the owner's terminal opens Docker there. */
-async function runner(io: TrustCalls, look: Look, password: boolean, what: "keys" | "trust", stdin?: string): Promise<{ status: number | null; text: string }> {
+async function runner(io: TrustCalls, look: Look, password: boolean, what: "keys" | "keys --new" | "trust", stdin?: string): Promise<{ status: number | null; text: string }> {
   let text = "";
   const onOutput = (more: string) => {
     // The answer itself is for nobody's eyes.
@@ -76,14 +80,20 @@ async function runner(io: TrustCalls, look: Look, password: boolean, what: "keys
   return { status: (await io.call(`sh -c 'sudo docker ${RUNNER} ${what} < ${FILE}; rm -f ${FILE}'`, how)).status, text };
 }
 
-export async function askKeys(io: TrustCalls, look: Look, password: boolean): Promise<{ status: number | null; keys: RunnerKeys | "update" | null }> {
-  const { status, text } = await runner(io, look, password, "keys");
+/** `renew`: this computer removed the server, which has not heard of it, so it makes new keys. */
+export async function askKeys(io: TrustCalls, look: Look, password: boolean, renew = false): Promise<{ status: number | null; keys: RunnerKeys | "update" | null }> {
+  const { status, text } = await runner(io, look, password, renew ? "keys --new" : "keys");
   return { status, keys: runnerKeys(text) };
 }
 
-/** Whether the server took it. `older`: it has a newer one, so this computer goes by an old state. */
-export async function giveList(io: TrustCalls, look: Look, password: boolean, send: unknown): Promise<{ status: number | null; taken: boolean; older: boolean }> {
+/**
+ * Whether the server took it. `older`: it has a newer one, so this computer goes by an old state. `dropped`: the name of a
+ * machine on it that the server saw taken off.
+ */
+export async function giveList(io: TrustCalls, look: Look, password: boolean, send: unknown): Promise<{ status: number | null; taken: boolean; older: boolean; dropped?: string }> {
   const { status, text } = await runner(io, look, password, "trust", `${JSON.stringify(send)}\n`);
   const said = lastObject(text);
-  return { status, taken: said?.ok === true, older: said?.reason === "older" };
+  // The name comes from the server and goes into a command to copy, so only the form of a name counts (trust.md §3.1).
+  const dropped = said?.reason === "dropped" && typeof said.name === "string" && /^[\w-]+( [\w-]+)*$/.test(said.name) ? said.name : undefined;
+  return { status, taken: said?.ok === true, older: said?.reason === "older", ...(dropped !== undefined && { dropped }) };
 }

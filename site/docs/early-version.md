@@ -38,12 +38,7 @@ Keep the `lunafold` folder: updates and the removal run from it. If setup stops,
 
 ## Not in this code yet
 
-- **The recovery code, and the yes on another computer.** Setup shows a QR code instead. Your phone makes a passkey with it,
-  and lets new computers in.
-- `lunafold remove` and `lunafold yes`. To remove a machine, use `lunafold devices` and `lunafold devices revoke <id>`.
-- `lunafold history` and `lunafold restore`. Until then, older versions are on your hub's page.
-- `--results` and `--live` for `lunafold run`, and the promise that a job keeps the files it started with.
-- **Servers.** The server image that's published is older than this code and runs no commands.
+**Servers.** The server image that's published is older than this code and runs no commands.
 
 `lunafold help` shows what your build has. We tried Windows only on GitHub's machines, and no computer yet with a closed lid.
 

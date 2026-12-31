@@ -31,7 +31,7 @@ function whole(t: Terminal): void {
   expect(t.fs.text(`${ACP_DIR}/package.json`)).not.toBeNull();
   expect(JSON.parse(t.fs.text(CONFIG) ?? "{}")).toMatchObject({ routerUrl: t.hubUrl });
   expect(t.keychain.get("device-token")).toBe(t.liveToken("laptop"));
-  expect([t.loaded.size, t.hooksInstalled > 0]).toEqual([1, true]);
+  expect([t.loaded.size, t.daemonStopped, t.hooksInstalled > 0]).toEqual([1, false, true]);
   expect(t.fs.text(`${HOME}/.zprofile`)).toContain(".lunafold/bin");
   expect(t.state().done).toMatchObject({ trust: expect.any(Number), launchd: expect.any(Number) });
   expect([...t.cf.live]).toEqual([]);
@@ -116,9 +116,10 @@ describe("a run that was cut goes on", () => {
       other(t);
       const hub = t.deployment();
       expect(await quiet(t)).toBe(1);
-      expect(t.text.replace(/\s+/g, " ")).toContain("Another computer began here: MacBook Air. Is it yours?");
+      expect(t.text.replace(/\s+/g, " ")).toContain("Another computer began here: MacBook Air. Fix: is it yours? Then run npx lunafold again.");
       expect([hub?.list?.size, t.codesShown, t.loaded.size]).toEqual([1, 1, 0]);
       expect(await quiet(t)).toBe(0);
+      expect(t.text.replace(/\s+/g, " ")).toContain("Another computer began here: MacBook Air. If it is not yours, somebody is in your Cloudflare account: change its password.");
       expect([hub?.list?.size, t.codesShown, hub?.list?.has("dev_of_another")]).toEqual([2, 1, true]);
       expect([t.cf.workers.size, t.cf.deployCalls.length]).toEqual([1, 1]);
     }));
@@ -127,7 +128,7 @@ describe("a run that was cut goes on", () => {
     saved("another-in-between", async (t) => {
       t.onCode = () => other(t);
       expect(await t.run()).toBe(1);
-      expect(t.text.replace(/\s+/g, " ")).toContain("The code that you just saved counts for nothing.");
+      expect(t.text.replace(/\s+/g, " ")).toContain("The code that you just saved counts for nothing: throw it away.");
       expect([t.codesShown, t.deployment()?.list?.size, t.loaded.size]).toEqual([1, 1, 0]);
     }));
 });
@@ -148,6 +149,7 @@ describe("a computer that is set up", () => {
     ["Claude's part is gone", (t) => void [...t.fs.files.keys()].filter((f) => f.startsWith(ACP_DIR)).forEach((f) => t.fs.files.delete(f))],
     ["config.json is gone", (t) => t.fs.files.delete(CONFIG)],
     ["the background program is off", (t) => t.loaded.clear()],
+    ["`lunafold daemon stop` stopped it", (t) => void (t.daemonStopped = true)],
     ["the line in the profile is gone", (t) => t.fs.writeSync(`${HOME}/.zprofile`, "")],
   ])("%s: it is put right without a word, and nothing else is touched", async (_name, damage) => {
     await saved("set-up", async (t) => {
@@ -219,20 +221,94 @@ describe("a computer that is set up", () => {
       expect(JSON.parse(t.fs.text(CONFIG) ?? "{}")).toMatchObject({ spaces: [{ path: `${HOME}/dev` }] });
     }));
 
-  it("this computer's key is gone, or its Keychain is locked", () =>
-    saved("key-gone", async (t) => {
+  it("this computer's key is gone: it gets another without a word, for its own key is in the list", () =>
+    saved("set-up", async (t) => {
       await t.run();
       const key = t.keychain.get("device-token") ?? "";
       t.keychain.clear();
-      const logins = t.cf.logins;
-      expect(await quiet(t)).toBe(1);
-      expect(t.cf.logins).toBe(logins);
-      // The way on works also without it.
-      const { text } = t;
-      expect(await t.run("init", "--recover")).toBe(0);
+      const calls = [t.cf.logins, t.trustAsks.length];
+      expect(await quiet(t)).toBe(0);
       expect(t.keychain.get("device-token")).not.toBe(key);
-      t.text = text;
+      expect([t.cf.logins, t.trustAsks.length]).toEqual(calls);
+      whole(t);
     }));
+
+  it("its Keychain is locked: a stop that says where to go, and nothing is made anew or deleted", () =>
+    saved("key-locked", async (t) => {
+      await t.run();
+      const [key, files, logins] = [t.keychain.get("device-token"), t.fs.allText(), t.cf.logins];
+      t.wrong = "locked";
+      expect(await quiet(t)).toBe(1);
+      expect([t.keychain.get("device-token"), t.fs.allText(), t.cf.logins]).toEqual([key, files, logins]);
+      expect(t.text).not.toContain("--recover");
+    }));
+
+  it("its own key or its list is gone, on the computer that made the hub: it comes in as a new machine, and its files stay", () =>
+    saved("list-gone", async (t) => {
+      await t.run();
+      t.fs.writeSync(`${HOME}/dev/app/a.txt`, "mine");
+      const hub = t.deployment();
+      const old = hub?.devices.find((d) => d.kind === "laptop")?.deviceId ?? "";
+      t.wrong = "key";
+      expect(await quiet(t)).toBe(0);
+      expect([t.trustAsks.at(-1)?.call, t.codesShown, t.cf.deployCalls.length, hub?.bootstraps.length, hub?.list?.size]).toEqual(["join", 1, 1, 1, 2]);
+      const config = JSON.parse(t.fs.text(CONFIG) ?? "{}") as { deviceId: string; spaces: { path: string }[] };
+      expect(config.deviceId).not.toBe(old);
+      expect([config.spaces.map((s) => s.path), t.fs.text(`${HOME}/dev/app/a.txt`)]).toEqual([[`${HOME}/dev`], "mine"]);
+      expect(t.text).not.toContain("--recover");
+    }));
+
+  it("the same after an uninstall, which leaves the record: the join comes by itself, and not the command that is running", async () => {
+    await saved("list-gone-after-uninstall", async (t) => {
+      await t.run();
+      t.prompt.on(/^Remove /, true);
+      await t.run("uninstall");
+      t.wrong = "key";
+      expect(await t.run()).toBe(0);
+      expect([t.trustAsks.at(-1)?.call, t.cf.workers.size, t.cf.deployCalls.length, t.loaded.size]).toEqual(["join", 1, 1, 1]);
+    });
+  });
+
+  it("a copy of a computer that goes on beside it: one sentence says so, it joins, and the other one keeps its place", () =>
+    saved("copied", async (t) => {
+      await t.run();
+      const hub = t.deployment();
+      const other = hub?.devices.find((d) => d.kind === "laptop");
+      const token = other?.token;
+      t.keychain.set("device-token", token ?? "");
+      t.fs.writeSync(`${HOME}/dev/app/a.txt`, "mine");
+      t.wrong = "copied";
+      expect(await quiet(t)).toBe(0);
+      expect([other?.revoked, other?.token, hub?.list?.has(other?.deviceId ?? "")]).toEqual([false, token, true]);
+      const config = JSON.parse(t.fs.text(CONFIG) ?? "{}") as { deviceId: string; spaces: { path: string }[] };
+      expect(config.deviceId).not.toBe(other?.deviceId);
+      expect([config.spaces.map((s) => s.path), t.fs.text(`${HOME}/dev/app/a.txt`)]).toEqual([[`${HOME}/dev`], "mine"]);
+    }));
+
+  it("a copy whose other one was given away is simply that computer: its program, which had stopped, starts again", () =>
+    saved("set-up", async (t) => {
+      await t.run();
+      const starts = t.launchdBootstraps;
+      // It runs, and the hub does not see it.
+      let seen = false;
+      t.online = () => seen;
+      const { loaded } = t;
+      const add = loaded.add.bind(loaded);
+      loaded.add = (label) => ((seen = true), add(label));
+      expect(await quiet(t)).toBe(0);
+      expect([t.launchdBootstraps, t.trustAsks.length]).toEqual([starts + 1, 1]);
+    }));
+
+  it("a hub that answers, and a program that cannot ask it: a stop that names the doctor, no upload and no join", async () => {
+    await saved("hub-unasked", async (t) => {
+      await t.run();
+      const { client } = t.router;
+      t.router.client = (url) => ({ ...client.call(t.router, url), status: async () => Promise.reject(new Error("no answer")) });
+      const before = t.fs.allText();
+      expect(await quiet(t)).toBe(1);
+      expect([t.cf.deployCalls.length, t.trustAsks.length, t.fs.allText()]).toEqual([1, 1, before]);
+    });
+  });
 
   it("the hub's page has no passkey any more: that is the page's own, and this computer is as it was", () =>
     saved("set-up", async (t) => {

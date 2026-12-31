@@ -178,7 +178,7 @@ describe("own Linux machine", () => {
     await w.init(BOX);
     const out = w.output();
     expect(out).not.toContain("Own machine installed");
-    expect(out).toContain("! The machine on me@box is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain("! The machine on me@box is not online after 2 minutes: your hub has not heard from it yet.");
     expect(out).toContain(
       "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) " +
         `and fix what its last lines say. Most often the server cannot reach ${w.hubUrl} over HTTPS (port 443 out).`,
@@ -196,7 +196,7 @@ describe("own Linux machine", () => {
   });
 
   // trust.md §17: a server is in the list only by a yes, and its keys stand in the list.
-  it("says once that the server gets files after a yes, and reads no key of it", async () => {
+  it("says once that the server gets files after a yes", async () => {
     const w = new World();
     await w.init(BOX);
     const says = "Own machine gets your files after your yes. Run `npx lunafold add me@box`.";
@@ -205,7 +205,7 @@ describe("own Linux machine", () => {
     w.publish("1.2.4");
     await w.init();
     expect(w.out.slice(from).join("\n")).not.toContain(says);
-    expect([w.valuesTrusted, w.deployment()?.list?.size, w.status]).toEqual([[], 1, 0]);
+    expect([w.deployment()?.list?.size, w.status]).toEqual([1, 0]);
   });
 
   // trust.md §10.2: a hub with a list gives no code that lets a machine in.
@@ -218,11 +218,10 @@ describe("own Linux machine", () => {
     expect(w.output().split("Run `npx lunafold add me@box`.")).toHaveLength(3);
   });
 
-  it("reads no key where the owner ran the line himself", async () => {
+  it("opens no way for big files where the owner ran the line himself", async () => {
     const w = new World();
     await w.init(LINE);
     expect(w.out).toContain("ok Own machine installed and online.");
-    expect(w.valuesTrusted).toEqual([]);
     expect(w.dataWays).toEqual([]);
   });
 
@@ -303,7 +302,7 @@ describe("own Linux machine", () => {
     await w.init(LINE);
     const out = w.output();
     expect(out).not.toContain("Own machine installed");
-    expect(out).toContain("! The machine is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain("! The machine is not online after 2 minutes: your hub has not heard from it yet.");
     expect(out).toContain("The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;");
   });
 
@@ -320,7 +319,7 @@ describe("own Linux machine", () => {
     w.router.ownMachineState = "offline";
     await w.init();
     expect(w.output()).not.toContain("Own machine updated to " + w.digests.image.reference);
-    expect(w.output()).toContain("! The machine on me@box is not online after 2 minutes: the router shows it offline.");
+    expect(w.output()).toContain("! The machine on me@box is not online after 2 minutes: your hub shows it offline.");
     expect((w.state().own as Record<string, unknown>).onlineAt).toBeUndefined();
   });
 

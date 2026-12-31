@@ -131,11 +131,14 @@ describe("a new computer", () => {
     const w = new JoinWorld();
     expect(await w.join(["my-workspace"])).toBe(0);
     const [files, asked] = [w.fs.allText(), w.hub1.asked.length];
-    w.keychain.delete("device-token");
+    w.wrong = "locked";
+    expect(await w.join(["my-workspace"])).toBe(1);
+    expect(w.said).toContain("Fix: open Keychain Access and unlock the keychain `login`. Did you get a new password for your Mac? Unlock it with the old one. Then run the same command again.");
+    w.env = { ...w.env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" };
     expect(await w.join(["my-workspace"])).toBe(1);
     expect(w.said).toContain("The key of this Mac for your hub cannot be read.");
     expect(w.said).toContain("Fix: run the same command again in a terminal window on this computer itself.");
-    expect(w.said).toContain("take Lunafold off this computer, then join again: `npx lunafold uninstall`");
+    expect(w.said).not.toContain("uninstall");
     expect(w.said).toContain("Nothing was changed.");
     expect(w.hub1.asked).toHaveLength(asked);
     expect(w.fs.allText()).toBe(files);
@@ -155,7 +158,7 @@ describe("the last lines", () => {
 
   it.each([0, 10_000])("say Full moon once the hub sees this computer, %i ms after its program was started", async (takes) => {
     const w = await ending(takes);
-    expect(w.said).toContain("Full moon: this computer is in dev. ~/dev is still downloading (20 MB). It goes on by itself. Your other computers can run commands here. Next: `cd ~/dev` and go on where you stopped.");
+    expect(w.said).toContain("Full moon: this computer is in dev. ~/dev is still downloading (20 MB). It goes on by itself. Your other computers can run commands here. In a new terminal window: `lunafold status` Next: `cd ~/dev` and go on where you stopped.");
     expect(w.said).not.toContain("Almost full");
   });
 
@@ -514,7 +517,7 @@ describe("a computer that is set up", () => {
     expect(w.config().spaces).toMatchObject([{ path: `${DEV}-2` }]);
   });
 
-  it("made a hub of its own, was taken off and joins another one: the folder of the first stays its own", async () => {
+  it.each([true, false])("made a hub of its own, was taken off and joins another one: the person says whether the folder of the first comes in (%s)", async (yes) => {
     const w = new JoinWorld();
     await w.join(["my-workspace"]);
     await takeOff(w);
@@ -522,8 +525,10 @@ describe("a computer that is set up", () => {
     const record = w.state() as { bootstrap: { deploymentId: string } };
     record.bootstrap.deploymentId = "dep_01m9zn3d1c0000000000000009";
     w.fs.writeSync(`${HOME}/.lunafold/setup-state.json`, JSON.stringify(record));
+    w.prompt.on(/^Use ~\/dev again/, yes);
     expect(await w.join(["my-workspace"])).toBe(0);
-    expect(w.config().spaces).toMatchObject([{ path: `${DEV}-2` }]);
+    expect(w.config().spaces).toMatchObject([{ path: yes ? DEV : `${DEV}-2` }]);
+    expect(w.fs.text(`${DEV}/a.txt`)).toBe("of the first hub");
   });
 
   it("made a hub of its own and never finished: init goes on with that", async () => {
@@ -549,6 +554,70 @@ describe("a computer that is set up", () => {
 });
 
 describe("init on a computer that joined", () => {
+  it("whose key is gone gets another by itself, and nobody is asked", async () => {
+    const w = new JoinWorld();
+    await w.join(["my-workspace"]);
+    const [it] = w.hub1.joined();
+    w.keychain.clear();
+    await w.init();
+    expect(w.output()).toContain("Lunafold is set up here");
+    expect([w.hub1.joined().length, w.hub1.joined()[0]?.id, w.hub1.yeses, w.keychain.get("device-token")]).toEqual([1, it?.id, 1, it?.token]);
+  });
+
+  it.each(["key", "copied"] as const)("that lost its own key, or is a copy (%s), comes in as a new machine with one yes, also cut anywhere, and the old one keeps its place", async (wrong) => {
+    const begin = async () => {
+      const w = new JoinWorld();
+      await w.join(["my-workspace"]);
+      w.fs.writeSync(`${DEV}/a.txt`, "mine");
+      w.wrong = wrong;
+      return w;
+    };
+    const ends = (w: JoinWorld, at: string) => {
+      const [old, it, ...more] = w.hub1.joined();
+      expect([more.length, old?.revoked, w.config().deviceId === it?.id, old?.id === it?.id], at).toEqual([0, false, true, false]);
+      expect([w.fs.text(`${DEV}/a.txt`), w.config().spaces.map((s) => s.path), w.loaded.size], at).toEqual(["mine", [DEV], 1]);
+      expect(w.hub1.yeses, at).toBe(2);
+      w.noSecrets();
+    };
+    const whole = await begin();
+    await whole.init();
+    expect(whole.output()).toContain(wrong === "copied" ? "Another computer with this one's key is connected as MacBook-Air. This Mac joins as a computer of its own, and the other one stays as it is." : "It joins again.");
+    ends(whole, "whole");
+    // The same through the other name of the command, killed at each call that leaves setup.
+    const other = await begin();
+    expect(await other.join([])).toBe(0);
+    ends(other, "join");
+    const calls = other.outs;
+    for (const [i, call] of calls.entries()) {
+      if (!/^(?:lunafold|launchd|wrangler|look)\./.test(call)) continue;
+      const w = await begin();
+      await w.join([], { cut: { at: i + 1, after: true } });
+      await w.init();
+      ends(w, `cut after ${call}`);
+    }
+  });
+
+  it("whose hub is gone for a long while: the sentence with both commands, and they lead to a new one", async () => {
+    const w = new JoinWorld();
+    await w.join(["my-workspace"]);
+    w.fs.writeSync(`${DEV}/a.txt`, "mine");
+    w.wrong = "gone";
+    await expect(w.init()).rejects.toMatchObject({
+      code: "hub_gone",
+      message: `Your hub does not answer at its address any more: https://${HOST}`,
+      hint: "if you deleted it at Cloudflare: `npx lunafold uninstall`, then `npx lunafold`. Your files stay.",
+    });
+    expect(await w.join([])).toBe(1);
+    expect(w.said).toContain("Your hub does not answer at its address any more");
+    expect([w.cf.deployCalls.length, w.fs.text(`${DEV}/a.txt`)]).toEqual([0, "mine"]);
+    w.cf.workers.clear();
+    await takeOff(w);
+    w.wrong = null;
+    // No hub is made in an account by itself: the person hears that there is none, with the command that makes one.
+    await expect(w.init()).rejects.toMatchObject({ code: "hub_not_found", hint: expect.stringContaining("`npx lunafold init`") });
+    expect(w.state().joined).toBeUndefined();
+  });
+
   it("that was removed on another one joins again in the same run, by one yes, and its files stay", async () => {
     const w = new JoinWorld();
     await w.join(["my-workspace"]);
@@ -614,6 +683,30 @@ describe("what comes to the new computer (state.md §13.8)", () => {
     script.prompt.interactive = false;
     expect(await script.join(["my-workspace"])).toBe(0);
     expect([...piped.exec.ran, ...script.exec.ran]).toEqual([]);
+  });
+});
+
+describe("before its program starts", () => {
+  it("a Mac says what macOS asks, only where the folder lies below one of its three", async () => {
+    const line = "macOS asks now if Lunafold may open your Documents folder. Choose Allow, or nothing syncs.";
+    for (const [place, says] of [["Documents/GitHub", true], ["dev", false], ["Documents-2/dev", false]] as const) {
+      const w = new JoinWorld();
+      w.hub1.place = place;
+      expect(await w.join([])).toBe(0);
+      expect([w.said.includes(line), w.said.indexOf("macOS asks") < w.said.indexOf("Lunafold runs on this computer now")], place).toEqual([says, true]);
+    }
+  });
+
+  it("Linux says how many folders it watches, of the files that come as of those that are there", async () => {
+    for (const [files, says] of [[412_000, true], [900, false]] as const) {
+      const w = new JoinWorld();
+      new LinuxPc(w);
+      w.hub1.files = files;
+      w.fs.writeSync("/proc/sys/fs/inotify/max_user_watches", "8192\n");
+      expect(await w.join([])).toBe(0);
+      expect(w.said.includes("This computer watches 8,192 folders at most, and ~/dev gets 412,000 files. If they lie in more folders than that, some changes show up late."), `${files}`).toBe(says);
+      expect(w.said.includes("fs.inotify.max_user_watches=524288"), `${files}`).toBe(says);
+    }
   });
 });
 

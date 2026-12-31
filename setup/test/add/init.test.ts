@@ -275,12 +275,12 @@ it.each(MUTE)("%s, a server that never reached the hub is not online because ano
     hub.router.ownMachineState = "not_configured";
   });
   expect(w.output()).not.toMatch(/and online|Setup cannot tell/);
-  expect(w.output()).toContain("is not online after 2 minutes: the router has not seen it enroll.");
+  expect(w.output()).toContain("is not online after 2 minutes: your hub has not heard from it yet.");
   expect(record(w).own).not.toHaveProperty("deviceId");
   // Later nothing can be on its way in any more: a run says so at once, and takes no other one either.
   w.out.length = 0;
   expect(await took(w)).toBeLessThan(10);
-  const [where, todo] = argv.includes(B) ? [`the machine on ${B}`, `run \`npx lunafold add ${B}\`, which asks that server`] : ["the machine", "look at your dashboard, which shows whether it is online"];
+  const [where, todo] = argv.includes(B) ? [`the machine on ${B}`, `run \`npx lunafold add ${B}\`, which asks that server`] : ["the machine", "run `lunafold machines`, which shows whether it is online"];
   expect(w.output()).toContain(`Setup cannot tell which server of your hub is ${where}.\nThe one thing to do: ${todo}.`);
   expect(record(w).own).not.toHaveProperty("deviceId");
   // It came in since.

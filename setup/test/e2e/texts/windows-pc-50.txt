@@ -21,6 +21,8 @@
     is in your list of machines.
   ✓ Your files fit: 12 projects, 2.1 GB of 3.0
     GB.
+    What Git ignores, such as node_modules,
+    stays on this computer.
 
   ○ ◔ ◑ ●  Full moon: setup is done.
   Added here: a program in the background, hooks
@@ -30,5 +32,8 @@
   While this PC sleeps they cannot. Set it to
   never sleep while plugged in: Settings,
   System, Power.
+  Let Claude Code use your other machines:
+  `claude mcp add --scope user lunafold -- C:\Users\owner\.lunafold\bin\lunafold.exe mcp`
+  In a new terminal window: `lunafold status`
   Next: type `claude` here and ask something.
   Your dashboard shows the reply.

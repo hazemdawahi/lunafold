@@ -44,12 +44,19 @@ describe("the tables of machine.md", () => {
     }
   });
 
-  it("give every system without apt-get the command for Docker", () => {
-    const rows = table("Family", "Names", "Command");
-    for (const [family, , command] of rows) {
+  it("give every system the command for Docker", () => {
+    const apt = "`sudo apt-get update && sudo apt-get install -y docker.io`"; // awake, install.sh does it itself
+    expect(machineMd).toContain(apt);
+    for (const [family, , command] of [["`apt`", "", apt], ...table("Family", "Names", "Command")] as string[][]) {
       const answer = look({ family: bare(family), outcome: "docker_by_hand" });
       if (answer === null) throw new Error(`${family} is no answer`);
       expect(outcomeOf(answer, "docker_by_hand").command, family).toBe(bare(command));
+      // One that stands still is started, not installed (§6.4).
+      const stopped = look({ family: bare(family), docker: "stopped", outcome: "docker_by_hand" });
+      const start = stopped && outcomeOf(stopped, "docker_by_hand");
+      expect(start?.line, family).toBe("Docker is here but does not run. This starts it:");
+      expect(machineMd.replace(/\n\s+/g, " "), family).toContain(`\`${start?.command}\``);
+      expect(start?.command?.includes("rc-service"), family).toBe(bare(family) === "alpine");
     }
   });
 
@@ -123,7 +130,7 @@ it("asks for one agreement of at most forty words, whatever is agreed to", async
   }
 });
 
-it("asks for the folder alone where the server itself does not change, and nobody where the hub has it with that yes", async () => {
+it("leaves the folder to the program's question where the server itself does not change, and nobody is asked where the hub has it with that yes", async () => {
   for (const facts of [
     { docker: "ok", container: "none" },
     { docker: "sudo", container: "older", files: "yes", volumes: "yes" },
@@ -133,13 +140,13 @@ it("asks for the folder alone where the server itself does not change, and nobod
     const w = new World();
     Object.assign(w.server.facts, facts);
     expect(await w.add()).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask")).toEqual([{ kind: "ask", text: SAYS.agree_again, answer: "(Enter)" }]);
+    expect([w.events.filter((e) => e.kind === "ask"), w.hub.yeses]).toEqual([[], 1]);
     const again = new World();
     Object.assign(again.server.facts, { files: "yes", volumes: "yes", who: "connected", device: "dev_1" }, facts);
     if (facts.docker === "refused") again.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_1" }, done: {} };
     again.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
     expect(await again.add()).toBe(0);
-    expect(again.events.filter((e) => e.kind === "ask")).toEqual([]);
+    expect([again.events.filter((e) => e.kind === "ask"), again.hub.yeses]).toEqual([[], 0]);
   }
 });
 

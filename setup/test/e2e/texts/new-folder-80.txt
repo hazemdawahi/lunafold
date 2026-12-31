@@ -3,8 +3,9 @@
 
   ✓ This Mac: macOS 26.1, Apple silicon
   ✓ Claude Code, signed in
-  ✓ Your folder: ~/my-workspace, a new folder. Put your projects
-    in it. Another folder? Press f
+  ✓ Your folder: ~/my-workspace, a new folder, unless you have a
+    workspace already. Put your projects in it.
+    Another folder? Press f
 
   ◔ 1 of 2  Cloudflare
     Your hub runs in your own account there. Your browser opens
@@ -22,5 +23,6 @@
   and one line in ~/.zprofile. `npx lunafold uninstall` removes
   them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: run `cd ~/my-workspace`, type `claude` and ask something.
   Your dashboard shows the reply.

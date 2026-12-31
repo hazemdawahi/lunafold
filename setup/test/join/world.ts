@@ -67,6 +67,7 @@ export class Hub {
   /** How long a computer's program needs until the hub shows it online. Infinity: it never connects. */
   helloTakes = 0;
   space = { name: "my-workspace", totalBytes: 1.3e9 };
+  files = 900;
   place: string | null = "dev";
   /** What the person does each time that the program asks, in order; after them `yes`. */
   answers: Answer[] = [];
@@ -93,7 +94,9 @@ export class Hub {
   trustJoin(asks: Asks): TrustAnswer {
     this.asked.push(structuredClone(asks));
     if (asks.host !== HOST || this.is !== "new") return SILENT;
-    const key = this.w.dayKey();
+    // A copy, and one whose key is gone, make new keys.
+    const key = this.w.dayKey(this.w.wrong === "copied" || this.w.wrong === "key");
+    this.w.wrong = null;
     let c = this.computers.find((one) => one.day === key && !one.revoked);
     if (c === undefined) {
       const proof = sha(asks.accountProof);
@@ -132,6 +135,15 @@ export class Hub {
     }) as TrustAnswer;
   }
 
+  /** A computer whose token is gone signs for another with its own key. */
+  signed(day: string): string | undefined {
+    const c = this.computers.find((one) => one.day === day && !one.revoked);
+    if (c === undefined) return undefined;
+    c.token = `lfd_${createHash("sha256").update(`token ${++this.n}`).digest("base64url")}`;
+    this.w.keychain.set("device-token", c.token);
+    return c.token;
+  }
+
   client(url: string): RouterClient {
     const reach = (call: string) => {
       this.before(call);
@@ -150,7 +162,7 @@ export class Hub {
         known(token);
         const online = (c: Computer) => c.hello && this.w.t >= (c.helloAt ?? 0);
         const devices = this.computers.filter((c) => !c.revoked).map((c) => ({ deviceId: c.id, name: c.name, presence: online(c) ? "online" : "offline" }));
-        return { deploymentId: id("dep", 1), devices, spaces: [{ spaceId: id("spc", 1), name: this.space.name }] };
+        return { deploymentId: id("dep", 1), devices, spaces: [{ spaceId: id("spc", 1), name: this.space.name, trackedFiles: this.files }] };
       },
       health: async () => {
         try {
@@ -258,8 +270,9 @@ export class JoinWorld extends World {
         },
         room: async (_bin, folder) => w.roomOf(folder),
         hub: async () => {
-          const token = w.keychain.get("device-token");
-          if (token === undefined) return "no_key";
+          if (w.wrong !== null) return w.answers();
+          const token = w.keychain.get("device-token") ?? hub.signed(w.dayKey());
+          if (token === undefined) return "refused";
           // On Linux another program starts it.
           if (w.online()) w.greets();
           return hub.client(`https://${w.record().router?.host}`).status(token).catch((e: ApiError) => (e.status === 401 ? "refused" : null));

@@ -24,7 +24,8 @@ there that these pages call your hub.
 - [Run a command on another machine](https://lunafold-snowy.vercel.app/docs/jobs.md): close the laptop, and get the results.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what comes along, what stays, and how to keep a project private.
 - [Use your .env values](https://lunafold-snowy.vercel.app/docs/env-files.md): on your computers, and on a server after your yes.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): give your agent the tools, and what it may do.
+- [Use it from your agent](https://lunafold-snowy.vercel.app/docs/your-agent.md): one line for Claude Code or Codex, also in T3 Code.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what an agent should know, and what it may do.
 
 ## When something happens
 

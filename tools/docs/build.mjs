@@ -48,7 +48,7 @@ const LOST = `${TOOLS}/404.md`; // it becomes site/404.html
 // The files of this folder that a browser loads, from site/docs/. Each comes after those whose address it holds.
 const SERVED = ['search.js', 'docs.js', 'docs.css'];
 // The place of a page that the map does not list: the reading order of the map.
-const ORDER = ['setup', 'computers', 'servers', 'jobs', 'what-syncs', 'env-files', 'for-coding-agents', 'recovery', 'remove-a-machine',
+const ORDER = ['setup', 'computers', 'servers', 'jobs', 'what-syncs', 'env-files', 'your-agent', 'for-coding-agents', 'recovery', 'remove-a-machine',
   'troubleshooting', 'costs', 'security', 'cli', 'early-version'];
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|avif)$/i;
 const OTHER_SITE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;

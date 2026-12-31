@@ -7,7 +7,6 @@ import { GPU_LOOK } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { screenOf } from "../../src/add/main.ts";
 import { run } from "../../src/add/run.ts";
-import { SAYS } from "../../src/add/words.ts";
 import { consoleOutput } from "../../src/io/output.ts";
 import type { Prompter, TrustNo } from "../../src/io/types.ts";
 import { lay, lookOf } from "../../src/ui/look.ts";
@@ -214,12 +213,12 @@ export class Server {
     return lines;
   }
 
-  /** `lunafold runner keys`. One that was let go of has made new ones. */
-  runnerKeys(): string {
+  /** `lunafold runner keys`. One that was let go of has made new ones; `--new` makes them anyway. */
+  runnerKeys(renew = false): string {
     this.settle();
     if (this.facts.container !== "running" || this.slow-- > 0) return "";
     if (this.keys !== null) return this.keys;
-    if (this.day === "" || this.facts.who === "refused") {
+    if (this.day === "" || this.facts.who === "refused" || renew) {
       this.day = `day-${++this.#world.hub.days}`;
       this.had = false;
     }
@@ -249,6 +248,8 @@ export class Hub {
   days = 0;
   /** What a server gets; not set by a program from before the yes to it. */
   folder: AddHubAnswer["folder"] = { projects: 31, bytes: 2_100_000_000 };
+  /** The keys of servers that this computer removed. */
+  readonly dropped = new Set<string>();
   /** What the program was asked about a server, in the order of the asks, and how often the owner had to answer. */
   asks: ServerAsks[] = [];
   yeses = 0;
@@ -311,6 +312,7 @@ export class Hub {
   trust(asks: ServerAsks, yes: boolean, files: boolean): ServerTrusted | TrustNo {
     this.asks.push(asks);
     const { day, hostname } = asks.server as { day: string; hostname: string };
+    if (this.dropped.has(day)) return { ok: false, code: "dropped", what: `${hostname} was removed here and has not heard of it yet. It was not added` };
     let server = this.servers.find((s) => this.list.get(s.deviceId) === day);
     if (server === undefined) {
       this.yeses++;
@@ -482,9 +484,7 @@ export class World {
       ask: async (question, hidden) => {
         await this.#next("ask");
         clock.time += 5_000;
-        // Where the server itself does not change, the folder is the one thing he is asked about: Enter, where a test says nothing.
-        const folder = question === SAYS.agree_again && this.events.at(-1)?.text.includes(" gets all your projects (");
-        const answer = this.answers.length === 0 && folder ? "" : this.answers.shift();
+        const answer = this.answers.shift();
         if (answer === undefined) throw new Error(`nobody answers: ${question}`);
         this.events.push({ kind: "ask", text: question, answer: answer === null ? "(end)" : hidden ? "(hidden)" : answer || "(Enter)" });
         return answer;
@@ -547,7 +547,7 @@ export class World {
       }
       const input = terminal ? (server.trustFile ?? "") : stdin;
       if (asked === "trust") server.trustFile = null;
-      const said = asked === "keys" ? server.runnerKeys() : server.runnerTrust(input);
+      const said = asked === "keys" ? server.runnerKeys(command.includes("runner keys --new")) : server.runnerTrust(input);
       if (said !== "") onOutput?.(terminal ? said.replaceAll("\n", "\r\n") : `Welcome to Ubuntu!\n${said}`);
       return { status: said === "" ? 1 : 0, errors: "" };
     }

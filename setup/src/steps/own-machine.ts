@@ -435,19 +435,19 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
   const reach = `the server cannot reach ${routerUrl(ctx)} over HTTPS (port 443 out)`;
   const later = `It comes online by itself once it can${codeExpiresAt !== undefined ? ` (its enrollment code works until ${fmtTime(codeExpiresAt)})` : ""}; \`npx lunafold init\` looks again.`;
   if (unclear) {
-    const todo = own.host === undefined ? "look at your dashboard, which shows whether it is online" : `run \`npx lunafold add ${own.host}\`, which asks that server`;
+    const todo = own.host === undefined ? "run `lunafold machines`, which shows whether it is online" : `run \`npx lunafold add ${own.host}\`, which asks that server`;
     io.out.warn(`Setup cannot tell which server of your hub is ${where}.\nThe one thing to do: ${todo}.`);
     return false;
   }
   if (status === null) {
     io.out.warn(
-      `Setup could not ask your router whether ${where} is online.\n` +
-        `The one thing to do: look at the web page, or run \`lunafold machine\`, in a minute; if it is not online, run ${logs} on the server.`,
+      `Setup could not ask your hub whether ${where} is online.\n` +
+        `The one thing to do: run \`lunafold machines\` in a minute; if it is not online, run ${logs} on the server.`,
     );
     return false;
   }
-  const shows = seen === undefined ? "has not seen it enroll" : `shows it ${seen.state}`;
-  const first = `${where[0]?.toUpperCase()}${where.slice(1)} is not online after ${minutes}: the router ${shows}.`;
+  const shows = seen === undefined ? "has not heard from it yet" : `shows it ${seen.state}`;
+  const first = `${where[0]?.toUpperCase()}${where.slice(1)} is not online after ${minutes}: your hub ${shows}.`;
   // Setup cannot see how the pasted line ended on the server; over SSH it saw install.sh finish.
   const todo =
     own.mode === "oneliner"

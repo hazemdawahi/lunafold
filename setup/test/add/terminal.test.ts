@@ -154,7 +154,7 @@ describe("what is older or not there yet: one line, one command, and no ssh befo
 });
 
 it("stops where the hub has no room for one more server, before any change there", () => {
-  hubSays(1, { hub: HUB, connects: [], servers: Array.from({ length: 16 }, (_, n) => ({ deviceId: `dev_9${n}`, name: `attic ${n}`, state: "ready" })) });
+  hubSays(1, { hub: HUB, connects: [], folder: { projects: 31, bytes: 2_100_000_000 }, servers: Array.from({ length: 16 }, (_, n) => ({ deviceId: `dev_9${n}`, name: `attic ${n}`, state: "ready" })) });
   const { status, stderr } = piped(["sam@build-box", "--yes", ...FROM]);
   expect(status).toBe(1);
   expect(stderr).toBe("  × Your hub did not take this server: it has 16 servers. Remove one first.\n");
@@ -188,7 +188,7 @@ it("without sessions of our own it knows no --key and opens no sign-in, also for
   expect(calls("lunafold")).toEqual([]);
   const { status, stdout, stderr } = piped(["sam@build-box", "--yes", ...FROM], env);
   expect([status, stderr]).toEqual([0, ""]);
-  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n$/);
+  expect(stdout).toMatch(/Full moon: build-box is connected, in \d+ s\.\n {2}Your projects are on their way there\.\n {2}To see all your computers and servers:\n +`?lunafold machines`?\n$/);
   expect(stdout).not.toMatch(/sign|session|reply|Claude/i);
   expect(calls("lunafold").filter((call) => call.startsWith("agent"))).toEqual([]);
   expect(JSON.parse(read(".lunafold/setup-state.json")).own).not.toHaveProperty("signIn");
@@ -218,7 +218,7 @@ describe.skipIf(!python)("in a terminal", () => {
     expect(all).not.toMatch(/DAY|SEAL|LIST|dep_1/);
     const text = lines.join("\n");
     expect(text).toContain("  ✓ build-box is connected to your hub.\n\n  Sign in to Claude on build-box\n");
-    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}It is on your dashboard now\.\n {2}Your projects are on their way there\.\n/);
+    expect(text).toMatch(/\n {2}○ ● {2}Full moon: build-box is connected, in \d+ s\.\n {2}Your projects are on their way there\.\n {2}To see all your computers and servers:\n +`?lunafold machines`?\n/);
     expect(text).not.toMatch(/a few seconds|This takes/);
     clean();
     // One connection for all of it.

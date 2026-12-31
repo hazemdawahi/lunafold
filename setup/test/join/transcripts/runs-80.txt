@@ -12,7 +12,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -20,6 +21,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -37,7 +39,8 @@ $ npx lunafold join
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -45,6 +48,7 @@ $ npx lunafold join
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -62,7 +66,8 @@ $ npx lunafold join "My Workspace"
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -70,6 +75,7 @@ $ npx lunafold join "My Workspace"
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -87,7 +93,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Lunafold runs on this computer now, and starts by itself.
   ! Claude Code is not signed in yet. Its own sign-in opens here
     now.
@@ -97,6 +104,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -114,7 +122,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
     Claude Code is not here yet. Install it
     (https://code.claude.com/docs/en/quickstart): Lunafold finds
     it by itself.
@@ -124,6 +133,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -141,7 +151,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Pro 2 in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -149,6 +160,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -168,7 +180,8 @@ $ npx lunafold join my-workspace
   ✓ This computer is MacBook-Air in my-workspace.
     ~/dev has files already, and they stay as they are. Your
     workspace goes to ~/dev-2.
-  ✓ Your folder is ~/dev-2. Your files download in the background.
+  ✓ Your folder is ~/dev-2. Your files and conversations download
+    in the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -176,6 +189,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev-2 is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev-2` and go on where you stopped.
 (0)
 
@@ -193,8 +207,8 @@ $ npx lunafold join my-workspace --folder "~/My work"
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/My work. Your files download in the
-    background.
+  ✓ Your folder is ~/My work. Your files and conversations
+    download in the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -202,6 +216,7 @@ $ npx lunafold join my-workspace --folder "~/My work"
   ○ ●  Full moon: this computer is in my-workspace.
   ~/My work is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/'My work'` and go on where you stopped.
 (0)
 
@@ -219,7 +234,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Finishing: Your agent's part
@@ -231,6 +247,7 @@ $ npx lunafold join my-workspace
   ○ ◕  Almost full: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -248,7 +265,8 @@ $ npx lunafold join my-workspace --no-modify-path
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     To use the `lunafold` command, add this line to ~/.zprofile:
@@ -275,7 +293,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -299,7 +318,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in dev.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac
@@ -323,7 +343,8 @@ $ npx lunafold join my-workspace
     Looking for your hub
     Asking your hub
   ✓ This computer is MacBook-Air in my-workspace.
-  ✓ Your folder is ~/dev. Your files download in the background.
+  ✓ Your folder is ~/dev. Your files and conversations download in
+    the background.
   ✓ Claude Code, signed in
   ✓ Lunafold runs on this computer now, and starts by itself.
     Waiting for your hub to see this Mac

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../../src/context.ts";
 import { AGENT_PROFILES, type FirstLook, type FolderRefusal, type FolderSize, type FolderWhy, type LookFolder } from "../../src/contract.ts";
-import { type Chosen, chooseFolder, countFolders, firstLook, makeFolder, otherFolder } from "../../src/run/folder.ts";
+import { type Chosen, chooseFolder, countFolders, firstLook, makeFolder, otherFolder, sayMacAsks } from "../../src/run/folder.ts";
 import { HOME, World } from "../helpers/world.ts";
 
 /** `~/dev` in the fake home. */
@@ -74,7 +74,7 @@ describe("the folder that is linked, and its line", () => {
     ["at home, a used folder with one project in it", "~", answer([found("~/dev", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Your folder: ~/dev, 1 project. You work there most."],
     ["at home, a project with more of them in it", "~", answer([found("~/dev", "most_used", 12, "~/dev"), NEW], refused("home", "~")), "Your folder: ~/dev, 12 projects. You work there most."],
     ["at home, found by its name", "~", answer([found("~/code", "usual_name", 5), NEW], refused("home", "~")), "Your folder: ~/code, 5 projects."],
-    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
+    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Your folder: ~/my-workspace, a new folder, unless you have a workspace already. Put your projects in it."],
     ...(["home", "agent_settings", "hidden", "library", "whole", "temporary", "disk", "not_yours"] as const).map(
       (why): [string, string, FirstLook, string] => [`in one that may not be linked: ${why}`, "/x", answer([MOST, NEW], refused(why, "/x")), "Your folder: ~/dev, 2 projects. You work there most."],
     ),
@@ -119,7 +119,7 @@ describe("a folder in iCloud Drive", () => {
   it.each<[string, FirstLook, string, string]>([
     ["the next one", answer([here, found("~/dev", "most_used", 12, "~/dev/app"), NEW]), "~/dev", `Your folder: ~/dev, 12 projects. ${CLOUD}`],
     ["the next one that is not there", answer([here, found("~/Documents/site", "most_used", 1), found("~/code", "usual_name", 5), NEW]), "~/code", `Your folder: ~/code, 5 projects. ${CLOUD}`],
-    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Your folder: ~/my-workspace, a new folder. ${CLOUD}`],
+    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Your folder: ~/my-workspace, a new folder, unless you have a workspace already. ${CLOUD}`],
   ])("is not taken by itself: %s", async (_, look, path, line) => {
     const { w, ctx } = await run("~/Documents/app");
     w.icloud = [at("~/Documents")];
@@ -350,7 +350,7 @@ describe("without an answer of the first look", () => {
     ["the folder you are in", "~/dev", "Your folder: ~/dev."],
     ["a folder in Documents", "~/Documents/app", "Your folder: ~/Documents/app."],
     ...["~", "/", "/Users", "/srv/app", "~/.ssh", "~/.config/nvim", "~/.lunafold", "~/Library/Mail", "~/Documents", "~/Desktop", "~/Downloads", "~/apq"].map(
-      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
+      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Your folder: ~/my-workspace, a new folder, unless you have a workspace already. Put your projects in it."],
     ),
   ])("%s: %s", async (_, cwd, line) => {
     const { w, ctx } = await run(cwd);
@@ -432,5 +432,23 @@ describe("a new folder", () => {
     ctx.io.fs.mkdir = () => Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     expect(await stopOf(makeFolder(ctx, folder))).toEqual(["The folder ~/my-workspace could not be made.", NAME_IT]);
     expect([ctx.made?.size, ctx.state.folder?.made]).toEqual([0, undefined]);
+  });
+});
+
+describe("the question of macOS", () => {
+  it.each([
+    ["~/Documents", "darwin", "Documents"],
+    ["~/Documents/code/app", "darwin", "Documents"],
+    ["~/Desktop/dev", "darwin", "Desktop"],
+    ["~/Downloads/dev", "darwin", "Downloads"],
+    ["~/dev", "darwin", null],
+    ["~/dev/Documents", "darwin", null],
+    ["~/Documents-old", "darwin", null],
+    ["~/Documents/code", "linux", null],
+  ] as const)("%s on %s: %s", async (path, platform, name) => {
+    const { w, ctx } = await run("~/dev");
+    ctx.io.sys = { ...ctx.io.sys, platform };
+    sayMacAsks(ctx, at(path));
+    expect(w.out).toEqual(name === null ? [] : [`macOS asks now if Lunafold may open your ${name} folder. Choose Allow, or nothing syncs.`]);
   });
 });

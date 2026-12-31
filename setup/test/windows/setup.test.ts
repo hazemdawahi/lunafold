@@ -107,7 +107,9 @@ describe("the first run", () => {
       if (wsl) pc.wsl();
       pc.w.firstLook = lookOnPc(look([...agents]));
       await pc.w.init();
-      expect(pc.w.out.filter((line) => line.includes("WSL"))).toHaveLength(said ? 1 : 0);
+      const lines = pc.w.out.filter((line) => line.includes("WSL"));
+      expect(lines).toHaveLength(said ? 1 : 0);
+      if (said) expect(lines[0]).toMatch(/Lunafold does not sync folders in WSL\. Are your projects there\? Move them to a folder on this PC's own drive, such as C:\\Users\\\S+\\dev\./);
     }
   });
 });
@@ -348,7 +350,7 @@ describe("the uninstall", () => {
     expect(await stop(pc.w.uninstall(["--purge"]))).toMatchObject({
       code: "program_runs",
       message: "lunafold.exe still runs, so it is still here.",
-      hint: expect.stringContaining("or sign out of Windows and in again."),
+      hint: expect.stringMatching(/^close every agent .*or sign out of Windows and in again\./),
     });
     expect(pc.w.t - before).toBeGreaterThan(DEFAULTS.setupProgramsEndMs / 2);
     // All else is gone.
@@ -368,7 +370,7 @@ describe("the uninstall", () => {
     expect(await stop(pc.w.uninstall(["--purge"]))).toMatchObject({
       code: "program_runs",
       message: "train.py still runs on this PC.",
-      hint: "wait for it, or stop it: lunafold stop job_1. Then run the same command again.",
+      hint: "wait for it, or stop it: `lunafold stop job_1`. Then run the same command again.",
     });
     expect([home(pc), pc.outsideFiles(), pc.runs]).toEqual(before);
     expect(pc.w.prompt.asked).toEqual([]);

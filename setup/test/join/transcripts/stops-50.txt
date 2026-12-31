@@ -243,8 +243,8 @@ $ npx lunafold join my-workspace
     Asking your hub
   ✓ This computer is MacBook-Air in
     my-workspace.
-  ✓ Your folder is ~/dev. Your files download in
-    the background.
+  ✓ Your folder is ~/dev. Your files and
+    conversations download in the background.
   ✓ Claude Code, signed in
   × Lunafold did not start in the background.
     Why: Bootstrap failed: 5: Input/output error

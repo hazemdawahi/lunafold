@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs" aria-current="page">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -123,7 +124,7 @@ files or folders, each with its own <code>--results</code>. <a href="/docs/what-
 Did you forget it? <code class="docs-wrap">lunafold run &quot;My PC&quot; <span>--results</span> checkpoints/ <span>--</span> echo</code> brings what&#39;s there.</p>
 <h2 id="ask-your-agent">Ask your agent <a class="docs-anchor" href="#ask-your-agent" aria-label="Link to this heading">#</a></h2>
 <p>Say &quot;Run the tests on gpu-box&quot; to Claude Code, Codex or any other agent. It types the same command, or uses
-<a href="/docs/for-coding-agents#give-your-agent-the-tools">Lunafold&#39;s MCP tools</a>.</p>
+<a href="/docs/your-agent">Lunafold&#39;s MCP tools</a>, which you add with one line.</p>
 <h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
 <ul>
 <li><strong>A job keeps the files it started with.</strong> Your later edits wait on that machine until it ends. A dev server that should

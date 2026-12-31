@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -121,14 +122,7 @@ node setup/scripts/from-source.mjs
 </ol>
 <p>Keep the <code>lunafold</code> folder: updates and the removal run from it. If setup stops, run its command again.</p>
 <h2 id="not-in-this-code-yet">Not in this code yet <a class="docs-anchor" href="#not-in-this-code-yet" aria-label="Link to this heading">#</a></h2>
-<ul>
-<li><strong>The recovery code, and the yes on another computer.</strong> Setup shows a QR code instead. Your phone makes a passkey with it,
-and lets new computers in.</li>
-<li><code>lunafold remove</code> and <code>lunafold yes</code>. To remove a machine, use <code>lunafold devices</code> and <code>lunafold devices revoke &lt;id&gt;</code>.</li>
-<li><code>lunafold history</code> and <code>lunafold restore</code>. Until then, older versions are on your hub&#39;s page.</li>
-<li><code>--results</code> and <code>--live</code> for <code>lunafold run</code>, and the promise that a job keeps the files it started with.</li>
-<li><strong>Servers.</strong> The server image that&#39;s published is older than this code and runs no commands.</li>
-</ul>
+<p><strong>Servers.</strong> The server image that&#39;s published is older than this code and runs no commands.</p>
 <p><code>lunafold help</code> shows what your build has. We tried Windows only on GitHub&#39;s machines, and no computer yet with a closed lid.</p>
 <h2 id="remove-it">Remove it <a class="docs-anchor" href="#remove-it" aria-label="Link to this heading">#</a></h2>
 <p>Run <code class="docs-wrap">node setup/dist/cli.js uninstall</code> in the <code>lunafold</code> folder. It also prints how you delete your hub.</p>

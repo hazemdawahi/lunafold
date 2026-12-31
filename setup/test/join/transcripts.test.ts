@@ -126,17 +126,29 @@ const alone: Case[] = [
   ...["it is in", "a run that was killed before the yes", "a run that was killed after it"].map((is) => named(again, is)),
 ];
 
-async function saved(cases: Case[], columns: number, sessions = true): Promise<string> {
-  let text = "";
-  for (const { is, argv = [], set, first = [], then, status = 0 } of cases) {
+/** The launch position: what sleeps in this version sleeps here too (launch.md §2). */
+const killedAfter = "a run that was killed after it";
+const launch: Case[] = [
+  ...runs,
+  ...alone.filter((c) => !runs.includes(c) && c.is !== killedAfter),
+  { ...named(again, killedAfter), first: [{ cut: "launchd.bootstrap" }] }, // the hooks, where the other one is cut, sleep
+];
+
+async function saved(cases: Case[], columns: number, sessions = true, awake = true): Promise<string> {
+  const computer = (): JoinWorld => {
     const w = new JoinWorld();
     w.sessions = sessions;
+    if (!awake) delete w.env.LUNAFOLD_AWAKE;
+    return w;
+  };
+  let text = "";
+  for (const { is, argv = [], set, first = [], then, status = 0 } of cases) {
+    const w = computer();
     set?.(w);
     for (const run of first) {
       if (run.cut === undefined) await w.join(run.argv ?? ["my-workspace"]);
       else {
-        const twin = new JoinWorld();
-        twin.sessions = sessions;
+        const twin = computer();
         await twin.join(["my-workspace"]);
         const at = twin.outs.findIndex((call) => call.startsWith(run.cut ?? "")) + 1;
         expect(at, run.cut).toBeGreaterThan(0);
@@ -172,6 +184,11 @@ describe.each([80, 50])("the screens at %i columns", (columns) => {
     // But for the names of the cases, and the hooks, which every computer gets.
     const words = text.replace(/^== .*$/gm, "").replace(/\s+/g, " ").replaceAll("hooks for Claude Code", "");
     expect(words).not.toMatch(/Claude|session|reply|\bagent/i);
+  });
+  it("as a person of the launch gets them", async () => {
+    const text = await saved(launch, columns, false, false);
+    await expect(text).toMatchFileSnapshot(`transcripts/launch-${columns}.txt`);
+    expect(text.replace(/^== .*$/gm, "")).not.toMatch(/conversation|session|reply|hook|Claude|\bagent/i);
   });
 });
 

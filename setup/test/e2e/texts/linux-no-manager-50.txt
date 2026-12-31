@@ -23,12 +23,17 @@
     then confirm.
   ✓ Your recovery code is saved. This computer
     is in your list of machines.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0
+    GB.
+    What Git ignores, such as node_modules,
+    stays on this computer.
 
   ○ ◔ ◑ ●  Full moon: setup is done.
   Added here: a program in the background, hooks
   for Claude Code and two lines in ~/.bashrc.
   `npx lunafold uninstall` removes them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: type `claude` here and ask something.
   Your dashboard shows the reply.
   Lunafold starts here when you open a terminal,

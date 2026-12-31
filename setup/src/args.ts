@@ -55,7 +55,7 @@ export interface Options {
 export const usage = (sessions: boolean): string => `Usage:
   npx lunafold [init] [options]      set up this computer, or add it to the
                                      workspace you have (safe to run again)
-${HAS.join ? "  npx lunafold join [<workspace>]    add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold [add] <user@server>   add a server\n" : ""}  npx lunafold --recover             take your hub back; connect devices again
+${HAS.join ? "  npx lunafold join [<workspace>]    add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold [add] <user@server>   add a server\n" : ""}  npx lunafold --recover             take your hub back without your code
   npx lunafold init --new            make a second hub, separate from the first
 ${sessions ? "  npx lunafold init --adapter        install or repair only Claude's part here\n" : ""}  npx lunafold uninstall [--purge]   remove Lunafold from this computer
 

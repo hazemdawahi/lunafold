@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -97,7 +98,7 @@ under each failed check.</p>
 <div class="docs-code"><pre tabindex="0"><code class="language-sh">lunafold status
 lunafold doctor
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
-<p>Shell can&#39;t find <code>lunafold</code>? Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>.</p>
+<p>Shell can&#39;t find <code>lunafold</code>? Open a new terminal, or use <code>~/.lunafold/bin/lunafold</code>, on Windows in PowerShell.</p>
 <h2 id="something-doesnt-sync">Something doesn&#39;t sync <a class="docs-anchor" href="#something-doesnt-sync" aria-label="Link to this heading">#</a></h2>
 <div class="docs-table">
 <table>
@@ -124,7 +125,7 @@ rules.</p>
 <li><strong>The machine is off or asleep.</strong> Did Lunafold say that nothing was started? Wake it, and run the command again.</li>
 <li><strong>The files aren&#39;t there yet.</strong> Keep this computer on until Lunafold says that you can close it.</li>
 <li><strong>A server waits for your yes to the folder.</strong> Run <code>npx lunafold add user@server</code> again, and agree.</li>
-<li><strong>A server waits for your yes to <code>.env</code> values.</strong> Click Lunafold&#39;s notice, or run <code>lunafold yes</code>.</li>
+<li><strong>A server waits for your yes to <code>.env</code> values.</strong> Click Lunafold&#39;s icon, or run <code>lunafold yes</code>.</li>
 <li><strong>A tool or a package is missing there.</strong> Install it <a href="/docs/jobs#start-it">in front of your command</a>.</li>
 </ul>
 <h2 id="a-server-doesnt-answer">A server doesn&#39;t answer <a class="docs-anchor" href="#a-server-doesnt-answer" aria-label="Link to this heading">#</a></h2>

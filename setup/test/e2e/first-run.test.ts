@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, type FirstLook } from "../../src/contract.ts";
 import { ApiError } from "../../src/errors.ts";
+import { UNDER_AGENTS } from "../../src/io/agents.ts";
 import { runInit } from "../../src/steps/init.ts";
 import { at, atTheKey, CLAUDE, CLAUDE_OUT, CODEX, CODEX_OUT, DEV, found, look, NEW, sam } from "../helpers/sam.ts";
 import { saved } from "../helpers/saved.ts";
@@ -173,6 +174,25 @@ describe("nothing leaves before its time", () => {
     expect([w.status, w.loaded.size, w.cf.workers.size]).toEqual([0, 1, 2]);
   });
 
+  it("says what macOS asks right before its program starts, only for a folder that macOS guards", async () => {
+    const line = "macOS asks now if Lunafold may open your Documents folder. Choose Allow, or nothing syncs.";
+    for (const [folder, says] of [["~/Documents/GitHub", true], ["~/dev", false]] as const) {
+      const w = sam(undefined, { cwd: folder, seen: look([CLAUDE], [found(folder, "around", 2), NEW]) });
+      let started = -1;
+      const add = w.loaded.add.bind(w.loaded);
+      w.loaded.add = (label) => ((started = w.out.length), add(label));
+      await w.init();
+      const said = w.out.findIndex((l) => l.includes(line));
+      expect([said >= 0, started > said], folder).toEqual([says, true]);
+      // The next run finds it running, and nobody is asked again.
+      if (says) {
+        w.out = [];
+        await w.init();
+        expect(w.output()).not.toContain("macOS asks");
+      }
+    }
+  });
+
   it("nor before it when a run was cut there", async () => {
     const w = sam();
     w.onCode = () => {
@@ -196,10 +216,11 @@ describe("nothing leaves before its time", () => {
     expect([w.status, w.codesShown, w.cf.workers.size]).toEqual([0, 1, 1]);
   });
 
-  it("under an agent it says so before anything is made, with status 2", async () => {
+  it.each(UNDER_AGENTS)("under an agent, which sets %s, it says so before anything is made, with status 2", async (name) => {
     const w = sam();
-    w.env = { ...w.env, CLAUDECODE: "1" };
+    w.env = { ...w.env, [name]: "1" };
     await w.init();
+    expect(w.output()).toContain(`it looks like an agent's shell (${name} is set)`);
     expect(w.status).toBe(2);
     expect(w.output()).toContain("run `npx lunafold` in a terminal of your own. It shows your recovery code.");
     expect([w.cf.logins, w.cf.workers.size, w.trustAsks, w.fs.isDir(`${HOME}/.lunafold`)]).toEqual([0, 0, [], false]);

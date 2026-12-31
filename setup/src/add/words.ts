@@ -86,6 +86,7 @@ export type Outcome = keyof typeof OUTCOMES;
 
 /** How a system gets Docker where install.sh does not install it. */
 const FAMILIES: Record<string, string> = {
+  apt: "sudo apt-get update && sudo apt-get install -y docker.io",
   fedora: "sudo dnf install -y moby-engine && sudo systemctl enable --now docker",
   amazon: "sudo yum install -y docker && sudo systemctl enable --now docker",
   redhat:
@@ -101,6 +102,7 @@ const NOTES: Record<string, string> = {
   low_disk: "{disk} GB are free. That is enough to start, but little for big projects.",
   low_memory: "This server has {memory} GB of memory. Big jobs may need more.",
   sudo_password: "sudo on this server asks for your password.",
+  docker_at_boot: "Docker does not start with this server, so Lunafold is away after a restart. As root, systemctl enable docker changes that.",
 };
 
 /** How an install ended. */
@@ -119,9 +121,9 @@ export const ENDS = {
   image_failed: { line: "The download of Lunafold stopped: {reason}. Add the server again to go on." },
   files_failed: { line: "Lunafold cannot write its settings to {dir}: {reason}. Repair that, then add the server again." },
   start_failed: { line: "Lunafold did not start: {reason}. This shows more:", command: "sudo docker logs --tail 20 {container}" },
-  line_over: { line: "This line does not work any more. Your dashboard shows what is next." },
-  refused: { line: "This server was not let in. Your dashboard shows why." },
-  expired: { line: "The hour of this line is over. Make a new one on your dashboard." },
+  line_over: { line: "This line does not work any more. To add this server, type on your computer:", command: "npx lunafold add user@server" },
+  refused: { line: "This server was not let in. To try again, type on your computer:", command: "npx lunafold add user@server" },
+  expired: { line: "The hour of this line is over. To add this server, type on your computer:", command: "npx lunafold add user@server" },
   job_runs: {
     line: "A job runs or waits on this server, and an update would end it. Add the server again when it has ended. This shows your jobs, on your computer:",
     command: "lunafold jobs",
@@ -204,14 +206,12 @@ export const LEFT = {
 };
 
 export const SAYS = {
-  /** What a server gets, in numbers: the yes to it is asked for before anything is installed there. */
-  folder: "{name} gets all your projects ({projects}, {size}), without their .env values. Private projects stay where they are.",
   agree: "Press Enter to go on, or type ? to see every change.",
   agree_again: "Press Enter to go on, or type no to stop.",
   agree_driver: "Press Enter to go on, no to leave the GPU alone, or ? to see every change.",
   no_driver: "{name} is added without its GPU. To set that up later:",
   no_gpu: "{name} has no NVIDIA or AMD GPU.",
-  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there, and your dashboard shows how far it is.",
+  gpu_goes_on: "The GPU on {name} is not ready yet. Its setup goes on there. This shows how far it is:",
   docker_runs: "Docker runs on {name}.",
   connected: "{name} is connected to your hub.",
   /** A server that was made new and comes from another computer than before, or another one of that name. */
@@ -227,9 +227,13 @@ export const SAYS = {
   full_later: "{name} is connected.",
   nothing: "{name} is connected, and nothing is missing.",
   almost: "{name} is connected. One thing is left, the sign-in to {agent}. This opens it:",
-  next: "It is on your dashboard now.",
   projects: "Your projects are on their way there.",
+  /** Its command is LIST. */
+  next: "To see all your computers and servers:",
 };
+
+/** What lists the person's computers and servers, and how far the GPU of one is. */
+export const LIST = "lunafold machines";
 
 export type Values = Record<string, string | undefined>;
 
@@ -250,7 +254,7 @@ const ofServer = (look: Look | null): Values => ({
 /**
  * A row as it stands on the screen. Its command is one for the user of `address`: without `sudo` for root, and before
  * docker where Docker answers him. A command for the server (`there`) runs from the terminal that the owner is at; a link
- * and `lunafold jobs` are for this computer already.
+ * and Lunafold's own commands are for this computer already.
  */
 export function told(row: Row, values: Values, look: Look | null, there: boolean): Row {
   const all = { reason: "it gave no reason", ...ofServer(look), ...values };
@@ -259,12 +263,24 @@ export function told(row: Row, values: Values, look: Look | null, there: boolean
   let command = fill(row.command, all);
   if (look?.root === "yes") command = command.replaceAll("sudo ", "");
   else if (look?.docker === "ok") command = command.replaceAll("sudo docker", "docker");
-  return { line, command: there && !/^(https:\/\/|lunafold )/.test(command) ? `ssh -t ${values.address} '${command}'` : command };
+  return { line, command: there && !/^(https:\/\/|(npx )?lunafold )/.test(command) ? `ssh -t ${values.address} '${command}'` : command };
 }
 
+/** Docker is there and stands still, and nothing starts it but its owner. */
+export const DOCKER_START = {
+  line: "Docker is here but does not run. This starts it:",
+  command: "sudo systemctl enable --now docker",
+  alpine: "sudo rc-update add docker default && sudo rc-service docker start",
+};
+
 /** The row of an outcome; Docker by hand has the command of the server's own system. */
-export const outcomeOf = (look: Look, outcome: Outcome): Row & { next: string } =>
-  outcome === "docker_by_hand" ? { ...OUTCOMES[outcome], command: FAMILIES[look.family] ?? FAMILIES.other } : OUTCOMES[outcome];
+export function outcomeOf(look: Look, outcome: Outcome): Row & { next: string } {
+  const row = OUTCOMES[outcome];
+  if (outcome !== "docker_by_hand") return row;
+  const { line, command, alpine } = DOCKER_START;
+  if (look.docker === "stopped") return { ...row, line, command: look.family === "alpine" ? alpine : command };
+  return { ...row, command: FAMILIES[look.family] ?? FAMILIES.other };
+}
 
 /** "build-box: Ubuntu 24.04, 4 CPUs, 8 GB memory.", without what the server did not say. */
 export function serverLine(name: string, look: Look): string {

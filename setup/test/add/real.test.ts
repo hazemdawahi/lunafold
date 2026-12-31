@@ -30,7 +30,7 @@ const lunafold = (body: string) => standIn(join(home, ".lunafold", "bin", "lunaf
 
 function io(options: AddSetup["options"] = {}, root = join(home, "package")): AddIo {
   const screen = { terminal: false, line: () => undefined, wait: () => () => undefined, ask: async () => null, raw: () => undefined };
-  const env = { HOME: home, PATH: `${join(home, "bin")}:/usr/bin:/bin`, LUNAFOLD_SESSIONS: "on", ...SECRETS };
+  const env = { HOME: home, PATH: `${join(home, "bin")}:/usr/bin:/bin`, LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_SESSIONS: "on", ...SECRETS };
   return nodeAddIo({ interrupted: stop.signal, env, platform: process.platform, home, pid: process.pid, root, options }, screen);
 }
 

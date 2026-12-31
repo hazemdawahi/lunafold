@@ -15,7 +15,7 @@ It asks you once before the server gets your folder.
 
 Options:
   --name <name>    what the server is called (default: the name in its address)
-  --yes            agree to what the server gets and what changes on it
+  --yes            agree to what changes on the server, not to the folder
   --gpu            set up the server's GPU, also after a no
   --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say

@@ -21,6 +21,7 @@ Most days you need three: `lunafold run`, `lunafold jobs` and `lunafold status`.
 | `lunafold machines` | Lists your machines, with their CPU, memory, disk and graphics card |
 | `lunafold remove <name>` | Removes a machine. The files it has stay on it |
 | `lunafold yes` | Shows what waits for your yes. `--new-code` makes a new recovery code |
+| `lunafold open` | Opens your hub's page in your browser, with your machines and jobs. `--new` lets in a browser that is new there |
 | `lunafold jobs off`, `lunafold jobs on` | Stops other machines from starting commands on this computer, or allows it again |
 | `npx lunafold uninstall` | Takes Lunafold off this computer. Your folder and your hub stay |
 
@@ -31,8 +32,8 @@ Most days you need three: `lunafold run`, `lunafold jobs` and `lunafold status`.
 | `lunafold projects` | Your projects. `--keep-here <name>` keeps one on this computer only, `--sync-again <name>` ends that |
 | `lunafold sync pause`, `lunafold sync resume` | Pauses sync on this computer for 2 hours, or as long as you say, such as `--for 30m` |
 | `lunafold sync flush`, `lunafold sync rescan` | Sends your changes now, or looks at the whole folder again |
-| `lunafold sync confirm <id>` | After a big delete: **deletes the files on all your machines** |
-| `lunafold sync reject <id>` | After a big delete: keeps the files, and brings them back |
+| `lunafold sync confirm` | After a big delete: **deletes the files on all your machines** |
+| `lunafold sync reject` | After a big delete: keeps the files, and brings them back |
 | `lunafold review` | Shows changes from a server that could run a program here. You accept or reject each one |
 | `lunafold values bring` | Brings your `.env` values to a computer that a company manages |
 

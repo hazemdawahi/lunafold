@@ -13,12 +13,23 @@ afterEach(() => {
 });
 
 it("Ctrl-C while the yes is asked for ends the program first, which takes its request back, and setup says the way on", async () => {
+  const { text, withdrawn } = await stopped("trap 'sleep 0.3; echo yes > \"$WITHDRAWN\"; exit 130' INT\n");
+  expect(withdrawn, text).toBe(true);
+});
+
+it("Ctrl-C ends a program that does not listen for it yet: the person stopped it, and nothing failed", async () => {
+  const { text, withdrawn } = await stopped("");
+  expect(withdrawn, text).toBe(false);
+});
+
+/** Setup joins with a stand-in program that does `trap` first, and Ctrl-C comes when it asks for the yes. */
+async function stopped(trap: string): Promise<{ text: string; withdrawn: boolean }> {
   const dir = mkdtempSync(join(tmpdir(), "lunafold-join-stop-"));
   ends.push(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.2.3" }));
   const [program, withdrawn, args] = ["lunafold", "withdrawn", "args"].map((name) => join(dir, name)) as [string, string, string];
-  // It needs a moment for its last word to the hub.
-  writeFileSync(program, `#!/bin/sh\nprintf '%s ' "$@" > "${args}"\ncat > /dev/null\ntrap 'sleep 0.3; echo yes > "${withdrawn}"; exit 130' INT\necho 'Waiting for your yes' >&2\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+  // One that listens needs a moment for its last word to the hub.
+  writeFileSync(program, `#!/bin/sh\nprintf '%s ' "$@" > "${args}"\ncat > /dev/null\n${trap.replace("$WITHDRAWN", withdrawn)}echo 'Waiting for your yes' >&2\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
   const home = join(dir, "home");
   const proof = "lfj_1700000000000_a-proof-that-nobody-sees";
   const child = spawn(process.execPath, ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", join(here, "program.ts")], {
@@ -47,8 +58,8 @@ it("Ctrl-C while the yes is asked for ends the program first, which takes its re
     });
   }
   expect(await end, text).toBe(1);
-  expect(existsSync(withdrawn), text).toBe(true);
   expect(text.replace(/\s+/g, " ")).toContain("You stopped it. Fix: run the same command again.");
   expect(readFileSync(args, "utf8")).toBe("trust join ");
   expect(text).not.toContain(proof);
-});
+  return { text, withdrawn: existsSync(withdrawn) };
+}

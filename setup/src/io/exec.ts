@@ -157,8 +157,9 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>, 
       }
       opts.signal?.addEventListener("abort", stop, { once: true });
       child.on("error", (e) => void finish({ code: 127, stdout, stderr: `${stderr}${e.message}` }));
-      child.on("close", (code) =>
-        void finish({ code: code ?? 1, stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(stopped ? { stopped } : {}) }),
+      // Ctrl-C can end a program before it listens for it: 130 then too, as a shell says it.
+      child.on("close", (code, signal) =>
+        void finish({ code: code ?? (signal === "SIGINT" ? 130 : 1), stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(stopped ? { stopped } : {}) }),
       );
       child.stdin?.on("error", () => undefined);
       if (opts.stdin !== undefined) child.stdin?.end(opts.stdin);

@@ -7,17 +7,18 @@ import { HAS } from "../commands.ts";
 import { awakeOn, type Ctx, persist, sessionsOn } from "../context.ts";
 import type { FirstLook } from "../contract.ts";
 import { SetupError } from "../errors.ts";
-import { goOnJoining, joinHere } from "../join/run.ts";
+import { goOnJoining, joinAgain, joinHere } from "../join/run.ts";
+import { underAgent } from "../io/agents.ts";
 import type { Wait } from "../io/types.ts";
 import { platformOf } from "../platform/index.ts";
 import { agentLines, agentSignIn, agentStart, FIRST_AGENT, sayWsl, withKeys } from "../run/agents.ts";
 import { type Background, background } from "../run/background.ts";
-import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, wasSent } from "../run/folder.ts";
+import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, sayMacAsks, wasSent } from "../run/folder.ts";
 import { keepChosen } from "../run/projects.ts";
 import { inTheList } from "../run/trust.ts";
 import { roomFor } from "../run/room.ts";
-import { isSetUp } from "../state.ts";
-import { again, type HubHere, hubHere, olderPackage } from "./again.ts";
+import { hasHub, isSetUp } from "../state.ts";
+import { again, comesAgain, type HubHere, hubHere, olderPackage } from "./again.ts";
 import { getProgram, loadProgram } from "./binary.ts";
 import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
 import { cloudflareSignIn, endLeftSignIns, endSignIn } from "./cloudflare.ts";
@@ -30,7 +31,8 @@ import { acpAdapter, hooks, keychain, launchAgent, writeConfig } from "./laptop.
 import { agentCredential, machineChoice, serverComesByAdd } from "./machine-choice.ts";
 import { ownMachine, serverSignIn } from "./own-machine.ts";
 import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
-import { forgetHub, HubThere, hubInAccount, hubOfThisComputer, routerHost } from "./router-host.ts";
+import { careForHub } from "./hub-care.ts";
+import { forgetHub, HubThere, hubInAccount, hubOfThisComputer, onlyHub, routerHost } from "./router-host.ts";
 import { storage } from "./storage.ts";
 
 const COMMANDS: [string, string][] = [
@@ -49,6 +51,14 @@ ${COMMANDS.map(([command, what]) => `  ${command.padEnd(25)}${what}`).join("\n")
 
 const nothingNamed = (opts: Options): boolean => isDeepStrictEqual({ ...opts, verbose: false }, initOptions());
 
+/** An agent is nobody who can sign in at Cloudflare, compare a number or keep a code. false: that was said, and the run ends. */
+function forAPerson({ dryRun, io }: Ctx, sofar = "", what = ""): boolean {
+  const agent = underAgent(io.sys.env);
+  if (agent === undefined || dryRun) return true;
+  io.out.fail({ what: `This needs you at this computer, and it looks like an agent's shell (${agent} is set).${sofar}`, fix: `run \`npx lunafold\` in a terminal of your own.${what}` });
+  return false;
+}
+
 /** Answers the exit status: 0, or 2 without a terminal. */
 export async function runInit(ctx: Ctx): Promise<number> {
   const { io, opts, paths, state } = ctx;
@@ -64,10 +74,7 @@ export async function runInit(ctx: Ctx): Promise<number> {
   await olderPackage(ctx);
   await olderWorkspace(ctx);
   // An agent is no person to show a recovery code or a number to, so nothing is made first (contracts/trust.md §14).
-  if (io.sys.env.CLAUDECODE && state.done.trust === undefined && !ctx.dryRun) {
-    io.out.fail({ what: "This needs you at this computer. Nothing was changed.", fix: "run `npx lunafold` in a terminal of your own. It shows your recovery code." });
-    return 2;
-  }
+  if (state.done.trust === undefined && !forAPerson(ctx, " Nothing was changed.", " It shows your recovery code.")) return 2;
   await io.fs.mkdir(paths.dir, 0o700);
   if (!ctx.dryRun) {
     // The exit work gives it back, after the work behind the screen has ended.
@@ -83,10 +90,13 @@ export async function runInit(ctx: Ctx): Promise<number> {
       forgetHub(ctx);
       delete state.cloudflare;
     } else if (!isSetUp(state)) {
+      // Setup says "stop here and add R2" before the first upload (run/room.ts), so the hub gets it before the join goes on.
+      if ((opts.storage ?? opts.plan ?? opts.domain) !== undefined && state.done.trust !== undefined && (await io.fs.stat(paths.bin)) !== null) {
+        const status = await io.look.hub(paths.bin);
+        if (typeof status !== "string") await careForHub(ctx, status);
+      }
       await goOnJoining(ctx);
       return 0;
-    } else if ((opts.storage ?? opts.plan ?? opts.domain) !== undefined) {
-      throw new SetupError("hub_elsewhere", "This computer joined its hub, so it does not change what is in the Cloudflare account.", "run it on the computer that made the hub.", { changedNothing: true });
     }
   }
   try {
@@ -100,12 +110,14 @@ export async function runInit(ctx: Ctx): Promise<number> {
       try {
         hub = await hubHere(ctx);
       } catch (e) {
-        // Removed on another computer, or the hub was taken back there: the same command brings it in again. Its files stay.
-        if (!(e instanceof SetupError) || e.code !== "hub_refuses") throw e;
-        await goOnJoining(ctx);
+        // The same command brings it in again, and its files stay.
+        if (!comesAgain(e)) throw e;
+        if (!forAPerson(ctx)) return 2;
+        await joinAgain(ctx, e);
         return 0;
       }
       const status = await again(ctx, hub);
+      if (state.joined !== undefined) await careForHub(ctx, hub.status);
       if (io.prompt.interactive && !ctx.dryRun) await io.lunafold.waiting(paths.bin);
       return status;
     }
@@ -173,7 +185,17 @@ async function firstSetup(ctx: Ctx): Promise<number> {
   const signedIn = signedOut !== null && (await agentSignIn(ctx, signedOut));
 
   // A recovery asks nothing of a hub that may not know this computer any more.
-  const hub = opts.recover ? null : await hubHere(ctx);
+  let hub: HubHere | null;
+  try {
+    hub = opts.recover ? null : await hubHere(ctx);
+  } catch (e) {
+    // As in `runInit`, for one that was taken off in between.
+    if (!comesAgain(e)) throw e;
+    await behind.finish();
+    if (!forAPerson(ctx)) return 2;
+    await joinAgain(ctx, e);
+    return 0;
+  }
   /** A run before this one got the recovery code saved, and was cut after that. */
   const listed = !opts.recover && state.done.trust !== undefined;
   const atCloudflare = hub?.needs !== "nothing" || serverPending(ctx);
@@ -202,8 +224,9 @@ async function firstSetup(ctx: Ctx): Promise<number> {
         throw e;
       }
     }
-    // One that still runs here, of a setup whose record is gone, would send its folder with the new key at once.
-    if (!wasSent(state)) await (await platformOf(io).service(ctx)).remove();
+    // One that still runs here, of a setup whose record is gone, would send its folder with the new key at once. So would the one of
+    // a recovery, before the person has said a word about what does not fit (roomFor).
+    if (opts.recover || !wasSent(state)) await (await platformOf(io).service(ctx)).remove();
     await keychain(ctx);
     // The list names the folder, so it is final first.
     const folder = await pick.close();
@@ -230,6 +253,7 @@ async function firstSetup(ctx: Ctx): Promise<number> {
     await roomFor(ctx);
     state.lastLines = true;
     await persist(ctx);
+    sayMacAsks(ctx, folder.path);
     await launchAgent(ctx, { binaryChanged: state.binary?.sha256 !== binaryBefore });
     await commandOnPath(ctx);
     // After `f` the hub says its new name too. A recovery has just uploaded it, and has no `f`.
@@ -274,7 +298,9 @@ async function makeHub(ctx: Ctx, pick: Pick, more: string): Promise<void> {
   await machineChoice(ctx);
   await agentCredential(ctx);
   await flyResources(ctx);
+  const first = !hasHub(ctx.state) && !ctx.opts.recover;
   await deployRouter(ctx, more);
+  if (first) await onlyHub(ctx);
   await alwaysUseHttps(ctx);
   await waitForRouter(ctx);
   await bootstrapOrRecover(ctx);

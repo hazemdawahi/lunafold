@@ -63,6 +63,8 @@ export class FakeCloudflare {
   buckets = new Map<string, { managed: boolean; customDomains: string[] }>();
   /** Workers of which Cloudflare does not say how they are set up. */
   silent = new Set<string>();
+  /** Cloudflare takes no Worker away. */
+  keepsWorkers = false;
   /** false: Cloudflare does not say which bucket a Worker uses. */
   tellsBucket = true;
   /** So many calls to R2 find it turned off. */
@@ -282,6 +284,10 @@ export class FakeCloudflare {
         this.subdomain = n;
       },
       workerExists: async (a, n) => (workersOf(a).get(n)?.deploys ?? 0) > 0,
+      deleteWorker: async (a, n) => {
+        if (this.keepsWorkers) throw cfError(500, "10013", "An unknown error has occurred.");
+        workersOf(a).delete(n);
+      },
       workerStorage: async (a, n) => {
         const its = await answers.workerSettings(a, n);
         return its === null ? null : storageOf(its);
@@ -347,6 +353,8 @@ export interface FakeDevice {
   kind: "laptop" | "machine";
   name: string;
   primary: boolean;
+  /** One more computer: its program says hello too. */
+  joined?: true;
   /** null after a recovery until the device is re-tokened (auth.md §6). */
   token: string | null;
   revoked: boolean;
@@ -491,7 +499,7 @@ export class FakeRouter {
     };
     const view = (e: FakeDevice): Device => ({
       deviceId: e.deviceId, kind: e.kind, name: e.name, primary: e.primary, createdAt: 0, lastSeenAt: null,
-      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      presence: e.kind === "laptop" && (e.primary || e.joined === true) && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
       ...(e.addedVia && { addedVia: e.addedVia }),
     });
     const bundleVersion = () => /\/\/ router (\S+)/.exec(dep().w.bundle ?? "")?.[1] ?? "0.0.0-dev";

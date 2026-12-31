@@ -32,7 +32,8 @@ export async function inTheList(ctx: Ctx, at: { n: number; of: number }): Promis
       throw stopOf(answer);
     }
     if (answer.code === "taken" || answer.code === "removed") {
-      io.out.warn(answer.what);
+      // The run goes on as a join now, so the program's "run it again" is behind him. What it means if he does not know that computer is not.
+      io.out.warn(answer.code === "taken" ? `${answer.what} If it is not yours, somebody is in your Cloudflare account: change its password.` : answer.what);
       return "taken";
     }
     // The hub is there by now, so the program's "nothing was changed" is not all of it.

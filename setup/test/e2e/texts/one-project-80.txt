@@ -16,11 +16,14 @@
     It opens in your browser now. Save it, then confirm.
   ✓ Your recovery code is saved. This computer is in your list of
     machines.
+    macOS asks now if Lunafold may open your Downloads folder.
+    Choose Allow, or nothing syncs.
 
   ○ ◔ ◑ ●  Full moon: setup is done.
   Added here: a program in the background, hooks for Claude Code
   and one line in ~/.zprofile. `npx lunafold uninstall` removes
   them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: type `claude` here and ask something. Your dashboard shows
   the reply.

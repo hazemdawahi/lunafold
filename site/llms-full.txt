@@ -19,21 +19,9 @@ Address: https://lunafold-snowy.vercel.app/docs/for-coding-agents.md
 
 Run commands on a person's other machines, check their setup, and know what to leave to them.
 
-## Give your agent the tools
+## Your tools
 
-Lunafold has an MCP server. A person adds it once on each computer, in a terminal.
-
-For Claude Code:
-
-```sh
-claude mcp add --scope user lunafold -- lunafold mcp
-```
-
-For Codex:
-
-```sh
-codex mcp add lunafold -- lunafold mcp
-```
+Lunafold has an MCP server. A person adds it with [one line](https://lunafold-snowy.vercel.app/docs/your-agent.md#add-the-tools) on each computer.
 
 | Tool | What it does |
 | --- | --- |
@@ -65,6 +53,7 @@ isn't there isn't out yet: say so. Names of files are private, so take them out 
 
 ## Leave to the person
 
+- The yes to `run`, when your program asks for it. After a no, don't type `lunafold run` instead.
 - Every yes: a new machine, `.env` values, removing a machine, `lunafold sync confirm` and `lunafold review`.
 - The recovery code. Never ask for it, print it or save it. Setup shows it only in the person's own browser or terminal.
 - `npx lunafold`, `uninstall` and `--recover`. Explain the command, and let them type it.
@@ -105,7 +94,8 @@ there that these pages call your hub.
 - [Run a command on another machine](https://lunafold-snowy.vercel.app/docs/jobs.md): close the laptop, and get the results.
 - [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what comes along, what stays, and how to keep a project private.
 - [Use your .env values](https://lunafold-snowy.vercel.app/docs/env-files.md): on your computers, and on a server after your yes.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): give your agent the tools, and what it may do.
+- [Use it from your agent](https://lunafold-snowy.vercel.app/docs/your-agent.md): one line for Claude Code or Codex, also in T3 Code.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what an agent should know, and what it may do.
 
 ## When something happens
 
@@ -148,15 +138,16 @@ Launching early 2027. Until then, you can [build it from source](https://lunafol
 
    On Windows, type `npx.cmd lunafold` if PowerShell refuses `npx`.
 
-2. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
+2. Look at the folder and its projects. Each folder in it is a project, with or without Git. Press `f` for another folder, or
+   `k` to keep a project [on this computer only](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private).
+3. Sign in to Cloudflare in your browser, and choose **Allow**. Lunafold puts a small app into your account. These pages call
    it your hub.
-3. Look at the folder, its projects, and whether they fit. Each folder in it is a project, with or without Git. Pick the ones
-   that should stay [on this computer only](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private).
 4. **Save your recovery code** where you keep your passwords. Lunafold shows it once and can't show it again.
 5. Press **I saved it**, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
    computer. These pages call it your Lunafold password.
 
-Your files now go up. It can take a while, and you can go on working. `lunafold status` says how far it is.
+Setup checks that your files fit, and then they go up. It can take a while, and you can go on working. `lunafold status`
+says how far it is.
 
 ## What the recovery code is for
 
@@ -212,8 +203,8 @@ Your whole folder comes to a new laptop or desktop with the same command as on y
 
 2. Sign in to the same Cloudflare account, and choose **Allow**.
 3. Give your fingerprint or your PIN, or choose a new Lunafold password for this computer.
-4. On a computer that's in already, click Lunafold's notice. No notice? Run `lunafold yes` there. Both screens now show a
-   number with six digits.
+4. On a computer that's in already, click Lunafold's icon, or run `lunafold yes`. Both screens now show a number with
+   six digits.
 5. Is it the same number? Press **The same** on the new computer.
 6. On the other one, press **Yes, let it in**. Confirm with your fingerprint, your PIN or the Lunafold password of that computer.
 
@@ -266,8 +257,8 @@ A Linux server gets your folder and runs your commands, also while your laptop i
    ```
 
 2. Read what the server gets: **every project in your folder**, except your [private ones](https://lunafold-snowy.vercel.app/docs/what-syncs.md#keep-a-project-private).
-   Lunafold says how many and how big. Go on only if you trust this server with all of it. Confirm with your fingerprint, your
-   PIN or your Lunafold password.
+   Lunafold says how big your folder is, and how much room the server has. Go on only if you trust this server with all of
+   it. Confirm with your fingerprint, your PIN or your Lunafold password.
 3. Wait until it says that the server is ready. The files keep coming after that.
 
 Then try a command, from a project's folder. Use the name that `lunafold machines` shows, such as gpu-box:
@@ -345,7 +336,7 @@ Did you forget it? `lunafold run "My PC" --results checkpoints/ -- echo` brings 
 ## Ask your agent
 
 Say "Run the tests on gpu-box" to Claude Code, Codex or any other agent. It types the same command, or uses
-[Lunafold's MCP tools](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md#give-your-agent-the-tools).
+[Lunafold's MCP tools](https://lunafold-snowy.vercel.app/docs/your-agent.md), which you add with one line.
 
 ## Details
 
@@ -384,11 +375,11 @@ It works in both directions. Changes you make offline sync when you're back onli
 - **What each machine makes for itself,** such as `node_modules/`, `.venv/` and `__pycache__/`.
 - **Files that hold keys,** by their name, such as `*.pem`, `*.key`, `credentials.json` and `*.tfstate`. Copy them yourself.
   A Keynote talk ends in `.key` too: export it as PDF or PowerPoint. `.env` files have [their own way](https://lunafold-snowy.vercel.app/docs/env-files.md).
-- **Git hooks,** because they run programs.
+- **Git hooks,** because they run programs. Sockets and pipes stay too: they aren't files.
 - **Your agents' settings, sign-ins and conversations.** A `CLAUDE.md` or `AGENTS.md` in a project is a file, so it syncs.
 
-Lunafold doesn't list these. Is another file too big, or is there no room? `lunafold status` on its machine names it. It
-also says why, and what you can do.
+`lunafold status` doesn't list what a rule skips, but it names the files that hold keys, and how to sync one anyway. Is
+a file too big, or is there no room? It names that one too, says why, and what you can do.
 
 ## Skip more, or less
 
@@ -463,12 +454,77 @@ at the services they come from.
 
 - `.env`, files such as `.env.local`, and `.dev.vars` go this way. `.env.example` syncs like any other file.
 - Your hub keeps the values only encrypted, one copy for each machine that may have them.
+- Does your recovery code bring back a file with other values than the one that's there? It comes beside it, such as
+  `.env.from-MacBook-Pro`. Take what you need, then delete it.
 - Did you commit a `.env` file to Git? Then it's also in the repository, and that copy isn't encrypted. Change those keys.
 
 ## Next
 
 - [Security](https://lunafold-snowy.vercel.app/docs/security.md): who can read what.
 - [Remove a machine](https://lunafold-snowy.vercel.app/docs/remove-a-machine.md): also when it's lost or hacked.
+
+---
+
+# Use it from your agent
+
+Address: https://lunafold-snowy.vercel.app/docs/your-agent.md
+
+Let Claude Code, Codex or T3 Code run commands on your other machines, after you type one line.
+
+## Add the tools
+
+[Set up Lunafold](https://lunafold-snowy.vercel.app/docs/setup.md) first. Then type the line for your agent, once on each computer. Keep the whole path: an agent in an
+app often doesn't find `lunafold` alone.
+
+| Your agent | Type this once |
+| --- | --- |
+| Claude Code | `claude mcp add --scope user lunafold -- ~/.lunafold/bin/lunafold mcp` |
+| Codex | `codex mcp add lunafold -- ~/.lunafold/bin/lunafold mcp` |
+| Claude Code on Windows | `claude mcp add --scope user lunafold -- "$HOME\.lunafold\bin\lunafold.exe" mcp` |
+| Codex on Windows | `codex mcp add lunafold -- "$HOME\.lunafold\bin\lunafold.exe" mcp` |
+
+Restart your agent in your synced folder, and ask "Which machines do I have?" Say yes if it asks you first.
+
+- **On Windows,** type it in PowerShell. If that refuses `claude` or `codex`, type `claude.cmd` or `codex.cmd`. In cmd, use the line
+  that `lunafold help` prints.
+- **In WSL2,** set up Lunafold and your agent there. `which claude` must not start with `/mnt/`.
+- **"Already exists"?** The line is there from before. To change it, [take it away](#details) first.
+- **Another agent?** Give it a command server with the same path and the one word `mcp`.
+
+## Who says yes
+
+| Agent | Before it starts a command on another machine |
+| --- | --- |
+| Claude Code | It asks you every time, also when it skips its other questions |
+| Codex | It asks you, or lets a second AI decide. With approvals and sandbox both off, it starts without a question |
+| T3 Code | A Claude thread asks you. A Codex thread starts without asking you in "Full access", the default, and in "Auto" |
+
+Do you want to be asked every time?
+
+- **In Codex,** put `approvals_reviewer = "user"` at the top of `~/.codex/config.toml`, leave approvals on, and answer only "Allow".
+- **In T3 Code,** choose "Supervised" in the Permissions menu.
+
+An agent can also type `lunafold run` itself, by its own rules for commands. One that skips its questions can end jobs unasked.
+
+## T3 Code
+
+The lines above are enough, on the machine where T3 Code runs its agents. A thread that is open already needs "Restart agent
+session" from the command palette. In Settings, Worktrees, choose a place inside your synced folder: outside it, no command starts.
+
+## Without an agent
+
+Lunafold needs no AI. In a terminal or a script, type `lunafold run gpu-box -- npm test`: [more on that](https://lunafold-snowy.vercel.app/docs/jobs.md).
+`claude -p` can't ask you in a script, so it starts nothing.
+
+## Details
+
+To take the tools away, type `claude mcp remove --scope user lunafold` or `codex mcp remove lunafold`. Do it when you uninstall
+Lunafold too. On Windows, close your agent before you uninstall.
+
+## Next
+
+- [Run a command on another machine](https://lunafold-snowy.vercel.app/docs/jobs.md): files, results and what ends a job.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what your agent should know about Lunafold.
 
 ---
 
@@ -502,8 +558,7 @@ folder needs no number. `.env` files, [private projects](https://lunafold-snowy.
 ## Two machines changed the same file
 
 You keep both. The second version is saved beside the first, with the machine and the time (UTC) in its name, such as
-`report (conflict from MacBook 2026-12-16 143005).xlsx`. Look at both, keep what you want, and delete the other one. To
-find them all, search your folder for `conflict from`.
+`report (conflict from MacBook 2026-12-16 143005).xlsx`. Keep what you want, and delete the other. `lunafold status` lists them.
 
 Did both commit on the same branch? Both commits stay, one of them on a branch such as `main-from-MacBook-1a2b3c4d`.
 
@@ -512,8 +567,8 @@ Did both commit on the same branch? Both commits stay, one of them on a branch s
 When a machine deletes more than 50 files and more than 30% of your folder, the delete waits. Your other machines keep the
 files. Run `lunafold status` on the machine that deleted them. It shows two commands:
 
-- `lunafold sync reject <id>` **keeps the files.** They come back on that machine too.
-- `lunafold sync confirm <id>` **deletes them on all your machines.**
+- `lunafold sync reject` **keeps the files.** They come back on that machine too.
+- `lunafold sync confirm` **deletes them on all your machines.**
 
 **A smaller delete doesn't wait,** such as one project in a big folder. It reaches all your machines at once. Bring it back
 as above, within 30 days.
@@ -522,9 +577,10 @@ as above, within 30 days.
 
 1. On a new computer, run `npx lunafold`, and sign in to your Cloudflare account.
 2. Choose **Use your recovery code**, and paste it.
+3. It shows your machines. Take out the computer that's gone, and choose **I lost it, or it broke**.
 
-Your files come back, and your `.env` values too. **What was only on the old computer is lost with it.** That's private
-projects, files that Git ignores, files that hold keys, and changes it hadn't sent yet.
+Your files come back, and your `.env` values too: the last edit of each file. **What was only on the old computer is lost
+with it.** That's private projects, files that Git ignores, files that hold keys, and changes it hadn't sent yet.
 
 - **No code either?** Run `npx lunafold --recover`. It brings your files back and makes a new code. The `.env` values
   are lost: get new keys where they come from. Is an old computer still somewhere? Use that one instead.
@@ -589,6 +645,8 @@ Some files are only there, and they're gone when you erase it.
 
 - A job that runs on a removed server goes on until it ends, but its results don't come home.
 - You can't remove your last computer. Uninstall Lunafold there instead.
+- A computer's browser is out too, with every passkey that it made. Did your password manager copy one to another
+  computer? Type `lunafold open --new` there to make a new one.
 - To add a machine again, set it up like a new one.
 
 ## Next
@@ -610,7 +668,7 @@ lunafold status
 lunafold doctor
 ```
 
-Shell can't find `lunafold`? Open a new terminal, or use `~/.lunafold/bin/lunafold`.
+Shell can't find `lunafold`? Open a new terminal, or use `~/.lunafold/bin/lunafold`, on Windows in PowerShell.
 
 ## Something doesn't sync
 
@@ -635,7 +693,7 @@ rules.
 - **The machine is off or asleep.** Did Lunafold say that nothing was started? Wake it, and run the command again.
 - **The files aren't there yet.** Keep this computer on until Lunafold says that you can close it.
 - **A server waits for your yes to the folder.** Run `npx lunafold add user@server` again, and agree.
-- **A server waits for your yes to `.env` values.** Click Lunafold's notice, or run `lunafold yes`.
+- **A server waits for your yes to `.env` values.** Click Lunafold's icon, or run `lunafold yes`.
 - **A tool or a package is missing there.** Install it [in front of your command](https://lunafold-snowy.vercel.app/docs/jobs.md#start-it).
 
 ## A server doesn't answer
@@ -744,6 +802,8 @@ Your files stay on your machines and in your own Cloudflare account. There's no 
 
 - **A computer** gets in after a yes on one that's in already, or with your recovery code.
 - **A server** gets in when you connect it over your own SSH. It gets your folder after your yes.
+- **A browser** gets in from one of your computers. Type `lunafold open`, or click **Open Lunafold** at its icon on a Mac or a
+  Windows PC. One more browser needs `lunafold open --new`. You sign in with your fingerprint, face or screen lock. The page shows your files, machines and jobs, and changes none.
 - **For a yes,** you use your fingerprint, your PIN or your Lunafold password. An agent has none of them. Say yes only when you asked for
   something yourself.
 
@@ -793,6 +853,7 @@ Most days you need three: `lunafold run`, `lunafold jobs` and `lunafold status`.
 | `lunafold machines` | Lists your machines, with their CPU, memory, disk and graphics card |
 | `lunafold remove <name>` | Removes a machine. The files it has stay on it |
 | `lunafold yes` | Shows what waits for your yes. `--new-code` makes a new recovery code |
+| `lunafold open` | Opens your hub's page in your browser, with your machines and jobs. `--new` lets in a browser that is new there |
 | `lunafold jobs off`, `lunafold jobs on` | Stops other machines from starting commands on this computer, or allows it again |
 | `npx lunafold uninstall` | Takes Lunafold off this computer. Your folder and your hub stay |
 
@@ -803,8 +864,8 @@ Most days you need three: `lunafold run`, `lunafold jobs` and `lunafold status`.
 | `lunafold projects` | Your projects. `--keep-here <name>` keeps one on this computer only, `--sync-again <name>` ends that |
 | `lunafold sync pause`, `lunafold sync resume` | Pauses sync on this computer for 2 hours, or as long as you say, such as `--for 30m` |
 | `lunafold sync flush`, `lunafold sync rescan` | Sends your changes now, or looks at the whole folder again |
-| `lunafold sync confirm <id>` | After a big delete: **deletes the files on all your machines** |
-| `lunafold sync reject <id>` | After a big delete: keeps the files, and brings them back |
+| `lunafold sync confirm` | After a big delete: **deletes the files on all your machines** |
+| `lunafold sync reject` | After a big delete: keeps the files, and brings them back |
 | `lunafold review` | Shows changes from a server that could run a program here. You accept or reject each one |
 | `lunafold values bring` | Brings your `.env` values to a computer that a company manages |
 
@@ -872,12 +933,7 @@ Keep the `lunafold` folder: updates and the removal run from it. If setup stops,
 
 ## Not in this code yet
 
-- **The recovery code, and the yes on another computer.** Setup shows a QR code instead. Your phone makes a passkey with it,
-  and lets new computers in.
-- `lunafold remove` and `lunafold yes`. To remove a machine, use `lunafold devices` and `lunafold devices revoke <id>`.
-- `lunafold history` and `lunafold restore`. Until then, older versions are on your hub's page.
-- `--results` and `--live` for `lunafold run`, and the promise that a job keeps the files it started with.
-- **Servers.** The server image that's published is older than this code and runs no commands.
+**Servers.** The server image that's published is older than this code and runs no commands.
 
 `lunafold help` shows what your build has. We tried Windows only on GitHub's machines, and no computer yet with a closed lid.
 

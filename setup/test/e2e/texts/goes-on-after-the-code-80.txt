@@ -4,11 +4,15 @@
   ✓ This Mac: macOS 26.1, Apple silicon
   ✓ Claude Code, signed in
   ✓ Your folder: ~/dev, 12 projects.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0 GB.
+    What Git ignores, such as node_modules, stays on this
+    computer.
 
   ○ ●  Full moon: setup is done.
   Added here: a program in the background, hooks for Claude Code
   and one line in ~/.zprofile. `npx lunafold uninstall` removes
   them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: type `claude` here and ask something. Your dashboard shows
   the reply.

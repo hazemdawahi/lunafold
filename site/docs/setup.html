@@ -19,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=8de8e9063f" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=98147e6a87" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -70,6 +70,7 @@
       <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
       <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
       <li><a href="/docs/for-coding-agents">For coding agents</a></li>
       </ul>
       <p class="docs-label">When something happens</p>
@@ -109,11 +110,11 @@ inside it does. Don&#39;t take one that iCloud Drive, OneDrive or another progra
 </code></pre><button class="docs-copy" type="button">Copy</button></div>
 <p>On Windows, type <code>npx.cmd lunafold</code> if PowerShell refuses <code>npx</code>.</p>
 </li>
+<li><p>Look at the folder and its projects. Each folder in it is a project, with or without Git. Press <code>f</code> for another folder, or
+<code>k</code> to keep a project <a href="/docs/what-syncs#keep-a-project-private">on this computer only</a>.</p>
+</li>
 <li><p>Sign in to Cloudflare in your browser, and choose <strong>Allow</strong>. Lunafold puts a small app into your account. These pages call
 it your hub.</p>
-</li>
-<li><p>Look at the folder, its projects, and whether they fit. Each folder in it is a project, with or without Git. Pick the ones
-that should stay <a href="/docs/what-syncs#keep-a-project-private">on this computer only</a>.</p>
 </li>
 <li><p><strong>Save your recovery code</strong> where you keep your passwords. Lunafold shows it once and can&#39;t show it again.</p>
 </li>
@@ -121,7 +122,8 @@ that should stay <a href="/docs/what-syncs#keep-a-project-private">on this compu
 computer. These pages call it your Lunafold password.</p>
 </li>
 </ol>
-<p>Your files now go up. It can take a while, and you can go on working. <code>lunafold status</code> says how far it is.</p>
+<p>Setup checks that your files fit, and then they go up. It can take a while, and you can go on working. <code>lunafold status</code>
+says how far it is.</p>
 <h2 id="what-the-recovery-code-is-for">What the recovery code is for <a class="docs-anchor" href="#what-the-recovery-code-is-for" aria-label="Link to this heading">#</a></h2>
 <p>It lets a new computer in when all your others are off or gone. It also opens your <code>.env</code> values there. Without a computer
 and without the code, nobody can open those values again.</p>

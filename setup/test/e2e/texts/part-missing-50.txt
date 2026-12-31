@@ -19,6 +19,10 @@
     confirm.
   ✓ Your recovery code is saved. This computer
     is in your list of machines.
+  ✓ Your files fit: 12 projects, 2.1 GB of 3.0
+    GB.
+    What Git ignores, such as node_modules,
+    stays on this computer.
 
   ○ ◔ ◑ ◕  Almost full: Claude Code's part for
            sessions from your dashboard is
@@ -27,6 +31,7 @@
   for Claude Code and one line in ~/.zprofile.
   `npx lunafold uninstall` removes them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: run `npx lunafold init --adapter`. It
   says what is in the way. Sessions that you
   start here show on your dashboard already.

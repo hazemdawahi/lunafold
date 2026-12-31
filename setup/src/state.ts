@@ -24,6 +24,8 @@ export interface SetupState {
   hadFolder?: { path: string; id?: string; deploymentId: string };
   /** The hub was taken back with `--recover`, and its new first list of machines is not there yet. */
   listAnew?: true;
+  /** This computer has a hub and asked to come in anew (join/run.ts): the program may have its new key and token already. */
+  comesIn?: true;
   /** Another computer sent the first list of this hub, and the person was told so. */
   taken?: true;
   /**
@@ -102,7 +104,8 @@ export interface SetupState {
   servers?: KnownServer[];
   /** The credential setup gave the machine; Claude's own sign-in takes it out of the server's settings (machine.md §6). */
   credential?: { kind: CredentialKind; setAt: number };
-  binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
+  /** `arch`: its processor, for a disk that was copied to a computer with another one. */
+  binary?: { version: string; sha256: string; source: "release" | "dev"; arch?: string; installedAt: number };
   /**
    * The ACP adapter versions a running daemon may use (agents.md §2.1): the one setup last started it with and those of
    * the binaries installed since, which launchd may have started; `binary`: the SHA-256 of the last of them. Absent

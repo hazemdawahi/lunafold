@@ -240,6 +240,8 @@ export interface CloudflareApi {
   createWorkersSubdomain(accountId: string, name: string): Promise<void>;
   /** false too for a name with nothing in it, which an upload that was cut leaves: the next upload fills it. */
   workerExists(accountId: string, name: string): Promise<boolean>;
+  /** Takes a Worker away, with all that it holds. */
+  deleteWorker(accountId: string, name: string): Promise<void>;
   /** Where a deployed hub keeps its files; null: Cloudflare does not say. */
   workerStorage(accountId: string, name: string): Promise<WorkerStorage | null>;
   /** The first page of the account's buckets. An account without R2 answers with the error `CF.r2NotEntitled`. */
@@ -387,14 +389,14 @@ export interface LunafoldCli {
   hooksUninstall(bin: string): Promise<string[]>;
   /** `lunafold __running`: the commands of other computers that run on this one now (jobs.md §14.6). [] too when there is no answer. */
   running(bin: string): Promise<RunningJob[]>;
+  /** `lunafold status --json`: the program that runs may not read this linked folder. false too when there is no answer. */
+  mayNotRead(bin: string, folder: string): Promise<boolean>;
   /**
    * `lunafold agent login claude --on <host>`, attached to the terminal: Claude's own sign-in on a server (agents.md
    * §3.10). `ifNeeded` (`--if-needed`): at once done when the server is signed in or uses an API key. true when it exits
    * 0; what Claude shows is never read.
    */
   agentLogin(bin: string, host: string, ifNeeded: boolean): Promise<boolean>;
-  /** `lunafold values trust --ssh <host>` (values.md §3.3): this computer reads the server's key itself. true when it did. */
-  valuesTrust(bin: string, host: string): Promise<boolean>;
   /** `lunafold at-home <ip/prefix> <gateway mac>`: this computer is on that server's own network for sure (lib/at-home.ts). */
   atHome(bin: string, ip: string, gateway: string): Promise<boolean>;
   /** `lunafold data-link connect` (lib/data-key.ts): "" once big files go straight to the server, else one word on why not. */
@@ -414,10 +416,12 @@ export interface Look {
   /** `first-look --room <dir>` (state.md §2.6): what of the linked folder goes up, and whether it has room. Within `setupRoomCheckMs`. */
   room(bin: string, folder: string): Promise<RoomCheck | null>;
   /**
-   * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. `refused`:
-   * the hub does not take that token any more, so this computer may join again. `no_key`: it is not there or cannot be read.
+   * `first-look --hub`: `GET /v1/status` with the token this computer keeps, for a run that no longer holds it. A token that
+   * is gone comes anew by itself while this computer is on the list. `refused`: this computer has to come in again. `no_key`:
+   * the place of the token is locked. `copied`: this computer is a copy of a machine that goes on beside it. `gone`: for a
+   * long while nothing at the hub's address was the hub.
    */
-  hub(bin: string): Promise<DeploymentStatus | "refused" | "no_key" | null>;
+  hub(bin: string): Promise<DeploymentStatus | "refused" | "no_key" | "copied" | "gone" | null>;
 }
 
 /**
@@ -440,6 +444,8 @@ export interface Service {
 }
 export interface Launchd {
   isLoaded(label: string): Promise<boolean>;
+  /** false for one that is loaded and was stopped, as `lunafold daemon stop` leaves it. */
+  runs(label: string): Promise<boolean>;
   /** No error when the job is not loaded. */
   bootout(label: string): Promise<void>;
   bootstrap(plistPath: string): Promise<void>;

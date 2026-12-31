@@ -58,13 +58,17 @@ describe("a Linux computer", () => {
     expect(pc.w.output()).not.toContain("enable-linger");
   });
 
-  it("its key was deleted: no word of a Keychain", async () => {
+  it("its key was deleted and comes anew; one that cannot be read: no word of a Keychain, and none of `--recover`", async () => {
     await pc.w.init();
     pc.w.keychain.clear();
+    await pc.w.init();
+    expect(pc.w.keychain.get("device-token")).toBeDefined();
+    pc.w.wrong = "locked";
     await expect(pc.w.init()).rejects.toMatchObject({
-      code: "key_gone",
-      why: "it was deleted.",
-      hint: "`npx lunafold --recover` takes the hub back. Every other device then has to be connected again.",
+      code: "key_locked",
+      message: "The key of this computer for your hub cannot be read.",
+      why: undefined,
+      hint: "run `~/.lunafold/bin/lunafold doctor`. It says what is wrong.",
     });
   });
 

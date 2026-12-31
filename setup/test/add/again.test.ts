@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { AddOptions } from "../../src/add/args.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { fill, LEFT, SAYS, STOPS } from "../../src/add/words.ts";
+import { fill, LEFT, LIST, SAYS, STOPS } from "../../src/add/words.ts";
 import { HUB, KEY, World } from "./world.ts";
 
 const left = (here: keyof typeof LEFT): string => fill(LEFT[here], { name: "build-box" });
@@ -25,7 +25,7 @@ const known = (w: World, more: Record<string, string>): void => {
 };
 const ways: Way[] = [
   { way: "a new server", set: () => undefined },
-  { way: "a new server with an API key", set: (w) => void (w.env = { ANTHROPIC_API_KEY: KEY }), options: { key: true } },
+  { way: "a new server with an API key", set: (w) => void (w.env.ANTHROPIC_API_KEY = KEY), options: { key: true } },
   { way: "Docker stands still", set: (w) => void (w.server.facts.docker = "stopped") },
   { way: "an older Lunafold", set: (w) => known(w, { container: "older" }) },
   { way: "a stopped Lunafold", set: (w) => known(w, { container: "stopped" }) },
@@ -176,7 +176,7 @@ it.each(["connecting", ""])("knows its own server that has only just started and
 it("gives a connected server an API key, and takes one that it has already as done", async () => {
   const w = world(ways[0] as Way);
   await w.add();
-  w.env = { ANTHROPIC_API_KEY: KEY };
+  w.env.ANTHROPIC_API_KEY = KEY;
   for (const run of ["the key is new", "the same again"]) {
     expect(await w.add({ key: true }), run).toBe(0);
     expect(w.server.settings.ANTHROPIC_API_KEY, run).toBe(KEY);
@@ -231,6 +231,7 @@ describe("the way of a server into the list", () => {
     w.files = false;
     expect(await w.add()).toBe(0);
     expect(w.lines()).toContain("build-box is added, but it gets none of your files.");
+    expect(w.lines()).not.toContain("Your projects are on their way there.");
   });
 
   it("asks a runner that has only just started again, and not for ever", async () => {
@@ -266,6 +267,28 @@ describe("the way of a server into the list", () => {
     w.server.noList = '{"ok":false,"reason":"older"}\n';
     expect(await w.add()).toBe(1);
     expect(w.lines().at(-1)).toBe("build-box has a newer list of your machines than this computer. Open Lunafold here, wait until it is in sync, and add it again.");
+  });
+
+  it("lets a server that was removed here and has not heard of it make new keys, once", async () => {
+    for (const [dropped, status, days] of [[["day-1"], 0, 2], [["day-1", "day-2"], 1, 2]] as const) {
+      const w = world(ways[0] as Way);
+      for (const day of dropped) w.hub.dropped.add(day);
+      expect(await w.add(), w.drawn(80)).toBe(status);
+      expect([w.hub.yeses, w.hub.days, w.hub.servers.length]).toEqual(status === 0 ? [1, days, 1] : [0, days, 0]);
+      if (status === 1) expect(w.lines().at(-1)).toContain("was removed here and has not heard of it yet.");
+    }
+  });
+
+  it("names a machine that the server saw taken off, and no command that the server made up", async () => {
+    for (const [name, last] of [
+      ["MacBook Pro", ["build-box heard that MacBook Pro was removed, and here it is still on your list. Remove it here first:", 'lunafold remove "MacBook Pro"']],
+      ['x"; echo $(id) "', ["build-box did not take your yes. Add the server again to go on from there."]],
+    ] as const) {
+      const w = world(ways[0] as Way);
+      w.server.noList = `${JSON.stringify({ ok: false, reason: "dropped", name })}\n`;
+      expect(await w.add()).toBe(1);
+      expect(w.lines().slice(-last.length)).toEqual(last);
+    }
   });
 
   it("shows sudo's question and none of what the server and this computer tell each other", async () => {
@@ -340,7 +363,7 @@ describe("a server whose id a look cannot tell", () => {
     const w = world({ ...(ways[0] as Way), set: (v) => known(v, facts) });
     w.record = { done: {} };
     w.hub.server!.state = "ready";
-    w.env = { ANTHROPIC_API_KEY: KEY };
+    w.env.ANTHROPIC_API_KEY = KEY;
     return w;
   }
 
@@ -406,7 +429,7 @@ describe("the sign-in where sudo asks for a password", () => {
       // That command, now that the hub has the server: the look cannot tell the id there, the install does.
       expect(await w.add(), w.drawn(80)).toBe(0);
       expect([passwords(w), w.logins.length, w.server.started]).toEqual([1, 2, 1]);
-      expect(w.lines().at(-1)).toBe(SAYS.projects);
+      expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
       whole(w, ways[0] as Way);
     }
   });
@@ -420,7 +443,7 @@ describe("the sign-in where sudo asks for a password", () => {
     expect(other.lines()).toContain("Sign in to Claude on build-box 2");
     expect(other.lines().join("\n")).toContain("build-box 2 is connected, in ");
 
-    const key = world({ ...(ways[1] as Way), set: (v) => void ((v.env = { ANTHROPIC_API_KEY: KEY }), (v.server.facts.root = "password")) });
+    const key = world({ ...(ways[1] as Way), set: (v) => void ((v.env.ANTHROPIC_API_KEY = KEY), (v.server.facts.root = "password")) });
     expect(await key.add({ key: true })).toBe(0);
     expect([key.logins, key.calls.some((c) => c.args.join(" ").includes("--sign-in"))]).toEqual([[], false]);
   });
@@ -464,7 +487,7 @@ describe("the sign-in", () => {
       const took = w.clock.time - (w.server.signedIn[0]?.at ?? 0);
       expect(took).toBeGreaterThanOrEqual(at);
       expect(took).toBeLessThan(most);
-      expect(w.lines().at(-1)).toBe(SAYS.projects);
+      expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     }
   });
 });
@@ -503,7 +526,8 @@ describe("Docker that the owner installs himself", () => {
   it("gets the time to start by itself", async () => {
     const w = byHand(4);
     expect(await w.add(), w.drawn(80)).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask").map((e) => e.text)).toEqual([SAYS.agree_again]); // for the folder, and not for Docker
+    // Nobody is asked about Docker. The folder is the program's question (contracts/trust.md §17).
+    expect([w.events.filter((e) => e.kind === "ask"), w.hub.yeses]).toEqual([[], 1]);
     expect(w.lines().filter((l) => l.startsWith("Docker"))).toEqual(["Docker is missing. This installs it:", "Docker runs on build-box."]);
   });
 

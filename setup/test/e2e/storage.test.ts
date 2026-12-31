@@ -241,7 +241,8 @@ describe("a hub that keeps its files itself", () => {
         expect([w.hub], where).toEqual(uploaded.length > 0 ? uploaded : [w.hub]);
       }
     }
-    expect(known).toBe(1);
+    // After the upload, and around each of the two looks for another hub that follow it.
+    expect(known).toBe(5);
   });
 
   it.each([[[]], [["--worker-name", "notes"]]])("that another computer made since is not taken for the one of a run that was cut (%j)", async (args) => {
@@ -525,19 +526,6 @@ describe("Add storage", () => {
     expect(w.cf.holds()).toEqual(updated);
   });
 
-  it("is a stop on a computer that only joined the hub: it has nothing of the account", async () => {
-    const w = await ownHub();
-    write(w, { ...w.state(), joined: { plan: "free", place: null } });
-    const before = w.cf.holds();
-    expect(await stopOf(w.init(R2))).toEqual({
-      code: "hub_elsewhere",
-      what: "This computer joined its hub, so it does not change what is in the Cloudflare account.",
-      why: undefined,
-      fix: "run it on the computer that made the hub.",
-    });
-    expect([w.cf.holds(), w.cf.logins]).toEqual([before, 1]);
-  });
-
   it("nor over a hub of a later version that keeps its files where this one does not know", async () => {
     const w = await ownHub();
     const before = w.cf.holds();
@@ -743,29 +731,29 @@ describe("uninstall", () => {
   const cloud = async (w: World) => {
     w.out.length = 0;
     await w.uninstall();
-    return w.output().split("\n").filter((l) => /wrangler delete|That deletes|→ R2 →/.test(l));
+    return w.output().split("\n").filter((l) => /CLOUDFLARE_ACCOUNT_ID=|wrangler delete|That deletes|→ R2 →/.test(l));
   };
-  const hub = (w: World) => `  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${w.hub}`;
+  const hub = (w: World) => [`  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\`, `    npx wrangler delete --name ${w.hub}`];
   const bucketLine = (w: World) => `  Cloudflare dashboard → R2 → ${record(w).bucket} → empty it, then delete it`;
 
   it("says that a hub with its own storage takes the files with it, and names the bucket of one that has both", async () => {
     const own = await ownHub();
-    expect(await cloud(own)).toEqual([hub(own), LOSES]);
+    expect(await cloud(own)).toEqual([...hub(own), LOSES]);
     const two = await bothHub();
-    expect(await cloud(two)).toEqual([hub(two), LOSES, bucketLine(two)]);
+    expect(await cloud(two)).toEqual([...hub(two), LOSES, bucketLine(two)]);
     const only = await bucketHub();
-    expect(await cloud(only)).toEqual([hub(only), bucketLine(only)]);
+    expect(await cloud(only)).toEqual([...hub(only), bucketLine(only)]);
   });
 
   it("names a bucket that was to be added only when it was made", async () => {
     const w = await ownHub();
     w.cf.notEntitled = NEVER;
     await expect(w.init(R2)).rejects.toMatchObject({ code: "r2_off" });
-    expect(await cloud(w)).toEqual([hub(w), LOSES]);
+    expect(await cloud(w)).toEqual([...hub(w), LOSES]);
     w.cf.notEntitled = 0;
     w.cf.failDeploys = 2;
     await w.init(); // the program is back
     await expect(w.init(R2)).rejects.toMatchObject({ code: "wrangler_failed" });
-    expect(await cloud(w)).toEqual([hub(w), LOSES, bucketLine(w)]);
+    expect(await cloud(w)).toEqual([...hub(w), LOSES, bucketLine(w)]);
   });
 });
