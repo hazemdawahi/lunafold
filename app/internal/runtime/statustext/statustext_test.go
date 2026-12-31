@@ -60,6 +60,24 @@ func TestFolder(t *testing.T) {
 	}
 }
 
+// "Missing", "macOS says no" and "your own rights" are three things to do.
+func TestNoFolder(t *testing.T) {
+	const own = "Lunafold may not read the folder /x/dev. Give your user the right to read and change it, and it goes on by itself."
+	system := own
+	if contract.HostOS() == contract.OSDarwin {
+		system = "macOS does not let Lunafold read /x/dev. Allow it: System Settings, Privacy & Security, Files and Folders."
+	}
+	for who, want := range map[string]string{"": "The folder /x/dev is missing.", contract.NoRightSystem: system, contract.NoRightUser: own} {
+		s := contract.DaemonSpaceStatus{Path: "/x/dev", LastError: &contract.ErrorBody{Code: contract.CodeForbidden}}
+		if who != "" {
+			s.LastError.Details = map[string]any{"noRight": who}
+		}
+		if got := (Words{Home: "/home/sam"}).NoFolder(s); got != want {
+			t.Errorf("%q: %q, want %q", who, got, want)
+		}
+	}
+}
+
 func TestProblem(t *testing.T) {
 	now := time.Date(2026, 12, 25, 22, 0, 0, 0, time.UTC)
 	in := func(d time.Duration) *int64 { ms := now.Add(d).UnixMilli(); return &ms }
@@ -78,6 +96,16 @@ func TestProblem(t *testing.T) {
 }
 
 // Details are Go's own values in the daemon and come as JSON in a command.
+// The line of a change that was not used is the Syncer's own; a name in it can do nothing to a terminal.
+func TestWarningOfAChangeThatWasNotUsed(t *testing.T) {
+	for reason, held := range map[string]bool{"signature": true, "deletes": true, "replaced": false, "not_compared": false} {
+		w := contract.Warning{Code: contract.WarnChangeNotUsed, Message: "They were not used (a\x1b[2J.txt)", Details: map[string]any{"spaceId": "spc_1", "reason": reason}}
+		if line, got := Warning(w, Safe); got != held || line != `They were not used (a\x1b[2J.txt)` {
+			t.Errorf("%s: %q %v", reason, line, got)
+		}
+	}
+}
+
 func TestWarning(t *testing.T) {
 	in := func(p string) string { return "~/dev/" + p }
 	for _, tc := range []struct {
@@ -87,14 +115,34 @@ func TestWarning(t *testing.T) {
 		held    bool
 	}{
 		{contract.WarnInvalidName, map[string]any{"path": "set.bin", "rule": "maxFileBytes", "bytes": 6e9}, "~/dev/set.bin is only here: too big to sync (6.0 GB).", true},
+		{contract.WarnInvalidName, map[string]any{"path": "set.bin", "rule": "maxFileBytes", "bytes": 6e9, "limit": int64(5e9)},
+			"~/dev/set.bin is only here: too big to sync (6.0 GB). One file can have up to 5.0 GB. To leave it out, add a line to .lunafoldignore.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git/p.pack", "project": "a", "rule": "maxFileBytes", "bytes": 6e9},
+			"The newest commits of ~/dev/a are only here, since ~/dev/a/.git/p.pack is too big to sync (6.0 GB).", true},
+		{contract.WarnInvalidName, map[string]any{"path": "film.mp4", "rule": "no_room", "bytes": 5e9, "limit": int64(4e9)},
+			"~/dev/film.mp4 is only here: your hub has no room for 5.0 GB. It holds up to 4.0 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git", "project": "a", "rule": "no_room", "bytes": 5e9},
+			"The newest commits of ~/dev/a are only here: your hub has no room for 5.0 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.", true},
 		{contract.WarnInvalidName, map[string]any{"path": "con"}, "~/dev/con is only here: its name cannot sync. Give it another name.", true},
 		{contract.WarnInvalidName, map[string]any{"path": "db", "rule": "unreadable"}, "Lunafold may not read ~/dev/db here, so it does not sync.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git/refs/heads/fix", "rule": "case_conflict", "existing": "a/.git/refs/heads/Fix"},
+			"The branch fix of ~/dev/a is only here: your hub has the branch Fix of ~/dev/a, and only capital letters tell the two apart. Rename one of them.", true},
+		{contract.WarnInvalidName, map[string]any{"path": "a/.git/refs/tags/v1", "rule": "commit_missing"},
+			"The tag v1 of ~/dev/a is only here: the commit that it names is gone. Delete it, or bring the commit back.", true},
 		{contract.WarnUnsafePath, map[string]any{"rule": "refused_folder"}, "A linked folder does not sync here. `lunafold doctor` says why.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": ""}, "The linked folder, or one above it, is a link. Nothing in it syncs.", true},
 		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3)}, "The disk is full: 3 files wait for room.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(3), "path": "shop/a.bin"}, "The disk is full: 3 files wait for room, such as ~/dev/shop/a.bin.", true},
+		{contract.WarnUnsafePath, map[string]any{"rule": "disk_full", "count": int64(1), "path": "shop/a.bin"}, "The disk is full: 1 file waits for room: ~/dev/shop/a.bin.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "in_use"}, "~/dev/a is not here as on your other machines: another program is using it.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "shop/app.db", "rule": "in_use", "database": true}, "~/dev/shop/app.db is in use. It syncs when the program closes it.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "shop/app.db", "rule": "half", "database": true}, "~/dev/shop/app.db: this database waits.", true},
 		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "big_files_closed"}, "~/dev/a is not here as on your other machines: big files do not work there now.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "src/aux.c", "rule": "windows_reserved"},
+			"~/dev/src/aux.c is not here, since Windows cannot hold this name. Rename it on a machine that has it.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "README.md", "rule": "name_collision"},
+			"~/dev/README.md is not here, since the disk takes its name for that of another file. Rename one of the two on a machine that has both.", true},
+		{contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "of_tomorrow"}, "~/dev/a is not here, since its name cannot be used. Rename it on a machine that has it.", true},
 		{contract.WarnGitLocked, map[string]any{"path": "app/.git/index.lock"}, "Git is busy in ~/dev/app, so its changes wait.", true},
 		{contract.WarnConflictBranch, map[string]any{"conflictRef": "refs/heads/main-mac"}, "Two machines moved a git branch at once. Both are kept: main-mac.", false},
 		{contract.WarnConflictBranch, map[string]any{"path": "shop/.git/refs/heads/fix/login", "conflictRef": "refs/heads/fix/login-from-mac-ab12cd34", "worktree": "login"},
@@ -102,7 +150,11 @@ func TestWarning(t *testing.T) {
 		{contract.WarnLeaseLostEdits, map[string]any{"paths": []any{"a", "b"}}, "2 files changed here after the session had moved. Each is kept as a copy beside the original.", false},
 	} {
 		tc.details["spaceId"] = "spc_1"
-		if line, held := Warning(contract.Warning{Code: tc.code, Details: tc.details}, in); line != tc.want || held != tc.held {
+		w := contract.Warning{Code: tc.code, Details: tc.details}
+		if tc.details["rule"] == "half" {
+			w.Message = "this database waits."
+		}
+		if line, held := Warning(w, in); line != tc.want || held != tc.held {
 			t.Errorf("%s %v: %q %t, want %q %t", tc.code, tc.details, line, held, tc.want, tc.held)
 		}
 	}
