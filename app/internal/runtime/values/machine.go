@@ -21,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -30,11 +31,22 @@ type MachineAPI interface {
 	MyValuesCopy(ctx context.Context, f contract.ValuesFileRef) (contract.MyValuesCopy, error)
 }
 
+// MachineBook is the signed list of machines as a server needs it (signing.Disk). It alone says which values this server may have
+// (values.md §12.5).
+type MachineBook interface {
+	Book
+	// Workspace is the id that every signature here is for, "" without a list.
+	Workspace() string
+	// Removed: the newest signed list does not name this server any more.
+	Removed() bool
+}
+
 // MachineDeps are what a Machine works with.
 type MachineDeps struct {
-	// Dir is <data>/state/values: the key, and a folder of records per deployment.
-	Dir string
-	API MachineAPI
+	// Dir is <data>/state/values: the key, and a folder of records per workspace.
+	Dir  string
+	API  MachineAPI
+	Book MachineBook
 	// Spaces are the folders of the spaces on this machine as they are now.
 	Spaces func() []contract.LocalSpace
 	// Projects are the lists of a machine that has only the projects used on it, by space, as they are now: each question to
@@ -42,11 +54,6 @@ type MachineDeps struct {
 	Projects func() map[string][]string
 	// Owner owns the files (the agents' user); nil: the process.
 	Owner *contract.FileOwner
-	// DeploymentID and DeviceID are those of the last welcome of an earlier run, "" for none: a machine often learns that
-	// it was removed before any welcome.
-	DeploymentID, DeviceID string
-	// Check is asked for each yes that would hand over a file; nil: no yes counts.
-	Check OwnerCheck
 	// Secrets is told which of the values given here stay out of chats, events and logs (values.md §6.7), whenever that list
 	// is another one, and before a file holds a new value, and once the machine's private key, which opens them; nil: nobody is.
 	Secrets func(values []string)
@@ -55,13 +62,14 @@ type MachineDeps struct {
 	Logger *slog.Logger
 }
 
-// Machine keeps the environment files of this machine as the owner allows them (values.md §6): it asks the router, opens
-// what is sealed for its key, and brings it into the projects' own files, where the machine's own values win.
+// Machine keeps the environment files of this machine as the signed list of machines allows them (values.md §6, §12): it asks the
+// router, takes what a computer of the list signed and sealed for its key, and brings it into the projects' own files, where the
+// machine's own values win. The router's word orders the asking and is shown: it gives no right and takes no value out.
 type Machine struct {
 	d    MachineDeps
 	wake chan struct{}
 	// work is held for the records and the files, by one at a time, and never while the router is asked: the look before an
-	// agent starts (MoreTrust) must not wait for the network.
+	// agent starts (Look) must not wait for the network.
 	work sync.Mutex
 	// said is the last failure logged for each path, so that a pass every half minute does not fill the log.
 	said map[string]string
@@ -70,29 +78,29 @@ type Machine struct {
 	// failed asks came one after the other; the next one waits for rest more ticks. Only Run uses them.
 	failed, rest int
 
-	mu                     sync.Mutex
-	private, public        string
-	deploymentID, deviceID string
-	// ask: the next pass of Run asks the router; ready: Ready waits for it. begun and ended count the passes that ask, and
-	// done closes when one ended.
-	ask, ready   bool
+	mu              sync.Mutex
+	private, public string
+	// ask: the next pass of Run asks the router. begun and ended count the passes that ask, and done closes when one ended.
+	ask          bool
 	begun, ended int
 	done         chan struct{}
-	// What the last answer said is missing (values.md §6.1). Only a pass that Ready waits for adds to asks: the agent's
-	// folder is listed again once it runs, and an item that came in between would end it.
-	asks    map[contract.ValuesProject]contract.ValuesAsk
+	// What the last answer said is missing (values.md §6.1): asks are the projects of which this server may not have the values.
+	asks    map[contract.ValuesProject]bool
 	waiting []contract.ValuesWait
 	// vain are those of waiting for which a wait ended without the copies: nobody waits again while they stay the same.
 	vain []contract.ValuesWait
 	// unwritten are the files that cannot be written, by space and path.
 	unwritten map[string]unwritten
-	// refused: a yes did not count at the last answer; owners counts how often the owner's passkeys were taken in.
-	refused bool
-	owners  int
+	// late are the projects with a file whose newer text waits to be written.
+	late map[contract.ValuesProject]bool
 	// unsure: the last ask failed on the way, or a file was not fetched, so nobody knows here what is missing. waived are the
-	// projects of which a yes did not count.
+	// projects of which a file is missing here because its copy did not check out.
 	unsure bool
 	waived map[contract.ValuesProject]bool
+	// gone are those of which one is missing since the computer that sent it was removed, with its name.
+	gone map[contract.ValuesProject]string
+	// unused are the files whose copy did not check out, for lunafold status.
+	unused unused
 }
 
 // unwritten is a file whose values are not in it, and why: "tracked", "link", "too_large" or "failed" (values.md §6.2).
@@ -105,8 +113,7 @@ type unwritten struct {
 var deploymentRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func NewMachine(d MachineDeps) *Machine {
-	return &Machine{d: d, wake: make(chan struct{}, 1), said: map[string]string{}, done: make(chan struct{}),
-		deploymentID: d.DeploymentID, deviceID: d.DeviceID}
+	return &Machine{d: d, wake: make(chan struct{}, 1), said: map[string]string{}, done: make(chan struct{})}
 }
 
 // PublicKey is the public half of this machine's key, for hello. The first call makes the key where there is none, and
@@ -136,36 +143,14 @@ func (m *Machine) key() (private, public string) {
 	return m.private, m.public
 }
 
-// Welcome says which deployment this machine is connected to, as which device, and asks for its files.
-func (m *Machine) Welcome(deploymentID, deviceID string) {
-	m.mu.Lock()
-	if m.deploymentID != deploymentID || m.deviceID != deviceID {
-		m.asks = nil
-	}
-	m.deploymentID, m.deviceID = deploymentID, deviceID
-	m.mu.Unlock()
-	m.askSoon(false)
-}
-
-// Changed asks the router again (values.changed). Many calls make one ask.
-func (m *Machine) Changed() { m.askSoon(false) }
-
-// OwnerChanged is told when this device took in the owner's passkeys. The first welcome brings them after the values were
-// asked for, so a yes that did not count is looked at again (values.md §5.5).
-func (m *Machine) OwnerChanged() {
-	m.mu.Lock()
-	m.owners++
-	refused := m.refused
-	m.mu.Unlock()
-	if refused {
-		m.askSoon(false)
-	}
-}
+// Changed asks the router again, and looks at the list again: after a welcome, values.changed and a new list. Many calls make one
+// ask.
+func (m *Machine) Changed() { m.askSoon() }
 
 // askSoon makes Run ask the router, and returns how many such passes began until now.
-func (m *Machine) askSoon(ready bool) (begun int) {
+func (m *Machine) askSoon() (begun int) {
 	m.mu.Lock()
-	m.ask, m.ready = true, m.ready || ready
+	m.ask = true
 	begun = m.begun
 	m.mu.Unlock()
 	select {
@@ -179,7 +164,7 @@ func (m *Machine) askSoon(ready bool) (begun int) {
 // and brings the files in line, and while a computer can still seal some for the folder's project it waits for those, at
 // most valuesReadyWaitMs in all. Whatever fails, the agent starts, and the file comes when it can.
 func (m *Machine) Ready(ctx context.Context, spaceID, cwd string) {
-	if _, _, ok := m.records(); !ok {
+	if _, ok := m.records(); !ok {
 		return
 	}
 	if _, public := m.key(); public == "" {
@@ -188,7 +173,7 @@ func (m *Machine) Ready(ctx context.Context, spaceID, cwd string) {
 	limit := m.d.Clock.NewTimer(contract.ValuesReadyWaitMs * time.Millisecond)
 	defer limit.Stop()
 	over := false
-	for begun := m.askSoon(true); ; {
+	for begun := m.askSoon(); ; {
 		m.mu.Lock()
 		asked, done := m.ended > begun, m.done
 		m.mu.Unlock()
@@ -252,6 +237,12 @@ func (m *Machine) Missing(spaceID, cwd string) string {
 			return fmt.Sprintf(unwrittenWords[u.reason], u.Name)
 		}
 	}
+	if by := m.gone[project]; by != "" {
+		return "They were sent by " + statustext.Safe(by) + ", which you removed. They come again when another computer that has them is on. Does none have them? On a computer, type: lunafold yes --code"
+	}
+	if m.asks[project] {
+		return "This server may not use the .env values of this project yet. Allow it on a computer of yours: " + m.allows(project)
+	}
 	for _, w := range m.waiting {
 		if w.ValuesProject != project {
 			continue
@@ -265,26 +256,47 @@ func (m *Machine) Missing(spaceID, cwd string) string {
 	return ""
 }
 
+// plainWord is what every shell takes as one word, as it stands.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
+
+// allows is the command that gives this server a project's values.
+func (m *Machine) allows(p contract.ValuesProject) string {
+	me, _ := onList(m.d.Book, m.d.Book.Me())
+	name := me.Name
+	if !plainWord.MatchString(name) {
+		name = me.ID
+	}
+	line := "lunafold values allow " + name
+	if plainWord.MatchString(p.Root) {
+		line += " " + p.Root
+	}
+	return line
+}
+
 // What a start (jobs.md §13.4) hears of the values of its project (Asked).
 const (
 	AskedNothing = ""        // all that the owner allowed is here, or he allowed nothing and is asked nothing
-	AskedYes     = "yes"     // the hub asks for his yes
+	AskedYes     = "yes"     // the owner did not allow them, and the hub knows of some
 	AskedSoon    = "soon"    // copies come by themselves: a computer that is on seals them, or this machine writes them again
 	AskedNone    = "none"    // no computer can send them now, or their file cannot be written here (Missing says why)
 	AskedUnknown = "unknown" // the last ask did not get an answer that says it
 )
 
 // Asked is what is known of the values of the project of the folder cwd in a space, after Ready, and next closes when a later
-// pass has asked the router: then it can be another answer. Only a pass of Ready says of which projects he is asked. A file that git tracks here is there already, and stops nothing.
+// pass has asked the router: then it can be another answer. A file that git
+// tracks here is there already, and stops nothing.
 func (m *Machine) Asked(spaceID, cwd string) (state string, next <-chan struct{}) {
 	project, err := m.projectIn(spaceID, cwd)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next = m.done
+	if m.gone[project] != "" && !m.unsure {
+		return AskedNone, next // nothing would ever end the wait
+	}
 	if m.unsure || err != nil || m.ended == 0 || m.waived[project] {
 		return AskedUnknown, next
 	}
-	if _, asks := m.asks[project]; asks {
+	if m.asks[project] {
 		return AskedYes, next
 	}
 	for _, w := range m.waiting {
@@ -303,6 +315,9 @@ func (m *Machine) Asked(spaceID, cwd string) (state string, next <-chan struct{}
 		default:
 			state = AskedNone
 		}
+	}
+	if state == AskedNothing && m.late[project] { // the file has the text of before
+		state = AskedSoon
 	}
 	return state, next
 }
@@ -328,37 +343,16 @@ func (m *Machine) Warnings() (out []contract.Warning) {
 	return out
 }
 
-// MoreTrust is what the owner is asked besides the trust of a session's folder: the values of its project, when he has not
-// decided on them for this machine (values.md §5.6). root is the space's folder and cwd the session's. The project's files
-// can have come after Ready, so it first brings the environment files in line once more; it asks the router nothing.
-func (m *Machine) MoreTrust(_ context.Context, root, cwd string) []contract.TrustItem {
-	store, deviceID, ok := m.records()
+// Look brings the environment files in line once more, right before a program starts: the project's files can have come after Ready.
+// It asks the router nothing.
+func (m *Machine) Look() {
+	store, ok := m.records()
 	if !ok {
-		return nil
+		return
 	}
 	if err := m.look(store); err != nil {
-		m.d.Logger.Warn("environment files were not looked at before an agent", "err", err)
+		m.d.Logger.Warn("environment files were not looked at before a program", "err", err)
 	}
-	_, public := m.key()
-	m.mu.Lock()
-	asks := m.asks // replaced as a whole, never changed
-	m.mu.Unlock()
-	spaces := m.d.Spaces()
-	i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return filepath.Clean(s.Path) == filepath.Clean(root) })
-	if len(asks) == 0 || i < 0 || public == "" {
-		return nil
-	}
-	project, err := projectOf(root, cwd)
-	if err != nil {
-		m.d.Logger.Warn("the project of a session's folder is not known, so its values are not asked for", "err", err)
-		return nil
-	}
-	ask, is := asks[contract.ValuesProject{SpaceID: spaces[i].SpaceID, Root: project}]
-	if !is {
-		return nil
-	}
-	return []contract.TrustItem{{Group: contract.TrustValues, Name: count(ask.Names, "value") + " in " + count(ask.Files, "file"), Root: &project,
-		Digest: contract.TrustDigest(contract.TrustValues, project, "values", []string{ask.SpaceID, deviceID, public})}}
 }
 
 // projectOf is the project of the folder cwd in the space at root (values.md §1).
@@ -414,13 +408,13 @@ func (m *Machine) Run(ctx context.Context) {
 		if m.ask { // told to, so the pauses start anew
 			m.failed, m.rest = 0, 0
 		}
-		ask, ready := m.ask || again, m.ready
-		m.ask, m.ready = false, false
+		ask := m.ask || again
+		m.ask = false
 		if ask {
 			m.begun++
 		}
 		m.mu.Unlock()
-		err := m.pass(ctx, ask, ready)
+		err := m.Pass(ctx, ask)
 		if ask {
 			m.mu.Lock()
 			m.ended, m.unsure = m.begun, err != nil && passing(err)
@@ -448,16 +442,17 @@ func passing(err error) bool {
 
 // Pass brings every file in line with its record, and with ask first gets from the router what is new or has ended. What
 // fails for one file is logged, and the others go on; the error is one of the router, or of the records.
-func (m *Machine) Pass(ctx context.Context, ask bool) error { return m.pass(ctx, ask, false) }
-
-func (m *Machine) pass(ctx context.Context, ask, ready bool) error {
-	store, deviceID, ok := m.records()
+func (m *Machine) Pass(ctx context.Context, ask bool) error {
+	if m.d.Book.Removed() {
+		return m.Removed()
+	}
+	store, ok := m.records()
 	if !ok {
 		return nil
 	}
 	var err error
-	if ask { // first, so that nothing is written once more that has ended
-		err = m.fetch(ctx, store, deviceID, ready)
+	if ask {
+		err = m.fetch(ctx, store)
 	}
 	if e := m.look(store); e != nil {
 		return e
@@ -470,6 +465,9 @@ func (m *Machine) look(store records) error {
 	m.work.Lock()
 	defer m.work.Unlock()
 	recs, err := store.load()
+	if err == nil {
+		err = m.rights(store, recs)
+	}
 	if err != nil {
 		return err
 	}
@@ -481,12 +479,32 @@ func (m *Machine) look(store records) error {
 	return nil
 }
 
+// rights brings the records in line with the newest signed list: the values of a project that it does not give this server end, and
+// nothing else ends them (values.md §12.5). A list that cannot be read now says nothing.
+func (m *Machine) rights(store records, recs map[contract.ValuesFileRef]*record) error {
+	me, ok := onList(m.d.Book, m.d.Book.Me())
+	if !ok {
+		return nil
+	}
+	for _, r := range recs {
+		ends := !may(me, r.ValuesProject)
+		if ends == r.Ended || !r.holds() {
+			continue
+		}
+		r.Ended = ends // given again before its values were out: they stay, and stay known as given
+		if err := store.save(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Given are the values that this machine was given and that stay out of chats, and its private key, for a process that starts.
 func (m *Machine) Given() (list []string) {
 	if private, _, err := readKey(m.d.Dir); err == nil {
 		list = append(list, private)
 	}
-	store, _, ok := m.records()
+	store, ok := m.records()
 	if !ok {
 		return list
 	}
@@ -504,19 +522,20 @@ func (m *Machine) Given() (list []string) {
 func secretsOf(recs map[contract.ValuesFileRef]*record) []string {
 	var out []string
 	for _, r := range recs {
-		for _, text := range r.texts() {
-			out = append(out, envfile.SecretValues(filepath.Join(r.Folder, filepath.FromSlash(r.path())), text)...)
+		for _, p := range append([]place{{r.Folder, r.texts()}}, r.Old...) {
+			for _, text := range p.Given {
+				out = append(out, envfile.SecretValues(filepath.Join(p.Folder, filepath.FromSlash(r.path())), text)...)
+			}
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// records are those of the deployment this machine belongs to; ok is false while none is known.
-func (m *Machine) records() (s records, deviceID string, ok bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return records{filepath.Join(m.d.Dir, m.deploymentID)}, m.deviceID, deploymentRE.MatchString(m.deploymentID)
+// records are those of the workspace whose list this machine follows; ok is false without a list, or while it cannot be read.
+func (m *Machine) records() (s records, ok bool) {
+	id := m.d.Book.Workspace()
+	return records{filepath.Join(m.d.Dir, id)}, deploymentRE.MatchString(id)
 }
 
 // mine asks the router what this machine may have, with the lists of its projects as they are now.
@@ -528,114 +547,110 @@ func (m *Machine) mine(ctx context.Context) (contract.MyValuesResponse, error) {
 	return m.d.API.MyValues(ctx, lists)
 }
 
-// fetch asks the router and takes what is new into the records (values.md §6.1). A file that the answer does not name
-// stays as it is: only what it names as ended goes.
-func (m *Machine) fetch(ctx context.Context, store records, deviceID string, ready bool) error {
+// fetch asks the router and takes what is new into the records (values.md §6.1, §12.2). A file that the answer does not name, or
+// names as ended, stays as it is.
+func (m *Machine) fetch(ctx context.Context, store records) error {
 	private, public := m.key()
-	if public == "" {
+	me, listed := onList(m.d.Book, m.d.Book.Me())
+	if public == "" || !listed {
 		return nil
 	}
-	m.mu.Lock()
-	owners := m.owners
-	m.mu.Unlock()
 	mine, err := m.mine(ctx)
-	m.heard(mine, err, ready)
+	m.heard(mine, err)
 	if err != nil {
 		return err
 	}
-	deploymentID := filepath.Base(store.dir)
 	var failed error
-	refused, waived, spaces := false, map[contract.ValuesProject]bool{}, m.d.Spaces()
+	waived, gone := map[contract.ValuesProject]bool{}, map[contract.ValuesProject]string{}
+	spaces, book := m.d.Spaces(), &asksOnce{Book: m.d.Book}
 	for _, f := range mine.Files {
 		if outside(spaces, f.ValuesFileRef) {
 			continue
 		}
 		log := m.d.Logger.With("spaceId", f.SpaceID, "path", f.Root+"/"+f.Name)
-		place := m.isPlace(f.ValuesFileRef)
-		if !place || !allowed(mine.Yeses, deploymentID, m.d.Check, f.ValuesProject, deviceID, public) {
-			log.Warn("the router named an environment file that has no place here or no yes of the owner")
-			refused, waived[f.ValuesProject] = refused || place, place
+		if !m.isPlace(f.ValuesFileRef) || !may(me, f.ValuesProject) {
+			log.Warn("the router named an environment file that has no place here, or that the list of machines does not give this server")
 			continue
 		}
-		fresh, taken, err := m.wants(store, f, deviceID)
+		r, err := store.get(f.ValuesFileRef)
 		if err != nil {
 			return err
 		}
-		if !fresh && f.Version < taken {
+		taken := counts(m.d.Book, r.Taken[me.ID], r.Far, r.By)
+		if !r.fresh(m.d.Book, me.ID, f.Version) {
+			if f.Version == taken { // the router's word: it takes no line out of lunafold status
+				continue
+			}
+			m.unused.add(f.ValuesFileRef, true, "")
 			log.Warn("the router names an older version of an environment file than this machine took", "version", f.Version, "taken", taken)
+			continue
 		}
-		if fresh {
-			c, err := m.d.API.MyValuesCopy(ctx, f.ValuesFileRef)
-			if err != nil {
-				log.Warn("an environment file was not fetched", "err", err)
-				if failed == nil || passing(err) {
-					failed = err
-				}
-				continue
+		c, err := m.d.API.MyValuesCopy(ctx, f.ValuesFileRef)
+		if err != nil {
+			log.Warn("an environment file was not fetched", "err", err)
+			if failed == nil || passing(err) {
+				failed = err
 			}
-			text, err := contract.OpenSealed(private, contract.EnvSealContext(deploymentID, deviceID, f.ValuesFileRef, c.Version), c.Sealed)
-			took := false
-			if err == nil && len(text) <= contract.ValueFileMaxBytes {
-				if took, err = m.accept(store, f, deviceID, public, c.Version, text); err != nil {
-					return err
-				}
-			}
-			if !took {
-				log.Warn("an environment file was not taken", "version", c.Version, "taken", taken, "err", err)
-				continue
-			}
-			log.Info("a new environment file came", "version", c.Version)
+			continue
 		}
-		if f.Again != nil {
-			if err := m.change(store, f.ValuesFileRef, func(r *record) bool {
-				if !r.holds() || *f.Again <= r.Again {
-					return false
-				}
-				r.Again, r.Anew = *f.Again, true
-				return true
-			}); err != nil {
+		// From here on only the signed text says what this is.
+		t, from, err := checked(ctx, book, c.Signed, me.ID, f.ValuesFileRef)
+		var text []byte
+		if err == nil {
+			text, err = contract.OpenSealed(private, contract.EnvSealContext(m.d.Book.Workspace(), me.ID, f.ValuesFileRef, t.Version), t.Sealed)
+		}
+		took := false
+		if err == nil && len(text) <= contract.ValueFileMaxBytes {
+			if took, err = m.accept(store, t, from.ID, text); err != nil {
 				return err
 			}
 		}
-	}
-	for _, f := range mine.Ended {
-		if outside(spaces, f) {
+		if !took {
+			by := leftBy(m.d.Book, c.Signed, me.ID, f.ValuesFileRef)
+			if !book.silent() {
+				m.unused.add(f.ValuesFileRef, len(r.Taken) > 0 || r.Far > 0, by)
+				if by != "" && !r.holds() {
+					gone[f.ValuesProject] = by
+				}
+			}
+			waived[f.ValuesProject] = waived[f.ValuesProject] || !r.holds()
+			log.Warn("an environment file was not taken", "version", t.Version, "taken", taken, "err", err)
 			continue
 		}
-		if err := m.change(store, f, func(r *record) bool {
-			ends := !r.Ended && r.holds()
-			r.Ended = r.Ended || ends
-			return ends
-		}); err != nil {
-			return err
-		}
+		m.unused.drop(f.ValuesFileRef)
+		log.Info("a new environment file came", "version", t.Version)
 	}
 	m.mu.Lock()
-	m.refused, m.waived = refused, waived
-	late := refused && m.owners != owners // the passkeys came while the yes was looked at
+	m.waived, m.gone = waived, gone
 	m.mu.Unlock()
-	if late {
-		m.askSoon(false)
-	}
 	return failed
 }
 
-// heard keeps what an answer says is missing. Without an answer nobody waits for a copy.
-func (m *Machine) heard(mine contract.MyValuesResponse, err error, ready bool) {
+// heard keeps what an answer says is missing. The router only knows that there is more: whether it may come, or the owner is
+// asked, the list of this server says. Without an answer nobody waits for a copy.
+func (m *Machine) heard(mine contract.MyValuesResponse, err error) {
+	me, _ := onList(m.d.Book, m.d.Book.Me())
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.waiting = mine.Waiting; err != nil {
-		m.waiting = nil
+	if m.waiting = nil; err != nil {
 		return
 	}
-	m.vain = slices.DeleteFunc(m.vain, func(w contract.ValuesWait) bool { return !slices.Contains(m.waiting, w) })
-	asks := map[contract.ValuesProject]contract.ValuesAsk{}
-	for _, a := range mine.Asks {
-		if _, had := m.asks[a.ValuesProject]; had || ready {
-			asks[a.ValuesProject] = a
+	m.asks = map[contract.ValuesProject]bool{}
+	for _, w := range mine.Waiting {
+		if may(me, w.ValuesProject) {
+			m.waiting = append(m.waiting, w)
+		} else {
+			m.asks[w.ValuesProject] = true
 		}
 	}
-	m.asks = asks
+	for _, a := range mine.Asks {
+		if may(me, a.ValuesProject) {
+			m.waiting = append(m.waiting, contract.ValuesWait{ValuesProject: a.ValuesProject, Files: a.Files, Soon: true})
+		} else {
+			m.asks[a.ValuesProject] = true
+		}
+	}
+	m.vain = slices.DeleteFunc(m.vain, func(w contract.ValuesWait) bool { return !slices.Contains(m.waiting, w) })
 }
 
 // change changes one record, when edit says so.
@@ -649,34 +664,27 @@ func (m *Machine) change(store records, f contract.ValuesFileRef, edit func(*rec
 	return store.save(r)
 }
 
-// wants reports whether this machine fetches a file that the owner allows, and the highest version it took of it.
-func (m *Machine) wants(store records, f contract.MyValuesFile, deviceID string) (fresh bool, taken int64, err error) {
-	err = m.change(store, f.ValuesFileRef, func(r *record) bool {
-		fresh, taken = r.fresh(deviceID, f.Version), r.Taken[deviceID]
-		again := r.Ended // allowed again before its values were out: they stay, and stay known as given
-		r.Ended = false
-		return again
-	})
-	return fresh, taken, err
-}
-
-// accept takes one text into its record; took is false when a later one is there, or when the machine was removed while the
-// router was asked: then it has another key or none, and nothing new comes to it.
-func (m *Machine) accept(store records, f contract.MyValuesFile, deviceID, public string, version int64, text []byte) (took bool, err error) {
-	err = m.change(store, f.ValuesFileRef, func(r *record) bool {
-		if _, now := m.key(); now != public || !r.fresh(deviceID, version) {
+// accept takes one text into its record; took is false when a later one is there, or when the list does not give this server the
+// project any more: one that came while the router was asked counts.
+func (m *Machine) accept(store records, t contract.ValuesText, by string, text []byte) (took bool, err error) {
+	err = m.change(store, t.ValuesFileRef, func(r *record) bool {
+		me, ok := onList(m.d.Book, m.d.Book.Me())
+		if !ok || !may(me, t.ValuesProject) || !r.fresh(m.d.Book, me.ID, t.Version) || r.older(m.d.Book, t, by) {
 			return false
 		}
 		if r.Next != nil && r.Folder != "" { // its write may have been cut
 			r.Given = append(r.Given, r.Next)
 		}
-		if !r.holds() && f.Again != nil { // he asked for the computer's values when this file had none here
-			r.Again = max(r.Again, *f.Again)
-		}
 		if r.Taken == nil {
 			r.Taken = map[string]int64{}
 		}
-		r.Next, r.Taken[deviceID], took = text, version, true
+		now := m.d.Clock.Now().UnixMilli()
+		if r.Far = 0; isFar(t.Version, now) {
+			r.Far = t.Version
+		} else {
+			r.Taken[me.ID] = t.Version
+		}
+		r.Next, r.By, r.Edited, took = text, by, min(t.Edited, now), true
 		return true
 	})
 	return took && err == nil, err
@@ -695,16 +703,14 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 	for _, s := range spaces {
 		folders[s.SpaceID] = s.Path
 	}
-	at, failed := map[string][]*record{}, map[string]unwritten{}
+	at, failed, late := map[string][]*record{}, map[string]unwritten{}, map[contract.ValuesProject]bool{}
 	for _, r := range recs {
 		k := r.SpaceID + "\x00" + r.path()
 		at[k] = append(at[k], r)
 	}
 	for _, k := range slices.Sorted(maps.Keys(at)) {
 		same := at[k]
-		if outside(spaces, same[0].ValuesFileRef) {
-			continue // the file stays as it is
-		}
+		kept := outside(spaces, same[0].ValuesFileRef) // then the file stays as it is, but for what the owner takes back
 		slices.SortFunc(same, func(a, b *record) int { return cmp.Compare(len(b.Root), len(a.Root)) })
 		var live []*record
 		var err error
@@ -720,8 +726,10 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 				r.Seen = nil
 				e = store.save(r)
 			}
-			if e == nil {
-				e = m.take(r.Folder, r)
+			for _, p := range append([]place{{r.Folder, r.texts()}}, r.Old...) {
+				if e == nil {
+					e = m.take(p.Folder, r, p.Given)
+				}
 			}
 			if e == nil {
 				r.empty()
@@ -729,9 +737,11 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 			}
 			err = cmp.Or(err, e)
 		}
-		if folder := folders[same[0].SpaceID]; err == nil && len(live) > 0 && folder != "" {
+		if folder := folders[same[0].SpaceID]; err == nil && len(live) > 0 && folder != "" && !kept {
 			if err = m.give(store, folder, live[0], live[1:]); err != nil && !errors.Is(err, errWaits) {
 				failed[k] = unwritten{live[0].ValuesFileRef, reasonOf(err)}
+			} else if err != nil && live[0].Next != nil {
+				late[live[0].ValuesProject] = true
 			}
 		}
 		switch {
@@ -743,7 +753,7 @@ func (m *Machine) settle(store records, recs map[contract.ValuesFileRef]*record)
 		}
 	}
 	m.mu.Lock()
-	m.unwritten = failed
+	m.unwritten, m.late = failed, late
 	m.mu.Unlock()
 }
 
@@ -771,15 +781,6 @@ func reasonOf(err error) string {
 // what lacks there was not taken out by the machine. others name the same path with a shorter root: what they gave is not
 // the machine's own.
 func (m *Machine) give(store records, folder string, r *record, others []*record) error {
-	if r.Folder != "" && r.Folder != folder { // the space moved to another folder: the values do not stay in the old one
-		if err := m.take(r.Folder, r); err != nil {
-			return err
-		}
-		r.Folder = ""
-		if err := store.save(r); err != nil {
-			return err
-		}
-	}
 	d, err := m.open(folder, r)
 	if err != nil {
 		return err
@@ -789,9 +790,9 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 	if err != nil {
 		return err
 	}
-	ours := r.Folder != "" // the file that stands there is the one we wrote, whatever became of it
+	ours := r.Folder == folder // the file that stands there is the one we wrote, whatever became of it
 	changed := there && ours && r.Seen != nil && !bytes.Equal(cur, r.Seen)
-	if r.Next == nil && there && ours && !r.Anew && r.Seen != nil {
+	if r.Next == nil && there && ours && r.Seen != nil {
 		switch {
 		case !changed || len(cur) == 0: // a program may write it just now
 			return nil
@@ -801,7 +802,7 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 		r.Seen = cur
 		return store.save(r)
 	}
-	if there && (len(cur) == 0 || changed && !r.Anew) {
+	if there && (len(cur) == 0 || changed) {
 		// A program that writes the file empties it first ("tool > .env"), or writes it in parts.
 		if st, err := d.Lstat(r.path()); err != nil || m.d.Clock.Now().Sub(st.ModTime()).Abs() < contract.ValuesPassIntervalMs*time.Millisecond {
 			return cmp.Or(err, errWaits)
@@ -814,9 +815,15 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 	if !there {
 		stood = r.Seen
 	} else if !ours {
-		given = nil // nothing was given in this file
+		given = nil // nothing was given in this file, unless the space had this folder before
+		for _, p := range r.Old {
+			if p.Folder == folder {
+				given = append(given, p.Given...)
+			}
+		}
 	}
-	if there && r.Seen == nil && len(others) == 0 { // a copy of the example is nobody's own
+	unseen := r.Seen == nil || there && !ours
+	if there && unseen && len(others) == 0 { // a copy of the example is nobody's own
 		for _, name := range examples {
 			if example, is, err := read(d, path.Join(parent(r.path()), name)); err == nil && is {
 				given = append(given, example)
@@ -827,30 +834,24 @@ func (m *Machine) give(store records, folder string, r *record, others []*record
 		given = append(given, o.texts()...)
 	}
 	own := envfile.OwnOf(stood, text, given...)
-	maps.DeleteFunc(own, func(_ string, line *string) bool { return line == nil && (r.Anew || r.Seen == nil && len(others) == 0) })
-	if r.Anew { // only what this machine made for itself stays: a database here has it as its password
-		var drop []byte
-		maps.DeleteFunc(own, func(_ string, line *string) bool {
-			if strings.HasPrefix(strings.TrimSpace(*line), envfile.Mark) {
-				return false
-			}
-			drop = append(append(drop, *line...), '\n')
-			return true
-		})
-		if there { // known before the write: what the machine changes after a cut is its own again
-			r.Given, r.Next, r.Seen, r.Anew = append(r.Given, drop), text, nil, false
-			if err := store.save(r); err != nil {
-				return err
-			}
+	maps.DeleteFunc(own, func(_ string, line *string) bool { return line == nil && unseen && len(others) == 0 })
+	merged := envfile.Merge(text, own)
+	if !ours && r.Folder != "" {
+		if m.tracked(folder, r) {
+			return errTracked
+		}
+		r.Old, r.Folder = append(r.Old, place{r.Folder, r.texts()}), ""
+		if err := store.save(r); err != nil {
+			return err
 		}
 	}
-	merged := envfile.Merge(text, own)
 	if !there || !ours || !bytes.Equal(cur, merged) {
 		if err := m.replace(store, d, folder, r, cur, there, merged); err != nil {
 			return err
 		}
 	}
-	r.Given, r.Next, r.Seen, r.Anew = [][]byte{text}, nil, append([]byte{}, merged...), false
+	r.Given, r.Next, r.Seen = [][]byte{text}, nil, append([]byte{}, merged...)
+	r.Old = slices.DeleteFunc(r.Old, func(p place) bool { return p.Folder == folder })
 	if err := store.save(r); err != nil {
 		return err
 	}
@@ -900,8 +901,8 @@ func (m *Machine) replace(store records, d *lfsync.ConfinedDir, folder string, r
 }
 
 // take takes what was given out of the file and leaves the machine's own values, also when git tracks the file by now
-// (values.md §6.4). folder is the space's folder that it was written to, "" for none.
-func (m *Machine) take(folder string, r *record) error {
+// (values.md §6.4). folder is the space's folder that it was written to, "" for none, and given what may stand there.
+func (m *Machine) take(folder string, r *record, given [][]byte) error {
 	if folder == "" {
 		return nil
 	}
@@ -917,7 +918,7 @@ func (m *Machine) take(folder string, r *record) error {
 	if err != nil || !there {
 		return err
 	}
-	rest, empty := envfile.TakeBack(cur, r.texts()...)
+	rest, empty := envfile.TakeBack(cur, given...)
 	switch {
 	case empty:
 		if err := d.Remove(r.path()); err != nil {
@@ -930,13 +931,24 @@ func (m *Machine) take(folder string, r *record) error {
 	return nil
 }
 
-// Removed asks the router whether it refuses this machine because the owner removed it. Then it takes every given value
-// out of the files, and the records and the key go (values.md §6.4). Any other answer changes nothing, nor does a router
-// that is away. After an error something is left: the device token must stay, so that the next start goes on.
-func (m *Machine) Removed(ctx context.Context) error {
-	_, err := m.mine(ctx)
-	var ce *contract.Error
-	if !errors.As(err, &ce) || ce.Code != contract.CodeUnauthorized || ce.Details["reason"] != "revoked" {
+// Removed is for a server that a signed list took off (trust.md §3.5): every given value leaves the files, and the records and the
+// key go. Without such a list it changes nothing, whatever the router says. After an error something is left: the device token must
+// stay, so that the next start goes on.
+func (m *Machine) Removed() error {
+	if !m.d.Book.Removed() {
+		return nil
+	}
+	if err := m.Empty(); err != nil {
+		return err
+	}
+	m.work.Lock()
+	defer m.work.Unlock()
+	return m.dropKey()
+}
+
+// Empty is Removed for the next start, which has made its new keys: it leaves them.
+func (m *Machine) Empty() error {
+	if !m.d.Book.Removed() {
 		return nil
 	}
 	m.work.Lock()
@@ -945,43 +957,19 @@ func (m *Machine) Removed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	files := 0
 	for _, store := range stores {
-		n, err := m.clear(store)
-		if files += n; err != nil {
-			return err
-		}
-	}
-	m.d.Logger.Info("the owner removed this machine: his environment values are out of its files", "files", files)
-	return m.dropKey()
-}
-
-// Copied is for a machine that runs on a copy of another one's disk and is about to join as one of its own (machine.md
-// §1.4). What the other one was given leaves the files as when a yes was taken back (values.md §6.4): a file that is in
-// the way is tried again at every look. Then the key goes, and the next hello brings a new one. After an error the other
-// machine's key is still here, and this one must not join.
-func (m *Machine) Copied() error {
-	m.work.Lock()
-	defer m.work.Unlock()
-	stores, err := m.stores()
-	if err != nil {
-		return err
-	}
-	for _, store := range stores {
-		recs, err := store.load()
+		files, err := m.clear(store)
 		if err != nil {
 			return err
 		}
-		for _, r := range recs { // all of them before the first file: a cut leaves none as if it were given here
-			r.Ended, r.Taken = true, nil // the other machine took those versions
-			if err := store.save(r); err != nil {
-				return err
-			}
-		}
-		m.settle(store, recs)
+		m.d.Logger.Info("a computer of the owner took this server off its list: the environment values are out of its files", "files", files)
 	}
-	m.d.Logger.Info("this machine runs on a copy of another one: what that one was given leaves its files, and it gets a key of its own")
-	return m.dropKey()
+	return nil
+}
+
+// Unused is the line of lunafold status about copies that were not used; "" without one.
+func (m *Machine) Unused() string {
+	return m.unused.line("no computer of yours signed them for this server, or they are older than what is here.", "It comes again from another computer that has it.")
 }
 
 // stores are the records of every hub that this machine had, not only of the present one.

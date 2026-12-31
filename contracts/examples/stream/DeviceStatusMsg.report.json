@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "type": "device.status",
+  "ts": 1797431405000,
+  "status": {
+    "sync": {
+      "state": "idle",
+      "namespaces": [],
+      "guards": []
+    },
+    "agents": [],
+    "diskFreeBytes": 120000000000,
+    "uptimeS": 86400,
+    "warnings": [],
+    "report": {
+      "format": 1,
+      "key": 0,
+      "by": "dev_01kdq0000000000000000000bb",
+      "list": 7,
+      "chain": "1d3f9479e0934b37",
+      "with": "day",
+      "text": "{\"at\":1798603600000,\"os\":\"linux\",\"hardware\":{\"cpus\":32,\"gpus\":[{\"model\":\"NVIDIA H100\",\"vramBytes\":85899345920}]},\"jobs\":[]}",
+      "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  }
+}
