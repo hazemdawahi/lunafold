@@ -23,6 +23,8 @@ import (
 const (
 	deviceEnv = "STARTS_DEVICE"
 	killEnv   = "STARTS_KILL_AT"
+	// resultsEnv has the start name its results, and the device waits until they went.
+	resultsEnv = "STARTS_RESULTS"
 )
 
 const theStart = "job_01m9zkt2v4c8w6n1x5r9d3f7hb"
@@ -49,18 +51,30 @@ func device() bool {
 			select {}
 		}
 	}
+	if os.Getenv(resultsEnv) != "" {
+		w.send = func([]string, contract.ResultsEnd) (contract.SentResults, error) {
+			return contract.SentResults{Named: []string{"search-model/outputs/"}, Files: 1, Bytes: 4, Seq: 11}, nil
+		}
+	}
 	w.begin()
 	m := w.msg()
 	m.JobID = theStart
-	r, err := w.s.Handle(context.Background(), m)
+	if os.Getenv(resultsEnv) != "" {
+		m.Results = []string{"search-model/outputs"}
+	}
+	r, err := w.handle(m)
 	if err != nil {
 		inProcess{}.Fatal(err)
 	}
 	for r.State == contract.JobStartWaits {
 		time.Sleep(20 * time.Millisecond)
-		r, _ = w.s.Handle(context.Background(), m)
+		r, _ = w.handle(m)
 	}
 	end := w.note(theStart)
+	for os.Getenv(resultsEnv) != "" && end.EndSeq == 0 {
+		time.Sleep(20 * time.Millisecond)
+		end = w.note(theStart)
+	}
 	b, _ := json.Marshal(map[string]any{"state": r.State, "why": end.Why, "commandKept": end.Command != ""})
 	fmt.Println(string(b))
 	w.end()

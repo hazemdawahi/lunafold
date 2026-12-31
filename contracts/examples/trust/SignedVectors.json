@@ -1,0 +1,303 @@
+{
+  "code": {
+    "bytes": "BwcHBwcHBwcHBwcHBwcHBwcHBwc",
+    "seal": "BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk",
+    "sign": "jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg",
+    "signSeed": "RbhBYdwe9GBhP4eWeym8Ylrtfss4FX0xjLMmRfwVIVA",
+    "text": "0W3G-E1R7-0W3G-E1R7-0W3G-E1R7-0W3G-E1R7"
+  },
+  "keys": [
+    {
+      "name": "MacBook Air, day key",
+      "seed": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "public": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+    },
+    {
+      "name": "gpu-box, day key",
+      "seed": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "public": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+    },
+    {
+      "name": "MacBook Air, yes key behind a password",
+      "seed": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "public": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E"
+    },
+    {
+      "name": "the recovery code",
+      "seed": "RbhBYdwe9GBhP4eWeym8Ylrtfss4FX0xjLMmRfwVIVA",
+      "public": "jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg"
+    }
+  ],
+  "passkey": {
+    "name": "MacBook Air, passkey",
+    "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg"
+  },
+  "signed": [
+    {
+      "name": "a new file",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/café.txt",
+        "file",
+        "0",
+        "1798600000000",
+        "2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04",
+        "0",
+        "1798599999000",
+        "",
+        "0",
+        "0",
+        "0"
+      ],
+      "hash": "1c1ec4ff14d277f792e8ef694d81c4168f910cd5ed7e4faf79b13b05fb759c0b",
+      "signer": "MacBook Air, day key",
+      "sig": "mHBC0Xr-kiuKrh-i8EYHhRDTcB4IiEtBwjv7eKhReAlBsmHIzY-lmH1GdcNRfAfL0uk-rWmejms5krKaWDb6Bw"
+    },
+    {
+      "name": "a delete by a server",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000cc",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/old.txt",
+        "gone",
+        "1798600000000",
+        "1798600000001",
+        "",
+        "0",
+        "0",
+        "",
+        "0",
+        "0",
+        "0"
+      ],
+      "hash": "2b0158600eef8209e1c2e231007e75212ffb1bff157c406a8aac7be2a439dab6",
+      "signer": "gpu-box, day key",
+      "sig": "uFESv4C__pAlx_EZ4DJJkAWWmiyJP7n1eItHiVPxzTeSGXQugNIn_Z5ZLkwtmr3IzJj7Vrn9rIJLS9zoWdw5Dg"
+    },
+    {
+      "name": "a result by a server",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000cc",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/out/model.txt",
+        "file",
+        "0",
+        "1798600000002",
+        "2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04",
+        "0",
+        "1798599999000",
+        "",
+        "0",
+        "1",
+        "0"
+      ],
+      "hash": "1845c267ca2584c90a1071ba18d3ea347732f8888dda14e96c217ba8431e62d2",
+      "signer": "gpu-box, day key",
+      "sig": "y_tr2AHVAqSN1RXHN4baQVUvYbxAo-IKeL_Dtz5vscUzygqMAFOwrvW1NfixGsDDIrM4TZUBBFvsyUPGdB0bCw"
+    },
+    {
+      "name": "a result by a server whose command was cut off",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000cc",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/out/half.txt",
+        "file",
+        "0",
+        "1798600000003",
+        "2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04",
+        "0",
+        "1798599999000",
+        "",
+        "0",
+        "2",
+        "0"
+      ],
+      "hash": "ada7691ffcea7b9d743bbd05c095a378fca7394766d50066085a9654d8e8ba50",
+      "signer": "gpu-box, day key",
+      "sig": "BYF0-dgUiRtTupiI7WW--9510lvF3GWWvoBB-18o8ehINfV0Br4JbFjyLwfdafLVn8ONxzo5QrPt6e1JHqKTCQ"
+    },
+    {
+      "name": "a database that went up with its -wal",
+      "purpose": "change",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "spc_01kdq0000000000000000000dd",
+        "work/shop/app.db",
+        "file",
+        "0",
+        "1798600000004",
+        "2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04",
+        "0",
+        "1798599999000",
+        "",
+        "0",
+        "0",
+        "1"
+      ],
+      "hash": "843ea321b61cd761545c8a3963f79afc9e0b54576781fded456e62938cdb75c0",
+      "signer": "MacBook Air, day key",
+      "sig": "7HhJRHQD0XBhGsVGvmrdkJysf3D121RP2uA-xpV4_NI7jWmvk0_w3sSuVSzIH80b3hiQLRJ4nBgqdYVOBsnoDQ"
+    },
+    {
+      "name": "list 1, by the recovery code",
+      "purpose": "list",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "recovery",
+        "list": 1
+      },
+      "parts": [
+        "{\"at\":1798500000000,\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}}],\"n\":1,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}"
+      ],
+      "hash": "034e6bf24e9379a34fee0b69d52720130e29034f5c392e22161cb18cfb1f7b51",
+      "signer": "the recovery code",
+      "sig": "fUJeT-XHoYEGdXB2alDhMgDDO9BRvnfbFyBKHAQXyg-pN3RsVWNgoAhCHN8nuXgaVvzxlLPvfb2K6wIzc_1MBA"
+    },
+    {
+      "name": "list 2, a server comes in, by a passkey",
+      "purpose": "list",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 2
+      },
+      "parts": [
+        "{\"at\":1798600000000,\"before\":\"034e6bf24e9379a34fee0b69d52720130e29034f5c392e22161cb18cfb1f7b51\",\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}},{\"day\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"files\":\"all\",\"id\":\"dev_01kdq0000000000000000000cc\",\"kind\":\"server\",\"name\":\"gpu-box\",\"seal\":\"BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM\",\"since\":1798600000000,\"values\":{\"only\":[{\"root\":\"work/api\",\"spaceId\":\"spc_01kdq0000000000000000000dd\"}]}}],\"n\":2,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}"
+      ],
+      "hash": "6a9f91ea98f63e42e49c240b05d807f3436284fc2e66c0e37166ef32a0739c51",
+      "signer": "MacBook Air, passkey",
+      "sig": "HAFY2005sKUOOS45t9BSM_eAc90TqOi0Ii19qLe4Ss4Km6IVq-Am29i3JtdMf4jnu21DwCI8vrKoMbP8ALgTDw",
+      "yes": {
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYXAtUjZwajJQa0xrbkNRTEJkZ0g4ME5paFB3dVpzRGpjV2J2TXFCem5GRSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDkxNTIiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAA",
+        "signature": "MEUCIERYJd8xd2jYNDGAFb1heiZd63cEub2e0g8ZdmN4HbT4AiEAyurv5uu0NpIEnb89AlBE5A_BtdPRe0HIJv9plaHOAOo"
+      },
+      "beside": "MacBook Air, day key"
+    },
+    {
+      "name": "list 2 again, by a yes key behind a password",
+      "purpose": "list",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 2
+      },
+      "parts": [
+        "{\"at\":1798600000000,\"before\":\"034e6bf24e9379a34fee0b69d52720130e29034f5c392e22161cb18cfb1f7b51\",\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}},{\"day\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"files\":\"all\",\"id\":\"dev_01kdq0000000000000000000cc\",\"kind\":\"server\",\"name\":\"gpu-box\",\"seal\":\"BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM\",\"since\":1798600000000,\"values\":{\"only\":[{\"root\":\"work/api\",\"spaceId\":\"spc_01kdq0000000000000000000dd\"}]}}],\"n\":2,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}"
+      ],
+      "hash": "6a9f91ea98f63e42e49c240b05d807f3436284fc2e66c0e37166ef32a0739c51",
+      "signer": "MacBook Air, yes key behind a password",
+      "sig": "SuFrEZ3Z6SG1mVj4_BlS8TewwtKBVSE-3bhZC3N0-12CQCPHyMXD9LXTtumgZGVxkiAHHlT1pGpiC3IspNDnBA"
+    },
+    {
+      "name": "a machine asks for its token",
+      "purpose": "token",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000cc",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "{\"host\":\"lunafold.example.com\",\"at\":1798600000000,\"nonce\":\"BgYGBgYGBgYGBgYGBgYGBg\"}"
+      ],
+      "hash": "59ee3d0b042f7a1c404dc384c0a3f8712280304f1cf97cf19238fe9f3af52b97",
+      "signer": "gpu-box, day key",
+      "sig": "0P0HxtNqbpEi8xoX5VB6S_32wdo0NqQ_nyCg2GB2WmTQr1zJZgC7Ypm6Lwv1QN7ZyWU1pK4RMigAjJg76xMaBQ"
+    },
+    {
+      "name": "a join, step commit: hashed, not signed",
+      "purpose": "join-commit",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "jrq_01kdq0000000000000000000ee",
+        "list": 0
+      },
+      "parts": [
+        "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+        "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+        "My-PC",
+        "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+      ],
+      "hash": "055f8ca73c8ecf25e2fe87e75b238e5a792d29e43f383923abc2f01e925478c6"
+    },
+    {
+      "name": "a join, the number that both computers show",
+      "purpose": "join-number",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "jrq_01kdq0000000000000000000ee",
+        "list": 0
+      },
+      "parts": [
+        "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+        "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+        "My-PC",
+        "6a9f91ea98f63e42e49c240b05d807f3436284fc2e66c0e37166ef32a0739c51",
+        "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+        "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+      ],
+      "hash": "14650cfc8ca65361825bfc764089bf319ca75d39e0ed4eabb5b693a36a21e083",
+      "number": "337441"
+    },
+    {
+      "name": "a yes to a server's change, on this computer alone",
+      "purpose": "here",
+      "head": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 2,
+        "chain": "6a9f91ea98f63e42"
+      },
+      "parts": [
+        "{\"kind\":\"review\",\"spaceId\":\"spc_01kdq0000000000000000000dd\",\"path\":\"shop/.vscode/tasks.json\",\"from\":\"dev_01kdq0000000000000000000cc\",\"contentId\":\"2a5527911074eff7256130a12723695e88267076d21b2c3244e51b3f96be1a04\",\"stamp\":1798600000000,\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\"}"
+      ],
+      "hash": "f7e1b7e4f3680fdd6b6de356d2d42b406e7ad1321b650ebe59de6ac983d4656d",
+      "signer": "MacBook Air, yes key behind a password",
+      "sig": "Wy37H7Htbu05KSAEVp7Dt-jlxBNgrOjSRatTHNv9jV9YaOSAMI575jtkT3y9nl4muCbnwBFUh1ewo5o4oJfSBw"
+    }
+  ],
+  "workspace": "dep_01kdq0000000000000000000aa"
+}
