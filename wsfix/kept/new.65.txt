@@ -1,0 +1,33 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=1001295636 breaks a promise:
+        - tok-346450- was in the hub, nobody took it away, and it is gone there (it is at ["Srv:work/api/trees/in/first.txt"])
+        The shortest list of steps that still fails:
+          1 srv use, cut "play/game" "" #11
+          2 Ada write    "work/.gitignore" "" #23
+          3 srv gc       "solo" "" #24
+          4 srv worktree "play/game" "work/api/trees/in" #28
+          5 Ada flush    "" "" #29
+          6 srv flush    "" "" #30
+          7 srv use      "play/deep/tool" "" #31
+          8 srv flush    "" "" #32
+          9 srv prune    "work/api/trees/in" "" #33
+         10 srv flush    "" "" #34
+         11 Ada write    "play/game/src/new/c.txt" "" #35
+         12 Bob restart  "" "" #36
+         13 srv move     "play/game" "runs" #40
+         14 Bob write    "play/game/b.txt" "" #41
+         15 Bob commit   "play/game" "" #42
+         16 srv write    "runs/r1/out/x.txt" "" #46
+         17 Ada prune    "work/api-fix" "" #47
+         18 srv move     "runs" "notes" #48
+         19 Bob delete   "work/api/src/main.txt" "" #49
+         20 Bob write    "play/runs/r1/log.txt" "" #50
+         21 Ada repo     "runs/api" "" #51
+         22 srv flush    "" "" #52
+         23 Bob write    "notes/new/c.txt" "" #53
+         24 srv write    "notes/first.txt" "" #54
+         25 srv move     "notes" "runs/src" #55
+         26 srv move     "runs/src/r1/log.txt" "work/api/trees/Todo.txt" #56
+    used_storm_sync_test.go:63: 108 seeds from 1001295532 on: 242 projects came by Use, 358 folders joined by themselves, 130 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (242.22s)
+FAIL

@@ -1,0 +1,10 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=595542119 breaks a promise:
+        - tok-66- never came to the hub, and no device says so (it is at ["Srv:work/.gitignore/new/c.txt"])
+        - Srv has work/.gitignore/new/c.txt, the hub does not, and nothing says so
+        - the server has work/.gitignore/new/c.txt beside its list [], and no warning says so
+        The shortest list of steps that still fails:
+          1 srv write    "work/.gitignore/new/c.txt" "" #66
+    used_storm_sync_test.go:63: 29 seeds from 595542097 on: 55 projects came by Use, 104 folders joined by themselves, 39 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (73.61s)
+FAIL

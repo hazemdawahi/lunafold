@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: r 0  bash wsfix/run.sh good forgets unread   exit 9  cd app/", "os": "ubuntu-24.04", "run": "r=0; bash wsfix/run.sh good forgets unread || exit 9; cd app/internal/sync; for x in forgets unread; do echo \"== taken out: $x\"; /tmp/$x.test -test.count=1 -test.run \"^TestWholeFolder\" 2>&1 | grep -E \"^ *--- FAIL|^PASS|^FAIL|is back|a copy:|proves nothing|router has\" | cut -c1-230 | head -70; done; echo \"== story f1, taken out\"; KEPT=../../../wsfix/kept/f1.txt TIMES=3 /tmp/forgets.test -test.run \"^TestZZKept$\"; echo \"== story f1, good\"; KEPT=../../../wsfix/kept/f1.txt TIMES=3 /tmp/good.test -test.run \"^TestZZKept$\"; cd ../..; go test -race -count=3 -timeout 25m -run \"^(TestWholeFolder|TestRule)\" ./internal/sync || r=1; for o in linux darwin windows; do echo \"vet $o\"; GOOS=$o CGO_ENABLED=0 go vet ./internal/sync ./internal/signing ./internal/runtime/... || r=1; done; exit $r", "shell": "bash"}, {"name": "linux 2: bash wsfix/run.sh good   exit 9  cd app/internal/sync  KEPT ", "os": "ubuntu-24.04", "run": "bash wsfix/run.sh good || exit 9; cd app/internal/sync; KEPT=\"../../../wsfix/kept/*.txt\" TIMES=2 /tmp/good.test -test.timeout 30m -test.run \"^TestZZKept$\" 2>&1 | cut -c1-900; SEEDS=\"3800084 3900038 28000036 28200059\" TIMES=4 /tmp/good.test -test.timeout 30m -test.run \"^TestZZSeeds$\" 2>&1 | cut -c1-600; FIRST=5100000 LONG=14m SHOW=8 /tmp/good.test -test.timeout 40m -test.run \"^TestZZRandom$\" 2>&1 | cut -c1-900", "shell": "bash"}, {"name": "linux 3: r 0  cd app  go test -race -count 1 -timeout 25m ./internal/", "os": "ubuntu-24.04", "run": "r=0; cd app; go test -race -count=1 -timeout 25m ./internal/signing ./internal/runtime/runner ./internal/runtime/joining ./internal/runtime/cli || r=1; cd ..; bash wsfix/run.sh forgets || exit 9; cd app/internal/sync; FIRST=5100000 LONG=10m SHOW=4 /tmp/forgets.test -test.timeout 40m -test.run \"^TestZZRandom$\" 2>&1 | cut -c1-900; exit $r", "shell": "bash"}, {"name": "linux 4: make e2e-part E2E_TESTS test/copied-server.test.ts test/whol", "os": "ubuntu-24.04", "run": "make e2e-part E2E_TESTS=\"test/copied-server.test.ts test/whole-folder.test.ts\"", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

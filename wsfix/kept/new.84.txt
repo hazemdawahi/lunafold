@@ -1,0 +1,31 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=521123798 breaks a promise:
+        - srv flush    "" "" #60: write tmp: no space left on device
+        The shortest list of steps that still fails:
+          1 srv use      "work/api-fix" "" #16
+          2 srv use, cut "play" "" #12
+          3 Bob move     "work/api" "runs/notes" #18
+          4 srv full     "" "" #28
+          5 srv write    "work/api/src/out/x.txt" "" #29
+          6 Ada apply    "" "" #30
+          7 Ada move     "work/lib" "work/game" #34
+          8 Bob commit   "play/deep/tool" "" #35
+          9 srv move     "work/api-fix" "work/todo.txt" #36
+         10 Bob flush    "" "" #37
+         11 srv use      "runs/notes" "" #38
+         12 srv flush    "" "" #39
+         13 Bob flush    "" "" #40
+         14 Ada flush    "" "" #41
+         15 Ada delete   "work/.lunafoldignore" "" #42
+         16 srv flush    "" "" #43
+         17 Bob move     "play/game" "play/deep" #44
+         18 srv worktree "play/deep/tool" "tool" #45
+         19 srv use      "runs/notes" "" #58
+         20 srv gc       "play/deep/tool" "" #59
+         21 srv flush    "" "" #60
+         22 Bob delete   "work/api/trees/in" "" #61
+         23 srv feed     "" "" #62
+         24 Ada mkdir    "work/api/trees/in/tool" "" #63
+    used_storm_sync_test.go:63: 33 seeds from 521123769 on: 71 projects came by Use, 121 folders joined by themselves, 30 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_0 (115.59s)
+FAIL

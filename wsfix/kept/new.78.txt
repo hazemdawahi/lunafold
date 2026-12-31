@@ -1,0 +1,16 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=800484328 breaks a promise:
+        - Srv does not have play/deep/todo.txt/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 Bob move     "work/api" "play/deep/todo.txt" #20
+          2 srv full     "" "" #29
+          3 Bob restart  "" "" #30
+          4 Ada apply    "" "" #40
+          5 srv move     ".gitignore" "lib" #41
+          6 Bob worktree "solo" "work/todo.txt" #42
+          7 srv restart  "" "" #53
+          8 srv room     "" "" #54
+          9 srv use      "play/deep/todo.txt/plugins" "" #55
+    used_storm_sync_test.go:63: 63 seeds from 800484269 on: 142 projects came by Use, 196 folders joined by themselves, 84 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_0 (164.03s)
+FAIL

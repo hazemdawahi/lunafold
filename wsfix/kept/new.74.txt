@@ -1,0 +1,23 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=600783899 breaks a promise:
+        - Srv does not have play/deep/tool/solo/runs/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 srv move     ".gitignore" "runs" #20
+          2 srv full     "" "" #24
+          3 srv move     "runs" "work/tool" #25
+          4 srv mkdir    "notes" "" #26
+          5 srv restart  "" "" #27
+          6 srv delete   "work" "" #28
+          7 Bob move     "work/api" "solo/runs" #36
+          8 srv write    "work/new/todo.txt/runs/r1/log.txt" "" #40
+          9 Bob move     "solo" "play/deep/tool" #41
+         10 Ada gc       "play/game" "" #42
+         11 Bob flush    "" "" #61
+         12 srv use      "play/game/src" "" #62
+         13 srv room     "" "" #63
+         14 Ada move     "play/game" "play/extra" #67
+         15 srv write    "work/new/todo.txt/runs/r1/log.txt" "" #68
+         16 srv use      "play/deep/tool/runs/trees/new" "" #69
+    used_storm_sync_test.go:63: 4 seeds from 600783896 on: 8 projects came by Use, 15 folders joined by themselves, 1 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (67.06s)
+FAIL
