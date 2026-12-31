@@ -35,12 +35,23 @@ const (
 	msgOtherHub   = "This server belongs to another hub, router.lunafold.test."
 	msgWord       = "Now answer on your dashboard. It asks about this word:"
 	msgSignInTo   = "Sign in to Claude on"
-	msgNotLetIn   = "This server was not let in. Your dashboard shows why."
-	msgLineOver   = "This line does not work any more. Your dashboard shows what is next."
+	msgNotLetIn   = "This server was not let in. To try again, type on your computer:"
+	msgLineOver   = "This line does not work any more. To add this server, type on your computer:"
 	msgHere       = "Lunafold runs here and is connected to your hub."
+	msgByHand     = "Docker is missing. This installs it:"
+	msgAsleep     = "Not in this version."
 	askLogin      = "'s password: "
 	askPassphrase = "Enter passphrase for key"
 	askSudo       = "[sudo] password for asks: "
+
+	// The owner's yes on his computer (contracts/trust.md §13): the first button, and the password behind it.
+	askYes         = "Type a number: "
+	askYesPassword = "Password for your yes on this computer (not shown): "
+
+	// What the add shows for the owner to run there: under msgByHand on Ubuntu, and where Docker does not run after it. The
+	// box's packages start no service.
+	dockerCommand = "apt-get update && apt-get install -y docker.io"
+	dockerStart   = "systemctl enable --now docker"
 
 	boxPassword = "correct horse" // machine/test/serverbox/Dockerfile
 	passphrase  = "battery staple"
@@ -49,7 +60,8 @@ const (
 
 // addWorld is the world of TestAddServer: the one of the own-server test (serverbox_test.go) with these differences.
 //
-//	build-box    a server without Docker, with systemd: the add installs Docker with the real apt-get
+//	build-box    a server without Docker, with systemd: its owner installs Docker with the real apt-get, or the add does
+//	             with all awake
 //	second-box   another one like it
 //	source       the hub of that world, with Ubuntu's Docker packages
 //	names        the resolver of the containers in the boxes, which cannot reach the one that Docker gives a box
@@ -62,19 +74,24 @@ type addWorld struct {
 	*serverWorld
 	door, names string
 	dns         string // the address of names
-	keys        string // the public keys that may log in, a line each
+	logins      string // the public keys that may log in, a line each
 	trusted     string // the certificates that the boxes trust
 	known       string // this computer's known_hosts
 	hubs        int
 	port        int // of the hub
 	proxy       string
 	rel         release
+	owner       *computer // on the list of the hub that is there, or nil: nobody began one
+	daemon      func()    // ends the owner's Lunafold in the background, or nil
+	worked      int       // how often works ran
 }
 
 // TestAddServer is `npx lunafold add <user@server>` and the line from the phone, from a server without Docker to a
-// job that runs there, or a session with sessions of our own: setup's own main, this computer's lunafold, the hub, ssh,
-// sudo, apt-get, Docker and the server image are all real. Claude is the stand-in, the server is a box in this computer's
-// Docker (serverbox), and the phone is the harness's.
+// command that runs there, or a session with sessions of our own: setup's own main, this computer's lunafold with its list
+// of machines and its yes, the hub, ssh, sudo, apt-get, Docker and the server image are all real. Claude is the stand-in,
+// the server is a box in this computer's Docker (serverbox), and the phone is the harness's. As people get it, the owner of
+// the server installs Docker there, his computer runs Lunafold in the background, and a pasted line does nothing
+// (contracts/launch.md §7). With all awake the test plays that computer's part of the sync, with the computer's own keys.
 func TestAddServer(t *testing.T) {
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "add" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or add; sh machine/test/run.sh --own-server runs this test")
@@ -82,21 +99,26 @@ func TestAddServer(t *testing.T) {
 	began := time.Now()
 	w := newAddWorld(t)
 	t.Logf("the boxes are up and the release is published after %s", time.Since(began).Round(time.Second))
-	mac := w.newMac(t, w.r.ServerURL)
+	mac := w.owns(t, w.r.ServerURL)
 	root := "root@build-box"
 
-	first := w.step(t, "a bare server, root: Docker, connected, signed in, a session", func(t *testing.T) {
-		w.laptopHello(t)
+	first := w.step(t, "a bare server, root: Docker, the owner's yes, connected, signed in, a session", func(t *testing.T) {
 		if m := w.machine(t); m.Provider != "none" || m.DeviceID != "" {
 			t.Fatalf("a hub that was made without a server shows %+v", m)
 		}
-		out, asked := w.add(t, mac, 0, root)
-		w.wantSaid(t, out, "build-box: Ubuntu 24.04", msgDocker, msgInHub)
-		if want := withSignIn(map[string]int{msgAgree: 1}); !maps.Equal(asked, want) {
-			t.Errorf("the add asked %v, want one yes and Claude's own sign-in: %v", asked, want)
+		docker, want, packages := msgDocker, withSignIn(withYes(map[string]int{msgAgree: 1})), "docker-compose-v2 installed\ndocker.io installed"
+		x := w.startAdd(t, mac, root)
+		if !allAwake {
+			docker, want, packages = msgByHand, withYes(map[string]int{}), "docker.io installed"
+			w.dockerByHand(t, w.server, x)
 		}
-		if got := w.mustConsole(t, w.server, "root", "dpkg-query -W -f '${Status} ' docker.io docker-compose-v2; getent group docker | cut -d: -f4"); got != "install ok installed install ok installed" {
-			t.Errorf("Docker's packages, and who joined the docker group: %q", got)
+		asked := x.person(t, w.answers())
+		w.wantSaid(t, w.ended(t, x, 0), "build-box: Ubuntu 24.04", docker, msgInHub)
+		if !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want %v", asked, want)
+		}
+		if got := w.mustConsole(t, w.server, "root", "dpkg-query -W -f '${Package} ${db:Status-Status}\n' docker.io docker-compose-v2 2> /dev/null | grep ' installed$'; getent group docker | cut -d: -f4"); got != packages {
+			t.Errorf("Docker's packages, and who joined the docker group: %q, want %q and nobody", got, packages)
 		}
 		d := w.wantOneServer(t)
 		if d.Name != "build-box" {
@@ -108,14 +130,11 @@ func TestAddServer(t *testing.T) {
 
 		start := time.Now()
 		if !sessionsOn {
-			// The owner has no agent there: a job runs, its result comes home, and what he saves goes to the server.
-			runs(t, w.r, writing("own-server/hello.md", "hello"))
-			waitRouterFile(t, w.r, "own-server/hello.md")
-			t.Logf("time: a job ran there and its file reached the hub in %s", time.Since(start).Round(100*time.Millisecond))
-			w.wantSynced(t, "own-server/notes.txt", "written on the computer")
+			w.works(t, w.server, "build-box")
 			w.noAgent(t, "after the first job")
 			w.restartMachine(t)
 			w.noAgent(t, "after a restart")
+			w.works(t, w.server, "build-box")
 			return
 		}
 		w.waitClaude(t, "claude.ai")
@@ -131,7 +150,7 @@ func TestAddServer(t *testing.T) {
 		}
 		waitRouterFile(t, w.r, "own-server/hello.md")
 		t.Logf("time: a session ran there and its file reached the hub in %s", time.Since(start).Round(100*time.Millisecond))
-		w.wantSynced(t, "notes.txt", "written on the computer")
+		w.wantSynced(t, w.server, "notes.txt", "written on the computer")
 	})
 	if !first {
 		t.Fatal("the first add did not work, so the steps after it were not run")
@@ -152,10 +171,28 @@ func TestAddServer(t *testing.T) {
 		}
 	})
 
-	w.step(t, "a second server comes in beside the first and goes again, and the first hears nothing of it", func(t *testing.T) {
+	w.step(t, "a second server gets nothing after a no, comes in beside the first after a yes and goes again, and the first hears nothing of it", func(t *testing.T) {
 		first, before := w.wantOneServer(t), w.running(t)
-		out, _ := w.add(t, mac, 0, "root@second-box")
+		w.dockerByHand(t, w.bare, nil)
+		x := w.startAdd(t, mac, "root@second-box")
+		asked := x.person(t, append([]typed{{askYes, "2\n"}}, w.answers()...))
+		w.ended(t, x, 1)
+		if asked[askYes] != 1 || asked[askYesPassword] != 0 {
+			t.Errorf("the add asked %v, want the yes once, and no password behind a no", asked)
+		}
+		if all := w.servers(t); len(all) != 1 || all[0].DeviceID != first.DeviceID {
+			t.Errorf("after a no the hub has %+v, want build-box alone", all)
+		}
+		if got := w.mustConsole(t, w.bare, "root", "docker exec lunafold-machine sh -c 'lunafold runner who | head -n 1; ls -A /data/state | grep -x device-token; find /work /Users -type f'"); got != "state=waits" {
+			t.Errorf("after a no the server has %q, want that it waits, without a token and without a file", got)
+		}
+
+		out, asked := w.add(t, mac, 0, "root@second-box")
 		w.wantSaid(t, out, "second-box is connected to your hub.")
+		if want := withSignIn(withYes(map[string]int{})); !maps.Equal(asked, want) {
+			t.Errorf("the add after the no asked %v, want %v", asked, want)
+		}
+		w.works(t, w.bare, "second-box")
 		boxes := map[string]string{"build-box": w.server, "second-box": w.bare}
 		all := w.servers(t)
 		if len(all) != len(boxes) {
@@ -172,9 +209,7 @@ func TestAddServer(t *testing.T) {
 			delete(boxes, d.Name)
 			if d.Name == "second-box" {
 				defer func() {
-					if err := w.r.Call("removeDevice", map[string]any{"deviceId": d.DeviceID}, nil); err != nil {
-						t.Fatal(err)
-					}
+					w.takeFromList(t, d.Name)
 					w.newBox(t, w.bare, "second-box")
 					if d := w.wantOneServer(t); d.DeviceID != first.DeviceID {
 						t.Errorf("the hub's server is %s, was %s", d.DeviceID, first.DeviceID)
@@ -182,60 +217,110 @@ func TestAddServer(t *testing.T) {
 				}()
 			}
 		}
-		out, asked := w.add(t, mac, 0, root)
+		out, asked = w.add(t, mac, 0, root)
 		w.wantSaid(t, out, msgNothing)
 		if after := w.running(t); after != before || len(asked) != 0 {
 			t.Errorf("build-box runs as %s, was %s, and was asked %v", after, before, asked)
 		}
 	})
 
-	w.step(t, "removed on the phone and added again", func(t *testing.T) {
+	// A server that was removed and is added again is a new one, with new keys, and its owner is asked for the whole folder again
+	// (trust.md §18).
+	w.step(t, "removed and added again", func(t *testing.T) {
+		keys := w.keys(t)
 		old := w.removeServer(t)
 		if m := w.machine(t); m.Provider != "none" {
 			t.Errorf("after the removal the hub's machine is %+v, want none", m)
 		}
 		out, asked := w.add(t, mac, 0, root)
 		w.wantSaid(t, out, msgInHub)
-		if len(asked) != 0 {
-			t.Errorf("the add asked %v; Docker is there, and so is Claude's sign-in", asked)
+		if want := withYes(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want the yes alone: %v; Docker is there, and so is Claude's sign-in", asked, want)
 		}
 		if d := w.wantOneServer(t); d.DeviceID == old.DeviceID {
 			t.Errorf("the server came back as %s, the one that was removed", d.DeviceID)
 		}
+		if now := w.keys(t); now.Day == keys.Day || now.Seal == keys.Seal {
+			t.Error("the server came back with a key of the one that was removed")
+		}
+		w.works(t, w.server, "build-box")
+	})
+
+	w.step(t, "removed while it does not reach the hub: it waits once it hears of that, and an add starts nothing there", func(t *testing.T) {
+		t.Cleanup(func() { _, _ = docker("start", w.routerEdge) })
+		mustDocker(t, "stop", "-t", "1", w.routerEdge)
+		old := w.removeServer(t)
+		mustDocker(t, "start", w.routerEdge)
+		w.waitsForYes(t)
+		before := w.running(t)
+		out, asked := w.add(t, mac, 0, root)
+		w.wantSaid(t, out, msgInHub)
+		if want := withYes(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want the yes alone: %v", asked, want)
+		}
+		if d := w.wantOneServer(t); d.DeviceID == old.DeviceID {
+			t.Errorf("the server came back as %s, the one that was removed", d.DeviceID)
+		}
+		if after := w.running(t); after != before {
+			t.Errorf("the container is %s, was %s", after, before)
+		}
+		w.works(t, w.server, "build-box")
 	})
 
 	// The record of setup still says of this address that Claude is signed in there: that was the server before.
 	w.step(t, "the connection is cut in the download, on a new server at the same address", func(t *testing.T) {
 		w.removeServer(t)
 		w.newBox(t, w.server, "build-box")
+		w.dockerByHand(t, w.server, nil)
 		x := w.startAdd(t, mac, root)
-		x.expect(msgAgree, time.Minute)
-		x.typeText("\n")
+		if allAwake {
+			x.expect(msgAgree, time.Minute)
+			x.typeText("\n")
+		}
 		w.waitStep(t, "image")
 		w.openDoor(t, false)
 		w.wantSaid(t, w.ended(t, x, 1), msgLost)
-		// The server goes on alone, up to the hub.
-		w.waitMachine(t, "ready")
+		// The server goes on alone, up to the owner's yes.
+		w.waitsForYes(t)
 		w.openDoor(t, true)
 		out, asked := w.add(t, mac, 0, root)
-		// msgHere, or msgInHub where the install there had not quite ended: both end like this. Without a sign-in to do, a server
-		// that is through has nothing left.
-		if sessionsOn || !strings.Contains(strings.Join(strings.Fields(out), " "), "build-box is connected, and nothing is missing.") {
-			w.wantSaid(t, out, "is connected to your hub.")
-		}
-		if want := withSignIn(map[string]int{}); !maps.Equal(asked, want) {
-			t.Errorf("the second add asked %v, want Claude's sign-in alone: %v", asked, want)
+		w.wantSaid(t, out, msgInHub)
+		if want := withSignIn(withYes(map[string]int{})); !maps.Equal(asked, want) {
+			t.Errorf("the second add asked %v, want the yes and Claude's sign-in: %v", asked, want)
 		}
 		w.wantOneServer(t)
+		w.works(t, w.server, "build-box")
+	})
+
+	w.step(t, "the server does not take the list after the yes, and the next add asks nothing", func(t *testing.T) {
+		w.removeServer(t)
+		w.wipeServer(t)
+		x := w.startAdd(t, mac, root)
+		x.expect(askYes, 5*time.Minute)
+		x.typeText("1\n")
+		x.expect(askYesPassword, time.Minute)
+		w.mustConsole(t, w.server, "root", "docker pause lunafold-machine")
+		x.typeText(yesPassword + "\n")
+		w.wantSaid(t, w.ended(t, x, 1), "build-box did not take your yes. Add the server again to go on from there.")
+		w.mustConsole(t, w.server, "root", "docker unpause lunafold-machine")
+		out, asked := w.add(t, mac, 0, root)
+		w.wantSaid(t, out, msgInHub)
+		if want := withSignIn(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the second add asked %v, want %v: he said yes to this server", asked, want)
+		}
+		w.wantOneServer(t)
+		w.works(t, w.server, "build-box")
 	})
 
 	for _, u := range []struct {
-		name, address, asks, answer string
+		name, address, asks string
+		times               int
 	}{
-		{"a user with sudo", "owner@build-box", "", ""},
-		{"a user whose sudo wants a password", "asks@build-box", askSudo, boxPassword},
-		{"an account that takes a password only", "typed@build-box", askLogin, boxPassword},
-		{"a key with a passphrase", "root@locked-box", askPassphrase, passphrase},
+		{"a user with sudo", "owner@build-box", "", 0},
+		// Once for the install, for the server's keys and for the list: sudo remembers a password for one terminal only.
+		{"a user whose sudo wants a password", "asks@build-box", askSudo, 3},
+		{"an account that takes a password only", "typed@build-box", askLogin, 1},
+		{"a key with a passphrase", "root@locked-box", askPassphrase, 1},
 	} {
 		w.step(t, u.name, func(t *testing.T) {
 			w.removeServer(t)
@@ -247,18 +332,21 @@ func TestAddServer(t *testing.T) {
 			if strings.Contains(strings.Join(strings.Fields(out), " "), msgSignInTo) != sessionsOn {
 				t.Errorf("sessions of our own: %t, and the add said of Claude's sign-in:\n%s", sessionsOn, out)
 			}
-			if strings.Contains(out, boxPassword) || strings.Contains(out, passphrase) {
+			if strings.Contains(out, boxPassword) || strings.Contains(out, passphrase) || strings.Contains(out, yesPassword) {
 				t.Error("the add showed what was typed")
 			}
-			// A password once in all, with the sign-in (machine.md §6.7), and there Claude's code.
-			want := withSignIn(map[string]int{})
+			want := withSignIn(withYes(map[string]int{}))
 			if u.asks != "" {
-				want[u.asks] = 1
+				want[u.asks] = u.times
+			}
+			if u.asks == askSudo && sessionsOn {
+				want[u.asks]++ // for the sign-in, which opens after the yes
 			}
 			if !maps.Equal(asked, want) {
 				t.Errorf("the add asked %v, want %v", asked, want)
 			}
 			w.wantOneServer(t)
+			w.works(t, w.server, w.name(t))
 		})
 	}
 
@@ -274,7 +362,7 @@ func TestAddServer(t *testing.T) {
 	}{
 		{"the install is killed in the download", "grep -qx step=image /root/.lunafold/install.log", "0", true},
 		{"the install is killed before the start", "[ -e /root/.lunafold/compose.yaml ]", "0", false},
-		{"the install is killed after the enrollment", "docker exec lunafold-machine test -s /data/state/device-token", "1", false},
+		{"the add and the server are killed while the server waits for the yes", "docker exec lunafold-machine lunafold runner who | grep -qx state=waits", "1", false},
 	} {
 		w.step(t, k.name, func(t *testing.T) {
 			w.removeServer(t)
@@ -303,17 +391,55 @@ func TestAddServer(t *testing.T) {
 
 			out, asked := w.add(t, mac, 0, root)
 			w.wantSaid(t, out, msgInHub)
-			if want := withSignIn(map[string]int{}); !maps.Equal(asked, want) {
-				t.Errorf("the second add asked %v, want Claude's sign-in alone: %v", asked, want)
+			if want := withSignIn(withYes(map[string]int{})); !maps.Equal(asked, want) {
+				t.Errorf("the second add asked %v, want the yes and Claude's sign-in: %v", asked, want)
 			}
 			w.wantOneServer(t)
+			w.works(t, w.server, "build-box")
 		})
 	}
 
 	// ---- the line from the phone -----------------------------------------------------------------------------------
 
-	w.step(t, "the pasted line and a no", func(t *testing.T) {
-		w.removeServer(t)
+	pasted := w.step
+	if !allAwake {
+		pasted = func(*testing.T, string, func(*testing.T)) bool { return true }
+		if err := w.r.Call("serverLine", nil, &lineView{}); err == nil {
+			t.Error("a hub with a list of machines gave a line to paste")
+		}
+		w.newHub(t) // one where nobody began a list, and which gives a line
+		w.step(t, "a pasted line does nothing", func(t *testing.T) {
+			line := w.serverLine(t).Command
+			w.wantUntouched(t, func() {
+				x := w.pasteLine(t, w.bare, line)
+				x.expect(msgAsleep, time.Minute)
+				x.leave(t)
+			})
+			path := "/hazemdawahi/lunafold/v" + w.rel.version + "/deploy/install.sh"
+			installer, err := os.ReadFile(filepath.Join(w.repo, "deploy", "install.sh"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.files.put(path, append(slices.Clone(installer), "echo changed on the way\n"...))
+			defer w.files.put(path, installer)
+			w.wantUntouched(t, func() {
+				x := w.pasteLine(t, w.bare, line)
+				x.expect(msgChecksum, time.Minute)
+				if out := x.leave(t); strings.Contains(out, "changed on the way") {
+					t.Errorf("the line ran a changed installer:\n%s", out)
+				}
+			})
+			w.wantNoServer(t)
+		})
+	} else {
+		// A hub whose owner began no list: only there does a line let a server in (trust.md §3.5).
+		w.newHub(t)
+		w.laptopHello(t)
+		if err := w.r.Call("saysYes", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pasted(t, "the pasted line and a no", func(t *testing.T) {
 		w.wipeServer(t)
 		x := w.pasteLine(t, w.server, w.serverLine(t).Command)
 		word := x.word(t)
@@ -331,7 +457,7 @@ func TestAddServer(t *testing.T) {
 		}
 	})
 
-	w.step(t, "the pasted line and a thief who was first: nothing changes on a server without Docker", func(t *testing.T) {
+	pasted(t, "the pasted line and a thief who was first: nothing changes on a server without Docker", func(t *testing.T) {
 		line := w.serverLine(t)
 		thief := w.enroll(t, line.Code)
 		if thief.Status != http.StatusAccepted || thief.Body.Word == "" {
@@ -357,7 +483,7 @@ func TestAddServer(t *testing.T) {
 		w.wantNoServer(t)
 	})
 
-	w.step(t, "the pasted line and a yes", func(t *testing.T) {
+	pasted(t, "the pasted line and a yes", func(t *testing.T) {
 		start := time.Now()
 		x := w.pasteLine(t, w.server, w.serverLine(t).Command)
 		word := x.word(t)
@@ -383,10 +509,14 @@ func TestAddServer(t *testing.T) {
 
 	w.newHub(t)
 	w.step(t, "a server that belongs to another hub", func(t *testing.T) {
-		// The hub under its address does not know it any more. The runner ends at that, and the outer process stays up and
-		// starts nothing more, so nobody asks this hub again.
+		// The hub under its address does not know it any more. The runner of a server that a line let in ends at that, and the
+		// outer process stays up and starts nothing more, so nobody asks this hub again.
+		// One with a list of machines believes no hub alone (trust.md §3.5): it keeps what it has and asks again later.
 		poll(t, "the server to hear that", 2*time.Minute, func() (bool, error) {
 			out, _ := w.console(w.server, "root", "docker exec lunafold-machine lunafold runner who; docker logs lunafold-machine 2>&1")
+			if !allAwake {
+				return strings.Contains(out, "no token from the hub; asking again later"), nil
+			}
 			return strings.HasPrefix(out, "state=refused\n") && strings.Contains(out, "refused this server for good"), nil
 		})
 		before := w.running(t)
@@ -402,14 +532,14 @@ func TestAddServer(t *testing.T) {
 	})
 
 	w.step(t, "a hub that was made new under the same address", func(t *testing.T) {
-		w.laptopHello(t)
-		out, _ := w.add(t, w.newMac(t, w.r.ServerURL), 0, root)
+		out, asked := w.add(t, w.owns(t, w.r.ServerURL), 0, root)
 		w.wantSaid(t, out, msgInHub)
-		w.wantOneServer(t)
-		if !sessionsOn {
-			runs(t, w.r, "true") // a server has only what a command brought there, and what it had of the last hub counts no more
+		if asked[askYes] != 1 || asked[askYesPassword] != 1 {
+			t.Errorf("the add asked %v, want the yes once", asked)
 		}
-		w.wantSynced(t, "new-hub.txt", "written after the hub was made new")
+		w.wantOneServer(t)
+		w.works(t, w.server, "build-box")
+		w.wantSynced(t, w.server, "new-hub.txt", "written after the hub was made new")
 	})
 	t.Logf("time: the whole test %s", time.Since(began).Round(time.Second))
 }
@@ -434,7 +564,7 @@ func newAddWorld(t *testing.T) *addWorld {
 		}
 	})
 	p := testPrefix() + "add-"
-	w := &addWorld{door: p + "door", names: p + "names", port: 18960, known: filepath.Join(dir, "ssh", "known_hosts"), serverWorld: &serverWorld{repo: repo, dir: dir, desktop: desktop,
+	w := &addWorld{door: p + "door", names: p + "names", port: routerPort(t) + 2, known: filepath.Join(dir, "ssh", "known_hosts"), serverWorld: &serverWorld{repo: repo, dir: dir, desktop: desktop,
 		network: p + "net", hub: p + "source", routerEdge: p + "router", releaseEdge: p + "release", server: p + "build-box", bare: p + "second-box",
 		volume: p + "none", images: map[string]string{"net": p + "serverbox:net", "server": p + "serverbox:server", "source": p + "serverbox:source"}}}
 	w.more = []string{w.door, w.names}
@@ -443,12 +573,6 @@ func newAddWorld(t *testing.T) *addWorld {
 			t.Fatalf("%v (machine/test/run.sh builds lunafold-computer: this computer's lunafold)", err)
 		}
 	}
-	if v := os.Getenv("LUNAFOLD_TEST_ROUTER_PORT"); v != "" {
-		if w.port, err = strconv.Atoi(v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w.port += 2 // the other tests' router and its inspector have the first two
 	w.claim(t)
 	t.Cleanup(func() {
 		if t.Failed() && !w.stateLogged {
@@ -495,6 +619,7 @@ func newAddWorld(t *testing.T) *addWorld {
 // startHub starts a hub that was made without a server. The second one is another hub under the address of the first.
 func (w *addWorld) startHub(t *testing.T) {
 	t.Helper()
+	w.owner, w.adminToken = nil, ""
 	w.hubs++
 	dir := filepath.Join(w.dir, fmt.Sprintf("hub%d", w.hubs))
 	tls := filepath.Join(dir, "tls")
@@ -516,6 +641,9 @@ func (w *addWorld) startHub(t *testing.T) {
 // newHub puts another hub in the place of the one that is there.
 func (w *addWorld) newHub(t *testing.T) {
 	t.Helper()
+	if w.daemon != nil {
+		w.daemon()
+	}
 	if err := w.r.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +684,7 @@ func (w *addWorld) writeSSH(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w.keys += string(pub)
+		w.logins += string(pub)
 	}
 	_, first, _ := net.SplitHostPort(strings.TrimSpace(mustDocker(t, "port", w.door, "2201/tcp")))
 	_, second, _ := net.SplitHostPort(strings.TrimSpace(mustDocker(t, "port", w.door, "2202/tcp")))
@@ -579,8 +707,8 @@ func (w *addWorld) writeSSH(t *testing.T) {
 func (w *addWorld) newBox(t *testing.T, box, hostname string) {
 	t.Helper()
 	_, _ = docker("rm", "-f", "-v", box)
-	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.keys), "SERVERBOX_TRUSTED_CA=" + w.trusted}, "run", "-d", "--privileged",
-		"--name", box, "--hostname", hostname, "--network", w.network, "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA",
+	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.logins), "SERVERBOX_TRUSTED_CA=" + w.trusted, boxSwitches()}, "run", "-d", "--privileged",
+		"--name", box, "--hostname", hostname, "--network", w.network, "-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", "-e", "SERVERBOX_SWITCHES",
 		"-e", "SERVERBOX_PACKAGES=http://packages.lunafold.test", "-e", "SERVERBOX_DNS="+w.dns, w.images["server"])
 	// A new server has a new key, and this computer has never seen it.
 	if err := os.WriteFile(w.known, nil, 0o600); err != nil {
@@ -590,6 +718,28 @@ func (w *addWorld) newBox(t *testing.T, box, hostname string) {
 		out, _ := w.console(box, "root", "systemctl is-system-running; systemctl is-active ssh.socket")
 		return out == "running\nactive\n", nil
 	})
+}
+
+// dockerByHand is the owner of a server without Docker, who runs there what the add shows, or before an add of nil. With all
+// awake the add installs it.
+func (w *addWorld) dockerByHand(t *testing.T, box string, add *terminal) {
+	t.Helper()
+	for _, command := range []string{dockerCommand, dockerStart} {
+		if allAwake {
+			return
+		}
+		if add != nil {
+			add.expect("'"+command+"'", 2*time.Minute)
+		}
+		w.mustConsole(t, box, "root", command)
+	}
+}
+
+// dockerFor installs Docker with the compose plugin on build-box, for a user who may use it by himself.
+func (w *addWorld) dockerFor(t *testing.T, user string) {
+	t.Helper()
+	w.mustConsole(t, w.server, "root", "{ apt-get update && apt-get install -y docker.io docker-compose-v2; } > /root/apt.log 2>&1 || { tail -n 20 /root/apt.log; exit 1; }; "+
+		dockerStart+" && usermod -aG docker "+user)
 }
 
 // serveProxy is a proxy for https that knows the hub's names, which only the boxes' network resolves, and nothing else.
@@ -656,6 +806,30 @@ func (w *serverWorld) newMac(t *testing.T, url string) computer {
 	return mac
 }
 
+// owns is newMac with the first list of machines, whose owner sits there. As people get it Lunafold runs there in the background;
+// with all awake the test plays the sync of a computer with the paths of laptopSpace, and signs with this one's keys.
+func (w *addWorld) owns(t *testing.T, url string) computer {
+	t.Helper()
+	mac := w.newMac(t, url)
+	w.firstList(t, mac)
+	if !allAwake {
+		w.startDaemon(t, mac)
+		return mac
+	}
+	w.laptopHello(t)
+	w.usesList(t, mac)
+	return mac
+}
+
+// usesList lets the test's hub save files and start commands in the name of this computer, with its keys, where no Lunafold runs in
+// the background there.
+func (w *addWorld) usesList(t *testing.T, mac computer) {
+	t.Helper()
+	if err := w.r.Call("usesList", map[string]any{"state": filepath.Join(mac.home, ".lunafold", "state")}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // startAdd starts `npx lunafold add <argv>` on a computer, at a terminal.
 func (w *addWorld) startAdd(t *testing.T, mac computer, argv ...string) *terminal {
 	t.Helper()
@@ -669,7 +843,14 @@ func (w *addWorld) startAdd(t *testing.T, mac computer, argv ...string) *termina
 
 // answers are what the owner types when something asks.
 func (w *addWorld) answers() []typed {
-	return []typed{{msgAgree, "\n"}, {msgPasteCode, fakeCode + "\n"}, {askLogin, boxPassword + "\n"}, {askSudo, boxPassword + "\n"}, {askPassphrase, passphrase + "\n"}}
+	return []typed{{msgAgree, "\n"}, {msgPasteCode, fakeCode + "\n"}, {askLogin, boxPassword + "\n"}, {askSudo, boxPassword + "\n"}, {askPassphrase, passphrase + "\n"},
+		{askYes, "1\n"}, {askYesPassword, yesPassword + "\n"}}
+}
+
+// withYes adds the owner's yes to what an add asks, which every new server needs once.
+func withYes(asked map[string]int) map[string]int {
+	asked[askYes], asked[askYesPassword] = 1, 1
+	return asked
 }
 
 // withSignIn adds Claude's own sign-in to what an add asks: sessions of our own need it, once.
@@ -761,37 +942,115 @@ func (w *addWorld) wantNoServer(t *testing.T) {
 	if s := w.servers(t); len(s) != 0 {
 		t.Errorf("the hub has %+v, want no server", s)
 	}
-	if c := w.status(t).Connects; !slices.Equal(c, []string{"computer", "server", "line"}) {
-		t.Errorf("the hub connects %q, want a computer, a server and a line", c)
+	want := []string{"computer", "server", "line"}
+	if w.owner != nil {
+		want = want[1:2] // with a list of machines a computer comes in by that, and no line lets a server in
+	}
+	if c := w.status(t).Connects; !slices.Equal(c, want) {
+		t.Errorf("the hub connects %q, want %q", c, want)
 	}
 }
 
-// removeServer is Remove on the phone.
+// removeServer is `lunafold remove` with the owner's yes, or Remove on the phone where nobody began a list.
 func (w *addWorld) removeServer(t *testing.T) namedDevice {
 	t.Helper()
 	servers := w.servers(t)
 	if len(servers) != 1 {
 		t.Fatalf("the hub has %d servers, want one to remove: %+v", len(servers), servers)
 	}
-	if err := w.r.Call("removeDevice", map[string]any{"deviceId": servers[0].DeviceID}, nil); err != nil {
+	if w.owner != nil {
+		w.takeFromList(t, servers[0].Name)
+	} else if err := w.r.Call("removeDevice", map[string]any{"deviceId": servers[0].DeviceID}, nil); err != nil {
 		t.Fatal(err)
 	}
 	w.wantNoServer(t)
 	return servers[0]
 }
 
-// wantSynced saves a file in the hub and waits until the server has it.
-func (w *addWorld) wantSynced(t *testing.T, path, text string) {
+// serverSpace is the linked folder on a server when the computer's own home is in no place that a server can mirror.
+const serverSpace = "/work/Demo"
+
+// wantSynced saves a file on the owner's computer and waits until the server has it.
+func (w *addWorld) wantSynced(t *testing.T, box, path, text string) {
 	t.Helper()
-	start := time.Now()
-	if err := w.r.Call("putFile", map[string]any{"path": path, "text": text}, nil); err != nil {
-		t.Fatal(err)
+	start, folder := time.Now(), serverSpace
+	if allAwake {
+		folder = laptopSpace
+		if err := w.r.Call("putFile", map[string]any{"path": path, "text": text}, nil); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		w.save(t, path, text)
 	}
 	poll(t, path+" on the server", 2*time.Minute, func() (bool, error) {
-		got, err := w.console(w.server, "root", "docker exec lunafold-machine cat "+laptopSpace+"/"+path)
+		got, err := w.console(box, "root", "docker exec lunafold-machine cat "+folder+"/"+path)
 		return err == nil && got == text, nil
 	})
-	t.Logf("time: a file of the hub was on the server after %s", time.Since(start).Round(100*time.Millisecond))
+	t.Logf("time: a file of the computer was on the server after %s", time.Since(start).Round(100*time.Millisecond))
+}
+
+// save writes a file in the linked folder of the owner's computer.
+func (w *addWorld) save(t *testing.T, path, text string) {
+	t.Helper()
+	path = filepath.Join(w.owner.home, "Demo", path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// works is what a person does with a server that is connected, as people get it: a command there finds what he saved, its result
+// comes home, and what he saves after it goes to the server.
+func (w *addWorld) works(t *testing.T, box, name string) {
+	t.Helper()
+	if allAwake {
+		return
+	}
+	w.worked++
+	folder := fmt.Sprintf("work-%d", w.worked)
+	w.save(t, folder+"/saved.txt", folder+" on the computer")
+	start := time.Now()
+	out, err := w.owned(t, *w.owner, `exec "$@"`, "run", name, "--", "tr a-z A-Z < "+folder+"/saved.txt > "+folder+"/result.txt").CombinedOutput()
+	if err != nil {
+		t.Fatalf("lunafold run %s: %v\n%s", name, err, out)
+	}
+	result := filepath.Join(w.owner.home, "Demo", folder, "result.txt")
+	want := strings.ToUpper(folder + " on the computer")
+	poll(t, "the command's result on the computer", 2*time.Minute, func() (bool, error) {
+		got, err := os.ReadFile(result)
+		return err == nil && string(got) == want, nil
+	})
+	t.Logf("time: a command ran on %s and its result was on the computer after %s", name, time.Since(start).Round(100*time.Millisecond))
+	w.wantSynced(t, box, folder+"/later.txt", "saved after the command")
+	w.noCommand(t, box)
+}
+
+// name is what the hub calls its one server.
+func (w *addWorld) name(t *testing.T) string {
+	t.Helper()
+	return w.wantOneServer(t).Name
+}
+
+type runnerKeys struct{ Day, Seal string }
+
+// keys are the server's own, as it says them to an add.
+func (w *addWorld) keys(t *testing.T) (k runnerKeys) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(w.mustConsole(t, w.server, "root", "docker exec lunafold-machine lunafold runner keys")), &k); err != nil || k.Day == "" || k.Seal == "" {
+		t.Fatalf("the server's keys: %+v %v", k, err)
+	}
+	return k
+}
+
+// waitsForYes waits until the server has all but the owner's yes.
+func (w *addWorld) waitsForYes(t *testing.T) {
+	t.Helper()
+	poll(t, "the server to wait for the yes", 5*time.Minute, func() (bool, error) {
+		who, _ := w.console(w.server, "root", "docker exec lunafold-machine lunafold runner who")
+		return strings.HasPrefix(who, "state=waits\n"), nil
+	})
 }
 
 // everyFile is every file of a server with its size, its mode and the time it changed, but what a login itself writes
