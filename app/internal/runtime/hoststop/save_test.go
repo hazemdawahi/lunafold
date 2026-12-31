@@ -421,6 +421,9 @@ var _ Storage = (*lfsync.HTTPStorage)(nil)
 func (h *hub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
 
 func (h *hub) ListSessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
+func (h *hub) Compare(context.Context, string, contract.CompareRequest) (contract.Signed, error) {
+	return contract.Signed{}, nil
+}
 
 func (h *hub) Hold() *pace.Hold { return h.hold }
 
