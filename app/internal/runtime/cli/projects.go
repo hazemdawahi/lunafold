@@ -48,7 +48,7 @@ func runProjects(ctx context.Context, e *Env, args []string) error {
 	defer cancel()
 	res, err := api.ProjectList(rctx)
 	if contract.IsCode(err, contract.CodeNotFound) {
-		return fmt.Errorf("your hub does not know projects yet: update it with `%s`", contract.SetupCommand("init"))
+		return fmt.Errorf("your hub does not know projects yet: update it with `%s`", contract.SetupCommand(""))
 	}
 	if err != nil && (asJSON || len(local) == 0) {
 		return err
@@ -57,7 +57,9 @@ func runProjects(ctx context.Context, e *Env, args []string) error {
 		return e.printJSON(res)
 	}
 	_, all := f["all"]
-	printProjects(e, cfg.Spaces, res.Projects, local, all)
+	if !printProjects(e, cfg.Spaces, res.Projects, local, all) {
+		e.printf("%s\n", e.noProjects(ctx, cfg.Spaces))
+	}
 	if errors.Is(down, control.ErrDaemonDown) { // why nothing says where a project goes
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(down))
 	}
@@ -66,8 +68,8 @@ func runProjects(ctx context.Context, e *Env, args []string) error {
 
 // printProjects prints a line per project, the last used first, and under each its worktrees and the projects inside
 // it. Without all, the ones that were not used in projectActiveDays are a number, unless that is all of them. local has the
-// places, and the projects that the router does not list; nil: nobody knows them.
-func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project, local []contract.LocalProject, all bool) {
+// places, and the projects that the router does not list; nil: nobody knows them. any: there was something to print.
+func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project, local []contract.LocalProject, all bool) (any bool) {
 	places := map[string]contract.LocalProject{}
 	list = slices.Clone(list)
 	for _, p := range local {
@@ -161,9 +163,20 @@ func printProjects(e *Env, spaces []contract.LocalSpace, list []contract.Project
 		e.printf("1 project not used in the last %d days: `lunafold projects --all` lists it\n", contract.ProjectActiveDays)
 	case hidden > 1:
 		e.printf("%d projects not used in the last %d days: `lunafold projects --all` lists them\n", hidden, contract.ProjectActiveDays)
-	case rows == 0:
-		e.printf("no projects yet: a git repository in your linked folder shows up here by itself\n")
 	}
+	return rows+hidden > 0
+}
+
+// noProjects says why the list is empty: right after the start nobody has looked yet.
+func (e *Env) noProjects(ctx context.Context, spaces []contract.LocalSpace) string {
+	if b, err := e.askBack(ctx); err == nil && b.Facts != nil && !b.Facts.Listed {
+		return "Lunafold is still looking for your projects. Look again in a minute."
+	}
+	in := "your folder"
+	if len(spaces) == 1 {
+		in = e.words().Folder(spaces[0].Path)
+	}
+	return "No projects yet. A folder with your work in " + in + " shows up here by itself."
 }
 
 // apart reports whether a project does not go to all computers: it is listed however long ago it was used.
