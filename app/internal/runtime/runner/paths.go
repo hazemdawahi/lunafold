@@ -205,6 +205,15 @@ func mirrorUnavailable(path string) contract.Warning {
 		Details: map[string]any{"path": path}}
 }
 
+// makeDirs makes the folders of the layout. Without anything of an agent (launch.md) its config folder is not among them.
+func (r *runner) makeDirs() error {
+	l := r.layoutNow()
+	if r.o.BackgroundOnly && !r.o.Sleeping.Awake(contract.FeatureAgentState) {
+		l.Profile = contract.PathProfile{Home: l.Profile.Home}
+	}
+	return makeDirs(l, r.pathRoot(), r.owner())
+}
+
 // makeDirs creates HOME, the Claude config dir and the space roots under root ("/" on a machine;
 // tests pass a temporary directory). With chown (the runner runs as root) those new directories
 // belong to luna, the parents it creates stay root's, so luna cannot swap a space root for a

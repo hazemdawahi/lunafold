@@ -33,7 +33,7 @@ func TestHookWaitsForAPrompt(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			be.setDelay(c.daemon)
 			e, out, errOut := r.env(`{"session_id":"s"}`, "hook", c.event)
-			e.Environ = []string{"LUNAFOLD_TEST_HOOKS=1", contract.EnvSessions + "=" + c.sessions}
+			e.Environ = []string{"LUNAFOLD_TEST_HOOKS=1", contract.EnvAwake + "=all", contract.EnvSessions + "=" + c.sessions}
 			begun := time.Now()
 			if code := Run(t.Context(), e); code != 0 || errOut.Len() != 0 {
 				t.Fatalf("%d %q", code, errOut)
