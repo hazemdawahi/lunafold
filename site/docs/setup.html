@@ -4,18 +4,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Set up | Lunafold docs</title>
-  <meta name="description" content="Every machine takes one command.">
+  <title>Set up your first computer | Lunafold docs</title>
+  <meta name="description" content="One command links your projects folder, and from then on it syncs.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0814">
   <meta property="og:type" content="article">
-  <meta property="og:title" content="Set up | Lunafold docs">
-  <meta property="og:description" content="Every machine takes one command.">
-  <meta property="og:image" content="https://lunafold-snowy.vercel.app/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Lunafold on a computer and on a phone: Codex trains a model on gpu-box, and three machines are at work.">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:title" content="Set up your first computer | Lunafold docs">
+  <meta property="og:description" content="One command links your projects folder, and from then on it syncs.">
+  <meta name="twitter:card" content="summary">
   <meta property="og:url" content="https://lunafold-snowy.vercel.app/docs/setup">
   <link rel="canonical" href="https://lunafold-snowy.vercel.app/docs/setup">
   <link rel="alternate" type="text/markdown" href="/docs/setup.md" title="This page as Markdown">
@@ -23,8 +19,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>document.documentElement.className = 'js';</script>
-  <link rel="stylesheet" href="/docs/docs.css?v=d578742273">
-  <script src="/docs/docs.js?v=125e8703bf" defer></script>
+  <link rel="stylesheet" href="/docs/docs.css?v=27dd1b7cc9">
+  <script src="/docs/docs.js?v=634adbcfcf" defer></script>
   <!-- Chrome makes a page ready when the pointer rests on its link or a finger touches it. Elsewhere docs.js fetches it. -->
   <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs*"},{"not":{"href_matches":"/*.md"}}]},"eagerness":"moderate"}]}</script>
 </head>
@@ -65,88 +61,91 @@
       </ul>
       <p class="docs-label">Start</p>
       <ul>
-      <li><a href="/docs/how-it-works">How it works</a></li>
-      <li><a href="/docs/setup" aria-current="page">Set up</a></li>
-      <li><a href="/docs/examples">Examples</a></li>
-      <li><a href="/docs/early-version">Try the early version</a></li>
+      <li><a href="/docs/setup" aria-current="page">Set up your first computer</a></li>
+      <li><a href="/docs/computers">Add another computer</a></li>
+      <li><a href="/docs/servers">Connect a server</a></li>
       </ul>
       <p class="docs-label">Use it</p>
       <ul>
-      <li><a href="/docs/sessions">Sessions</a></li>
-      <li><a href="/docs/jobs">Jobs keep running</a></li>
-      <li><a href="/docs/machines">Add your machines</a></li>
-      <li><a href="/docs/agents">Agents</a></li>
-      <li><a href="/docs/use-another-agent">Use another agent</a></li>
+      <li><a href="/docs/jobs">Run a command on another machine</a></li>
       <li><a href="/docs/what-syncs">What syncs</a></li>
-      <li><a href="/docs/environments">A new machine gets ready</a></li>
-      <li><a href="/docs/file-apps">Open files in a file app</a></li>
+      <li><a href="/docs/env-files">Use your .env values on every machine</a></li>
+      <li><a href="/docs/your-agent">Use it from your agent</a></li>
+      <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+      </ul>
+      <p class="docs-label">When something happens</p>
+      <ul>
+      <li><a href="/docs/recovery">Get your work back</a></li>
+      <li><a href="/docs/remove-a-machine">Remove a machine</a></li>
+      <li><a href="/docs/troubleshooting">Fix a problem</a></li>
       </ul>
       <p class="docs-label">Good to know</p>
       <ul>
-      <li><a href="/docs/architecture">Architecture</a></li>
+      <li><a href="/docs/costs">Limits and costs</a></li>
       <li><a href="/docs/security">Security</a></li>
-      <li><a href="/docs/costs">What it costs</a></li>
-      </ul>
-      <p class="docs-label">Help</p>
-      <ul>
-      <li><a href="/docs/recovery">Get your work back</a></li>
-      <li><a href="/docs/troubleshooting">Fix a problem</a></li>
       <li><a href="/docs/cli">Commands</a></li>
-      <li><a href="/docs/for-coding-agents">For coding agents</a></li>
+      <li><a href="/docs/early-version">Try the early version</a></li>
       </ul>
     </nav>
     <main class="docs-main" id="docs-content" tabindex="-1">
       <div class="docs-head">
-<h1 id="set-up">Set up</h1>
+<h1 id="set-up-your-first-computer">Set up your first computer</h1>
       </div>
       <div>
         <article class="docs-article">
-<p>Every machine takes one command. Start on the computer that has your projects.</p>
-<ul class="docs-commands">
-<li><span>Set up this computer</span><code><b aria-hidden="true">$</b> npx lunafold init</code><button class="docs-copy" type="button" data-copy="npx lunafold init"><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg><span>Copy npx lunafold init</span></button></li>
-<li><span>Add another computer</span><code><b aria-hidden="true">$</b> npx lunafold join my-workspace</code><button class="docs-copy" type="button" data-copy="npx lunafold join my-workspace"><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg><span>Copy npx lunafold join my-workspace</span></button></li>
-<li><span>Connect any server</span><code><b aria-hidden="true">$</b> npx lunafold add user@server</code><button class="docs-copy" type="button" data-copy="npx lunafold add user@server"><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.4"/><path d="M15 9V6.4A2.4 2.4 0 0 0 12.6 4H6.4A2.4 2.4 0 0 0 4 6.4v6.2A2.4 2.4 0 0 0 6.4 15H9"/></svg><span>Copy npx lunafold add user@server</span></button></li>
-</ul>
-<p class="docs-launch">Launching early 2027. <a href="/docs/early-version">Build it from source</a> today, for your Mac, Linux and Windows computers and one server.</p>
-<p><code>my-workspace</code> is your workspace&#39;s name. Your phone and your first computer show the whole line, ready to copy.</p>
+<p>One command links your projects folder, and from then on it syncs. Start on the computer that has your projects.</p>
+<p class="docs-launch">Launching early 2027. Until then, you can <a href="/docs/early-version">build it from source</a>.</p>
 <h2 id="you-need">You need <a class="docs-anchor" href="#you-need" aria-label="Link to this heading">#</a></h2>
 <ul>
-<li>A Mac, a Linux PC or a Windows PC, with Node.js 22.19 or later.</li>
-<li>An agent you use already, such as Claude Code or Codex.</li>
-<li>A free Cloudflare account. Your work syncs through it, and setup never asks for a card.</li>
-<li>Your phone.</li>
+<li>A Mac with macOS 13 or later, a PC with Windows 11, or a Linux computer.</li>
+<li>Node.js 22.19 or later, from <a href="https://nodejs.org">nodejs.org</a>.</li>
+<li>A free Cloudflare account of your own. Setup never asks for a card.</li>
+<li>One folder for your work, such as <code>~/dev</code> or <code>~/Work</code>. Your whole Documents or Desktop folder doesn&#39;t work, but a folder
+inside it does. Don&#39;t take one that iCloud Drive, OneDrive or another program syncs already.</li>
 </ul>
-<p><strong>On a Windows PC,</strong> type <code>npx.cmd</code> instead of <code>npx</code>, in PowerShell or CMD: PowerShell may refuse the short one. Keep
-your projects in a folder of the PC&#39;s own drive, not in OneDrive. Do your agent and your projects live in WSL2? Then run
-the command there.</p>
-<h2 id="set-up-this-computer">Set up this computer <a class="docs-anchor" href="#set-up-this-computer" aria-label="Link to this heading">#</a></h2>
+<h2 id="set-it-up">Set it up <a class="docs-anchor" href="#set-it-up" aria-label="Link to this heading">#</a></h2>
 <ol>
-<li>Open a terminal in your projects folder, such as <code>~/dev</code>, and run <code>npx lunafold init</code>. In your home folder, it finds
-the folder with your projects. It says which one it linked.</li>
-<li>Sign in to Cloudflare, and choose <strong>Allow</strong> there. If your agent is signed out, its own sign-in opens too.</li>
-<li>Scan the QR code with your phone, and confirm with your face, fingerprint or screen lock. That makes your passkey:
-it signs you in from then on, without a password.</li>
-<li>Your phone now shows Lunafold, at an address of your own, such as <code class="docs-wrap">lunafold-abc123.you.workers.dev</code>. Open it on any
-computer too.</li>
-<li>Pick a computer, pick an AI, start: choose a project, and ask something.</li>
+<li><p>Open a terminal in that folder, and run the command:</p>
+<div class="docs-code docs-one"><pre tabindex="0"><code class="language-sh">npx lunafold
+</code></pre><button class="docs-copy" type="button">Copy</button></div>
+<p>On Windows, type <code>npx.cmd lunafold</code> if PowerShell refuses <code>npx</code>.</p>
+</li>
+<li><p>Look at the folder and its projects. Each folder in it is a project, with or without Git. Press <code>f</code> for another folder, or
+<code>k</code> to keep a project <a href="/docs/what-syncs#keep-a-project-private">on this computer only</a>.</p>
+</li>
+<li><p>Sign in to Cloudflare in your browser, and choose <strong>Allow</strong>. Lunafold puts a small app into your account. These pages call
+it your hub.</p>
+</li>
+<li><p><strong>Save your recovery code</strong> where you keep your passwords. Lunafold shows it once and can&#39;t show it again.</p>
+</li>
+<li><p>Press <strong>I saved it</strong>, and confirm with your fingerprint or your PIN. Without them, choose a new password for Lunafold on this
+computer. These pages call it your Lunafold password.</p>
+</li>
 </ol>
-<figure class="docs-picture"><picture><source media="(max-width: 663px)" srcset="/docs/img/setup-narrow.webp" width="780" height="1000"><img src="/docs/img/setup.webp" alt="A new session on a phone: project demo, agent Claude, machine MacBook Air, model Opus 5.6. The first message says: Build the demo page." width="1468" height="1223" decoding="async"></picture><figcaption>Your first session. Say what you want, and tap Start.</figcaption></figure>
-<h2 id="let-your-phone-ring">Let your phone ring <a class="docs-anchor" href="#let-your-phone-ring" aria-label="Link to this heading">#</a></h2>
-<ol>
-<li>On an iPhone, tap <strong>Share</strong> in Safari, then <strong>Add to Home Screen</strong>. Open Lunafold from there, and sign in.</li>
-<li>In the web app&#39;s settings, tap <strong>Turn on notifications</strong>, then <strong>Allow</strong>.</li>
-<li>Tap <strong>Send a test</strong>.</li>
-</ol>
-<p>Other phones and computers start with step 2. To add another phone, choose <strong>Get a setup link</strong> in the web app&#39;s
-settings, and open that link on the phone.</p>
-<h2 id="update-or-remove">Update or remove <a class="docs-anchor" href="#update-or-remove" aria-label="Link to this heading">#</a></h2>
-<p>To update Lunafold, or to pick up where setup stopped, run <code>npx lunafold init</code> again.</p>
-<p>To remove Lunafold, your hub and the container on your server, run <code>npx lunafold uninstall</code>. The folder on your
-computers stays. Your hub&#39;s copy goes, with the history of your files.</p>
+<p>Setup checks that your files fit, and then they go up. It can take a while, and you can go on working. <code>lunafold status</code>
+says how far it is.</p>
+<h2 id="what-the-recovery-code-is-for">What the recovery code is for <a class="docs-anchor" href="#what-the-recovery-code-is-for" aria-label="Link to this heading">#</a></h2>
+<p>It lets a new computer in when all your others are off or gone. It also opens your <code>.env</code> values there. Without a computer
+and without the code, nobody can open those values again.</p>
+<p>Whoever has the code and your Cloudflare sign-in gets everything. So don&#39;t keep it in your synced folder.</p>
+<h2 id="update-or-uninstall">Update or uninstall <a class="docs-anchor" href="#update-or-uninstall" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>Update:</strong> run <code>npx lunafold</code> again. If setup stopped half way, the same command goes on.</li>
+<li><strong>Uninstall:</strong> run <code>npx lunafold uninstall</code>. Your folder stays, and so does your hub. On your first computer, the command
+also prints how you delete the hub. That deletes its copy of your files, and all older versions.</li>
+</ul>
+<h2 id="details">Details <a class="docs-anchor" href="#details" aria-label="Link to this heading">#</a></h2>
+<ul>
+<li><strong>To open a terminal in a folder</strong> on a Mac, type <code>cd</code> and a space, drag the folder into the terminal, and press Enter. On
+Windows, right-click the folder and choose <strong>Open in Terminal</strong>.</li>
+<li><strong>On Windows,</strong> keep the folder on the PC&#39;s own drive. If your projects are in WSL2, run the command there.</li>
+<li><strong>Does it not all fit?</strong> Setup names the largest projects and asks you, before anything goes up.
+<a href="/docs/costs">Limits and costs</a> has the numbers.</li>
+</ul>
 <h2 id="next">Next <a class="docs-anchor" href="#next" aria-label="Link to this heading">#</a></h2>
 <ul class="docs-cards">
-<li><a href="/docs/machines"><b>Add your machines</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Another computer or a server.</span></a></li>
-<li><a href="/docs/sessions"><b>Sessions</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Start one, and change its machine or its agent.</span></a></li>
+<li><a href="/docs/computers"><b>Add another computer</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>The same command, and a yes on this one.</span></a></li>
+<li><a href="/docs/servers"><b>Connect a server</b><svg class="docs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Run your commands there.</span></a></li>
 </ul>
         </article>
         <div class="docs-tools">
@@ -159,9 +158,10 @@ computers stays. Your hub&#39;s copy goes, with the history of your files.</p>
       <p class="docs-label">On this page</p>
       <ul>
         <li><a href="#you-need">You need</a></li>
-        <li><a href="#set-up-this-computer">Set up this computer</a></li>
-        <li><a href="#let-your-phone-ring">Let your phone ring</a></li>
-        <li><a href="#update-or-remove">Update or remove</a></li>
+        <li><a href="#set-it-up">Set it up</a></li>
+        <li><a href="#what-the-recovery-code-is-for">What the recovery code is for</a></li>
+        <li><a href="#update-or-uninstall">Update or uninstall</a></li>
+        <li><a href="#details">Details</a></li>
       </ul>
     </nav>
   </div>
