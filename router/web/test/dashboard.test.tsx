@@ -569,7 +569,7 @@ describe("the machines", () => {
     expect(slot("machine-empty")).toEqual([]);
     hub({}, [project("demo", { servers: [] } as Partial<Project>)]);
     await settle();
-    expect(texts("machine-empty")).toEqual(["No projects yet. One comes with its first job."]);
+    expect(texts("machine-empty")).toEqual(["No projects yet."]);
     expect(texts("project-place")).toEqual(["All computers"]);
   });
 });
