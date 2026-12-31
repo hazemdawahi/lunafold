@@ -30,6 +30,11 @@ export class Control extends DurableObject<Env> {
     return this.app.filesRpc(call);
   }
 
+  /** webdav.md §13: with a list of machines the file apps are asleep, since they sign nothing. */
+  davSleeps(): Promise<Result<boolean>> {
+    return this.app.rpc(() => this.app.trustList() !== null);
+  }
+
   verifyAppPassword(hash: string | null, ip: string | null): Promise<Result<Extract<FilesPrincipal, { kind: "app_password" }> | null>> {
     return this.app.verifyAppPassword(hash, ip);
   }
