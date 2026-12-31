@@ -47,18 +47,18 @@ func (e *engine) letBranchGo(ctx context.Context, p, to, by string) error {
 			return err
 		}
 		// Nothing is written into a repository that another device deleted, or deleted and cloned again (D-1073).
-		git, err := e.indexEntry(ctx, g)
-		if err != nil || git == nil {
+		git, err := e.gitVersion(ctx, g)
+		if err != nil || git == 0 {
 			return err
 		}
-		if !e.recs[g].remote() || git.Version != e.recs[g].Version {
+		if !e.recs[g].remote() || git != e.recs[g].Version {
 			return errLocalChanged // until the pull is through
 		}
 		r := e.recs[p]
 		if !r.remote() {
 			r = e.recs[joinPath(g, "packed-refs")]
 		}
-		if r.remote() && r.Version < git.Version || !e.gitHasObjects(g, []string{id}) {
+		if r.remote() && r.Version < git || !e.gitHasObjects(g, []string{id}) {
 			return nil // the branch of the repository that was here before
 		}
 		if there, err := e.movedThere(ctx, entry, by); err != nil {
@@ -164,16 +164,27 @@ func (e *engine) letPackedGo(ctx context.Context, g string, stored map[string]st
 func (e *engine) movedThere(ctx context.Context, entry, by string) (bool, error) {
 	head := joinPath(entry, "HEAD")
 	r := e.recs[head]
-	if !r.remote() || !r.observed() {
+	landed := os.Getenv("LOSTLAP_R3") != "" && r == nil // perhaps in this very phase, and its record comes after it
+	if !landed && (!r.remote() || !r.observed()) {
 		return false, nil // the hub has nothing of this worktree
 	}
-	there, err := e.stored(ctx, head)
+	en, known, err := e.hubNow(ctx, head)
+	if err != nil || !known || landed && en == nil {
+		return false, err
+	}
+	if landed {
+		r = &record{ContentID: en.ContentID}
+	}
+	there, err := e.content(ctx, en)
 	if err != nil || there == nil {
 		return err == nil, err
 	}
 	here, err := e.fs.readFile(e.localPath(head), maxRefBytes)
 	if err != nil {
 		return false, err
+	}
+	if landed && !bytes.Equal(there, here) {
+		return false, nil
 	}
 	if !bytes.Equal(there, here) && digestBytes(here).ContentID == r.ContentID {
 		return true, nil
@@ -182,7 +193,7 @@ func (e *engine) movedThere(ctx context.Context, entry, by string) (bool, error)
 		return false, nil // nobody knows who
 	}
 	for _, f := range []string{"HEAD", "index", "logs/HEAD"} {
-		if en, err := e.indexEntry(ctx, joinPath(entry, f)); err != nil || en != nil && en.DeviceID == by {
+		if en, _, err := e.hubNow(ctx, joinPath(entry, f)); err != nil || en != nil && en.DeviceID == by {
 			return err == nil, err
 		}
 	}
@@ -222,7 +233,7 @@ func (e *engine) ownBranchAndBack(entry, ref, was, id, back string) error {
 			has, err := e.commitOf(g, name)
 			if err == nil && has == "" {
 				file, _ := refFile(id)
-				_, err = e.newRef(joinPath(g, name), file, 0)
+				_, err = e.newRef(joinPath(g, name), file, 0, nil)
 			} else if err == nil && has != id {
 				err = errLocalChanged
 			}
@@ -482,10 +493,12 @@ func (e *engine) lookOnceMore(g, n, head string) {
 	if _, moved := e.gitWait["tree\x00"+joinPath(g, ref)]; !on || !moved || !e.staysHere(entry) || e.deadTree(entry) {
 		return
 	}
+	// The branch first and the log after it: ownBranch sees a commit that somebody makes in between. The other way round the log
+	// would be the older one, and a worktree that went on by itself would go back to it.
+	id, err := e.commitOf(g, ref)
 	log, _ := e.fs.readFile(e.localPath(joinPath(entry, "logs/HEAD")), maxRefBytes)
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 	f := strings.Fields(lines[len(lines)-1])
-	id, err := e.commitOf(g, ref)
 	if err != nil || len(f) < 2 || f[1] == id || !isObjectID(f[1]) || !e.gitHasObjects(g, f[1:2]) {
 		return
 	}
@@ -528,7 +541,7 @@ func (e *engine) openedHere(it applyItem) bool {
 	if r.ContentID == on {
 		return r.Writer == self && r.Version > it.seq
 	}
-	en, err := e.indexEntry(e.runCtx, head) // not sent yet, and the folder of the other one may be on it too
+	en, _, err := e.hubNow(e.runCtx, head) // not sent yet, and the folder of the other one may be on it too
 	return err != nil || en == nil || en.ContentID != on
 }
 
@@ -550,7 +563,7 @@ func (e *engine) notOpened(ctx context.Context, batch []change) []change {
 			return false
 		}
 		if _, known := heads[g]; !known {
-			heads[g], errs[g] = e.indexEntry(ctx, joinPath(g, "HEAD"))
+			heads[g], _, errs[g] = e.hubNow(ctx, joinPath(g, "HEAD"))
 		}
 		en, err, r := heads[g], errs[g], e.recs[joinPath(g, "HEAD")]
 		k, now := "opened\x00"+c.path, e.clock().Now()
