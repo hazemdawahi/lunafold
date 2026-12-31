@@ -8,7 +8,8 @@
     { "$ref": "#/$defs/ValuesYesOptionsResponse" }, { "$ref": "#/$defs/ValuesYes" }, { "$ref": "#/$defs/ValuesYesStatement" },
     { "$ref": "#/$defs/ValuesAgainRequest" }, { "$ref": "#/$defs/SealVectors" }, { "$ref": "#/$defs/ValuesHaveRequest" },
     { "$ref": "#/$defs/ValuesRefusedRequest" }, { "$ref": "#/$defs/ValuesHoldEndRequest" }, { "$ref": "#/$defs/OwnerKeyStatement" },
-    { "$ref": "#/$defs/OwnerCopiesResponse" }, { "$ref": "#/$defs/PutOwnerCopiesRequest" }
+    { "$ref": "#/$defs/OwnerCopiesResponse" }, { "$ref": "#/$defs/PutOwnerCopiesRequest" }, { "$ref": "#/$defs/ValuesText" },
+    { "$ref": "#/$defs/RecoveryCopies" }
   ],
   "$defs": {
     "YesId": { "type": "string", "pattern": "^yes_[0-7][0-9a-hjkmnp-tv-z]{25}$" },
@@ -43,13 +44,15 @@
     "ValueNames": { "type": "array", "maxItems": 500, "uniqueItems": true, "items": { "$ref": "#/$defs/ValueName" }, "description": "at most valueNamesMax" },
 
     "SealTarget": {
-      "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "$ref": "common.json#/$defs/PasskeyId" } ],
-      "description": "who holds the private half: a device, or for an owner's key the passkey that opens it (values.md §11)"
+      "anyOf": [ { "$ref": "common.json#/$defs/DeviceId" }, { "$ref": "common.json#/$defs/PasskeyId" }, { "const": "recovery" } ],
+      "description": "who holds the private half: a device, for an owner's key the passkey that opens it (values.md §11), or whoever has the recovery code (§12.3)"
     },
     "SealedCopy": {
       "type": "object",
-      "required": ["to", "sealKey", "version", "replaces", "sealed"],
+      "required": ["replaces"],
+      "oneOf": [{ "required": ["signed"] }, { "required": ["to", "sealKey", "version", "sealed"] }],
       "properties": {
+        "signed": { "$ref": "trust.json#/$defs/Signed", "description": "purpose values, its text a ValuesText: the only form in a workspace with a list of machines (values.md §12.2)" },
         "to": { "$ref": "#/$defs/SealTarget" },
         "sealKey": { "$ref": "#/$defs/SealKey", "description": "the key it is sealed for" },
         "version": { "$ref": "#/$defs/CopyVersion", "description": "above the version it replaces" },
@@ -332,10 +335,32 @@
       "properties": { "deviceId": { "$ref": "common.json#/$defs/DeviceId" } },
       "unevaluatedProperties": false
     },
+    "ValuesText": {
+      "$ref": "#/$defs/FilePlace",
+      "required": ["to", "version", "edited", "sealed"],
+      "properties": {
+        "to": { "anyOf": [{ "$ref": "common.json#/$defs/DeviceId" }, { "const": "recovery" }] },
+        "version": { "$ref": "#/$defs/CopyVersion" },
+        "edited": { "$ref": "common.json#/$defs/TimestampMs" },
+        "out": { "$ref": "#/$defs/ValueNames", "description": "the names that the file had there and that were taken out" },
+        "was": { "$ref": "common.json#/$defs/DeviceId", "description": "the computer that sealed it, when that one is about to be removed" },
+        "sealed": { "$ref": "#/$defs/Sealed" }
+      },
+      "unevaluatedProperties": false
+    },
+    "RecoveryCopies": {
+      "type": "object",
+      "required": ["copies"],
+      "properties": {
+        "copies": { "type": "array", "items": { "$ref": "trust.json#/$defs/Signed" }, "description": "purpose values, one for each file, to recovery" },
+        "next": { "type": "string", "minLength": 1 }
+      },
+      "unevaluatedProperties": false
+    },
     "MyValuesCopy": {
       "type": "object",
-      "required": ["version", "sealed"],
-      "properties": { "version": { "$ref": "#/$defs/CopyVersion" }, "sealed": { "$ref": "#/$defs/Sealed" } },
+      "oneOf": [{ "required": ["signed"] }, { "required": ["version", "sealed"] }],
+      "properties": { "signed": { "$ref": "trust.json#/$defs/Signed" }, "version": { "$ref": "#/$defs/CopyVersion" }, "sealed": { "$ref": "#/$defs/Sealed" } },
       "unevaluatedProperties": false
     },
     "MyValuesResponse": {
