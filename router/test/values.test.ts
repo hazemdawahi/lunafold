@@ -44,7 +44,7 @@ const newKey = () => "BA" + String(++count).padStart(85, "k");
 /** A connected machine of its own. Today a deployment makes one; nothing in the hub's values depends on that. */
 async function machine(hello: Json = { sealKey: newKey() }): Promise<Machine> {
   const { id, token } = await withApp(async (app) => {
-    const d = app.devices.create("machine", `box-${++count}`, clock.t);
+    const d = app.devices.create("machine", `box-${++count}`, clock.t, { wholeFolder: { at: clock.t, by: "" } });
     return { id: d.deviceId, token: await app.auth.issueDeviceToken(d.deviceId, clock.t) };
   });
   const m = { id, token, key: hello.sealKey, peer: (await device(token, "machine", hello)).peer };

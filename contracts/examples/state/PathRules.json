@@ -13,7 +13,8 @@
     ".gemini/antigravity*/*-secrets.json", ".local/share/opencode/*auth.json", ".local/share/opencode/*.db*",
     ".copilot/config.json", ".copilot/providers.json", ".copilot/mcp-oauth-config/", ".copilot/mcp-secrets/",
     ".grok/auth.json*", ".grok/mcp_credentials.json", ".grok/.*.tmp",
-    ".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".config/gh/hosts.yml",
+    ".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".lunafold/state/trust/",
+    ".lunafold/state/values/", "lunafold-recovery-code*", ".config/gh/hosts.yml",
     ".config/git/credentials*", ".config/gcloud/", "application_default_credentials.json",
     ".config/configstore/firebase-tools.json", "*-firebase-adminsdk-*.json", ".azure/msal_token_cache.*",
     ".azure/service_principal_entries.*", ".azd/auth/", ".wrangler/config/", ".cloudflared/*.json", ".oci/config",
@@ -48,7 +49,8 @@
     "default/login?data*", "profile?*/login?data*", "key3.db", "key4.db", "logins.json",
     "acme.json", "private_key*", "privkey*", "deploy_key*", "*_rsa", "*_ed25519", "*_ecdsa", "utc--*", "wallet.dat", "wallet.json",
     "*.kdbx", "*.gpg", "*.pgp", "wg[0-9]*.conf", "*.ovpn", "tailscaled.state*", "rclone.conf", ".s3cfg", ".boto",
-    ".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini"
+    ".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini",
+    ".terraformrc", "terraform.rc", "*.kubeconfig", "accesskeys.csv", "*_accesskeys.csv"
   ],
   "privateExceptions": ["*.env.example", "*.env.sample", "*.env.template"]
 }

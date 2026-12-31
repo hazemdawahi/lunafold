@@ -75,6 +75,7 @@ export function valuesRoutes(st: State, r: ApiReq, ws: WebSessionRec | null): Ou
   switch (`${r.method} ${r.path}`) {
     case "GET /v1/values": {
       const { files, yeses, computers } = values;
+      if (st.status.list !== undefined) return ok({ files, yeses: [], computers }); // values.md §12
       return ok({ files, yeses, computers, ownerKeys: ownerKeysOf(st) });
     }
     case "GET /v1/values/owner/copies": {
