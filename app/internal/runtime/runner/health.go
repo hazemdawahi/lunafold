@@ -104,7 +104,7 @@ func StatusNow(path string, now time.Time) (contract.DaemonStatus, string, bool)
 		return contract.DaemonStatus{}, "", false
 	}
 	return contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: h.RouterConnected}, Spaces: h.Sync.Spaces, Guards: h.Sync.Guards,
-		Warnings: h.Sync.Warnings, AgentFiles: h.Sync.AgentFiles}, h.AgentHome, true
+		Warnings: h.Sync.Warnings, AgentFiles: h.Sync.AgentFiles, Unsigned: h.Sync.Unsigned}, h.AgentHome, true
 }
 
 // CheckHealth is `lunafold runner health`: nil when ts is within 3 intervals and the router is

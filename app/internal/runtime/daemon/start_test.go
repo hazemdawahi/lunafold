@@ -21,6 +21,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/datasync"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -139,8 +140,32 @@ func TestWhoTakesCommands(t *testing.T) {
 	if caps := h.router.Hellos()[0].Capabilities; caps[len(caps)-1] != contract.CapabilityJobStart {
 		t.Errorf("it takes commands: %v", caps)
 	}
-	if got := h.d.commands.caps([]contract.Capability{contract.CapabilityACP}); len(got) != 1 {
+	if got := h.d.commands.caps([]contract.Capability{contract.CapabilityACP}); !slices.Contains(got, contract.CapabilityJobStart) {
 		t.Errorf("without big files: %v", got)
+	}
+}
+
+// The computer that people get (data-moves.md §2.1): it takes commands and says nothing of big files, also to a router that says it
+// knows them. It opens no records of them, and a start asks nobody about them.
+func TestTakesCommandsWithoutBigFiles(t *testing.T) {
+	e := newEnv(t)
+	e.opts.BigFiles = false
+	e.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) { w.Data = true })
+	var d *Daemon
+	e.opts.commands = func(of *Daemon) (starts.Host, startOptions) { d = of; return keepsNothing(), startOptions{} }
+	e.start(t)
+	caps := e.router.Hellos()[0].Capabilities
+	if !slices.Contains(caps, contract.CapabilityJobStart) || !slices.Contains(caps, contract.CapabilityJobs) ||
+		slices.Contains(caps, contract.CapabilityData) || slices.Contains(caps, contract.CapabilityDataRelay) {
+		t.Errorf("it says %v", caps)
+	}
+	if p := d.commands.place(); p.Said != nil || p.Look != nil || p.Unseen != nil || d.data != nil {
+		t.Errorf("a start asks about big files: %+v", p)
+	}
+	for _, left := range []string{filepath.Join(e.paths.StateDir, "data.db"), filepath.Join(e.paths.Root, "data"), filepath.Join(e.paths.SecretsDir, "data")} {
+		if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is there: %v", left, err)
+		}
 	}
 }
 
@@ -287,6 +312,55 @@ func TestValuesOfAStart(t *testing.T) {
 	files := []contract.ValuesFile{file("shop", ".env", "A")}
 	if !lacksNames(files, nil, nil, false) || lacksNames(files, nil, nil, true) {
 		t.Error("a project with more files than anybody looks at lacks nothing that is known")
+	}
+}
+
+// An older value never runs in silence: the start waits while the hub is away, and the first line names a file that keeps its own value.
+func TestOlderValuesOfAStart(t *testing.T) {
+	var bring error
+	var own []contract.ValuesFileRef
+	h := startHere(t, startOptions{Bring: func(context.Context, string, string) error { return bring }, Own: func() []contract.ValuesFileRef { return own }})
+	shop := contract.ValuesProject{SpaceID: h.spaceID, Root: "shop"}
+	ref := func(name string) contract.ValuesFileRef {
+		return contract.ValuesFileRef{ValuesProject: shop, Name: name}
+	}
+	at := func(ms int64) *int64 { return &ms }
+	files := []contract.ValuesFile{{ValuesFileRef: ref(".env"), Names: []string{"A"}}}
+	h.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(contract.ValuesView{Files: files})
+	})
+	h.write(t, "shop/.env", "A=1\n")
+	first := func(want string) {
+		t.Helper()
+		s := h.start("shop")
+		if _, err := h.d.commands.values(t.Context(), s, func(starts.State) {}); err != nil {
+			t.Fatal(err)
+		}
+		if _, got, err := h.d.commands.env(t.Context(), s); err != nil || got != want {
+			t.Errorf("it begins with %q, %v; want %q", got, err, want)
+		}
+		if _, got, _ := h.d.commands.env(t.Context(), h.start("shop")); got != "" {
+			t.Errorf("the next command begins with %q", got)
+		}
+	}
+	first("")
+	own = []contract.ValuesFileRef{{ValuesProject: contract.ValuesProject{SpaceID: h.spaceID, Root: "blog"}, Name: ".env"}}
+	first("") // of another project
+	own = append(own, ref(".env"))
+	first("[Lunafold: .env on Test Mac keeps values of its own, which can be older than yours. Change them there.]")
+	own = nil
+	files[0].By, files[0].Edited = "dev_air", at(20)
+	files[0].On = []contract.ValuesOn{{DeviceID: h.d.Node.DeviceID(), At: 10}}
+	first("[Lunafold: .env on Test Mac keeps values of its own, which can be older than yours. Change them there.]")
+	files[0].On[0].At = 30
+	first("")
+	bring = errors.New("a disk that does not answer")
+	first("[Lunafold: Nobody knows whether the .env values on Test Mac are the newest.]")
+
+	bring = contract.NewError(contract.CodeUnavailable, "the hub is away")
+	said := ""
+	if _, err := h.d.commands.values(t.Context(), h.start("shop"), func(s starts.State) { said = s.Text }); !contract.IsCode(err, contract.CodeUnavailable) || said != "waiting for the .env values" {
+		t.Errorf("without the hub it says %q and ends with %v", said, err)
 	}
 }
 
@@ -515,6 +589,8 @@ func TestTheProjectsAfterARestart(t *testing.T) {
 	}
 	var d *Daemon
 	e.opts.commands = func(of *Daemon) (starts.Host, startOptions) { d = of; return keepsNothing(), startOptions{} }
+	by := callertest.New(t, contract.KindComputer, e.paths.StateDir)
+	by.Serve(e.router.Handle, testToken)
 	now := time.Now().UnixMilli()
 	for id, more := range map[string]string{
 		"job_01jzx5k8q2w3e4r5t6y7v8b9n1": `"cwd":"shop","state":"waits","command":"make"`,
@@ -524,8 +600,8 @@ func TestTheProjectsAfterARestart(t *testing.T) {
 	} {
 		file := filepath.Join(e.paths.StateDir, "starts", id+".json")
 		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(fmt.Sprintf(
-			`{"v":1,"jobId":%q,"spaceId":%q,"seq":99,"from":{"deviceId":%q},"askedAt":%d,"movedAt":%d,"bootId":%q,%s}`,
-			id, e.spaceID, askerID, now, now, lifeID(), more)), 0o600)); err != nil {
+			`{"v":1,"jobId":%q,"spaceId":%q,"seq":99,"by":%q,"list":1,"askedAt":%d,"movedAt":%d,"bootId":%q,%s}`,
+			id, e.spaceID, by.ID(), now, now, lifeID(), more)), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 	}

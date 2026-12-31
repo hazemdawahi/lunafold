@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,12 +55,26 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 		details["spaceId"] = "spc_1"
 		return contract.Warning{Code: code, Message: "a text of the file sync", Details: details}
 	}
+	here := map[bool]string{true: "Mac", false: "computer"}[runtime.GOOS == "darwin"]
 	for name, tc := range map[string]struct {
 		st   contract.DaemonStatus
 		want string
 	}{
 		"all is well": {with(folder(idle), func(st *contract.DaemonStatus) { st.Leases = make([]contract.DaemonLease, 1) }),
 			"Connected. ~/dev is in sync. 1 session runs here.\n"},
+		"projects wait for room, by name": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, Waiting: &contract.SyncWaiting{Bytes: 4_700_000_000, Files: 9, For: contract.WaitForRoom, Names: []string{"video", "b\x1b[2J"}, More: n(1)}}),
+			func(st *contract.DaemonStatus) {
+				st.Hub = &contract.HubUse{UsedBytes: 2_900_000_000, LimitBytes: 3_500_000_000}
+				st.Warnings = []contract.Warning{warn(contract.WarnInvalidName, map[string]any{"path": "video", "rule": "no_room", "bytes": 4_600_000_000, "limit": 3_500_000_000}),
+					warn(contract.WarnInvalidName, map[string]any{"path": "b\x1b[2J", "rule": "no_room", "bytes": 100_000_000, "limit": 3_500_000_000})}
+			}),
+			"Connected.\nYour hub holds 2.9 GB of 3.5 GB.\nYour hub is full. 4.7 GB wait on this " + here + ".\n" +
+				"video is only here: your hub has no room for 4.6 GB. It holds up to 3.5 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.\n" +
+				"b\\x1b[2J is only here: your hub has no room for 100 MB. It holds up to 3.5 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.\nAnd 1 more.\n"},
+		"almost full": {with(folder(idle), func(st *contract.DaemonStatus) { st.Hub = &contract.HubUse{UsedBytes: 80, LimitBytes: 100} }),
+			"Connected. ~/dev is in sync.\nYour hub holds 1 MB of 1 MB.\n"},
+		"room enough": {with(folder(idle), func(st *contract.DaemonStatus) { st.Hub = &contract.HubUse{UsedBytes: 79, LimitBytes: 100} }),
+			"Connected. ~/dev is in sync.\n"},
 		"files wait": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingUploads: 3, SyncDetails: contract.SyncDetails{OldestPendingAt: at(13, 58)}}),
 			"Connected.\n~/dev: 3 files wait to go up, the oldest since 13:58.\n"},
 		"files come":  {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 8100}), "Connected.\n~/dev: 8,100 files are coming.\n"},
@@ -81,13 +96,29 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 				warn(contract.WarnSettingsContainsSecret, map[string]any{"path": "a/.claude/settings.json"}), warn(contract.WarnSettingsContainsSecret, map[string]any{"path": "a/.claude/settings.json"}),
 				{Code: contract.WarnAgentLoginExpiring, Message: "about no folder"}}
 		}), "Connected. Everything else in ~/dev is in sync.\na/con is only here: its name cannot sync. Give it another name.\n1 file waits for your answer in the app.\n"},
+		"files that never leave this computer": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, LastSyncAt: at(13, 57), Stays: []contract.HomeFiles{
+			{Why: contract.HomePrivate, Count: 14, Files: []string{"model/key.pem", "model/.npmrc", "model/a/tls.key"}},
+			{Why: contract.HomeLink, Count: 1, Files: []string{"model/shared"}}}}), func(st *contract.DaemonStatus) {
+			st.Warnings = []contract.Warning{warn(contract.WarnUnsafePath, map[string]any{"path": "a/cloud.txt", "rule": "not_syncable"})}
+		}), "Connected. Everything else in ~/dev is in sync.\n" +
+			"a/cloud.txt stays only here: it is no ordinary file, or it lies at another place, such as another disk or OneDrive. Put the file itself there, then it syncs.\n" +
+			"model/key.pem, model/.npmrc, model/a/tls.key and 11 more stay on this computer, since their names say that they can hold keys or passwords. What a command needs of it belongs in .env, whose values go along encrypted.\n" +
+			"What is behind model/shared stays on this computer, since the link leads out of the folder. Put the files themselves there, then they go along.\n"},
+		"names that this disk cannot hold": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncIdle}), func(st *contract.DaemonStatus) {
+			st.Warnings = []contract.Warning{warn(contract.WarnUnsafePath, map[string]any{"path": "a/README.md", "rule": "name_collision"}),
+				warn(contract.WarnUnsafePath, map[string]any{"path": "a/b:c.txt", "rule": "windows_char"}),
+				warn(contract.WarnUnsafePath, map[string]any{"path": "a/src/aux.c", "rule": "windows_reserved"})}
+		}), "Connected. Everything else in ~/dev is in sync.\n" +
+			"a/README.md is not here, since the disk takes its name for that of another file. Rename one of the two on a machine that has both.\n" +
+			"a/b:c.txt is not here, since Windows cannot hold this name. Rename it on a machine that has it.\n" +
+			"a/src/aux.c is not here, since Windows cannot hold this name. Rename it on a machine that has it.\n"},
 		"a project's file with a password has gone up": {with(folder(idle), func(st *contract.DaemonStatus) {
 			st.Warnings = []contract.Warning{warn(contract.WarnProjectFileSecret, map[string]any{"path": "a/.mcp.json"})}
 		}), "Connected. ~/dev is in sync.\n"},
 		"the disk here is full": {with(folder(contract.DaemonSpaceStatus{State: contract.SyncError, PendingDownloads: 5, LastSyncAt: at(13, 57), LastError: fail(contract.CodeInsufficientStorage)}),
 			func(st *contract.DaemonStatus) {
 				st.Warnings = []contract.Warning{warn(contract.WarnUnsafePath, map[string]any{"path": "a", "rule": "disk_full", "count": 5})}
-			}), "Connected. Last in sync: 13:57.\nThe disk is full: 5 files wait for room.\n"},
+			}), "Connected. Last in sync: 13:57.\nThe disk is full: 5 files wait for room, such as a.\n"},
 		"a folder here cannot be read": {folder(contract.DaemonSpaceStatus{State: contract.SyncError,
 			LastError: &contract.ErrorBody{Code: contract.CodeInternal, Message: "input/output error", Details: map[string]any{"path": "shop/db"}}}),
 			"Connected.\n~/dev: syncing stopped: shop/db cannot be read. It tries again.\n"},
@@ -137,10 +168,23 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
 			st.Router = contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnauthorized)}
 		}), "This computer was removed from your workspace. Nothing syncs until you set it up again: `npx lunafold init`.\n"},
 		"another one took its place": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.ErrorCode(contract.WarnDuplicateInstance))},
-			Spaces: folder(idle).Spaces}, "Another Lunafold is connected as this computer, here or on a copy of it. Nothing syncs here until you stop that one and restart this one: " +
-			"`lunafold daemon stop`, then `lunafold daemon start`.\n"},
+			Spaces: folder(idle).Spaces}, "This computer is a copy of another computer, which is connected and goes on. Nothing syncs here, and your files stay. To add this one as a computer " +
+			"of its own: `" + contract.SetupCommand("") + "`.\n"},
+		"the hub is gone": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{LastError: &contract.ErrorBody{Code: contract.CodeUnavailable, Details: map[string]any{"gone": true}}},
+			Spaces: folder(contract.DaemonSpaceStatus{State: contract.SyncIdle, LastSyncAt: at(13, 57)}).Spaces}, "Your hub does not answer at its address any more. If you deleted it at Cloudflare: `" + contract.SetupCommand("uninstall") + "`, then `" +
+			contract.SetupCommand("") + "`. Your files stay. Last in sync: 13:57.\n"},
+		"a folder that Lunafold may not read": {folder(contract.DaemonSpaceStatus{State: contract.SyncPausedRootMissing, LastError: &contract.ErrorBody{Code: contract.CodeForbidden,
+			Details: map[string]any{"noRight": contract.NoRightUser}}}),
+			"Connected.\nLunafold may not read the folder ~/dev. Give your user the right to read and change it, and it goes on by itself.\n"},
 		"too old for the hub": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Stopped: true, LastError: fail(contract.CodeUnsupportedVersion)},
 			Spaces: folder(idle).Spaces}, "Not connected any more: this Lunafold does not fit your hub. Nothing syncs until you update it: `npx lunafold init`.\n"},
+		"a command that none of the owner's computers signed": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Unsigned = []string{"A command came that none of your computers signed. It did not run. (14:02, 3 times)"}
+		}), "Connected. ~/dev is in sync.\nA command came that none of your computers signed. It did not run. (14:02, 3 times)\n"},
+		"what waits for the person": {with(folder(idle), func(st *contract.DaemonStatus) {
+			st.Yes = []contract.WaitingYes{{Kind: contract.WaitsDeletes, ID: "spc_1", Text: "You deleted 400 files in photos. Your other machines still have them."}, {Kind: contract.WaitsJoin, Text: "My PC wants to join."}}
+			st.Warnings = []contract.Warning{warn(contract.WarnChangeNotUsed, map[string]any{"reason": "deletes"})}
+		}), "Connected. Everything else in ~/dev is in sync.\nYou deleted 400 files in photos. Your other machines still have them. To answer, type: lunafold yes\nMy PC wants to join. To answer, type: lunafold yes\n"},
 		"no folder": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true}}, "Connected.\nNo folder is linked yet.\n"},
 	} {
 		var out bytes.Buffer
@@ -180,14 +224,20 @@ func TestStatusNamesAFolderThatDoesNotSync(t *testing.T) {
 // realDaemon is a daemon with the real file sync over a storage in memory.
 func realDaemon(t *testing.T) (*rig, *control.Client) {
 	t.Helper()
+	r := realRig(t)
+	r.startDaemon(t)
+	return r, control.NewClient(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+}
+
+func realRig(t *testing.T) *rig {
+	t.Helper()
 	r := newRig(t, true)
 	st := fakes.NewStorage("dev_01test", "Mac", nil)
 	r.realSync = func(d contract.SyncDeps) (contract.Syncer, error) {
 		d.Storage = st
 		return lfsync.New(d)
 	}
-	r.startDaemon(t)
-	return r, control.NewClient(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+	return r
 }
 
 // onScreen is how long a change may take to reach a screen here: the daemon tells of changes at most every
@@ -263,5 +313,26 @@ func TestStatusStreamFollowsSyncChanges(t *testing.T) {
 	}))
 	if text := out.String(); strings.Contains(text, "\n\n\n") {
 		t.Errorf("an empty report:\n%s", text)
+	}
+}
+
+// Only a person at a terminal has seen what the status says, not an agent that ran it (trust.md §11.4).
+func TestStatusSaysThatAPersonSawIt(t *testing.T) {
+	r := newRig(t, true)
+	r.startDaemon(t)
+	for _, c := range []struct {
+		in, out bool
+		args    []string
+		saw     int
+	}{{false, false, []string{"status"}, 0}, {true, false, []string{"status"}, 0}, {false, true, []string{"status"}, 0}, {true, true, []string{"status", "--json"}, 0},
+		{true, true, []string{"status"}, 1}} {
+		e, _, errOut := r.env("", c.args...)
+		e.Interactive, e.Live = c.in, c.out
+		if code := Run(t.Context(), e); code != 0 {
+			t.Fatalf("%v: %d %s", c, code, errOut)
+		}
+		if got := r.syncer.Saw(); got != c.saw {
+			t.Errorf("%v: seen %d times, want %d", c, got, c.saw)
+		}
 	}
 }

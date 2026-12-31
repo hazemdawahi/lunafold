@@ -59,6 +59,7 @@
     ],
     "secretEnv": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN"]
   },
+  "toolServer": { "add": ["mcp", "add", "--scope", "user"], "remove": ["mcp", "remove", "--scope", "user"] },
   "home": { "dir": "~/.claude", "dirEnv": "CLAUDE_CONFIG_DIR", "credentialFiles": ["~/.claude/.credentials.json"] },
   "modes": [
     { "id": "default", "name": "Ask me", "asks": "changes" },
@@ -90,6 +91,7 @@
     { "fields": ["find.minVersion", "acp"], "url": "https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.118.1", "read": "2026-12-21", "how": "code" },
     { "fields": ["acp.machineEnv", "acp.neverSet", "home.dirEnv"], "url": "https://code.claude.com/docs/en/env-vars", "read": "2026-12-21", "how": "docs" },
     { "fields": ["find.testedUpTo", "install.machine"], "url": "https://www.npmjs.com/package/@anthropic-ai/claude-code/v/2.1.347", "read": "2026-12-21", "how": "run" },
+    { "fields": ["toolServer"], "url": "https://code.claude.com/docs/en/mcp", "read": "2026-12-30", "how": "docs" },
     { "fields": ["signIn", "home"], "url": "https://code.claude.com/docs/en/authentication", "read": "2026-12-21", "how": "docs" },
     { "fields": ["signIn.status", "signIn.ways"], "url": "https://code.claude.com/docs/en/cli-reference", "read": "2026-12-21", "how": "docs" },
     { "fields": ["signIn.ways"], "url": "https://code.claude.com/docs/en/legal-and-compliance", "read": "2026-12-21", "how": "docs" },
