@@ -666,9 +666,11 @@ func TestSyncPausedSpaceSleeps(t *testing.T) {
 
 // A forced pull that fails (Apply here; also a commit answer that needs the router's state) stays
 // forced: the round after the backoff pulls, with no sync.head to prompt it.
-func TestSyncRetriesAFailedForcedPull(t *testing.T) {
+func TestSyncRetriesAFailedForcedPull(t *testing.T) { asThePage(t, testSyncRetriesAFailedForcedPull) }
+
+func testSyncRetriesAFailedForcedPull(t *testing.T, web string) {
 	r := newRetryRig(t, contract.DeviceLaptop)
-	r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+	r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 	r.d.st.Storage.FailNext("Changes", routerDown())
 	if _, err := r.d.s.Apply(r.ctx, testNS); err == nil {
 		t.Fatal("Apply succeeded")
@@ -681,9 +683,11 @@ func TestSyncRetriesAFailedForcedPull(t *testing.T) {
 
 // Apply returns once its caller gives up while the pull runs on to its end (under -race: nothing
 // the two share unsynchronized), and the background pulls what Apply did not.
-func TestSyncApplyCutOffByItsCaller(t *testing.T) {
+func TestSyncApplyCutOffByItsCaller(t *testing.T) { asThePage(t, testSyncApplyCutOffByItsCaller) }
+
+func testSyncApplyCutOffByItsCaller(t *testing.T, web string) {
 	r := newRetryRig(t, contract.DeviceLaptop)
-	r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+	r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	var once gosync.Once
@@ -808,7 +812,9 @@ func TestSyncRetryRoundGivesWay(t *testing.T) {
 // While a batch the router keeps failing waits out its backoff (grown to reconnectMaxMs), the
 // other devices' commits are pulled at once, as when nothing failed: after a sync.head, and for
 // the acquire's WaitApplied. A failed upload backs off its retry, not the pulls.
-func TestSyncPullsWhileARetryWaits(t *testing.T) {
+func TestSyncPullsWhileARetryWaits(t *testing.T) { asThePage(t, testSyncPullsWhileARetryWaits) }
+
+func testSyncPullsWhileARetryWaits(t *testing.T, web string) {
 	for _, how := range []string{"sync.head", "WaitApplied"} {
 		t.Run(how, func(t *testing.T) {
 			r := newRetryRig(t, contract.DeviceLaptop)
@@ -825,7 +831,7 @@ func TestSyncPullsWhileARetryWaits(t *testing.T) {
 			r.advance(2*time.Minute, time.Second) // the backoff grew to reconnectMaxMs
 			n := len(r.d.st.requests())
 			r.until("the next retry", 250*time.Millisecond, time.Minute, func() bool { return len(r.d.st.requests()) > n })
-			r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+			r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 			head := r.c.base.Head(testNS)
 			if how == "sync.head" {
 				r.d.s.OnHead(testNS, head)
@@ -849,11 +855,13 @@ func TestSyncPullsWhileARetryWaits(t *testing.T) {
 // client's waits between attempts: the round fails with the router's error and the pull runs at
 // once. An attempt that hangs (or a slow upload) is not ended for a sync.head, but the acquire's
 // WaitApplied ends a retry round that got past its pull, and the round after it pulls first.
-func TestSyncPullsWhileARetryRoundRuns(t *testing.T) {
+func TestSyncPullsWhileARetryRoundRuns(t *testing.T) { asThePage(t, testSyncPullsWhileARetryRoundRuns) }
+
+func testSyncPullsWhileARetryRoundRuns(t *testing.T, web string) {
 	t.Run("sync.head", func(t *testing.T) {
 		r, inRetry := poisonRig(t, contract.DeviceLaptop, false)
 		r.retryRunning(inRetry)
-		r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+		r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 		r.d.s.OnHead(testNS, r.c.base.Head(testNS))
 		eventually(t, 5*time.Second, "theirs.txt pulled with no time passing", func() bool {
 			_, ok := r.d.read("theirs.txt")
@@ -863,7 +871,7 @@ func TestSyncPullsWhileARetryRoundRuns(t *testing.T) {
 	t.Run("WaitApplied", func(t *testing.T) {
 		r, inRetry := poisonRig(t, contract.DeviceLaptop, true)
 		r.retryRunning(inRetry)
-		r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+		r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
 		defer cancel()
 		if err := r.d.s.WaitApplied(ctx, testNS, r.c.base.Head(testNS)); err != nil {
@@ -881,7 +889,7 @@ func TestSyncPullsWhileARetryRoundRuns(t *testing.T) {
 			return nil
 		}
 		r.d.st.mu.Unlock()
-		r.c.commitAs("wss_web", "Web", r.c.fileChange("first.txt", "pulled by the retry round", contract.BaseAbsent()))
+		r.c.commitAs(web, "Web", r.c.fileChange("first.txt", "pulled by the retry round", contract.BaseAbsent()))
 		r.d.st.Storage.FailNext("Changes", routerDown())
 		r.d.s.OnHead(testNS, r.c.base.Head(testNS))
 		r.until("the pull to fail", 50*time.Millisecond, time.Second, r.failed)
@@ -890,7 +898,7 @@ func TestSyncPullsWhileARetryRoundRuns(t *testing.T) {
 		r.d.st.mu.Lock()
 		r.d.st.onChanges = func() { // the retry round's pull read its page; then another commit comes
 			once.Do(func() {
-				r.c.commitAs("wss_web", "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
+				r.c.commitAs(web, "Web", r.c.fileChange("theirs.txt", "from the web page", contract.BaseAbsent()))
 				r.d.s.OnHead(testNS, r.c.base.Head(testNS))
 			})
 		}

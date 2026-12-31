@@ -1,10 +1,10 @@
-// `npx lunafold join` with real programs (auth.md §4.7): setup's own join on computers that Lunafold has never seen, the
-// real hub, the owner's phone with its passkey, and the program that setup installs. The first computer has a folder with
-// a repository, uncommitted work, an .env file, Claude's setup and a conversation. A second one joins by the page's line
+// `npx lunafold join` with real programs (trust.md §15): setup's own join on computers that Lunafold has never seen, the
+// real hub, the person at both terminals, and the program that setup installs. The first computer has a folder with
+// a repository, uncommitted work, an .env file, Claude's setup and a conversation. A second one joins by the number
 // and is cut off in its first download; both work, and a session goes there and back: one from the phone, or while Lunafold
 // runs no sessions of its own the one that somebody typed on the first; the second is removed and joins again. A third one
-// joins by the Cloudflare account while the first is off. The .env file comes to each of them sealed, by the yes of the
-// join (values.md §10; more of that in new-computer-values.test.ts).
+// joins while the first is off. The .env file comes to each of them sealed, by the yes of the
+// join (values.md §12; more of that in new-computer-values.test.ts).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -30,6 +30,8 @@ const DOWNLOAD_MS = 120_000;
 const FOLDER = "dev";
 const HOSTNAME = "MacBook-Air.local";
 const MEMORY = "agent-memory/scout/MEMORY.md";
+/** What a join asks of the Cloudflare account. */
+const ASKED = ["wrangler.login", "wrangler.putSecrets", "wrangler.logout"];
 
 if (gate.binaries === null) {
   it.skip(`joining waits for: ${gate.missing.join("; ")}`, () => {});
@@ -87,8 +89,7 @@ function put(root: string, path: string, data: string | Buffer, mode = 0o644): v
 }
 
 describe.skipIf(gate.binaries === null)("another computer joins", () => {
-  // As at Cloudflare, the hub's address has no port.
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER }));
 
   const first = () => {
     const { laptop } = stack();
@@ -142,13 +143,6 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
     }, { timeoutMs: SYNC_MS });
   };
 
-  /** The card on the phone of the one computer that asks now. */
-  const card = () =>
-    waitFor("the card of the computer that asks", async (seen) => {
-      const asks = (seen.value = await stack().phone.joins()) as Awaited<ReturnType<ReturnType<typeof stack>["phone"]["joins"]>>;
-      return asks.find((j) => j.state === "asks");
-    }, { timeoutMs: 30_000 });
-
   let second: NewComputer;
   /** The conversation that started on the first computer. */
   let conversation = "";
@@ -157,7 +151,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
   /** The first computer's folder before anybody joined. */
   let before: Record<string, string> = {};
 
-  it("by the page's line: the same folder, and what stays on its computer stays", async () => {
+  it("by the number: the same folder, and what stays on its computer stays", async () => {
     const s = stack();
     const { phone } = s;
     const laptop = first();
@@ -209,31 +203,28 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
 
     second = s.newComputer(HOSTNAME);
     const place = join(second.home, FOLDER);
-    const screen = await step("the second one joins with the line and the number", "D-720, D-722, D-725", async () => {
-      const line = await phone.addComputer();
-      expect(line.command).toBe(`npx lunafold join localhost/${line.code}`);
-      const run = second.join(line.command.replace("npx lunafold join ", ""));
+    const screen = await step("the second one joins with the same number on both and two yeses", "trust.md §15.3", async () => {
+      const run = second.join();
       const number = await run.number();
-      const asks = await card();
-      expect([asks.name, asks.via, asks.os]).toEqual(["MacBook-Air", "line", process.platform]);
       // Before the yes nothing of the workspace is on this computer, and nothing on the hub but the request.
       expect([existsSync(place), second.deviceId, (await devices()).length]).toEqual([false, null, 2]);
-      expect(run.screen).not.toContain(SPACE_NAME);
-      expect(JSON.stringify(await phone.status()), "the page does not know the number").not.toMatch(new RegExp(`"${number}"`));
+      expect(JSON.stringify(await phone.status()), "the page does not know the number").not.toMatch(new RegExp(number.replace(" ", " ?")));
 
       // The power goes as soon as the first file is there.
       const cut = waitFor("the first download has begun", () => (existsSync(place) && readdirSync(place).some((name) => !STAYS.test(name)) ? true : undefined), { timeoutMs: DOWNLOAD_MS, intervalMs: 5 }).then(() => second.daemon?.signal("SIGKILL"));
-      await phone.letIn(asks.requestId, number);
+      await laptop.yesTo(new RegExp(`Does MacBook-Air show ${number} too\\?`), "yes");
+      await run.says(true);
       const all = await run.ok();
       await cut;
       // A join that was not over yet has started it once more, as it does for one that did not come up: that one goes too.
       second.daemon?.signal("SIGKILL");
       return all;
     });
-    expect(screen).toContain(`This computer is MacBook-Air in ${SPACE_NAME}, made on ${LAPTOP_NAME}`);
+    expect(screen).toContain(`Found ${SPACE_NAME}, made on ${LAPTOP_NAME}`);
+    expect(screen).toContain(`This computer is MacBook-Air in ${SPACE_NAME}.`);
     expect(screen).toContain("Your folder is ~/dev.");
     expect(screen, "it promises nothing that does not come").not.toMatch(/\.env|secret|setup|values|warning/i);
-    expect(second.cloudflareCalls, "the line needs no Cloudflare sign-in").toEqual([]);
+    expect(second.cloudflareCalls.filter((c) => /login|putSecrets|logout|deploy/.test(c)), "the account lets it ask, and is let go").toEqual(ASKED);
     expect(second.spacePath).toBe(place);
 
     await step("cut off in its first download, it goes on, and sends nothing before it is through", "state.md §9; D-725", async () => {
@@ -281,7 +272,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
 
     const list = await devices();
     expect(list.map((d) => [d.name, d.kind, d.primary]).sort(), "one more computer in the list").toEqual([["MacBook-Air", "laptop", false], [LAPTOP_NAME, "laptop", true], ["e2e-machine", "machine", false]].sort());
-    await waitFor("the card is gone", async () => ((await phone.joins()).length === 0 ? true : undefined), { timeoutMs: 30_000 });
+    await waitFor("no computer asks any more", async () => ((await phone.joins()).length === 0 ? true : undefined), { timeoutMs: 30_000 });
   }, 420_000);
 
   it("both computers work, and a session goes there and back", async () => {
@@ -338,13 +329,13 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
     });
   }, 300_000);
 
-  it("removed on the phone, nothing more reaches it; it joins again as a new device", async () => {
-    const { phone } = stack();
+  it("removed on the first computer, nothing more reaches it; it joins again as a new device", async () => {
     const [root, place] = [first().spacePath, second.spacePath];
     const old = second.deviceId as string;
 
-    await step("the phone removes it", "DELETE /v1/devices/{id}", async () => {
-      await phone.removeDevice(old);
+    await step("the first computer removes it", "trust.md §18", async () => {
+      const said = await first().yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", "MacBook-Air");
+      expect(said).toContain("MacBook-Air is removed. The files that it has stay on it.");
       put(root, "after-the-removal.md", "not for the second computer\n");
       put(place, "written-while-out.md", "on the second computer, while it was out\n");
       await waitFor("the hub has the first one's file", async () => ((await hub()).entries.some((e) => e.path === "after-the-removal.md") ? true : undefined), { timeoutMs: SYNC_MS });
@@ -359,10 +350,8 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
     });
 
     await step("it joins again, in the same folder, and what went there meanwhile is deleted nowhere", "D-723, D-725", async () => {
-      const line = await phone.addComputer();
-      const run = second.join(`localhost/${line.code}`);
-      const number = await run.number();
-      await phone.letIn((await card()).requestId, number);
+      const run = second.join();
+      await run.letInBy(first());
       const screen = await run.ok();
       expect(screen).toContain(`This computer was signed out of ${SPACE_NAME}. It joins again.`);
       expect(second.spacePath).toBe(place);
@@ -379,7 +368,7 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
     });
   }, 300_000);
 
-  it("by the Cloudflare account, with the first computer off: another name, and a folder beside the one that is there", async () => {
+  it("with the first computer off, by the second: another name, and a folder beside the one that is there", async () => {
     const s = stack();
     const { phone } = s;
     await first().stop();
@@ -389,24 +378,25 @@ describe.skipIf(gate.binaries === null)("another computer joins", () => {
     const mine = written(join(third.home, "dev"));
     const list = await devices();
 
-    const run = third.join(SPACE_NAME.toLowerCase());
-    await step("a wrong number lets nobody in", "D-722, D-723", async () => {
-      const number = await run.number();
-      const asks = await card();
-      expect([asks.name, asks.via]).toEqual(["MacBook-Air", "account"]);
-      await phone.letIn(asks.requestId, String((Number(number) + 1) % 1000).padStart(3, "0"));
-      const next = await run.number(2);
-      expect(run.screen).toContain("That was not the number on this computer. Nothing was let in.");
+    await step("two numbers that are not the same let nobody in", "trust.md §15.3", async () => {
+      const run = third.join(SPACE_NAME.toLowerCase());
+      await run.number();
+      await run.says(false);
+      expect(await run.end()).toBe(1);
+      expect(run.screen).toContain("The numbers were not the same, so nothing was changed here.");
       expect([third.deviceId, (await devices()).length, existsSync(join(third.home, "dev-2"))]).toEqual([null, list.length, false]);
-      const again = await card();
-      expect([again.requestId, again.wrongNumbers]).toEqual([asks.requestId, 1]);
-      await phone.letIn(again.requestId, next);
+      expect(third.cloudflareCalls.filter((c) => /login|putSecrets|logout|deploy/.test(c))).toEqual(ASKED);
+      third.cloudflareCalls.length = 0;
     });
-    const screen = await step("the right one does", "D-721, D-724, D-725", () => run.ok());
+    const screen = await step("the same ones do", "trust.md §15.3; D-721, D-724, D-725", async () => {
+      const run = third.join(SPACE_NAME.toLowerCase());
+      await run.letInBy(second);
+      return run.ok();
+    });
     expect(screen).toContain(`Found ${SPACE_NAME}, made on ${LAPTOP_NAME}`);
     expect(screen).toContain(`This computer is MacBook-Air 2 in ${SPACE_NAME}`);
     expect(screen).toContain("~/dev has files already, and they stay as they are. Your workspace goes to ~/dev-2.");
-    expect(third.cloudflareCalls.filter((c) => /login|putSecrets|logout|deploy/.test(c))).toEqual(["wrangler.login", "wrangler.putSecrets", "wrangler.logout"]);
+    expect(third.cloudflareCalls.filter((c) => /login|putSecrets|logout|deploy/.test(c))).toEqual(ASKED);
 
     await step("it has all of it, without the first computer", "A1, A2", async () => {
       expect(third.spacePath).toBe(join(third.home, "dev-2"));
