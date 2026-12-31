@@ -18,6 +18,7 @@ const (
 	ReconnectBaseMs              = 1000
 	ReconnectFactor              = 2
 	ReconnectMaxMs               = 30000
+	HubGoneAfterMs               = 600000
 	ReconnectResetAfterMs        = 60000
 	ViewerSocketsMax             = 32
 	CloseReasonMaxBytes          = 123
@@ -63,6 +64,7 @@ const (
 	GuardConfirmationTtlDays     = 7
 	UploadConcurrency            = 4
 	BusyFileSyncMs               = 60000
+	GoneLookMs                   = 250
 	SyncCallGiveUpMs             = 120000
 	ToolListTimeoutMs            = 20000
 	BlobSendTries                = 3
@@ -85,8 +87,11 @@ const (
 	SyncProblemsMax              = 20
 	SyncTellIntervalMs           = 1000
 	RootLookIntervalMs           = 60000
+	TrayLookIntervalMs           = 300000
 	SyncPauseMs                  = 7200000
 	SyncPauseMaxMs               = 86400000
+	HistoryListRows              = 20
+	RestoreGapMs                 = 600000
 	ConfigFileMaxBytes           = 16777216
 	ConfigDeleteWaitMs           = 300000
 	ConfigLostResendHours        = 24
@@ -123,6 +128,9 @@ const (
 	BlobBatchMaxCount            = 256
 	BlobBatchItemMaxBytes        = 1048576
 	BlobRecheckAfterMs           = 259200000
+	DownloadRequestMaxS          = 3600
+	DownloadPartKeepS            = 259200
+	UploadAnswerExtraMaxMs       = 120000
 	PageMax                      = 1000
 	HistoryPageMax               = 100
 	HistoryRetentionDays         = 30
@@ -275,6 +283,7 @@ const (
 	RunAnswerMs         = 45000
 	RunSendMaxMs        = 60000
 	RunFirstLookMs      = 10000
+	RunHeldLookMs       = 5000
 	RunsWaitingMax      = 8
 	RunWaitMaxMs        = 86400000
 	RunSetupWaitMs      = 900000
@@ -293,6 +302,7 @@ const (
 	RunFollowMs         = 5000
 	RunUnknownLookMs    = 600000
 	RunResultsSendMs    = 60000
+	RunResultsMax       = 8
 	RunSmallAskMs       = 2000
 	RunApartAskMs       = 86400000
 	ToolFileMaxBytes    = 5242880
@@ -339,6 +349,7 @@ const (
 	RunnerCalmMs    = 600000
 	RunnerLeaveMs   = 2000
 	RunnerAskMs     = 10000
+	RunnerToldMs    = 1000
 	JobsStopMaxMs   = 28000
 	JobReadMaxBytes = 65536
 	JobFindMaxChars = 100
@@ -401,6 +412,7 @@ const (
 	SetupLookSessions         = 500
 	SetupLookHeadBytes        = 65536
 	SetupNamesShown           = 4
+	SetupRoomCheckMs          = 300000
 	SetupNamesWaitMs          = 1000
 	SetupKeepListMax          = 40
 	SetupSignOutTimeoutMs     = 10000
@@ -492,6 +504,33 @@ const (
 	JoinNumbersMax      = 3
 	JoinPollMs          = 2000
 	JoinDiskFreePercent = 15
+
+	// Added by signed commands, changes and lists of machines (DECISIONS.md §127).
+	TrustListMaxBytes   = 262144
+	TrustNumberDigits   = 6
+	TrustClockSlackMs   = 300000
+	OrderValidMs        = 300000
+	YesPageTtlMs        = 600000
+	HereWaitsMax        = 20
+	ReviewLinesMax      = 60
+	ReviewLineMaxChars  = 200
+	ReviewAroundLines   = 2
+	YesPasswordMinChars = 8
+	YesArgonPasses      = 3
+	YesArgonMemoryKib   = 65536
+	YesArgonLanes       = 4
+	BringBackLookMs     = 2000
+	// Of the list's keeping (trust.md §10, §11).
+	TrustRetriesMax     = 3
+	TrustAnswerMaxBytes = 1048576
+	TrustAskAgainMs     = 3600000
+	// Of joining and leaving (trust.md §15 to §18).
+	RemovePullMaxMs = 30000
+	// Of signed changes (state.md §18).
+	StampClockMaxMs = 7258118400000
+	SignAgainWaitMs = 600000
+	StateCompareMax = 5000
+	ChangeNotesMax  = 10000
 
 	// Added by notifications (DECISIONS.md §40).
 	NotifyDelayMs          = 6000
@@ -939,6 +978,7 @@ var Defaults = map[string]any{
 	"wsMaxInFlight":                int64(WsMaxInFlight),
 	"ackTimeoutMs":                 int64(AckTimeoutMs),
 	"reconnectBaseMs":              int64(ReconnectBaseMs),
+	"hubGoneAfterMs":               int64(HubGoneAfterMs),
 	"reconnectFactor":              int64(ReconnectFactor),
 	"reconnectMaxMs":               int64(ReconnectMaxMs),
 	"reconnectResetAfterMs":        int64(ReconnectResetAfterMs),
@@ -988,6 +1028,7 @@ var Defaults = map[string]any{
 	"guardConfirmationTtlDays":     int64(GuardConfirmationTtlDays),
 	"uploadConcurrency":            int64(UploadConcurrency),
 	"busyFileSyncMs":               int64(BusyFileSyncMs),
+	"goneLookMs":                   int64(GoneLookMs),
 	"syncCallGiveUpMs":             int64(SyncCallGiveUpMs),
 	"toolListTimeoutMs":            int64(ToolListTimeoutMs),
 	"blobSendTries":                int64(BlobSendTries),
@@ -1010,8 +1051,11 @@ var Defaults = map[string]any{
 	"syncProblemsMax":              int64(SyncProblemsMax),
 	"syncTellIntervalMs":           int64(SyncTellIntervalMs),
 	"rootLookIntervalMs":           int64(RootLookIntervalMs),
+	"trayLookIntervalMs":           int64(TrayLookIntervalMs),
 	"syncPauseMs":                  int64(SyncPauseMs),
 	"syncPauseMaxMs":               int64(SyncPauseMaxMs),
+	"historyListRows":              int64(HistoryListRows),
+	"restoreGapMs":                 int64(RestoreGapMs),
 	"uploadHoldSpreadMs":           int64(UploadHoldSpreadMs),
 	"configDeleteWaitMs":           int64(ConfigDeleteWaitMs),
 	"configLostResendHours":        int64(ConfigLostResendHours),
@@ -1048,6 +1092,9 @@ var Defaults = map[string]any{
 	"blobBatchMaxCount":            int64(BlobBatchMaxCount),
 	"blobBatchItemMaxBytes":        int64(BlobBatchItemMaxBytes),
 	"blobRecheckAfterMs":           int64(BlobRecheckAfterMs),
+	"downloadRequestMaxS":          int64(DownloadRequestMaxS),
+	"downloadPartKeepS":            int64(DownloadPartKeepS),
+	"uploadAnswerExtraMaxMs":       int64(UploadAnswerExtraMaxMs),
 	"pageMax":                      int64(PageMax),
 	"historyPageMax":               int64(HistoryPageMax),
 	"historyRetentionDays":         int64(HistoryRetentionDays),
@@ -1200,6 +1247,7 @@ var Defaults = map[string]any{
 	"runAnswerMs":         int64(RunAnswerMs),
 	"runSendMaxMs":        int64(RunSendMaxMs),
 	"runFirstLookMs":      int64(RunFirstLookMs),
+	"runHeldLookMs":       int64(RunHeldLookMs),
 	"runsWaitingMax":      int64(RunsWaitingMax),
 	"runWaitMaxMs":        int64(RunWaitMaxMs),
 	"runSetupWaitMs":      int64(RunSetupWaitMs),
@@ -1218,6 +1266,7 @@ var Defaults = map[string]any{
 	"runFollowMs":         int64(RunFollowMs),
 	"runUnknownLookMs":    int64(RunUnknownLookMs),
 	"runResultsSendMs":    int64(RunResultsSendMs),
+	"runResultsMax":       int64(RunResultsMax),
 	"runSmallAskMs":       int64(RunSmallAskMs),
 	"runApartAskMs":       int64(RunApartAskMs),
 	"toolFileMaxBytes":    int64(ToolFileMaxBytes),
@@ -1263,6 +1312,7 @@ var Defaults = map[string]any{
 	"runnerCalmMs":          int64(RunnerCalmMs),
 	"runnerLeaveMs":         int64(RunnerLeaveMs),
 	"runnerAskMs":           int64(RunnerAskMs),
+	"runnerToldMs":          int64(RunnerToldMs),
 	"jobsStopMaxMs":         int64(JobsStopMaxMs),
 	"jobReadMaxBytes":       int64(JobReadMaxBytes),
 	"jobFindMaxChars":       int64(JobFindMaxChars),
@@ -1324,6 +1374,7 @@ var Defaults = map[string]any{
 	"setupLookSessions":         int64(SetupLookSessions),
 	"setupLookHeadBytes":        int64(SetupLookHeadBytes),
 	"setupNamesShown":           int64(SetupNamesShown),
+	"setupRoomCheckMs":          int64(SetupRoomCheckMs),
 	"setupNamesWaitMs":          int64(SetupNamesWaitMs),
 	"setupKeepListMax":          int64(SetupKeepListMax),
 	"setupSignOutTimeoutMs":     int64(SetupSignOutTimeoutMs),
@@ -1407,6 +1458,29 @@ var Defaults = map[string]any{
 	"joinNumbersMax":      int64(JoinNumbersMax),
 	"joinPollMs":          int64(JoinPollMs),
 	"joinDiskFreePercent": int64(JoinDiskFreePercent),
+
+	"trustListMaxBytes":   int64(TrustListMaxBytes),
+	"trustNumberDigits":   int64(TrustNumberDigits),
+	"trustClockSlackMs":   int64(TrustClockSlackMs),
+	"orderValidMs":        int64(OrderValidMs),
+	"yesPageTtlMs":        int64(YesPageTtlMs),
+	"hereWaitsMax":        int64(HereWaitsMax),
+	"reviewLinesMax":      int64(ReviewLinesMax),
+	"reviewLineMaxChars":  int64(ReviewLineMaxChars),
+	"reviewAroundLines":   int64(ReviewAroundLines),
+	"yesPasswordMinChars": int64(YesPasswordMinChars),
+	"yesArgonPasses":      int64(YesArgonPasses),
+	"yesArgonMemoryKib":   int64(YesArgonMemoryKib),
+	"yesArgonLanes":       int64(YesArgonLanes),
+	"bringBackLookMs":     int64(BringBackLookMs),
+	"trustRetriesMax":     int64(TrustRetriesMax),
+	"trustAnswerMaxBytes": int64(TrustAnswerMaxBytes),
+	"trustAskAgainMs":     int64(TrustAskAgainMs),
+	"removePullMaxMs":     int64(RemovePullMaxMs),
+	"stampClockMaxMs":     int64(StampClockMaxMs),
+	"signAgainWaitMs":     int64(SignAgainWaitMs),
+	"stateCompareMax":     int64(StateCompareMax),
+	"changeNotesMax":      int64(ChangeNotesMax),
 
 	"notifyDelayMs":           int64(NotifyDelayMs),
 	"notifyTouchedMs":         int64(NotifyTouchedMs),
