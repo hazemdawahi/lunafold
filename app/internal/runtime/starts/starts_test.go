@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -84,7 +85,7 @@ func TestTwoEqualStarts(t *testing.T) {
 		var all sync.WaitGroup
 		var r [2]contract.JobStartResult
 		for i, m := range []*contract.JobStartMsg{a, b} {
-			all.Go(func() { r[i], _ = s.Handle(context.Background(), m) })
+			all.Go(func() { r[i], _ = w.handle(m) })
 		}
 		all.Wait()
 		if s.Waiting() != 1 {
@@ -112,7 +113,6 @@ func TestRefused(t *testing.T) {
 		why    contract.JobStartWhy
 	}{
 		"off here":           {func(w *world, _ *contract.JobStartMsg) { w.allowed = false }, contract.JobStartOffHere},
-		"itself":             {func(_ *world, m *contract.JobStartMsg) { m.From.DeviceID = here }, contract.JobStartItself},
 		"no such space":      {func(_ *world, m *contract.JobStartMsg) { m.SpaceID = "spc_01m4ct3ve8hmpcbsmmqz5y9jya" }, contract.JobStartSpace},
 		"above the space":    {func(_ *world, m *contract.JobStartMsg) { m.Cwd = "../dev" }, contract.JobStartFolder},
 		"an absolute folder": {func(_ *world, m *contract.JobStartMsg) { m.Cwd = "/tmp" }, contract.JobStartFolder},
@@ -128,16 +128,11 @@ func TestRefused(t *testing.T) {
 			m.Cwd = "out/x"
 			_ = os.Symlink(outside, filepath.Join(w.space, "out"))
 		}, contract.JobStartFolder},
-		"no command":                {func(_ *world, m *contract.JobStartMsg) { m.Command = " \n" }, contract.JobStartCommand},
-		"a command with escapes":    {func(_ *world, m *contract.JobStartMsg) { m.Command = "echo \x1b[2J" }, contract.JobStartCommand},
-		"a command that is no text": {func(_ *world, m *contract.JobStartMsg) { m.Command = "echo \xff" }, contract.JobStartCommand},
+		"no command":             {func(_ *world, m *contract.JobStartMsg) { m.Command = " \n" }, contract.JobStartCommand},
+		"a command with escapes": {func(_ *world, m *contract.JobStartMsg) { m.Command = "echo \x1b[2J" }, contract.JobStartCommand},
 		"a long command": {func(_ *world, m *contract.JobStartMsg) {
 			m.Command = strings.Repeat("ö", contract.RunCommandMaxChars+1)
 		}, contract.JobStartCommand},
-		"jobs that cannot be read": {func(w *world, _ *contract.JobStartMsg) {
-			_ = os.RemoveAll(w.jobs)
-			_ = os.WriteFile(w.jobs, nil, 0o600)
-		}, contract.JobStartDisk},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -149,11 +144,39 @@ func TestRefused(t *testing.T) {
 			if r := w.ask(m); r.State != contract.JobStartRefused || r.Why != c.why || r.StartedAt != nil {
 				t.Fatalf("the answer is %+v", r)
 			}
-			if left, _ := os.ReadDir(w.notes); len(left) != 0 || s.Waiting() != 0 {
-				t.Fatalf("something is left: %v", left)
+			// Only its id is left, on the disk too, and it starts nothing any more.
+			b, err := os.ReadFile(s.path(m.JobID))
+			if left, _ := os.ReadDir(w.notes); err != nil || len(left) != 1 || s.Waiting() != 0 || len(s.List()) != 0 || len(s.Folders()) != 0 ||
+				!strings.Contains(string(b), `"by":"`+laptop+`"`) || strings.Contains(string(b), "echo") || len(b) > 1000 {
+				t.Fatalf("left are %v, and the note is %s, %v", left, b, err)
 			}
 		})
 	}
+	t.Run("a command that is no text", func(t *testing.T) { // nobody can sign one, and a text with it in it is changed
+		w := newWorld(t)
+		s, err := New(w.o)
+		must(t, err)
+		w.s = s
+		m := w.sign(w.msg())
+		m.Signed.Text = strings.Replace(m.Signed.Text, "echo", "echo \xff", 1)
+		if _, err := s.Handle(context.Background(), m); !contract.IsCode(err, contract.CodeForbidden) || runs("echo \xff") {
+			t.Fatal(err)
+		}
+	})
+	t.Run("jobs that cannot be read", func(t *testing.T) { // that is no refusal: nobody could note it for certain
+		w := newWorld(t)
+		s, err := New(w.o)
+		must(t, err)
+		w.s = s
+		must(t, os.RemoveAll(w.jobs))
+		must(t, os.WriteFile(w.jobs, nil, 0o600))
+		if r, err := w.handle(w.msg()); !contract.IsCode(err, contract.CodeUnavailable) || s.Waiting() != 0 {
+			t.Fatalf("the answer is %+v, %v", r, err)
+		}
+		if left, _ := os.ReadDir(w.notes); len(left) != 0 {
+			t.Fatalf("something is left: %v", left)
+		}
+	})
 	t.Run("a longest command and a folder that is not there yet", func(t *testing.T) {
 		w := newWorld(t)
 		s, err := New(w.o)
@@ -183,9 +206,10 @@ func TestRefused(t *testing.T) {
 		w := newWorld(t)
 		s, err := New(w.o)
 		must(t, err)
+		w.s = s
 		m := w.msg()
 		m.JobID = "../../x"
-		if _, err := s.Handle(context.Background(), m); contract.CodeOf(err) != contract.CodeInvalidRequest {
+		if _, err := w.handle(m); contract.CodeOf(err) != contract.CodeForbidden {
 			t.Fatal(err)
 		}
 	})
@@ -197,7 +221,8 @@ func TestRefused(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(w.notes, m.JobID+".json"+newNote), []byte("{"), 0o600))
 		s, err := New(w.o)
 		must(t, err)
-		if _, err := s.Handle(context.Background(), m); contract.CodeOf(err) != contract.CodeUnavailable {
+		w.s = s
+		if _, err := w.handle(m); contract.CodeOf(err) != contract.CodeUnavailable {
 			t.Fatal(err)
 		}
 		if left, _ := os.ReadDir(w.notes); len(left) != 1 {
@@ -224,7 +249,7 @@ func TestTheSameCommandRuns(t *testing.T) {
 	if r := w.ask(n); r.Why != contract.JobStartSame || r.JobID != m.JobID || r.Waits != "" {
 		t.Fatalf("the answer is %+v", r)
 	}
-	n.Cwd = "search-model/src"
+	n.JobID, n.Cwd = contract.NewID(contract.IDPrefixJob, time.Now()), "search-model/src" // the other id was refused for good
 	if r := w.ask(n); r.State != contract.JobStartWaits {
 		t.Fatalf("in another folder: %+v", r)
 	}
@@ -269,6 +294,33 @@ func TestShortAndStrangeCommands(t *testing.T) {
 		}
 		w.again()
 		time.Sleep(3 * time.Second)
+		w.ran(1)
+	})
+	for _, look := range []int{1, 2} {
+		t.Run(fmt.Sprintf("one whose folder is just going at look %d", look), func(t *testing.T) {
+			w := newWorld(t)
+			m := w.msg()
+			m.Command = `echo ran >> "$STARTS"; sleep 300`
+			w.o.Store = &noLockStore{JobStore: w.o.Store, dir: filepath.Join(w.jobs, m.JobID), looks: look, then: os.RemoveAll}
+			w.begin()
+			defer w.end()
+			w.ask(m)
+			eventually(t, "a lost job", func() bool { l := w.s.List(); return len(l) == 1 && l[0].Lost })
+			w.ran(1)
+		})
+	}
+	t.Run("one that deletes only the lock of its keeper", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.msg()
+		m.Command = `echo ran >> "$STARTS"; sleep 4`
+		w.o.Store = &noLockStore{JobStore: w.o.Store, dir: filepath.Join(w.jobs, m.JobID), looks: 1, then: func(string) error { return nil }}
+		w.begin()
+		defer w.end()
+		w.ask(m)
+		eventually(t, "its end", func() bool { return w.note(m.JobID).EndSeq > 0 })
+		if n := w.note(m.JobID); n.Lost {
+			t.Fatalf("it ended, and its note says lost: %+v", n)
+		}
 		w.ran(1)
 	})
 	for name, change := range map[string]func(*world){
@@ -430,9 +482,9 @@ func TestTheHandler(t *testing.T) {
 	must(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the connection is gone
-	res, err := s.Take(ctx, w.msg())
+	res, err := s.Take(ctx, w.sign(w.msg()))
 	must(t, err)
-	if r, err := res.(*wsclient.Deferred).Wait(context.Background()); err != nil || r.(contract.JobStartResult).State != contract.JobStartWaits {
+	if r, err := res.(*wsclient.Deferred).Wait(context.Background()); err != nil || !strings.Contains(r.(contract.SignedAnswer).Answer.Text, `"state":"waits"`) {
 		t.Fatal(r, err)
 	}
 	if _, err := s.Take(context.Background(), &contract.AckMsg{}); contract.CodeOf(err) != contract.CodeInvalidMessage {
@@ -442,7 +494,7 @@ func TestTheHandler(t *testing.T) {
 	for took, takes := range map[time.Duration]bool{contract.RunAskMs * time.Millisecond: true, contract.RunAskMs*time.Millisecond + 1: false, 9 * time.Hour: false} {
 		m := w.msg()
 		m.Command = took.String()
-		res, err := s.Take(wsclient.WithOnWay(context.Background(), took), m)
+		res, err := s.Take(wsclient.WithOnWay(context.Background(), took), w.sign(m))
 		if !takes {
 			if contract.CodeOf(err) != contract.CodeUnavailable || s.Waiting() > 2 { // the first one, and the one in time
 				t.Fatalf("after %v: %v, %v", took, res, err)
@@ -450,7 +502,7 @@ func TestTheHandler(t *testing.T) {
 			continue
 		}
 		must(t, err)
-		if r, err := res.(*wsclient.Deferred).Wait(context.Background()); err != nil || r.(contract.JobStartResult).State != contract.JobStartWaits {
+		if r, err := res.(*wsclient.Deferred).Wait(context.Background()); err != nil || !strings.Contains(r.(contract.SignedAnswer).Answer.Text, `"state":"waits"`) {
 			t.Fatal(took, r, err)
 		}
 	}
@@ -472,7 +524,7 @@ func TestAStopWithABadDisk(t *testing.T) {
 		in(t, asleep, func(t *testing.T, w *world) {
 			id := w.starts()
 			after(time.Minute)
-			must(t, os.Chmod(w.notes, 0o500))
+			must(t, errors.Join(os.Chmod(w.s.path(id), 0o400), os.Chmod(w.notes, 0o500)))
 			defer os.Chmod(w.notes, 0o700)
 			if ok, err := stop(w, id); ok || contract.CodeOf(err) != contract.CodeUnavailable {
 				t.Fatalf("it says %v, %v", ok, err)
@@ -506,8 +558,8 @@ func TestAStopWithABadDisk(t *testing.T) {
 			w.begin()
 			after(time.Minute)
 			w.ran(0)
-			if n := w.note(id); n.State != "" {
-				t.Fatalf("it is %s", n.State)
+			if n := w.note(id); n.State != refused || n.Why != string(contract.JobStartOver) { // it still knows the id
+				t.Fatalf("it is %s %s", n.State, n.Why)
 			}
 		})
 	})
