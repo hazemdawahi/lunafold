@@ -8,10 +8,12 @@ import { withSessions } from "../../state/side.ts";
 import { noteFirstPasskey } from "../../state/firstSession.ts";
 import { Button, Notice, Spinner } from "../kit.tsx";
 import { AuthHeader, AuthLayout, AuthMessage, AuthNote } from "./AuthLayout.tsx";
+import { HowIn } from "./HowIn.tsx";
+import { useSignIn } from "./signIn.ts";
 
 // Passkey registration from the setup link (auth.md §2, §3): one button, and then the first screen. The passkey gets the
-// device's name; Passkeys renames it. Setup opens this page on the computer where it runs, so the words are about that
-// computer first; a phone can open the same link.
+// device's name; Passkeys renames it. A computer with Lunafold opens this page in its browser, so the words are about that
+// computer first; a phone can open the link of Passkeys. A hub that has a passkey already may only need the sign-in with it.
 
 const onPhone = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
@@ -23,10 +25,10 @@ function CodeGone() {
   return (
     <Notice role="alert" className={NOTICE}>
       <p className="font-semibold">This code was used already, or it ran out.</p>
-      <p className="mt-1.5">Look at the terminal on your computer. It shows a new code, or the device that used this one. A link from Passkeys? Get a new one there.</p>
       <p className="mt-1.5">
-        Was that not you? Run <code>npx lunafold --recover</code> there.
+        <HowIn />
       </p>
+      <p className="mt-1.5">Was that not you? Sign in, open Settings, Passkeys, and delete the one that you do not know.</p>
     </Notice>
   );
 }
@@ -39,6 +41,8 @@ export function SetupScreen({ link }: { link: SetupLink }) {
   const [message, setMessage] = useState<string | null>(null);
   const supported = webAuthnAvailable();
   const works = link.code !== null && supported && step !== "gone";
+  const mayHaveOne = works && link.hasPasskey === true;
+  const signIn = useSignIn(mayHaveOne);
 
   useEffect(() => {
     if (supported) registration?.warm();
@@ -74,11 +78,29 @@ export function SetupScreen({ link }: { link: SetupLink }) {
   const here = withSessions() || onPhone() ? "device" : "computer";
   return (
     <AuthLayout>
-      <AuthHeader title="Set up Lunafold">{works ? `Create a passkey on this ${here}. You sign in with it: there is no password.` : null}</AuthHeader>
+      {link.hasPasskey ? (
+        <AuthHeader title="Lunafold" page="Sign in">
+          {works ? "Sign in with your passkey, or make one for this browser." : null}
+        </AuthHeader>
+      ) : (
+        <AuthHeader title="Set up Lunafold">{works ? `Create a passkey on this ${here}. You sign in with it: there is no password.` : null}</AuthHeader>
+      )}
+      {mayHaveOne ? (
+        <Button
+          className="relative z-[1] w-full max-w-[20rem]"
+          onClick={() => {
+            setMessage(null);
+            void signIn.run();
+          }}
+          busy={signIn.busy}
+        >
+          {signIn.busy ? <Spinner label="Signing in" /> : null}
+          Sign in with {unlockName()}
+        </Button>
+      ) : null}
       {!link.code ? (
         <Notice role="alert" className={NOTICE}>
-          {link.malformed ? "This setup link is damaged." : "This setup link has no code."} Scan the code again, or open the whole link. No code any more? Run{" "}
-          <code>npx lunafold init</code> on your computer.
+          {link.malformed ? "This setup link is damaged." : "This setup link has no code."} Scan the code again, or open the whole link. No code any more? <HowIn />
         </Notice>
       ) : !supported ? (
         <Notice role="alert" className={NOTICE}>
@@ -89,16 +111,16 @@ export function SetupScreen({ link }: { link: SetupLink }) {
           <Notice role="alert" className={NOTICE}>
             <p>Your passkey may be there already. Sign in with it.</p>
             <p className="mt-1.5">
-              Does that not work? Somebody else may have used the code. Run <code>npx lunafold --recover</code> on your computer.
+              Does that not work? Somebody else may have used the code. <HowIn />
             </p>
           </Notice>
         ) : (
           <CodeGone />
         )
       ) : (
-        <Button className="relative z-[1] w-full max-w-[20rem]" onClick={() => void run()} busy={step !== "ready"}>
+        <Button variant={mayHaveOne ? "outline" : "default"} className="relative z-[1] w-full max-w-[20rem]" onClick={() => void run()} busy={step !== "ready"}>
           {step === "ready" ? null : <Spinner label="Creating your passkey" />}
-          Use {unlockName()}
+          {mayHaveOne ? "Make a passkey for this browser" : `Use ${unlockName()}`}
         </Button>
       )}
       {/* The passkey can be on this device: only the hub's answer got lost, or the page was loaded again after it. */}
@@ -107,7 +129,7 @@ export function SetupScreen({ link }: { link: SetupLink }) {
           Sign in on this device
         </Button>
       ) : null}
-      {message ? <AuthMessage>{message}</AuthMessage> : null}
+      {(message ?? signIn.message) ? <AuthMessage>{message ?? signIn.message}</AuthMessage> : null}
       {works && here === "computer" ? <AuthNote>A security key or your phone works too: your browser asks which.</AuthNote> : null}
     </AuthLayout>
   );
