@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { JobsResponse, KeepAnswer, KeptFolder, ProjectsResponse } from "../../contracts/ts/src/index.ts";
+import type { JobsResponse, KeepAnswer, KeptFolder, ProjectsResponse, Signed } from "../../contracts/ts/src/index.ts";
 import type { Laptop } from "./instances.ts";
 import { sha256 } from "./markers.ts";
 import { brings } from "./server-holds.ts";
@@ -140,19 +140,29 @@ export class Keeping {
     return a;
   }
 
-  /** The same click from a page: the hub asks that computer, and the page gets the computer's own word. */
-  async asked(l: Laptop, path: string): Promise<KeepAnswer> {
+  /** The same click from a page: with a list of machines the hub does not ask the computer (auth.md §13.2), and nothing is closed. */
+  async refusedToPage(l: Laptop, path: string): Promise<void> {
     const { phone } = this.stack();
     const { projects } = (await phone.web<ProjectsResponse>("GET", "/v1/projects")).body;
     const id = projects.find((p) => p.root === path)!.projectId;
-    const a = (await phone.web<KeepAnswer>("POST", `/v1/projects/${id}/keep`, { deviceId: l.o.boot.laptop.device.deviceId })).body;
-    await this.placed(l, path, "here");
-    return a;
+    const no = await phone.web<{ error: { details?: object } }>("POST", `/v1/projects/${id}/keep`, { deviceId: l.o.boot.laptop.device.deviceId }, [403]);
+    if (JSON.stringify(no.body.error.details) !== '{"reason":"list"}') throw new Error(`a page was refused for something else: ${JSON.stringify(no.body)}`);
   }
 
-  /** "Sync again" on that computer. */
+  /** "Sync again" on that computer, by its person with his yes. */
   syncAgain(l: Laptop, path: string): Promise<unknown> {
-    return l.control.call("POST", "/v1/projects/sync-again", { spaceId: this.stack().spaceNs, path }, 60_000);
+    return l.yesTo(/It goes to your hub and to all your machines/, "projects", "--sync-again", join(l.spacePath, path));
+  }
+
+  /** His yes to "Sync again" there. The program made the text, and takes it once. */
+  async yesToSync(l: Laptop, path: string): Promise<Signed> {
+    const { text } = await l.control.call<{ text: string }>("POST", "/v1/here", { kind: "sync-again", spaceId: this.stack().spaceNs, path });
+    return this.stack().list!.saysYes(l.stateDir, "here", text);
+  }
+
+  /** What the command sends after that yes: the moment at which a test cuts it. */
+  clickSyncAgain(l: Laptop, path: string, yes: Signed): Promise<unknown> {
+    return l.control.call("POST", "/v1/projects/sync-again", { spaceId: this.stack().spaceNs, path, yes }, 60_000);
   }
 
   /** The folders that the hub has closed. */

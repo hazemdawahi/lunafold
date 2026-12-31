@@ -33,6 +33,7 @@ function refusedLong({ problems = [], problemCount = 0 }: DeviceSync, now: numbe
 
 /** What is wrong with a machine's files for longer, a few words beside its name; null when nothing is. */
 export function syncAlert(m: Pick<Machine, "device">, now: number, locale?: string): string | null {
+  if (m.device?.waitsForYes) return "Waits for your yes";
   const sync = m.device?.fileSync;
   if (!sync || sync.state === "unknown") return null;
   if (sync.state === "folder_missing") return "Its folder is missing";

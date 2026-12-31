@@ -1,0 +1,8 @@
+
+  ☾ Lunafold 0.4.0
+
+  × The key of this Mac for your hub cannot be read.
+    Why: the Keychain is locked, as it is over SSH.
+    Fix: run the same command again in a terminal window on this
+    computer itself.
+  Nothing was changed.

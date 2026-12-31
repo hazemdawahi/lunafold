@@ -19,7 +19,7 @@ import (
 const (
 	goesOn  = "    The setup goes on here. Paste the same line again to see how it ended.\n"
 	stopped = "x   The setup stopped in the middle. Paste the same line again to go on.\n"
-	next    = "    It is on your dashboard now. A project goes there with its first job.\n"
+	next    = "    It is on your dashboard now. For your projects, type this on your computer:\nnpx lunafold add user@server\n"
 )
 
 // sessions gives this server the switch that opens the agents' sign-ins (contracts/config.md §3). The other tests run

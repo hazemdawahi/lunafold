@@ -28,7 +28,8 @@ export function buildPlist(p: PlistParams): string {
     `  <key>ProgramArguments</key>`,
     `  <array>${str(p.binary)}${str("daemon")}</array>`,
     `  <key>RunAtLoad</key><true/>`,
-    `  <key>KeepAlive</key><true/>`,
+    // Again after a crash, and not after `lunafold daemon stop`, which ends with 0 (D-1581).
+    `  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>`,
     `  <key>WorkingDirectory</key>${str(p.home)}`,
     `  <key>EnvironmentVariables</key>`,
     `  <dict>${env.map(([k, v]) => `<key>${esc(k)}</key>${str(v)}`).join("")}</dict>`,
