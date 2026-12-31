@@ -3,10 +3,11 @@ import statusExample from "../../../contracts/examples/files-api/DeploymentStatu
 import { warningSamples } from "../e2e/mock/warnings.ts";
 import { WARNING_CODES, type DeploymentStatus, type Warning, type WarningCode } from "../src/contract.ts";
 import { freeDayWords } from "../src/lib/format.ts";
+import { app } from "../src/state/app.ts";
 import { machinesOf } from "../src/state/machines.ts";
 import { placeWarnings, WARNING_PLACES } from "../src/state/warnings.ts";
 import { WARNING_WORDS, warningLine, warningWords } from "../src/state/warningWords.ts";
-import { byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
+import { awake, byId, device, LAPTOP, NS, power, SERVER, serverDevice, session, status } from "./helpers/hub.ts";
 
 // Every warning of the hub has one place and words of its own (contracts/DECISIONS.md D-414, files-api.md §3.2).
 
@@ -30,7 +31,7 @@ describe("the place of a warning", () => {
     const placed = place(WARNING_CODES.map((c) => warning(c)));
     expect(placed).toHaveLength(WARNING_CODES.length);
     const at = (kind: string, group?: string) => placed.filter((p) => p.place.at === kind && (!group || (p.place as { group?: string }).group === group)).map((p) => p.warning.code).sort();
-    expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret"]);
+    expect(at("needs")).toEqual(["agent_auth_failed", "app_password_exposed", "auth_failures_high", "change_not_used", "lease_lost_edits", "multiple_credentials", "project_file_contains_secret", "protected_change_pending", "settings_contains_secret"]);
     expect(at("machine", "line")).toEqual(["duplicate_instance", "git_locked", "hooks_disabled", "invalid_name", "machine_setup_failed", "machine_setup_slow", "start_key_failed", "stays_on_server", "trees_not_persistent", "unsafe_path", "values_not_written"]);
     expect(at("machine", "tools")).toEqual(["agent_login_expiring", "agent_token_expiring", "api_key_billing", "claude_version_skew", "config_files_skipped", "mirror_unavailable", "setup_conflict", "setup_held", "tool_install_failed"]);
     expect([at("hub"), at("folder"), at("project"), at("session"), at("settings")]).toEqual([["cleanup_failing", "free_plan_quota", "storage_over_budget"], ["delete_kept"], ["conflict_branch", "gitdir_outside_space", "projects_too_many"], ["session_large"], ["bic_blocked", "security_event"]]);
@@ -41,6 +42,7 @@ describe("the place of a warning", () => {
     const of = (w: Warning) => place([w])[0]!.place;
     expect(of(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 3 } }))).toEqual({ at: "needs" });
     expect(of(warning("security_event", { details: { event: "machine_image_mismatch" } }))).toEqual({ at: "needs" });
+    for (const reason of ["replaced", "not_compared"]) expect(of(warning("change_not_used", { details: { reason } }))).toEqual({ at: "machine", id: SERVER, group: "line" });
     expect(of(warning("conflict_branch", { details: { sessionId: "s1", path: "x" } }))).toEqual({ at: "session", id: "s1", part: "screen" });
     // The hub names the device in the details: it is that machine's line.
     expect(of(warning("duplicate_instance"))).toEqual({ at: "machine", id: LAPTOP, group: "line" });
@@ -99,11 +101,24 @@ describe("the words of a warning", () => {
       );
     }
     expect(say(warning("free_plan_quota", { details: { percent: 99 } }))).toContain("99% of Cloudflare's free day is used. ");
+    // Every reason of state.md §18.13 has words, and the machine's own line stands below.
+    const unused = (reason: string) => warningWords(place([warning("change_not_used", { message: "The line.", details: { reason, deviceName: "gpu-box" } })])[0]!);
+    const reasons = ["format", "unsigned", "content", "signature", "unknown_writer", "not_allowed", "list", "older", "replaced", "behind", "not_compared", "deletes", "opened"];
+    expect(new Set(reasons.map((r) => unused(r).title)).size).toBe(reasons.length - 2);
+    for (const r of reasons) expect([r, unused(r).detail]).toEqual([r, "The line."]);
+    expect(unused("not_allowed").title).toBe("gpu-box changed files that it may not change");
+    // Each alarm says what comes next, or that nothing has to. A held delete says it in the machine's own line: a server has no yes.
+    expect(reasons.filter((r) => unused(r).text === undefined)).toEqual(["replaced", "deletes"]);
+    expect(unused("deletes").title).toBe("A big delete waits on build-box");
+    expect(unused("format").text).toBe("Type `npx lunafold` there, or for a server `npx lunafold add user@server` on a computer.");
+    expect(unused("unsigned").text).toBe("They were not used. If this comes again, change the password of your Cloudflare account.");
     expect(say(warning("git_locked"))).toBe("Git is busy in shop, so its changes wait.");
     expect(say(warning("unsafe_path", { details: { path: "a", rule: "disk_full", count: 1 } }))).toBe("The disk of build-box is full. 1 file waits for room there.");
     // A database that a program has open waits as a whole; any other file has the words it had.
     const inUse = (more: object) => say(warning("unsafe_path", { details: { path: "shop/app.db", rule: "in_use", ...more } }));
     expect(inUse({ database: true })).toBe("shop/app.db is in use on build-box. It syncs when the program closes it.");
+    // One whose other file is missing at the hub, or is of another version.
+    expect(inUse({ database: true, rule: "half" })).toBe("shop/app.db waits on build-box. Your hub does not have both files of this database in one version. It goes on by itself when it has. If it does not, change something in the database on the computer that used it last.");
     expect(inUse({})).toBe("shop/app.db is not on build-box: its name or a link above it cannot be used there.");
     // A worktree whose branch another machine took, and two that moved one branch.
     const branch = (more: object) => say(warning("conflict_branch", { details: { spaceId: NS, path: "shop/.git/refs/heads/fix/login", conflictRef: "refs/heads/fix/login-from-build-box-ab12cd34", ...more } }));
@@ -113,6 +128,12 @@ describe("the words of a warning", () => {
     const unsent = (path: string, rule: string) => say(warning("invalid_name", { details: { path, rule } }));
     expect(unsent("shop/a:b.txt", "segment")).toBe("The name shop/a:b.txt cannot sync. Give it another name, and it syncs.");
     expect(unsent("data/all.tar", "maxFileBytes")).toBe("data/all.tar is too big to sync. A file can have up to 5 GB.");
+    const noRoom = (more: object) => say(warning("invalid_name", { details: { path: "p1/film.mp4", rule: "no_room", bytes: 5e9, limit: 4e9, ...more } }));
+    expect(noRoom({})).toBe("Your hub has no room for p1/film.mp4 from build-box. It has 5 GB. The hub holds up to 4 GB. Make room, or add a card at Cloudflare for more. To leave it out, add a line to .lunafoldignore.");
+    expect(noRoom({ path: "p1/.git", project: "p1" })).toContain("Your hub has no room for the newest commits of p1 from build-box. ");
+    const twin = { path: "shop/.git/refs/heads/fix", rule: "case_conflict", existing: "shop/.git/refs/heads/Fix" };
+    expect(say(warning("invalid_name", { details: twin }))).toBe("The branch fix of shop is only on build-box. Your hub has the branch Fix of shop, and only capital letters tell the two apart. Rename one of them.");
+    expect(unsent("shop/.git/refs/tags/v1", "commit_missing")).toBe("The tag v1 of shop is only on build-box. The commit that it names is gone. Delete it, or bring the commit back.");
     expect(unsent(".claude/settings.json", "invalid_json")).toBe(".claude/settings.json is not valid JSON. The file does not sync until you repair it on build-box.");
     expect(unsent("train/data/pg", "database")).toBe("The database in train/data/pg stays on build-box. Copy a dump of it to have it on your other machines.");
     expect(unsent("train/data/runs.db", "database_open")).toBe("train/data/runs.db waits on build-box. It syncs once the program that wrote it has closed it.");
@@ -136,13 +157,13 @@ describe("the words of a warning", () => {
     expect([added(LAPTOP), added(), added("dev_gone")]).toEqual(["A server was added by Studio MacBook: build-box.", "A server was added: build-box.", "A server was added: build-box."]);
     // One about a machine has only its id: the machine's name stands there.
     expect(say(warning("security_event", { deviceId: null, details: { event: "seal_key_changed", deviceId: SERVER } }))).toBe("A server has a new key for your .env files: build-box.");
-    expect(warningWords(place([warning("project_file_contains_secret")])[0]!)).toMatchObject({
-      title: "A password is in shop/.mcp.json",
-      links: [
-        { label: "Open the file", href: `#/file/${NS}?path=shop%2F.mcp.json` },
-        { label: "Erase old versions", href: `#/deleted/${NS}` },
-      ],
-    });
+    // The page erases versions only where it changes files (contracts/launch.md §1).
+    const open = { label: "Open the file", href: `#/file/${NS}?path=shop%2F.mcp.json` };
+    for (const [list, links] of [[awake, [open, { label: "Erase old versions", href: `#/deleted/${NS}` }]], [undefined, [open]]] as const) {
+      app.set({ status: { ...status(), awake: list } as DeploymentStatus });
+      expect(warningWords(place([warning("project_file_contains_secret")])[0]!)).toMatchObject({ title: "A password is in shop/.mcp.json", links });
+    }
+    app.set({ status: null });
   });
 
   it("show a code of a newer hub by the hub's own message", () => {
