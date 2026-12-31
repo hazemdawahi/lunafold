@@ -81,6 +81,9 @@ export function linkedFolder(): { path: string; hub: string } {
   return { path: spaces[0]!.path, hub: routerUrl };
 }
 
+/** The `lunafold` that setup put on this computer. */
+export const lunafoldProgram = (): string => ["lunafold", "lunafold.exe"].map((n) => join(homedir(), ".lunafold", "bin", n)).find((p) => existsSync(p)) ?? "lunafold";
+
 /**
  * Where a script makes its folder `name` in the linked folder at `path`. One that is there holds what another run left.
  * An empty linked folder looks to Lunafold like an unplugged disk (contracts/state.md §9), and what was deleted last comes
