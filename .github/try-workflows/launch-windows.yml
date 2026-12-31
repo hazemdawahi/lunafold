@@ -1,0 +1,221 @@
+# The launch on a real Windows PC with the packed release (contracts/DECISIONS.md D-1435): a Windows computer, a Linux server in
+# WSL2 with the server's own image, and the hub, all on one of GitHub's Windows machines. Beside it random stories of the same
+# three, and the random tests of the file sync itself with new numbers. It starts by hand, or with a push to test/launch-windows*.
+# No machine works for longer than 45 minutes. No secrets, nothing is published: every
+# job only reads the repository.
+#
+# The Linux in WSL2 needs a processor that lets a machine start another one: GitHub's x64 machines do, its Arm64 ones do not.
+name: launch on Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The first seed of the random stories; the run's own number without it
+        type: string
+        default: ""
+  push:
+    branches: ["test/launch-windows*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  NODE_VERSION: 22.22.1
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+  VERSION: 0.0.0-proof.${{ github.run_number }}
+  GO_CACHES: |
+    ~/go/pkg/mod
+    ~/AppData/Local/go-build
+
+jobs:
+  package:
+    name: the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      # As release.yml makes them, but the programs for Windows are not signed. A Mac's need a Mac: their archives are empty here.
+      - name: The programs
+        run: |
+          mkdir -p release empty
+          make binaries-linux binaries-windows VERSION="$VERSION"
+          pack() { tar --format=ustar --owner=0 --group=0 --numeric-owner -czf "release/lunafold-$VERSION-$1.tar.gz" -C "$2" "${@:3}"; }
+          for arch in arm64 amd64; do
+            pack "linux-$arch" "machine/dist/linux-$arch" lunafold
+            pack "windows-$arch" "dist/windows-$arch" lunafold.exe lunafoldw.exe
+            pack "darwin-$arch" empty .
+          done
+      # The same steps as release.yml's package job. The image's digest is made up: nothing here loads an image by it.
+      - name: The hub, the page and setup
+        run: |
+          (cd router/web && npm ci && npm run build)
+          (cd router && npm ci && ./node_modules/.bin/wrangler deploy --dry-run --outdir dist --define "LUNAFOLD_ROUTER_VERSION:\"$VERSION\"")
+          cd setup
+          npm ci --ignore-scripts
+          npm pkg set version="$VERSION"
+          npm run build
+          npm run package-assets
+          node scripts/write-release-digests.mjs --version "$VERSION" --dist ../release \
+            --image-digest "sha256:$(printf 'a proof, not a release' | sha256sum | cut -d ' ' -f 1)" --out release-digests.json
+          cp ../README.md ../LICENSE .
+          npm pack --pack-destination ../release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The disk of the server's container as one file, which WSL2 takes as a Linux of its own. Without Windows' disks and programs.
+  server:
+    name: the server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - run: |
+          make image VERSION="$VERSION" IMAGE="lunafold-machine:$VERSION"
+          printf '%s\n' '[automount]' 'enabled=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateHosts=false' > wsl.conf
+          docker create --name server "lunafold-machine:$VERSION"
+          docker cp wsl.conf server:/etc/wsl.conf
+          docker export server | gzip -1 > server.tar.gz
+          ls -l server.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: server.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  three:
+    name: ${{ matrix.what == 'launch' && 'the launch' || matrix.what == 'first' && 'the first computer' || format('random stories {0}', matrix.part) }}
+    needs: [package, server]
+    runs-on: windows-2025
+    timeout-minutes: 45 # tests.ps1 waits 22 for the tests, and what comes before takes up to 15: then it still says what was red
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: launch, part: 0 }
+          - { what: first, part: 0 }
+          - { what: stories, part: 1 }
+          - { what: stories, part: 2 }
+          - { what: stories, part: 3 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.what != 'first'
+        with:
+          name: server
+          path: server
+      - name: The server
+        if: matrix.what != 'first'
+        run: ./tools/windows/tests.ps1 server server\server.tar.gz
+      - name: Install what the hub, setup and the harness need
+        run: |
+          foreach ($d in 'router', 'e2e') { npm ci --prefix $d; if ($LASTEXITCODE) { exit 1 } }
+          npm ci --prefix setup --ignore-scripts; exit $LASTEXITCODE
+      - name: The programs of the release, and the test's own
+        run: ./tools/windows/tests.ps1 day-build release
+      - name: The launch, as the user who is signed in
+        if: matrix.what == 'launch'
+        run: ./tools/windows/tests.ps1 launch
+      - name: The first computer from the package, as a new user
+        if: matrix.what == 'first'
+        run: ./tools/windows/tests.ps1 first
+      # Each machine has numbers of its own.
+      - name: Random stories, as the user who is signed in
+        if: matrix.what == 'stories'
+        env:
+          SEED: ${{ inputs.seed || github.run_number }}
+        run: ./tools/windows/tests.ps1 stories ([long]$env:SEED * 1000 + ${{ matrix.part }} * 100)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-${{ matrix.what }}-${{ matrix.part }}
+          path: |
+            C:\lunafold-tests\out\*\day.txt
+            C:\lunafold-tests\out\*\about.txt
+            C:\lunafold-tests\out\*\error.txt
+            C:\lunafold-tests\out\*\runs\*\logs\
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The random tests of app/internal/sync, all of them with the whole folder and a hub inside of the test, on a disk of Windows.
+  sync:
+    name: the file sync, ${{ matrix.kind }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40 # new runs begin for 15 minutes, and the last one may take 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        kind: [storm, git, folders]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHES }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/go.sum', 'app/**/*.go') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
+      - run: ./tools/windows/tests.ps1 many ${{ matrix.kind }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: windows-sync-${{ matrix.kind }}-${{ matrix.os }}
+          path: C:\lunafold-tests\out\many\
+          if-no-files-found: ignore
+          retention-days: 7
