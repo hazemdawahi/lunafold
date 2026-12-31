@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { baseName } from "../../files/paths.ts";
 import { app } from "../../state/app.ts";
+import { hasList } from "../../state/list.ts";
 import { optimistic } from "../../state/optimistic.ts";
 import { renameProject, type ProjectView } from "../../state/projects.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { Button, Field, Input, Modal, ModalActions, useModalClose } from "../kit.tsx";
 
-/** Only a project the hub knows has a name of its own to give. */
-export const canRename = (p: ProjectView): boolean => p.hubId !== null && p.root !== "";
+/** Only a project the hub knows has a name of its own to give, and with a list of machines the page gives none. */
+export const canRename = (p: ProjectView): boolean => !hasList(app.get().status) && p.hubId !== null && p.root !== "";
 
 /** The new name shows at once, and the old one is back when the hub refuses it (state/optimistic.ts). */
 function rename(p: ProjectView, name: string | null): Promise<boolean> {

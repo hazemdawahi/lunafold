@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: LUNAFOLD_E2E_KEEP 1 make e2e-part E2E_TESTS test/keep-here.t", "os": "ubuntu-24.04", "run": "LUNAFOLD_E2E_KEEP=1 make e2e-part E2E_TESTS='test/keep-here.test.ts -t \"after.an.hour|two.days\"' > out.txt 2>&1 || true; grep -e \"ms$\" -e \"timed out\" out.txt | cut -c1-300; for f in e2e/.state/*/logs/runner.log e2e/.state/*/logs/daemon.log e2e/.state/*/logs/daemon-2.log; do echo \"=== $f\"; tail -n 500 \"$f\" | cut -c1-330; done", "shell": "bash"}, {"name": "linux 2: sed -i  s/if  p .kind    device    p.deviceKind    machine  ", "os": "ubuntu-24.04", "run": "sed -i 's/if (p?.kind !== \"device\" || p.deviceKind !== \"machine\") return undefined;/if (p !== undefined) return undefined;/' router/src/control/keep.ts && git diff --stat router && LUNAFOLD_E2E_KEEP=1 make e2e-part E2E_TESTS='test/keep-here.test.ts -t \"after.an.hour|two.days\"' > out.txt 2>&1 || true; grep -e \"ms$\" -e \"timed out\" out.txt | cut -c1-300; for f in e2e/.state/*/logs/runner.log e2e/.state/*/logs/daemon.log e2e/.state/*/logs/daemon-2.log; do echo \"=== $f\"; tail -n 500 \"$f\" | cut -c1-330; done", "shell": "bash"}, {"name": "linux 3: cd app   cp internal/sync/keep.go /tmp/keep.go   sed -i  s/i", "os": "ubuntu-24.04", "run": "cd app && cp internal/sync/keep.go /tmp/keep.go && sed -i \"s/if e.keepOf(p, true) != contract.KeepKept {/if false \\&\\& e.keepOf(p, true) != contract.KeepKept {/; s/if (isUnder(folder, at)/if false \\&\\& (isUnder(folder, at)/\" internal/sync/keep.go && git diff --stat && go vet ./internal/sync && { go test -count=1 -run \"TestAPageBeforeTheListOnAServer|TestEachServerHas|TestClosedAgainWhile\" ./internal/sync > out.txt 2>&1 || true; }; grep -e \"^ok\" -e \"--- FAIL\" -e \"keep_server_sync_test.go:\" out.txt | cut -c1-300 | head -40; echo MUTATION DONE; cp /tmp/keep.go internal/sync/keep.go; for os in linux windows; do GOOS=$os go vet ./internal/sync ./internal/contract ./internal/runtime/... && echo VET $os OK; done; go test -count=20 -timeout 25m -run \"TestAPageBeforeTheListOnAServer|TestEachServerHas|TestClosedAgainWhile\" ./internal/sync && echo TWENTY OK", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
