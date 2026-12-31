@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, leaveApp, openSignedIn, shiftOf, signInButton, signOut, toPlace, type MockClient } from "./fixtures.ts";
+import { SLEEPING } from "../src/contract.ts";
 import { SCENE, SECOND_COMPUTER } from "./mock/home.ts";
 import { NS, S_DEMO } from "./mock/ids.ts";
 
@@ -92,6 +93,8 @@ export async function nothingJumps(page: Page, mock: MockClient): Promise<void> 
   let copy = "";
   const jumped: Record<string, string[]> = {};
   for (const { name, at, ready } of placesOf(mock)) {
+    // The row File apps comes only from a hub that says it has them awake, and none does as people get Lunafold (contracts/launch.md §2).
+    await mock.status({ awake: name === "Settings" ? null : SLEEPING.filter((feature) => feature !== "sessions") });
     for (const start of ["first time", "again"] as const) {
       const shift = await openedLate(page, mock, at, ready, start === "again" ? copy : "");
       if (start === "first time") copy = await copyOf(page);
