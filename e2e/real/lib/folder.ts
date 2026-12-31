@@ -3,14 +3,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { contentIdOf, etagOf } from "../../../contracts/ts/src/files-service.ts";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { DavClient } from "../../src/webdav.ts";
-import { linkedFolder, NAME, Stopped } from "./common.ts";
+import { linkedFolder, lunafoldProgram, NAME, Stopped } from "./common.ts";
 
 /** Asks for the app password, unless LUNAFOLD_APP_PASSWORD holds it. What is typed stays hidden. */
 async function appPassword(): Promise<string> {
@@ -55,8 +54,7 @@ export class LinkedFolder {
     const res = await fetch(`${hub}/dav/`, { headers: { ...NAME, authorization: `Basic ${Buffer.from(`lunafold:${password}`).toString("base64")}` }, signal: AbortSignal.timeout(30_000) });
     const [name] = res.status === 200 ? (await res.text()).split("\n") : [];
     if (name === undefined || name === "") throw new Stopped(`the hub did not take the app password (${res.status})`);
-    const program = ["lunafold", "lunafold.exe"].map((n) => join(homedir(), ".lunafold", "bin", n)).find((p) => existsSync(p)) ?? "lunafold";
-    return new LinkedFolder(path, hub, new DavClient(hub, name, password), program);
+    return new LinkedFolder(path, hub, new DavClient(hub, name, password), lunafoldProgram());
   }
 
   /** Whether Lunafold on this computer says that it is connected to the hub. */

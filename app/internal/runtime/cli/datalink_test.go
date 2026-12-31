@@ -124,6 +124,26 @@ func (s *dataServer) lines(t *testing.T) string {
 
 var toDataServer = []string{"--ssh", "sam@box", "--machine", dataServerID}
 
+// While the way for big files is asleep no key is made and no server is asked. What an earlier program put there can still go.
+func TestDataLinkAsleep(t *testing.T) {
+	s := newDataServer(t, contract.CapabilityData)
+	s.serve(t)
+	s.says(t, `{"ok":true}`, append([]string{"connect"}, toDataServer...)...)
+	with, asked := s.lines(t), len(s.calls)
+	e, out, _ := s.env(s.script, append([]string{"data-link", "connect"}, toDataServer...)...)
+	e.Environ = []string{"LUNAFOLD_TEST_HOOKS=1"}
+	if code := Run(t.Context(), e); code != exitOK || strings.TrimSpace(out.String()) != `{"ok":false,"reason":"asleep"}` {
+		t.Errorf("connect says %d %s", code, out)
+	}
+	if s.lines(t) != with || len(s.calls) != asked {
+		t.Errorf("it changed something: %q", s.calls[asked:])
+	}
+	s.says(t, `{"left":[]}`, append([]string{"disconnect"}, toDataServer...)...)
+	if got := s.lines(t); got != s.was {
+		t.Errorf("the key of before is still there:\n%s", got)
+	}
+}
+
 // The key goes there once, a second run leaves it, and the end takes it away with the folder of this computer.
 func TestDataLink(t *testing.T) {
 	s := newDataServer(t, contract.CapabilityData)
@@ -230,7 +250,7 @@ func TestDataLinkUsage(t *testing.T) {
 			t.Errorf("data-link %q: %d, %q", args, code, out)
 		}
 	}
-	if _, _, usage := r.run(t, "", "help"); strings.Contains(usage, "data-link") {
+	if _, _, usage := r.run(t, "", "help", "--all"); strings.Contains(usage, "data-link") {
 		t.Error("the usage text names data-link")
 	}
 }
