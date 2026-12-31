@@ -14,6 +14,7 @@ import { Hub, type OutMsg } from "../src/control/hub.ts";
 import { Jobs, type JobsHost } from "../src/control/jobs.ts";
 import { jobRoutes } from "../src/control/routes-jobs.ts";
 import type { Principal } from "../src/control/types.ts";
+import { answer, order, said as saidIn } from "./helpers/orders.ts";
 
 type Json = Record<string, any>;
 
@@ -94,7 +95,8 @@ class World {
   private deliver(to: string, msg: OutMsg): boolean {
     if (!this.there.has(to)) return false;
     this.sent.push({ to, msg });
-    const said = this.answer?.(msg);
+    let said = this.answer?.(msg);
+    if (msg.type === "job.stop" && said !== undefined && typeof said["code"] !== "string") said = answer(to, msg, "stop", T, said);
     if (said !== undefined) queueMicrotask(() => (typeof said["code"] === "string" ? this.ask.refused(to, msg["id"], said) : this.ask.answered(to, msg["id"], said)));
     return true;
   }
@@ -106,7 +108,7 @@ class World {
     const found = matchRoute(jobRoutes(() => ({ jobs: this.jobs, ask: this.ask })), method, pathname);
     if (found === null || "allow" in found) throw new Error(`no route ${method} ${pathname}`);
     const principal = who === "nobody" ? null : people[who]!;
-    const req = { at, principal, params: found.params, query, cookies: [], call: { method, path: pathname, query } } as unknown as Req;
+    const req = { at, principal, params: found.params, query, cookies: [], call: { method, path: pathname, query, ...(method === "POST" && { body: order(principal?.id ?? "nobody", found.params["deviceId"]!, found.params["jobId"]!, at) }) } } as unknown as Req;
     try {
       checkAllowed(found.route.allow, principal);
       const r = await found.route.handler(req);
@@ -542,8 +544,8 @@ describe("who may do what", () => {
     expect(await statuses("GET", url())).toEqual({ web: 200, admin: 403, laptop: 200, other: 200, server: 200, second: 403, "app password": 403, nobody: 401 });
   });
 
-  it("stop: the page without a passkey, admin, the laptop that is the session's home, the machine that holds it", async () => {
-    expect(await statuses("POST", stopUrl())).toEqual({ web: 200, admin: 200, laptop: 200, other: 403, server: 200, second: 403, "app password": 403, nobody: 401 });
+  it("stop: the laptop that is the session's home, and nobody who has no key that signs one", async () => {
+    expect(await statuses("POST", stopUrl())).toEqual({ web: 403, admin: 403, laptop: 200, other: 403, server: 403, second: 403, "app password": 403, nobody: 401 });
   });
 
   it("stop: a laptop stops its own job, whose session has another home", () =>
@@ -571,8 +573,8 @@ describe("who may do what", () => {
       w.jobs.report(SERVER, [job()], T);
       w.answer = () => output();
       for (const who of ["web", "laptop", "server"]) await w.call(who, "GET", url());
-      for (const who of ["admin", "server"]) await w.call(who, "POST", stopUrl());
-      expect(w.sent.map((s) => [s.msg.type, s.msg["for"]])).toEqual([["job.read", "owner"], ["job.read", "owner"], ["job.read", ON_SERVER], ["job.stop", "owner"], ["job.stop", ON_SERVER]]);
+      for (const who of ["admin", "server", "laptop"]) await w.call(who, "POST", stopUrl());
+      expect(w.sent.map((s) => [s.msg.type, s.msg["for"]])).toEqual([["job.read", "owner"], ["job.read", "owner"], ["job.read", ON_SERVER], ["job.stop", undefined]]); // a Stop says itself who signed it
     }));
 });
 
@@ -639,7 +641,7 @@ describe("reading an output", () => {
       w.devices.delete(SERVER);
       expect((await w.call("web", "GET", url())).body).toMatchObject({ kept: true });
       expect((await w.call("second", "GET", url())).error).toBe("forbidden");
-      expect((await w.call("web", "POST", stopUrl())).error).toBe("not_found");
+      expect((await w.call("laptop", "POST", stopUrl())).error).toBe("not_found");
     }));
 
   it("gives the kept end when the device has the job no more, and nothing when it refuses", () =>
@@ -660,7 +662,7 @@ describe("reading an output", () => {
       expect((await w.call("web", "GET", url(LAPTOP))).error).toBe("not_found");
       w.devices.get(SERVER)!.capabilities = [];
       expect(await w.call("web", "GET", url())).toMatchObject({ status: 501, error: "not_supported" });
-      expect((await w.call("web", "POST", stopUrl())).error).toBe("not_supported");
+      expect((await w.call("laptop", "POST", stopUrl())).error).toBe("not_supported");
       expect(w.sent).toEqual([]);
     }));
 
@@ -690,13 +692,13 @@ describe("reading an output", () => {
 });
 
 describe("Stop", () => {
-  it("answers with the job as the device has it then", () =>
+  it("answers with what the device signed", () =>
     world(async (w) => {
       w.jobs.report(SERVER, [job()], T);
       w.answer = () => ({ job: job({ endedAt: T + 5, stoppedBy: "owner" }) });
       const ask = vi.spyOn(w.ask, "ask");
-      expect((await w.call("web", "POST", stopUrl())).body).toEqual({ job: { ...job({ endedAt: T + 5, stoppedBy: "owner" }), deviceId: SERVER, asOf: expect.any(Number) } });
-      expect(w.sent.map((s) => s.msg)).toEqual([{ type: "job.stop", jobId: JOB, for: "owner", id: expect.any(String) }]);
+      expect(saidIn((await w.call("laptop", "POST", stopUrl())).body)).toMatchObject({ of: "stop", job: JOB, result: { job: job({ endedAt: T + 5, stoppedBy: "owner" }) } });
+      expect(w.sent.map((s) => s.msg)).toEqual([{ type: "job.stop", jobId: JOB, signed: expect.objectContaining({ by: LAPTOP }), ask: expect.any(String), id: expect.any(String) }]);
       expect(ask.mock.calls[0]![2]).toBe(LIMITS.stopMs + LIMITS.answerMs); // a job may take its time to end
     }));
 
@@ -706,7 +708,7 @@ describe("Stop", () => {
       const readers = Array.from({ length: 8 }, () => w.call("web", "GET", url(SERVER, JOB, "from=0&waitMs=20000")));
       expect((await w.call("web", "GET", url())).error).toBe("rate_limited");
       w.answer = (msg) => (msg.type === "job.stop" ? { job: job({ endedAt: T + 5, stoppedBy: "owner" }) } : undefined);
-      expect((await w.call("web", "POST", stopUrl())).body).toMatchObject({ job: { endedAt: T + 5, stoppedBy: "owner" } });
+      expect(saidIn((await w.call("laptop", "POST", stopUrl())).body)).toMatchObject({ result: { job: { endedAt: T + 5, stoppedBy: "owner" } } });
       for (const { msg } of w.sent) w.ask.answered(SERVER, msg["id"], output());
       expect((await Promise.all(readers)).map((r) => r.status)).toEqual(Array(8).fill(200));
     }));
@@ -731,9 +733,9 @@ describe("Stop", () => {
         return { client, got };
       };
       // Away: nothing goes out. There, but silent: it goes out once.
-      expect((await w.call("web", "POST", stopUrl())).error).toBe("unavailable");
+      expect((await w.call("laptop", "POST", stopUrl())).error).toBe("unavailable");
       const first = connect();
-      expect((await w.call("web", "POST", stopUrl())).error).toBe("unavailable");
+      expect((await w.call("laptop", "POST", stopUrl())).error).toBe("unavailable");
       await vi.waitFor(() => expect(first.got).toHaveLength(1), { timeout: 10_000 });
       expect(first.got[0]).toMatchObject({ type: "job.stop", jobId: JOB });
 
@@ -797,6 +799,8 @@ describe("a job without a session", () => {
         [{ waits: "files", canClose: true }, { waits: "files", canClose: true }], [{ waits: "files", canClose: 1 }, { waits: "files" }], [{ canClose: true }, {}], [{ waits: "x", canClose: true }, {}],
         [{ notes: ["env", "sleeps", "packages"] }, { notes: ["sleeps", "packages", "env"] }], [{ notes: ["sleeps", "sleeps", 7, "x"] }, { notes: ["sleeps"] }], [{ notes: [] }, {}], [{ notes: "env" }, {}], [{ notes: { 0: "env" } }, {}],
         ...["files", "env", "setup", "data", "unknown", "target"].map((notStarted): [Json, Json] => [{ ...ended, failed: true, notStarted }, { failed: true, notStarted }]),
+        [{ ...ended, failed: true, notStarted: "files", olderFiles: true }, { failed: true, notStarted: "files", olderFiles: true }],
+        [{ ...ended, failed: true, notStarted: "files", olderFiles: "yes" }, { failed: true, notStarted: "files" }], [{ ...ended, failed: true, olderFiles: true }, { failed: true }],
         [{ ...ended, failed: true, notStarted: "x" }, { failed: true }], [{ ...ended, notStarted: "files" }, {}], [{ failed: true, notStarted: "files" }, {}],
         [{ from }, { from }], [{ from: { deviceId: OTHER } }, { from: { deviceId: OTHER } }], [{ from: { ...from, more: MARKED } }, { from }],
         ...["", "a".repeat(65), "a\nb", "a\u202eb", "\u001b[31m", 7, null].map((agent): [Json, Json] => [{ from: { ...from, agent } }, { from: { deviceId: LAPTOP } }]),
@@ -810,6 +814,13 @@ describe("a job without a session", () => {
         [{ ...done, databases: { count: 3, files: ["../x", "/etc", "a.db", 7, ""] } }, { endSeq: 7, databases: { count: 3, files: ["a.db"] } }],
         ...[{ count: 1, files: [] }, { count: 0, files: ["a.db"] }, { count: 1, files: "a.db" }, { files: ["a.db"] }, { count: 1, files: ["/"] }, ["a.db"], "a.db", null].map((databases): [Json, Json] => [{ ...done, databases }, { endSeq: 7 }]),
         [{ ...ended, databases: { count: 1, files: ["a.db"] } }, {}], [{ databases: { count: 1, files: ["a.db"] } }, {}],
+        [{ results: { named: ["shop/out/", "m.pt"], files: 1, bytes: 2 } }, { results: { named: ["shop/out/", "m.pt"] } }], // it runs
+        [{ ...ended, results: { named: ["shop/out/"], files: 1, bytes: 2, more: MARKED } }, { results: { named: ["shop/out/"], files: 1, bytes: 2 } }],
+        [{ ...done, results: { named: ["a", "../x", 7, "/etc"], files: 0, bytes: 0, stays: { count: 4, files: [{ path: "a/b.pt", size: 9, why: "no_room", more: MARKED }, { path: "a/r/", why: "repository" }, { path: "a", why: "x" }] } } },
+          { endSeq: 7, results: { named: ["a"], files: 0, bytes: 0, stays: { count: 4, files: [{ path: "a/b.pt", size: 9, why: "no_room" }, { path: "a/r/", why: "repository" }] } } }],
+        [{ ...ended, results: { named: ["a"], files: 1 } }, { results: { named: ["a"] } }],
+        [{ ...ended, results: { named: ["a"], files: 1, bytes: 1, stays: { count: 0, files: [{ path: "a", why: "rule" }] } } }, { results: { named: ["a"], files: 1, bytes: 1 } }],
+        ...[{ named: [] }, { files: 1, bytes: 1 }, { named: "a" }, ["a"], "a", null].map((results): [Json, Json] => [{ ...ended, results }, {}]),
         [{ quietSince: T, ...ended }, {}], [{ stoppedBy: "owner" }, { stoppedBy: "owner" }],
       ];
       for (const [said, stays] of cases) expect(kept(w, said), JSON.stringify(said)).toEqual(stays);
@@ -835,7 +846,7 @@ describe("a job without a session", () => {
         w.jobs.report(SERVER, [mine({ from: said, done: 1, total: 2 })], T);
         expect(w.jobs.view(T)[0]!.from).toEqual(from);
         w.answer = () => output({ job: mine({ from: said }) });
-        for (const [method, path] of [["GET", url()], ["POST", stopUrl()]] as const) expect((await w.call("web", method, path)).body.job.from).toEqual(from);
+        expect((await w.call("web", "GET", url())).body.job.from).toEqual(from);
       }
       // A job that shows for the first time cannot come from a computer that is not there.
       w.jobs.report(SERVER, [mine({ from, jobId: id("job_", 2) })], T);
@@ -878,7 +889,7 @@ describe("a job without a session", () => {
       const by = async (method: string, path: string) => Object.fromEntries(await Promise.all([...Object.keys(people), "nobody"].map(async (who) => [who, (await w.call(who, method, path)).status])));
       expect(await by("GET", url(deviceId))).toEqual({ web: 200, admin: 403, laptop: 200, other: 200, server: 403, second: 403, "app password": 403, nobody: 401 });
       expect(w.sent.map((s) => s.msg["for"])).toEqual(["owner", "owner", "owner"]);
-      expect(await by("POST", stopUrl(deviceId))).toEqual({ web: 200, admin: 200, laptop: 200, other: 200, server: 403, second: 403, "app password": 403, nobody: 401 });
+      expect(await by("POST", stopUrl(deviceId))).toEqual({ web: 403, admin: 403, laptop: 200, other: 200, server: 403, second: 403, "app password": 403, nobody: 401 });
       for (const who of ["web", "admin", "laptop", "other", "server", "second"]) {
         expect((await w.call(who, "GET", "/v1/jobs")).body.jobs, who).toHaveLength(who === "server" || who === "second" ? 0 : 1);
       }
@@ -899,8 +910,8 @@ describe("a job without a session", () => {
         w.answer = () => ({ code: "not_found" });
         expect(await ask(w, "laptop")).toMatchObject({ status: 404, error: "not_found" });
         expect(w.sent).toHaveLength(2);
-        expect((await w.call("laptop", "POST", stopUrl(SERVER, fresh))).error).toBe("not_found"); // a Stop goes only to a job that is known
-        expect(w.sent).toHaveLength(2);
+        expect((await w.call("laptop", "POST", stopUrl(SERVER, fresh))).error).toBe("not_found"); // by the device, which closes the id
+        expect(w.sent).toHaveLength(3);
       }));
 
     it("is not there without such a device or as no id, and unknown while the device cannot be asked", () =>
@@ -923,7 +934,7 @@ describe("a job without a session", () => {
       w.jobs.report(OTHER, [mine()], T);
       w.devices.get(OTHER)!.awake = false;
       w.answer = () => output({ job: mine() });
-      expect((await w.call("web", "POST", stopUrl(OTHER))).error).toBe("unavailable");
+      expect((await w.call("laptop", "POST", stopUrl(OTHER))).error).toBe("unavailable");
       expect((await w.call("web", "GET", url(OTHER))).error).toBe("unavailable");
       expect(w.sent).toEqual([]);
       expect(w.jobs.view(T)).toHaveLength(1);
