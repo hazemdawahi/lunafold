@@ -3,7 +3,7 @@ import { href } from "../ui/addresses.ts";
 import type { Machine } from "./machines.ts";
 import { countWords, momentWords } from "./syncAlert.ts";
 import { files, heldBack, loneFiles, reasonOf } from "./syncWords.ts";
-import { str, type PlacedWarning } from "./warnings.ts";
+import { notUsed, str, type PlacedWarning } from "./warnings.ts";
 import { sinceWords } from "./words.ts";
 
 // The one sentence under "My workspace" about the files of all machines (files-api.md §12, D-1063). This is the only place
@@ -182,7 +182,7 @@ export function upToDate(seen: WorkspaceSeen, locale?: string): WorkspaceLine | 
   }
 
   // A machine that is on and has not said that it is level: nobody knows.
-  if (!on.every((s) => s.sync?.state === "in_sync" && !has(s, "git_locked"))) return null;
+  if (!on.every((s) => s.sync?.state === "in_sync" && !has(s, "git_locked") && !s.own.some((w) => notUsed(w.seen)))) return null;
   // What follows says that all else is level, and that is said of big files too.
   if (big === undefined) return undefined;
   // A job goes on without the hub, and what it writes is only there.
