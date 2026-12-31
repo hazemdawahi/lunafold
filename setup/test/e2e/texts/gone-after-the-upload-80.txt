@@ -7,7 +7,8 @@
     Cloudflare account. If no other computer uses it, delete it:
     Cloudflare asks you to sign in again for it. It may warn of
     containers: Lunafold made none.
-      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa npx wrangler delete --name lunafold-5cjqx4
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+        npx wrangler delete --name lunafold-5cjqx4
     To delete the cloud side too, in your Cloudflare account Sam's
     Account (this deletes your synced files and history there):
       Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it

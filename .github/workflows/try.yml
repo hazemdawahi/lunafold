@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh > /tmp/box.txt 2>&1 || { tail -5 /tmp/box.txt; exit 9; }; LUNAFOLD_TEST_OWN_SERVER=0 make machine-image-test > /tmp/m.txt 2>&1; c=$?; grep -a -E '^( *--- |ok|FAIL|panic)|error TS|make: |time:' /tmp/m.txt | cut -c1-260 | head -150; echo ----------; tail -n 1500 /tmp/m.txt | cut -c1-900; echo RESULT $c; exit $c", "shell": "bash"}, {"name": "linux 2: set  e  echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh > /tmp/box.txt 2>&1 || { tail -5 /tmp/box.txt; exit 9; }; LUNAFOLD_TEST_SESSIONS=on LUNAFOLD_TEST_OWN_SERVER=0 make machine-image-test > /tmp/m.txt 2>&1; c=$?; grep -a -E '^( *--- |ok|FAIL|panic)|error TS|make: |time:' /tmp/m.txt | cut -c1-260 | head -150; echo ----------; tail -n 1500 /tmp/m.txt | cut -c1-900; echo RESULT $c; exit $c", "shell": "bash"}, {"name": "linux 3: set  e  echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh > /tmp/box.txt 2>&1 || { tail -5 /tmp/box.txt; exit 9; }; LUNAFOLD_TEST_SESSIONS=on GOFLAGS='-skip=^Test(OwnServerLatePaths|AddServer)$' make machine-server-test > /tmp/m.txt 2>&1; c=$?; grep -a -E '^( *--- |ok|FAIL|panic)|error TS|make: |time:' /tmp/m.txt | cut -c1-260 | head -150; echo ----------; tail -n 1500 /tmp/m.txt | cut -c1-900; echo RESULT $c; exit $c", "shell": "bash"}, {"name": "linux 4: set  e  echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICKzGNmsCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh > /tmp/box.txt 2>&1 || { tail -5 /tmp/box.txt; exit 9; }; LUNAFOLD_TEST_SESSIONS=on LUNAFOLD_TEST_OWN_SERVER=late-paths make machine-server-test > /tmp/m.txt 2>&1; c=$?; grep -a -E '^( *--- |ok|FAIL|panic)|error TS|make: |time:' /tmp/m.txt | cut -c1-260 | head -150; echo ----------; tail -n 1500 /tmp/m.txt | cut -c1-900; echo RESULT $c; exit $c", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
