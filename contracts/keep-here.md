@@ -92,6 +92,8 @@ from before stays there. A lease that this device has of it goes back with a `le
 | `sessions` | the private sessions of §2, rule 2, and the plans and task lists that they name: `plans/<file>`, `tasks/<listId>` |
 | `was` | optional: the other places of the folder since the click, relative to the linked one. Each path that it had on this disk, and each worktree that was seen beside it. All of them are kept like `path`, until "Sync again" there |
 | `by` | `null`: the owner clicked on this computer. Else `{deviceId, name}` of the computer that keeps the folder: the entry came with the router's list (§6). This device's own id: the owner said "Sync again" here, and the folder is on its way back (§7) |
+| `at` | optional, with `by`: when this device wrote the entry, by its own clock. Only what a computer signed later ends it (§10) |
+| `clicked` | optional, with `by`: the owner said "Sync again" on this computer, which signs that itself (§10) |
 
 One process writes the list: the daemon or the runner, or a command while neither runs. Every other command leaves out what the
 daemon leaves out, and only reads it.
@@ -213,7 +215,8 @@ closed folder in `projects`.
 
 ## 7. Sync again
 
-On any computer, never on a page or a phone. It asks one question, because the folder goes up.
+On any computer, never on a page or a phone. It asks one question, because the folder goes up. **Its answer is the owner's yes, with
+his finger or his password** (trust.md §5.1, `here`): the background program opens nothing without it, whoever asks.
 
 - A folder that the router never had: the marks and the entry go, and it goes up like a new one.
 - Else the router is asked to open it first. Without its yes nothing changes. After it the project is open for all.
@@ -292,4 +295,29 @@ or the names have not come, nothing says that they are all. The key `k` opens a 
 What the person picks there, or names with `--keep-here <project>`, is written into the list of §3 before the background program
 starts. When that fails, setup ends there: nothing goes up that he chose to keep. A folder that cannot be kept alone (§1) ends
 setup with the name of its repository, and that choice is forgotten. A computer that joins has an empty folder, or its own old
-one with its list and marks, and is asked nothing.
+one with its list and marks, and is asked nothing here; `join --keep-here <project>` writes into that list too. When not everything
+has room at the router, setup asks once more, with the largest projects by name (state.md §2.6).
+
+## 10. With signed changes (D-1239)
+
+**State: a contract.** Where §1 to §9 say something else about who is believed, trust.md, state.md §18 and this section are
+the ones to build. The question is the same as everywhere: what may the hub's word do alone? **It may stop the sync of a folder. It may
+never start it again.**
+
+- **The computer that keeps a folder** (an entry without `by`) goes by its own list and marks alone. It sends nothing of the folder, and it takes no
+  change at or below it, whoever signed it and whatever the hub says. That goes for a change of a server and of another computer alike.
+- **On every other machine** an entry comes with the hub's list (§6). It needs no signature, since it only stops the sync there. An invented
+  one is a nuisance: the folder says `Only on MacBook Air`, and "Sync again" ends it.
+- **Such an entry ends only when a computer signed it.** "Gone from the list" (§6) alone is not enough: else a hub could have a machine send up what its
+  person wrote there since the click. The entry ends when the hub's list does not have it any more, **and** the folder's own entry at `hubPath` checks out
+  (state.md §18.4), is of a computer, and its `stamp` is above this device's `K` and above the time, by this device's clock, at which it wrote the entry.
+- **"Sync again" makes that signature:** right after the hub opened the folder, the computer sends a `mkdir` of it, with the `version` of its entry as `base` and
+  its own `K` as `before`.
+- **Until then** the folder stays as it is there, with the line `Your hub says that work/shop syncs again, but no computer of yours signed that. Its files here
+  stay here.` The same line comes when the clock of the other computer is behind. "Sync again" on this computer ends it.
+- **The comparison of §7** goes by signed deletes and not by `deletedSeq`: a file goes from this disk only for a `gone` that checks out (state.md §18.6).
+- **The page only shows.** It asks no computer to keep a folder: `folder.keep` and `POST /v1/projects/{id}/keep` are not in this version, and a computer
+  refuses the message (trust.md §6.1).
+
+A tester tries: a server's signed change in a kept folder; an empty list of closed folders, on the computer that keeps one and on another one with an edit
+made since the click; an old signed `mkdir` of the folder beside that empty list; an invented row. No file leaves a machine, and none changes.
