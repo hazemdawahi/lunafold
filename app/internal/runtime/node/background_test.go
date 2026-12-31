@@ -107,6 +107,22 @@ func TestNoSignInWithoutSessions(t *testing.T) {
 	}
 }
 
+// Without the separate way for big files, a message about it is refused and not acked: an ack says that it was done.
+func TestNoBigFilesWithoutTheirOwnWay(t *testing.T) {
+	n, p := newNode(t, func(c *Config) { c.BackgroundOnly = true })
+	run(t, n)
+	waitWelcomed(t, n)
+	for _, m := range []contract.Message{&contract.DataTransferMsg{}, &contract.DataCancelMsg{}, &contract.DataChangedMsg{}} {
+		before := len(refusals(p.router.Received()))
+		if err := p.router.Push(m); err != nil {
+			t.Fatal(err)
+		}
+		if !p.router.WaitFor(20*time.Second, func(ms []contract.Message) bool { return len(refusals(ms)) > before }) {
+			t.Errorf("%s is not refused", m.MsgType())
+		}
+	}
+}
+
 func refusals(ms []contract.Message) (out []*contract.ErrorMsg) {
 	for _, m := range ms {
 		if e, ok := m.(*contract.ErrorMsg); ok && e.Code == contract.CodeNotSupported && e.ReplyTo != "" {
