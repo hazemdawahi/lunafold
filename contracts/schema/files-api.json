@@ -262,7 +262,17 @@
       "properties": {
         "asOfSeq": { "$ref": "common.json#/$defs/Seq" },
         "entries": { "type": "array", "items": { "$ref": "state.json#/$defs/EntryWithChunks" } },
-        "nextCursor": { "$ref": "#/$defs/Cursor" }
+        "nextCursor": { "$ref": "#/$defs/Cursor" },
+        "gone": { "type": "array", "items": { "$ref": "#/$defs/SignedGone" }, "description": "the signed deletes of the paths that the page covers and that have no entry, in the order of the paths (state.md §18.6)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "SignedGone": {
+      "description": "all that is left of a deleted path; an item of details.conflicts of a 409 has one as gone (§8.10)",
+      "type": "object", "required": ["path", "signed"],
+      "properties": {
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned" }
       },
       "unevaluatedProperties": false
     },
@@ -582,7 +592,8 @@
         "waiting": { "$ref": "common.json#/$defs/SyncWaiting" },
         "problems": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/DeviceSyncProblem" }, "description": "only for a web session or an admin token" },
         "problemCount": { "type": "integer", "minimum": 1 },
-        "agentFiles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DeviceAgentFiles" }, "description": "only the agents whose own files are not level" }
+        "agentFiles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DeviceAgentFiles" }, "description": "only the agents whose own files are not level" },
+        "noRoom": { "$ref": "#/$defs/NoRoom", "description": "the server took nothing of the folder: it does not fit (whole-folder.md §3)" }
       },
       "dependentRequired": { "problems": ["problemCount"], "pausedUntil": ["pausedReason"] },
       "if": { "properties": { "state": { "const": "in_sync" } } },
@@ -616,7 +627,30 @@
         "restore": { "$ref": "stream.json#/$defs/RestoreReport", "description": "of its last device.status; absent for a computer that has everything" },
         "asleep": { "const": true, "description": "its last word was that it sleeps, also when its connection has ended since; absent after a shutdown" },
         "fileSync": { "$ref": "#/$defs/DeviceSync", "description": "absent for a device that never reported and for a removed one" },
-        "keptHere": { "type": "integer", "minimum": 1, "description": "folders that this computer keeps and the router never had; absent for none" }
+        "keptHere": { "type": "integer", "minimum": 1, "description": "folders that this computer keeps and the router never had; absent for none" },
+        "waitsForYes": { "$ref": "#/$defs/WaitsForYes", "description": "a server without the person's yes to the whole folder: it gets nothing (whole-folder.md §1); absent for any other device" }
+      },
+      "if": { "properties": { "kind": { "const": "laptop" } } },
+      "then": { "properties": { "waitsForYes": false } },
+      "unevaluatedProperties": false
+    },
+    "WaitsForYes": {
+      "type": "object",
+      "properties": { "address": { "$ref": "#/$defs/ServerAddress", "description": "for `npx lunafold add`; absent where no computer added it over SSH, and for a server's token" } },
+      "unevaluatedProperties": false
+    },
+    "NoRoom": {
+      "description": "a folder that is larger than machineSpaceMaxPercent of the free room of a server's disk",
+      "type": "object", "required": ["spaceBytes", "freeBytes"],
+      "properties": { "spaceBytes": { "$ref": "common.json#/$defs/Bytes" }, "freeBytes": { "$ref": "common.json#/$defs/Bytes" } },
+      "unevaluatedProperties": false
+    },
+    "ServerGets": {
+      "description": "all folders together, as the router has them: without private projects, which it never gets",
+      "type": "object", "required": ["projects", "bytes"],
+      "properties": {
+        "projects": { "$ref": "common.json#/$defs/Count", "description": "projects that are there, without worktrees and without the linked folder itself" },
+        "bytes": { "$ref": "common.json#/$defs/Bytes" }
       },
       "unevaluatedProperties": false
     },
@@ -648,16 +682,17 @@
         "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the server that gets a new token; needed when the router has several" },
         "for": { "const": "new" },
         "via": { "$ref": "#/$defs/AddVia" },
-        "address": { "$ref": "#/$defs/ServerAddress" }
+        "address": { "$ref": "#/$defs/ServerAddress" },
+        "wholeFolder": { "const": true, "description": "the person said yes to the whole folder on that server (whole-folder.md §1)" }
       },
       "if": { "required": ["for"] },
       "then": {
         "required": ["via"], "properties": { "deviceId": false },
         "if": { "properties": { "via": { "const": "ssh" } } },
         "then": { "required": ["name", "address"] },
-        "else": { "properties": { "address": false } }
+        "else": { "properties": { "address": false, "wholeFolder": false } }
       },
-      "else": { "required": ["name"], "properties": { "via": false, "address": false } },
+      "else": { "required": ["name"], "properties": { "via": false, "address": false, "wholeFolder": false } },
       "unevaluatedProperties": false
     },
     "EnrollmentCodeResponse": {
@@ -764,7 +799,9 @@
       "properties": {
         "requestId": { "$ref": "common.json#/$defs/JoinRequestId" },
         "host": { "type": "string", "pattern": "^[a-z0-9.-]+$", "description": "the router's own host, which the owner's passkey signs for" },
-        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" }
+        "expiresAt": { "$ref": "common.json#/$defs/TimestampMs" },
+        "deploymentId": { "$ref": "common.json#/$defs/DeploymentId", "description": "with a list of machines (trust.md §15.1)" },
+        "deviceId": { "$ref": "common.json#/$defs/DeviceId", "description": "the id that a list will name, with a list of machines" }
       },
       "unevaluatedProperties": false
     },
@@ -857,7 +894,8 @@
         "hub": { "type": "string", "pattern": "^https?://[a-z0-9.:-]+$", "description": "the hub's address, an origin (LUNAFOLD_ROUTER_URL)" },
         "connects": { "type": "array", "items": { "type": "string" }, "description": "DeploymentStatus.connects as it came" },
         "server": { "$ref": "#/$defs/AddHubServer", "description": "the server that DeploymentStatus.machine is; absent when the hub has none" },
-        "servers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AddHubServer" }, "description": "every server that the hub has, in the order of DeploymentStatus.machines; absent when it has none" }
+        "servers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/AddHubServer" }, "description": "every server that the hub has, in the order of DeploymentStatus.machines; absent when it has none" },
+        "folder": { "$ref": "#/$defs/ServerGets", "description": "DeploymentStatus.folder: what a server gets; absent from a program of before it" }
       },
       "unevaluatedProperties": false
     },
@@ -870,7 +908,8 @@
         "state": { "$ref": "#/$defs/MachineState" },
         "signedIn": { "type": "array", "items": { "$ref": "common.json#/$defs/AgentKind" }, "description": "the agents of which the hub knows that they are signed in there" },
         "noPlan": { "$ref": "power.json#/$defs/NoPlan" },
-        "gpu": { "$ref": "stream.json#/$defs/GpuReport" }
+        "gpu": { "$ref": "stream.json#/$defs/GpuReport" },
+        "waitsForYes": { "const": true, "description": "it has not the person's yes to the whole folder yet (Device.waitsForYes)" }
       },
       "unevaluatedProperties": false
     },
@@ -1041,7 +1080,10 @@
         "joins": { "type": "array", "items": { "$ref": "#/$defs/JoinRequest" }, "description": "computers that ask to join, the newest first; absent when there is none" },
         "ports": { "$ref": "#/$defs/PortsStatus", "description": "absent from an older router (files-api.md §13.1)" },
         "agentSessions": { "const": true, "description": "the router runs sessions of our own; absent = off (config.md §3)" },
-        "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "jobs.json#/$defs/JobView" }, "description": "what waits or runs on the devices, or ended within jobReportMs; absent when there is none (jobs.md §10)" }
+        "awake": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "common.json#/$defs/SleepingFeature" }, "description": "what a test woke beside sessions; absent in this version (launch.md §2)" },
+        "list": { "type": "integer", "minimum": 1, "description": "the number of the newest signed list of machines (trust.md §3); absent while the hub has none. With it auth.md §13 counts" },
+        "jobs": { "type": "array", "minItems": 1, "items": { "$ref": "jobs.json#/$defs/JobView" }, "description": "what waits or runs on the devices, or ended within jobReportMs; absent when there is none (jobs.md §10)" },
+        "folder": { "$ref": "#/$defs/ServerGets", "description": "what a server gets with the person's yes; absent from an older router, which asks for none (whole-folder.md §1)" }
       },
       "unevaluatedProperties": false
     },
@@ -1095,6 +1137,8 @@
         "files": { "$ref": "common.json#/$defs/Count" },
         "for": { "enum": ["room", "day"] },
         "until": { "$ref": "common.json#/$defs/TimestampMs", "description": "when the used-up day ends" },
+        "names": { "type": "array", "maxItems": 20, "items": { "$ref": "common.json#/$defs/RelPathOrRoot" }, "description": "only for a web session or an admin token" },
+        "more": { "$ref": "common.json#/$defs/Count", "description": "those that are not in names" },
         "deviceId": { "$ref": "common.json#/$defs/DeviceId" }
       },
       "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },
