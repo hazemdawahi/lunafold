@@ -663,3 +663,17 @@ func TestCwdIsGone(t *testing.T) {
 		w.look()
 	}
 }
+
+// Without the sessions of an agent (contracts/launch.md) the folder is found by its projects alone, and no project counts as used.
+func TestNoSessionsAreRead(t *testing.T) {
+	w := newWorld(t, "darwin")
+	w.make("RS ~/dev/app", "RS ~/dev/site", "S ~/notes")
+	w.o.Cwd = w.path("~/dev/app")
+	const last = ", new ~/my-workspace 0 -"
+	for no, want := range map[bool]string{false: "around ~/dev 2 ~/dev/site, repository ~/dev/app 1 ~/dev/app, most_used ~/notes 0 ~/notes", true: "repository ~/dev/app 1 -, usual_name ~/dev 2 -"} {
+		w.o.NoSessions = no
+		if got := w.answer(newFinder(w.o).find(t.Context())); got != want+last {
+			t.Errorf("NoSessions %v: %s, want %s", no, got, want+last)
+		}
+	}
+}

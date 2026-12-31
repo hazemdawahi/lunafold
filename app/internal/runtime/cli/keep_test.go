@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,9 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/keephere"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/yes"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 func keepRig(t *testing.T) (r *rig, kept func() []keephere.Folder) {
@@ -74,6 +76,13 @@ func TestKeepHereBeforeTheDaemon(t *testing.T) {
 func TestKeepHereAndBack(t *testing.T) {
 	r, kept := keepRig(t)
 	jobs := newJobsHub(t, r)
+	const words = "four words are good"
+	jobs.w.M[0].Dir = config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir
+	jobs.w.M[0].Disk = signing.Open(jobs.w.M[0].Dir)
+	jobs.w.Change(0, func(l *contract.MachineList) {
+		l.Spaces = append(l.Spaces, contract.ListSpace{ID: r.spaceID, Name: "work"})
+	})
+	aPassword(t, jobs.w, words)
 	r.syncer.Folders.KnownPaths = map[string]bool{"ml": true}
 	no := true
 	r.router.Handle("PUT /v1/ns/"+r.spaceID+"/keep/{id}", func(w http.ResponseWriter, _ *http.Request) {
@@ -108,19 +117,13 @@ func TestKeepHereAndBack(t *testing.T) {
 	if n := len(jobs.sent()); n != 0 {
 		t.Errorf("%d starts reached the router", n)
 	}
-	again := func(answer string) (int, string, string) {
-		t.Helper()
-		e, out, errOut := r.env(answer+"\n", "projects", "--sync-again", "ml")
-		e.Interactive = true
-		return Run(context.Background(), e), out.String(), errOut.String()
+	// With a list no letter is a yes: it is the person's, with his password (trust.md §5.1).
+	again := contract.HereAsk{Kind: contract.HereSyncAgain, SpaceID: r.spaceID, Path: "ml"}
+	if said, err := hereYes(t, r, jobs.w, again, "2"); !errors.Is(err, yes.ErrNo) || !strings.Contains(said, "It goes to your hub and to all your machines.") || len(kept()) != 1 {
+		t.Errorf("no: %v %q %+v", err, said, kept())
 	}
-	for _, a := range []string{"n", ""} {
-		if code, out, errOut := again(a); code != 0 || !bytes.Contains([]byte(out+errOut), []byte("ml goes to your hub and to all your computers. Sync again? [y/N] ")) || len(kept()) != 1 {
-			t.Errorf("%q: %d %q %q", a, code, out, errOut)
-		}
-	}
-	if code, out, errOut := again("y"); code != 0 || !strings.HasSuffix(out, "ml syncs again.\n") || len(kept()) != 0 {
-		t.Errorf("yes: %d %q %q %+v", code, out, errOut, kept())
+	if said, err := hereYes(t, r, jobs.w, again, "1", words); err != nil || !strings.HasSuffix(said, "ml syncs again.\n") || len(kept()) != 0 {
+		t.Errorf("yes: %v %q %+v", err, said, kept())
 	}
 }
 
@@ -155,6 +158,13 @@ func TestKeepHereIsAboutAWholeRepository(t *testing.T) {
 		}
 		if !on {
 			continue
+		}
+		for _, a := range []string{"n", ""} {
+			e, out, errOut := r.env(a+"\n", "projects", "--sync-again", "ml")
+			e.Interactive = true
+			if code := Run(context.Background(), e); code != 0 || !strings.Contains(out.String()+errOut.String(), "ml goes to your hub and to all your computers. Sync again? [y/N] ") || len(kept()) != 1 {
+				t.Errorf("%q: %d %q %q", a, code, out, errOut)
+			}
 		}
 		e, out, errOut := r.env("y\n", "projects", "--sync-again", "ml-fix")
 		e.Interactive = true

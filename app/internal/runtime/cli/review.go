@@ -8,14 +8,15 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 // runReview is `lunafold review` (state.md §10.1, §10.4): held machine changes to protected paths
@@ -23,10 +24,19 @@ import (
 func runReview(ctx context.Context, e *Env, args []string) error {
 	c := e.client()
 	if len(args) == 3 && (args[0] == "accept" || args[0] == "reject") {
-		if err := c.Decide(ctx, control.ReviewDecision{Namespace: args[1], Path: args[2], Accept: args[0] == "accept"}); err != nil {
+		if args[0] == "accept" { // before anybody is asked for a yes that would change nothing
+			items, _ := c.Reviews(ctx)
+			for _, it := range items {
+				if it.Namespace == args[1] && it.Path == args[2] && it.Waits != "" {
+					return errors.New(it.Waits)
+				}
+			}
+			return e.here(ctx, contract.HereAsk{Kind: contract.HereReview, SpaceID: args[1], Path: args[2]})
+		}
+		if err := c.Decide(ctx, control.ReviewDecision{Namespace: args[1], Path: args[2]}); err != nil {
 			return err
 		}
-		e.printf("%sed %s\n", strings.TrimSuffix(args[0], "e"), args[2])
+		e.printf("rejected %s\n", args[2])
 		return nil
 	}
 	if len(args) != 0 {
@@ -45,17 +55,26 @@ func runReview(ctx context.Context, e *Env, args []string) error {
 		if it.Deleted {
 			change = "deleted"
 		}
-		e.printf("%s  %s  %s by %s (%s)\n", it.Namespace, it.Path, change, it.Writer, it.Kind)
+		e.printf("%s  %s  %s by %s (%s)\n", it.Namespace, visible(it.Path), change, it.Writer, it.Kind)
+		waits, question := it.Waits, "[a]ccept, [r]eject or [s]kip? "
+		it = e.showChange(ctx, it)
+		if waits != "" {
+			e.printf("  %s\n", waits)
+			question = "[r]eject or [s]kip? "
+		}
 		if !e.Interactive {
 			continue
 		}
-		answer, err := e.ask("[a]ccept, [r]eject or [s]kip? ")
+		answer, err := e.ask(question)
 		if err != nil {
 			return err
 		}
 		switch strings.ToLower(answer) {
 		case "a", "accept":
-			err = c.Decide(ctx, control.ReviewDecision{Namespace: it.Namespace, Path: it.Path, Accept: true})
+			if waits != "" {
+				continue
+			}
+			err = e.here(ctx, contract.HereAsk{Kind: contract.HereReview, SpaceID: it.Namespace, Path: it.Path}, it)
 		case "r", "reject":
 			err = c.Decide(ctx, control.ReviewDecision{Namespace: it.Namespace, Path: it.Path})
 		}
@@ -67,6 +86,20 @@ func runReview(ctx context.Context, e *Env, args []string) error {
 		e.printf("decide with: lunafold review accept|reject <namespace> <path>\n")
 	}
 	return nil
+}
+
+// showChange prints what the change of it does, and gives it as it was read: it can be another one since the list was made. One
+// that does not come says so, and goes on waiting.
+func (e *Env) showChange(ctx context.Context, it control.ReviewItem) control.ReviewItem {
+	c, err := e.client().ReviewChange(ctx, it.Namespace, it.Path)
+	if err != nil {
+		e.printf("  Lunafold cannot show this change now: %s\n", message(err))
+		return it
+	}
+	for _, line := range reviewLines(c) {
+		e.printf("  %s\n", line)
+	}
+	return c.ReviewItem
 }
 
 // ask prints a question and reads one answer line.
@@ -119,7 +152,12 @@ func runSpaces(ctx context.Context, e *Env, args []string) error {
 		e.printf("%s\n", m)
 	}
 	e.printf("%d file(s) in %s match %q; they will sync even though they look like secrets.\n", len(matches), sp.Name, pattern)
-	if _, yes := f["yes"]; !yes {
+	if slices.Contains(sp.NeverSyncOverrides, pattern) {
+		e.printf("allowed %q in %s\n", pattern, sp.Name) // it was before
+		return nil
+	}
+	ask := contract.HereAsk{Kind: contract.HereSecret, SpaceID: sp.SpaceID, Pattern: pattern}
+	if _, yes := f["yes"]; !yes && !e.asksHere() {
 		if !e.Interactive {
 			return errors.New("confirm with --yes when not running in a terminal")
 		}
@@ -132,28 +170,7 @@ func runSpaces(ctx context.Context, e *Env, args []string) error {
 			return nil
 		}
 	}
-	err = config.Update(e.paths().ConfigFile, func(c *contract.LaptopConfig) error {
-		for i := range c.Spaces {
-			if c.Spaces[i].SpaceID != sp.SpaceID {
-				continue
-			}
-			for _, p := range c.Spaces[i].NeverSyncOverrides {
-				if p == pattern {
-					return nil
-				}
-			}
-			if len(c.Spaces[i].NeverSyncOverrides) >= config.MaxNeverSyncOverrides {
-				return fmt.Errorf("a space has at most %d overrides", config.MaxNeverSyncOverrides)
-			}
-			c.Spaces[i].NeverSyncOverrides = append(c.Spaces[i].NeverSyncOverrides, pattern)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	e.printf("allowed %q in %s\n", pattern, sp.Name)
-	return nil
+	return e.here(ctx, ask)
 }
 
 func findSpace(cfg contract.LaptopConfig, name string) (contract.LocalSpace, error) {
@@ -259,6 +276,8 @@ func runDevices(ctx context.Context, e *Env, args []string) error {
 			e.printf("%s  %-7s %s%s  %s\n", d.DeviceID, d.Kind, contract.HardwareText(d.Name), primary, d.Presence)
 		}
 		return nil
+	case len(args) == 2 && args[0] == "revoke" && e.listed():
+		return errors.New("your list of machines says who belongs to you. To take one off it: lunafold remove \"<name>\"")
 	case len(args) == 2 && args[0] == "revoke":
 		admin, err := e.adminToken(ctx, api, "revoke device "+args[1])
 		if err != nil {
@@ -272,6 +291,9 @@ func runDevices(ctx context.Context, e *Env, args []string) error {
 	}
 	return usageError{"expected no arguments or revoke <deviceId>"}
 }
+
+// listed says whether this computer has a list of machines (trust.md §3).
+func (e *Env) listed() bool { return signing.Open(e.paths().StateDir).Me() != "" }
 
 // adminToken runs the device-authorization flow; the token lives only in this process's memory.
 func (e *Env) adminToken(ctx context.Context, api *routerapi.Client, purpose string) (string, error) {

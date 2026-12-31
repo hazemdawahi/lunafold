@@ -15,6 +15,7 @@ import { newId } from "../src/lib/ids.ts";
 import { bootstrap, call, device, fails, key, ok, received, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { GB, put as big, report } from "./helpers/data.ts";
 import { joinComputer } from "./helpers/join.ts";
+import { answer, order, said as saidIn } from "./helpers/orders.ts";
 import { expectFits } from "./helpers/schema.ts";
 
 const MIN = 60_000;
@@ -53,6 +54,10 @@ async function leaves(p: Peer, deviceId: string): Promise<void> {
   p.close();
   await vi.waitFor(() => withApp((app) => expect(app.hub.connected(deviceId)).toBe(false)), { interval: 5, timeout: 20_000 });
 }
+/** A computer asks the server for a command, and what the server says to it. */
+const starts = (who: "mac" | "air", cwd: string, jobId: string) =>
+  call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as(who), order(id[who], id.gpu, jobId, clock.t, { spaceId: space, cwd, command: "npm test", seq: 1 }));
+const takes = (asked: Json, result: Json) => gpu.send({ type: "ack", replyTo: asked.id, result: answer(id.gpu, asked, "start", clock.t, result) });
 /** The hub sleeps, and wakes for the next request. */
 const sleeps = () => evictDurableObject(stub());
 
@@ -571,8 +576,8 @@ describe("what refuses to close a folder", () => {
     const refused = async () => (await fails(keep(as("mac"), "shop"), 409, "invalid_state")).details;
     // Who asked for a command counts only when the question went through this router (jobs.md §10).
     const jobId = newId("job_");
-    const said = call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as("mac"), { spaceId: space, cwd: "shop/src", command: "npm test", seq: 1 });
-    gpu.send({ type: "ack", replyTo: (await gpu.next("job.start")).id, result: { state: "runs", jobId, startedAt: clock.t } });
+    const said = starts("mac", "shop/src", jobId);
+    takes(await gpu.next("job.start"), { state: "runs", jobId, startedAt: clock.t });
     await ok(said);
     await status(gpu, { jobs: [job({ jobId, cwd: "shop/src" })] });
     expect(await refused()).toEqual({ state: "command", deviceName: name });
@@ -602,18 +607,18 @@ describe("what refuses to close a folder", () => {
   });
 
   it("a command that a device was just asked for, until it says no or its list shows what became of it", async () => {
-    const start = (jobId: string) => call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as("air"), { spaceId: space, cwd: "shop", command: "npm test", seq: 1 });
+    const start = (jobId: string) => starts("air", "shop", jobId);
     const refusal = async () => (await fails(keep(as("mac"), "shop"), 409, "invalid_state")).details.state;
     const [first, second] = [newId("job_"), newId("job_")];
     let said = start(first);
     let asked = await gpu.next("job.start");
     expect(await refusal()).toBe("command");
-    gpu.send({ type: "ack", replyTo: asked.id, result: { state: "refused", jobId: first, why: "full" } });
-    expect((await ok(said)).state).toBe("refused");
+    takes(asked, { state: "refused", jobId: first, why: "full" });
+    expect(saidIn(await ok(said)).result.state).toBe("refused");
     await ok(again(as("mac"), await closes("shop")));
     said = start(second);
     asked = await gpu.next("job.start");
-    gpu.send({ type: "ack", replyTo: asked.id, result: { state: "runs", jobId: second, startedAt: clock.t } });
+    takes(asked, { state: "runs", jobId: second, startedAt: clock.t });
     await ok(said);
     expect(await refusal()).toBe("command");
     await status(gpu, { jobs: [job({ jobId: second, endedAt: clock.t, endSeq: await head() })] });
@@ -639,7 +644,7 @@ describe("what refuses to close a folder", () => {
 describe("a command in a closed folder", () => {
   it("is not started by a computer, and nobody is asked", async () => {
     await closes("shop");
-    const start = (cwd: string) => call("PUT", `/v1/devices/${id.gpu}/jobs/${newId("job_")}`, as("air"), { spaceId: space, cwd, command: "npm test", seq: 1 });
+    const start = (cwd: string) => starts("air", cwd, newId("job_"));
     await shut(() => start("shop/src"), "shop", "shop/src");
     expect(await received(gpu, "job.start")).toEqual([]);
   });

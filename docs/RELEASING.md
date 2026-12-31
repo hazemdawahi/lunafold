@@ -136,6 +136,48 @@ reject it, or a signature is not good, the release goes on without Windows.
 **A dry run** shows all of it without a tag: Actions → release → Run workflow. It builds, signs once step 4 is done, and
 packs. It makes no image, attestation, release or npm version. The files are under the run's Artifacts for 7 days.
 
+## A release on your own Mac
+
+It makes everything of a release but the server image in a registry, from a clean copy of this folder and without GitHub. It
+takes the packages from the lockfiles, so it needs npm's registry. Nothing is uploaded, tagged or published.
+
+```sh
+# the archives, their sums and the npm package, each checked for one version
+node tools/release/build.mjs --version 0.0.0-try.1 --out dist/try
+# clean Linux computers set up from it: whole, cut, over a slow line, updated, taken off and on again
+node setup/test/clean/run.mjs --release dist/try
+# from a real earlier release to this one
+node setup/test/clean/run.mjs --release dist/try --before <folder of the earlier one> --only plain-update
+```
+
+- A version that does not begin with `0.0.0-` is built only from a folder without changes: what people get is a commit.
+- **Windows:** the programs come unsigned into `dist/try/unsigned-windows/amd64/` and `arm64/`, and in no archive. Sign the four
+  files, put them into a folder with the same two names, and build again with `--windows <folder>`. The check stops when one
+  carries no signature. The release run at GitHub does this in its job `sign-windows` (above).
+- `--image` also builds the server image for this Mac's processor, as `lunafold-machine:<version>` in Docker.
+- `node tools/release/check.mjs <folder>` looks at any release: the artifacts `release-files` and `npm-package` of a dry run in one
+  folder, or what `gh release download v<version> -R hazemdawahi/lunafold -D <folder>` brought.
+
+## A version for testers
+
+Setup loads its programs from the GitHub Release of its own version, so a package alone is not enough. A tag with a `-` in it, such
+as `v<version>-rc.1`, makes a release marked as a test version, with everything in it and the server image. Do a dry run first,
+then steps 2 to 4 and 6 of "A release published by hand", and check it with `check.mjs`. It never becomes `latest`.
+
+**Without npm,** a tester types one line. npm 12 refuses a package from an address without its flag, and older ones take it too:
+
+```sh
+npm install -g --allow-remote=all <address of lunafold-<version>.tgz> && npx lunafold
+```
+
+It has to be `npm install -g`: setup's screens say `npx lunafold ...`, which then starts this version. Without it npm loads 0.0.1,
+which only prints a notice. What the program itself starts, such as `lunafold add`, asks npm for this exact version and fails
+until it is there: a tester types `npx lunafold add` instead. Where `npm install -g` needs root, npm needs a folder of
+the person's own first (`npm config set prefix ~/.npm-global`, and its `bin` on the PATH).
+
+**With npm,** publish it under the word `next` (step 8 with `--tag next`). Then all of it works, and the line is
+`npx lunafold@next`.
+
 ## Before the next release
 
 A new wrangler in `router/package.json` goes to setup too: run `npm run lock-wrangler` in `setup/`, change
