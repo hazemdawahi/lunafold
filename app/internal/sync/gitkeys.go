@@ -22,7 +22,7 @@ type gitOwn struct {
 // isGitConfig reports whether p is the config of a repository or of a submodule, and not a branch of that name.
 func isGitConfig(p string) bool {
 	_, inner, _ := gitDirOf(p)
-	return inner == "config" || strings.HasPrefix(inner, "modules/") && baseOf(inner) == "config" && !strings.Contains(inner, "/refs/")
+	return inner == "config" || inSubmodule(inner) && baseOf(inner) == "config" && !strings.Contains(inner, "/refs/")
 }
 
 // gitOwnOf reads the three; of a key that is there twice it is the last one, as for git. ok is false for a config that

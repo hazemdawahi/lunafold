@@ -9,15 +9,8 @@ import { API_KEY, FLY_TOKEN, FOLDER, HOME, TMP, World, freshFlyAnswers } from ".
 const behind = (w: World) => w.screen.programs.map(({ text }) => text).join("\n");
 /** A server whose install was cut takes a new token, and only `--recover` ends the old ones. */
 const PENDING = "! Your server is not set up yet. To go on with it, run `npx lunafold --recover`. Every other device then has to be connected again.";
-/** Somebody else's phone took the first code; the next one is the owner's. */
-const strangerFirst = (w: World): (() => number) => {
-  let codes = 0;
-  w.router.onSetupCode = (d) => {
-    codes++;
-    w.router.register(d, codes === 1 ? "Attacker" : "iPhone", codes === 1 ? "curl/8" : "Safari");
-  };
-  return () => codes;
-};
+/** The person's word before `--recover`. */
+const NEITHER = "I have neither. Go on?";
 
 describe("Cloudflare failures", () => {
   it("R2 not enabled, and asked for: opens its form once, asks again every setupR2PollMs, and goes on by itself", async () => {
@@ -136,11 +129,11 @@ describe("Cloudflare failures", () => {
     expect(w.prompt.asked.filter((q) => /Worker|What should setup do/.test(q))).toEqual([]);
   });
 
-  it("a hub that this computer does not know stays as it is: setup stops before it makes anything", async () => {
+  it("a hub that this computer does not know stays as it is: a run for a new one stops before it makes anything", async () => {
     const w = new World();
     w.cf.put("lunafold", { LUNAFOLD_ORIGIN: "https://lunafold.owner.workers.dev" });
     const before = w.cf.holds();
-    await expect(w.init()).rejects.toMatchObject({ code: "hub_exists" });
+    await expect(w.init(["--plan", "free"])).rejects.toMatchObject({ code: "hub_exists" });
     expect(w.cf.holds()).toEqual(before);
   });
 
@@ -473,49 +466,25 @@ describe("interrupted runs and recovery", () => {
     expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.liveToken("machine"));
     expect(app.secrets.LUNAFOLD_MACHINE_TOKEN).not.toBe(oldMachineToken);
     expect(app.secrets.ANTHROPIC_API_KEY).toBe(API_KEY);
-    expect(d?.passkeys).toHaveLength(1);
+    expect(d?.list?.size).toBe(1);
     const cfg = JSON.parse(w.fs.text(`${HOME}/.lunafold/config.json`) ?? "");
     expect(cfg.deviceId).toBe(d?.devices.filter((x) => x.kind === "laptop" && !x.revoked)[0]?.deviceId);
   });
 
-  it("nobody scanned the code: the next run asks nothing and connects the phone", async () => {
-    const w = new World();
-    const { onSetupCode } = w.router;
-    w.router.onSetupCode = () => undefined;
-    await w.init();
-    expect(w.status).toBe(1);
-    expect(w.loaded.size).toBe(0);
-    w.router.onSetupCode = onSetupCode;
-    await w.init();
-    expect(w.status).toBe(0);
-    expect(w.deployment()?.passkeys).toHaveLength(1);
-    expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
-    expect(w.prompt.asked).toEqual([]);
-  });
-
-  it("an expired setup link is replaced by itself", async () => {
-    const w = new World();
-    let codes = 0;
-    w.router.onSetupCode = (d) => {
-      if (++codes === 2) w.router.register(d, "iPhone", "Safari");
-    };
-    await w.init();
-    expect([w.status, codes]).toEqual([0, 2]);
-    expect(w.prompt.asked).toEqual([]);
-  });
-
-  it("a stranger's phone is named with the way to put it out: --recover deletes its passkey with the recovery, asks nothing, and the owner registers (S-1)", async () => {
+  it("--recover ends every key and every passkey of the hub, and asks for one word of the person before it", async () => {
     const w = freshFlyAnswers(new World());
-    strangerFirst(w);
     await w.init();
-    expect(w.output()).toMatch(/ok Connected: Attacker, .*\nNot you\? Run `npx lunafold --recover`/);
+    const hub = w.deployment();
+    if (hub === undefined) throw new Error("no hub");
+    w.router.register(hub, "Attacker", "curl/8");
     const asked = w.prompt.asked.length;
     await w.init(["--recover"]);
     const d = w.deployment();
     expect(d?.bootstraps.map((b) => [b.recover ?? false, b.passkeys])).toEqual([[false, undefined], [true, "delete"]]);
-    expect(d?.passkeys.map((p) => p.name)).toEqual(["iPhone"]);
-    // Only its Fly server needs a word of the person.
-    expect(w.prompt.asked.slice(asked)).toEqual(["Fly organization token"]);
+    expect(d?.passkeys).toEqual([]);
+    expect(w.trustAsks.map((a) => a.call)).toEqual(["first", "new"]);
+    // Only its Fly server needs another word.
+    expect(w.prompt.asked.slice(asked)).toEqual([NEITHER, "Fly organization token"]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
     expect(w.flyApp().app.secrets.LUNAFOLD_MACHINE_TOKEN).toBe(w.liveToken("machine"));
     expect(w.cf.putSecretsCalls).toHaveLength(1);
@@ -530,7 +499,6 @@ describe("interrupted runs and recovery", () => {
     const w = new World();
     w.prompt
       .on(/^Sign in to Claude on /, answer);
-    strangerFirst(w);
     await w.init(["--own-host", "box"]);
     w.agentLogins.length = 0;
     await w.init(["--recover"]);
@@ -542,22 +510,21 @@ describe("interrupted runs and recovery", () => {
     expect(w.prompt.asked.filter((q) => q.startsWith("Sign in to Claude"))).toHaveLength(1);
     // The sign-in opens once, after the reinstall.
     expect(w.agentLogins).toEqual(logins.map((host) => `${host} --if-needed`));
-    expect(d?.passkeys.map((p) => p.name)).toEqual(["iPhone"]);
+    expect(d?.list?.size).toBe(1);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
   });
 
-  it("a stop before the passkey link was shown finishes through recovery, without asking about a link never shown", async () => {
+  it("a stop before the recovery code was shown goes on with the key that is stored, and shows the code once", async () => {
     const w = new World();
     w.fs.writeSync(`${HOME}/.lunafold/config.json`, "{", 0o600);
     await expect(w.init()).rejects.toMatchObject({ code: "config_invalid" });
-    expect(w.output()).not.toContain("/setup#code=");
+    expect(w.codesShown).toBe(0);
     w.fs.writeSync(`${HOME}/.lunafold/config.json`, "{}", 0o600);
     await w.init();
     const d = w.deployment();
-    expect(w.prompt.asked.some((q) => q.startsWith("Did you register a passkey"))).toBe(false);
-    expect(d?.bootstraps.map((b) => b.recover ?? false)).toEqual([false, true]);
-    expect(d?.passkeys).toHaveLength(1);
-    expect(w.state().done).toMatchObject({ passkey: expect.any(Number) });
+    expect([w.prompt.asked, w.codesShown]).toEqual([[], 1]);
+    expect(d?.bootstraps.map((b) => b.recover ?? false)).toEqual([false]);
+    expect(w.state().done).toMatchObject({ trust: expect.any(Number) });
   });
 
   it("a second Mac taking over a Fly deployment with --recover adopts its app (owner picks) and machine; nothing new is created", async () => {
@@ -616,23 +583,22 @@ describe("interrupted runs and recovery", () => {
     [
       "of the quiet recovery after a cut",
       async (w) => {
-        const { onSetupCode } = w.router;
-        w.router.onSetupCode = () => undefined;
-        await w.init();
-        w.router.onSetupCode = onSetupCode;
+        // Its key was never kept.
+        w.keychainFailures = 1;
+        await expect(w.init()).rejects.toThrow("keychain failure");
       },
       [],
       ["first", "none", "none"],
     ],
     ["of `--recover`", (w) => w.init().then(() => undefined), ["--recover"], ["first", "delete", "delete"]],
-  ])("the answer %s gets lost: setup gets new tokens without a question, and the hub knows this computer at the end", async (_, before, args, calls) => {
+  ])("the answer %s gets lost: setup gets new tokens without another question, and the hub knows this computer at the end", async (_, before, args, calls) => {
     const w = new World();
     await before(w);
     w.router.lostAnswers = 1;
     await w.init(args);
-    expect([w.status, w.prompt.asked, recoveries(w)]).toEqual([0, [], calls]);
+    expect([w.status, w.prompt.asked, recoveries(w)]).toEqual([0, args.length > 0 ? [NEITHER] : [], calls]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
-    expect(w.deployment()?.passkeys).toHaveLength(1);
+    expect(w.deployment()?.list?.size).toBe(1);
   });
 
   it("no answer comes at all after the call was done: that run stops, and the next one asks nothing and ends as a first one does", async () => {
@@ -643,7 +609,7 @@ describe("interrupted runs and recovery", () => {
     await w.init();
     expect([w.status, w.prompt.asked]).toEqual([0, []]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
-    expect([w.cf.workers.size, w.deployment()?.passkeys.length]).toEqual([1, 1]);
+    expect([w.cf.workers.size, w.deployment()?.list?.size]).toEqual([1, 1]);
   });
 
   it("a hub that was uploaded and never set up is no recovery, also with --recover", async () => {
@@ -652,25 +618,27 @@ describe("interrupted runs and recovery", () => {
     await expect(w.init()).rejects.toMatchObject({ service: "router", status: 0 });
     w.router.bootstrapNetworkFailures = 0;
     await w.init(["--recover"]);
-    expect([w.status, w.prompt.asked, recoveries(w)]).toEqual([0, [], ["first"]]);
+    expect([w.status, w.prompt.asked, recoveries(w)]).toEqual([0, [NEITHER], ["first"]]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
   });
 
-  it("a hub that somebody has a passkey of is never taken back without --recover: an old record and no key of it are a stop, and nothing ends", async () => {
+  it("a hub that has a list is never taken back without --recover: with an old record and no key of it this computer joins", async () => {
     const w = new World();
     await w.init();
     const state = `${HOME}/.lunafold/setup-state.json`;
     const { bootstrap: _bootstrap, done: _done, ...left } = w.state();
     w.fs.writeSync(state, JSON.stringify({ ...left, done: {} }), 0o600);
     w.keychain.clear();
-    const before = structuredClone(w.deployment()?.passkeys);
-    const live = w.liveToken("laptop");
-    await expect(w.init()).rejects.toMatchObject({ code: "hub_refuses" });
-    expect(w.deployment()?.passkeys).toEqual(before);
-    expect([w.liveToken("laptop"), recoveries(w)]).toEqual([live, ["first"]]);
+    const hub = w.deployment();
+    const [live, before] = [w.liveToken("laptop"), [...(hub?.list ?? [])]];
+    await w.init();
+    expect(hub?.bootstraps).toHaveLength(1);
+    expect([w.trustAsks.map((a) => a.call), w.codesShown]).toEqual([["first", "join"], 1]);
+    expect(hub?.devices[0]?.token).toBe(live);
+    expect([...(hub?.list ?? [])]).toEqual([...before, expect.any(String)]);
   });
 
-  it("a hub that was set up on another Mac is taken over only with --recover; without it setup stops before it makes anything", async () => {
+  it("a hub that was set up on another Mac: this one joins it with a yes, in the same run, and takes it over only with --recover", async () => {
     const w = new World();
     await w.init();
     // Same Cloudflare account, a second Mac without state.
@@ -678,17 +646,27 @@ describe("interrupted runs and recovery", () => {
     w2.cf = Object.assign(w.cf, { fs: w2.fs });
     w2.router = w.router;
     const before = w.cf.holds();
-    for (const args of [[], ["--worker-name", w.hub]]) await expect(w2.init(args)).rejects.toMatchObject({ code: "hub_exists" });
+    // The name of a hub says that a new one is meant.
+    await expect(w2.init(["--worker-name", w.hub])).rejects.toMatchObject({ code: "hub_exists" });
     expect(w.cf.holds()).toEqual(before);
+    w2.trustSays = [{ ok: false, code: "no", what: "Your other computer said no. Nothing was changed." }];
+    await expect(w2.init()).rejects.toMatchObject({ code: "no" });
     expect(w.deployment()?.bootstraps).toHaveLength(1);
-    expect(w2.keychain.size + w2.launchdBootstraps + w2.hooksInstalled).toBe(0);
-    await w2.init(["--recover"]);
-    expect(w2.prompt.asked.filter((q) => /What should setup do|Worker name|Continue with recovery/.test(q))).toEqual([]);
+    expect([w2.keychain.size, w2.launchdBootstraps, w2.hooksInstalled, w.worker().deploys]).toEqual([0, 0, 0, 1]);
+    await w2.init();
+    expect([w2.trustAsks.map((a) => a.call), w2.codesShown, w2.launchdBootstraps, w.worker().deploys]).toEqual([["join", "join"], 0, 1, 1]);
+    expect([w2.prompt.asked, w.deployment()?.bootstraps.length, w.deployment()?.list?.size]).toEqual([[], 1, 2]);
+
+    const w3 = new World();
+    w3.cf = Object.assign(w.cf, { fs: w3.fs });
+    w3.router = w.router;
+    await w3.init(["--recover"]);
+    expect(w3.prompt.asked).toEqual([NEITHER]);
     const d = w.deployment();
     expect(d?.bootstraps.at(-1)).toEqual({ laptop: expect.objectContaining({ name: "Owners-MacBook-Pro" }), recover: true, passkeys: "delete" });
-    expect(w2.keychain.get("device-token")).toBe(w.liveToken("laptop"));
+    expect(w3.keychain.get("device-token")).toBe(w.liveToken("laptop"));
     expect(w.worker().deploys, "the takeover puts this package's router there").toBe(2);
-    expect(w.cf.buckets.size).toBe(1);
+    expect([w.cf.buckets.size, d?.list?.size]).toEqual([1, 1]);
   });
 
   /** A router, another one's bucket that comes first in the account's list, and a second Mac that knows neither. */
@@ -764,14 +742,13 @@ describe("interrupted runs and recovery", () => {
     const honest = worker().bundle;
     const before = w.keychain.get("device-token");
     // Someone else changed the code. It carries the same version, so a plain run takes it for its own.
-    worker().bundle = `${honest}\n// names a passkey of someone else to every device`;
+    worker().bundle = `${honest}\n// reads what every device sends`;
 
     w.cf.failDeploys = 2; // setup tries an upload twice
     await expect(w.init(["--recover"])).rejects.toThrow();
     expect(w.deployment()?.bootstraps).toHaveLength(1);
     expect(w.keychain.get("device-token")).toBe(before);
 
-    // `lunafold keychain set device-token` makes this Mac trust the router's passkeys afresh.
     const running: (string | undefined)[] = [];
     const set = w.keychain.set.bind(w.keychain);
     w.keychain.set = (k, v) => {
@@ -793,7 +770,6 @@ describe("interrupted runs and recovery", () => {
     const w2 = new World();
     w2.cf = Object.assign(w.cf, { fs: w2.fs });
     w2.router = w.router;
-    w.router.onSetupCode = () => undefined;
     w.cf.buckets.set("lunafold-aaaaaa", { managed: false, customDomains: [] });
     await w2.init(["--recover"]);
     expect(w2.prompt.asked.filter((q) => /custom domain|Host name|address|Which bucket|Worker name/i.test(q))).toEqual([]);
@@ -960,10 +936,37 @@ describe("uninstall", () => {
     expect(out).toContain("security delete-generic-password -s lunafold -a device-token");
     expect(out).toContain("To delete the cloud side too, in your Cloudflare account Owner's Account (this deletes your synced files and history there):");
     // The person's own wrangler runs it, which can be signed in to another account.
-    expect(out).toContain(`  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${w.hub}\n`);
+    expect(out).toContain(`  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${w.hub}\n`);
     expect(out).toContain(`fly apps destroy ${w.flyApp().name}`);
     await w.uninstall(["--purge"]);
     expect([...w.fs.files.keys()].some((k) => k.startsWith(`${HOME}/.lunafold`))).toBe(false);
+  });
+
+  // Another machine's version took their place in the folder, and a text of a person is never deleted by itself.
+  it.each([
+    [1, "the file", "The file in ~/.lunafold/kept/files stays: another machine's version took its place, and the text may stand nowhere else. Look at it, then delete that folder by hand."],
+    [3, "the 3 files", "The 3 files in ~/.lunafold/kept/files stay: another machine's version took their place, and the text may stand nowhere else. Look at them, then delete that folder by hand."],
+  ])("--purge leaves the texts that a change replaced here, and says so before and after: %i", async (n, some, stays) => {
+    const w = new World();
+    await w.init();
+    const texts = Array.from({ length: n }, (_, i) => `${HOME}/.lunafold/kept/files/spc_1/2026-12-0${i + 1}/app/notes.md`);
+    for (const p of texts) w.fs.writeSync(p, "an evening's work");
+    w.fs.writeSync(`${HOME}/.lunafold/kept/other/a`, "Lunafold's own");
+    w.prompt.on(/^Remove /, true);
+    await w.uninstall();
+    expect(w.output()).toContain(`\`npx lunafold uninstall --purge\` removes it too, but not ${some} in ~/.lunafold/kept/files.`);
+    for (let run = 0; run < 2; run++) {
+      await w.uninstall(["--purge"]);
+      expect(w.prompt.asked.at(-1)).toContain(`and all of ~/.lunafold but ${some} in ~/.lunafold/kept/files? Your folder and your hub stay.`);
+      expect(w.output()).toContain(stays);
+      expect(w.output()).not.toContain("Removed ~/.lunafold.");
+      expect([...w.fs.files.keys()].filter((k) => k.startsWith(`${HOME}/.lunafold`))).toEqual(texts);
+      expect(texts.map((p) => w.fs.text(p))).toEqual(texts.map(() => "an evening's work"));
+    }
+    // By hand, as the line says: then nothing holds the folder.
+    for (const p of texts) w.fs.files.delete(p);
+    await w.uninstall(["--purge"]);
+    expect(w.fs.isDir(`${HOME}/.lunafold`)).toBe(false);
   });
 
   // data.md §5.1
@@ -1029,7 +1032,7 @@ describe("uninstall", () => {
       expect(w.worker().deploys).toBeGreaterThanOrEqual(deploys);
       await w.uninstall(args);
       expect(w.output()).toContain(
-        `The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`,
+        `The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${hub}\n`,
       );
       // The hub never heard of this computer.
       expect(w.output()).not.toMatch(/still lets|Remove the lunafold entries/);
@@ -1045,8 +1048,8 @@ describe("uninstall", () => {
       const { hub } = w;
       await w.uninstall(args);
       const out = w.output();
-      expect(out).toContain(`(this deletes your synced files and history there):\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} npx wrangler delete --name ${hub}\n`);
-      expect(out).toContain("Your hub still lets this Mac in. To end that, open your dashboard: Machines → ");
+      expect(out).toContain(`(this deletes your synced files and history there):\n${DELETES}\n  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} \\\n    npx wrangler delete --name ${hub}\n`);
+      expect(out).toContain("Your hub still lets this Mac in. To end that, run this on another computer of yours: `lunafold remove ");
       expect(out).toMatch(new RegExp(`Your account keeps its address ${w.cf.subdomain}\\.workers\\.dev\\. It is free\\.`));
       expect(out).not.toContain("was cut");
       expect(w.hooksUninstalled).toBe(1);
