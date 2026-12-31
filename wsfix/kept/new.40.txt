@@ -1,0 +1,46 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=441312779 breaks a promise:
+        - tok-3- was in the hub, nobody took it away, and it is gone there (it is at [])
+        The shortest list of steps that still fails:
+          1 srv move     ".gitignore" "play/deep/lib" #16
+          2 srv write    "play/deep/lib" "" #17
+          3 Ada write    "play/game/runs/r1/log.txt" "" #18
+          4 srv flush    "" "" #19
+          5 srv restart  "" "" #20
+          6 Bob flush    "" "" #21
+          7 srv use, cut "work/api/trees" "" #10
+          8 Ada move     "work/api-fix" "work/api/plugins/ext" #23
+          9 srv flush    "" "" #24
+         10 Bob move     "play/game" "runs/solo" #25
+         11 Ada move     "play/deep/tool" "play/deep/solo" #26
+         12 srv scan     "" "" #27
+         13 srv write    "work/api/plugins/b.txt" "" #28
+         14 srv write    "work/api/trees/in/first.txt" "" #29
+         15 srv apply    "" "" #37
+         16 srv move     "work/api" "work/runs" #38
+         17 srv feed     "" "" #39
+         18 srv flush    "" "" #40
+         19 srv write    "work/runs/trees/out/x.txt" "" #41
+         20 srv move     "work/runs" "work/api-fix" #42
+         21 srv room     "" "" #43
+         22 srv move     "work/api-fix/src/main.txt" "notes" #51
+         23 srv delete   "work/api-fix/plugins/b.txt" "" #52
+         24 srv scan     "" "" #53
+         25 srv write    "work/runs/plugins/ext/first.txt" "" #54
+         26 srv flush    "" "" #55
+         27 srv apply    "" "" #56
+         28 srv write    "notes" "" #57
+         29 Bob mkdir    "work/runs" "" #58
+         30 Ada flush    "" "" #59
+         31 srv flush    "" "" #60
+         32 srv move     ".gitignore" "work/tool" #61
+         33 srv use, cut "notes" "" #7
+         34 Bob clone    "solo" "play/deep/todo.txt" #63
+         35 Ada flush    "" "" #64
+         36 Ada restart  "" "" #72
+         37 srv commit   "work/api-fix/plugins/ext" "" #73
+         38 srv flush    "" "" #74
+         39 srv write    "work/runs/src/main.txt/b.txt" "" #75
+    used_storm_sync_test.go:63: 121 seeds from 441312664 on: 266 projects came by Use, 405 folders joined by themselves, 145 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (281.23s)
+FAIL

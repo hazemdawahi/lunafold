@@ -1,0 +1,18 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=922223334 breaks a promise:
+        - tok-42- was in the hub, nobody took it away, and it is gone there (it is at [])
+        The shortest list of steps that still fails:
+          1 srv use      "notes/more" "" #25
+          2 srv repo     "notes" "" #42
+          3 srv write    "solo/more/deep.txt" "" #43
+          4 srv flush    "" "" #63
+          5 Bob flush    "" "" #64
+          6 srv move     "notes" "solo" #65
+          7 srv scan     "" "" #66
+          8 srv repo     "play/deep/runs" "" #67
+          9 Ada worktree "play/game" "runs" #71
+         10 Ada restart  "" "" #72
+         11 srv write    "solo/notes/first.txt" "" #73
+    used_storm_sync_test.go:63: 40 seeds from 922223298 on: 95 projects came by Use, 107 folders joined by themselves, 49 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_0 (122.66s)
+FAIL

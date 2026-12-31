@@ -1,0 +1,54 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=504971566 breaks a promise:
+        - tok-3- was in the hub, nobody took it away, and it is gone there (it is at ["Srv:runs/extra/src/src/main.txt"])
+        The shortest list of steps that still fails:
+          1 Ada delete   "solo/vendor/lib" "" #14
+          2 Bob flush    "" "" #15
+          3 srv apply    "" "" #16
+          4 Bob move     "play/game" "runs/extra" #17
+          5 Ada delete   "work/todo.txt" "" #18
+          6 Ada write    "notes/more/a.txt" "" #19
+          7 Bob flush    "" "" #23
+          8 srv flush    "" "" #24
+          9 srv scan     "" "" #25
+         10 srv use, cut "play" "" #12
+         11 srv apply    "" "" #27
+         12 Ada apply    "" "" #28
+         13 srv delete   "new/c.txt" "" #32
+         14 Bob write    "notes/ideas.txt" "" #33
+         15 Ada apply    "" "" #34
+         16 srv delete   ".gitignore" "" #35
+         17 srv use      "work/lib" "" #36
+         18 Bob delete   "play" "" #37
+         19 Ada commit   "runs/extra" "" #38
+         20 Ada gc       "work/lib" "" #39
+         21 srv flush    "" "" #40
+         22 srv apply    "" "" #41
+         23 Ada flush    "" "" #42
+         24 srv delete   "new" "" #43
+         25 Ada delete   "notes/more/deep.txt" "" #44
+         26 srv move     "work/lib" "notes/more" #45
+         27 srv commit   "notes/more" "" #46
+         28 Ada write    "readme.txt" "" #47
+         29 srv room     "" "" #48
+         30 srv branch   "notes/more" "" #49
+         31 srv clone    "notes/more" "runs/extra/src" #50
+         32 srv write    "notes/more/new/c.txt" "" #51
+         33 srv use      "play" "" #52
+         34 Ada flush    "" "" #53
+         35 srv move     "notes/more/c46.txt" "play/deep/New" #54
+         36 srv use, cut "play/deep" "" #10
+         37 Bob flush    "" "" #63
+         38 srv scan     "" "" #64
+         39 Ada write    "work/runs/r1/log.txt" "" #65
+         40 Ada prune    "work/lib" "" #66
+         41 srv write    "notes/more/src/main.txt" "" #67
+         42 Ada write    "runs/new/c.txt" "" #68
+         43 srv gc       "notes/more" "" #69
+         44 srv move     "work/lib" "solo/vendor" #70
+         45 srv write    "notes/more/src/main.txt" "" #71
+         46 srv apply    "" "" #72
+         47 srv move     "notes/more" "work/lib/src/new" #73
+    used_storm_sync_test.go:63: 63 seeds from 504971506 on: 158 projects came by Use, 194 folders joined by themselves, 76 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (169.02s)
+FAIL

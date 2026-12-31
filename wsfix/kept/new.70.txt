@@ -1,0 +1,46 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=1034407143 breaks a promise:
+        - Srv does not have work/api/.git/worktrees/api-fix/gitdir, which the hub has
+        The shortest list of steps that still fails:
+          1 Ada flush    "" "" #19
+          2 srv feed     "" "" #20
+          3 srv use, cut "work/api/trees" "" #7
+          4 srv full     "" "" #22
+          5 srv flush    "" "" #23
+          6 srv use      "work" "" #24
+          7 srv lost     "" "" #25
+          8 Ada flush    "" "" #26
+          9 srv write    "work/api/src/runs/r1/log.txt" "" #27
+         10 srv delete   "work/api/plugins/ext/first.txt" "" #28
+         11 srv lost     "" "" #29
+         12 srv apply    "" "" #30
+         13 srv scan     "" "" #31
+         14 srv move     "work/api/plugins/ext" "solo/vendor/lib" #32
+         15 srv lost     "" "" #33
+         16 srv write    "work/api/trees/in/first.txt" "" #34
+         17 Ada move     "play/deep/tool" "runs" #35
+         18 Ada branch   "work/lib" "" #36
+         19 srv write    "work/api/first.txt" "" #37
+         20 srv apply    "" "" #38
+         21 srv mkdir    "Solo" "" #39
+         22 srv move     "solo/vendor/lib" "work/api/plugins/ext/src" #40
+         23 Bob restart  "" "" #41
+         24 srv commit   "work/api" "" #42
+         25 Ada write    "work/.lunafoldignore" "" #43
+         26 srv flush    "" "" #44
+         27 Bob move     "play/game/src" "todo.txt" #45
+         28 Bob gc       "work/api" "" #46
+         29 srv use      "work/api/src/runs" "" #54
+         30 srv write    "work/api-fix" "" #55
+         31 srv delete   "work" "" #56
+         32 srv mkdir    "notes/More" "" #57
+         33 srv move     "Solo (conflict from Srv 2026-12-30 061431)" "work/game" #58
+         34 srv write    ".gitignore/new/c.txt" "" #59
+         35 Bob write    "solo/vendor/new/c.txt" "" #60
+         36 srv move     "work/lib/src" "solo/vendor/lib" #75
+         37 srv move     "solo/vendor/lib/plugins/ext/src/src" "runs/game" #76
+         38 srv restart  "" "" #77
+         39 Ada flush    "" "" #78
+    used_storm_sync_test.go:63: 18 seeds from 1034407131 on: 41 projects came by Use, 54 folders joined by themselves, 20 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_2 (93.58s)
+FAIL

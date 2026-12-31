@@ -1,0 +1,16 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=495429414 breaks a promise:
+        - "work/lib/src" joined the server's list by itself, and the hub has it already
+        The shortest list of steps that still fails:
+          1 srv repo     "work/api" "" #42
+          2 srv use      "play/game/src" "" #44
+          3 srv move     "play/game" "work/lib/src" #50
+          4 Bob move     "work" "play/api" #56
+          5 Ada write    "work/lib/src/b.txt" "" #57
+          6 Bob scan     "" "" #66
+          7 Ada apply    "" "" #67
+          8 Ada delete   ".gitignore" "" #68
+          9 srv restart  "" "" #69
+    used_storm_sync_test.go:63: 63 seeds from 495429353 on: 135 projects came by Use, 203 folders joined by themselves, 63 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (168.55s)
+FAIL

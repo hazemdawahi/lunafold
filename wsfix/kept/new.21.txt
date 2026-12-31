@@ -1,0 +1,42 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=871884284 breaks a promise:
+        - Srv does not have work/api/plugins/ext/.git/info/refs, which the hub has
+        - Srv does not have work/api/plugins/ext/.git/packed-refs, which the hub has
+        - Srv does not have work/api/plugins/ext/.git/COMMIT_EDITMSG, which the hub has
+        The shortest list of steps that still fails:
+          1 srv use      "work" "" #17
+          2 Bob restart  "" "" #18
+          3 srv full     "" "" #19
+          4 srv move     "work/lib/src" "tool" #23
+          5 Ada branch   "work/lib" "" #24
+          6 Ada mkdir    "work/lib" "" #25
+          7 srv flush    "" "" #26
+          8 Bob flush    "" "" #27
+          9 srv gc       "work/api/plugins/ext" "" #28
+         10 Ada flush    "" "" #29
+         11 Ada flush    "" "" #30
+         12 Ada clone    "solo" "work/notes" #31
+         13 srv write    "work/api/b.txt" "" #32
+         14 Bob flush    "" "" #33
+         15 Ada move     "work/lib" "work/lib" #34
+         16 srv commit   "work/api/plugins/ext" "" #42
+         17 srv apply    "" "" #43
+         18 srv commit   "work/api/plugins/ext" "" #44
+         19 srv use      "work/lib" "" #45
+         20 Ada mkdir    "work/api/plugins/ext/solo" "" #46
+         21 srv flush    "" "" #47
+         22 srv flush    "" "" #48
+         23 srv delete   "work" "" #49
+         24 Ada gc       "work/api/plugins/ext" "" #50
+         25 Bob restart  "" "" #51
+         26 srv write    "runs/r1/log.txt" "" #52
+         27 Bob commit   "work/api/plugins/ext" "" #53
+         28 Ada delete   "work/api/plugins/ext" "" #54
+         29 Bob flush    "" "" #55
+         30 Bob mkdir    "play/game" "" #70
+         31 srv commit   "work/api/runs/R1" "" #71
+         32 srv flush    "" "" #72
+         33 srv restart  "" "" #73
+    used_storm_sync_test.go:63: 6 seeds from 871884283 on: 13 projects came by Use, 16 folders joined by themselves, 3 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_1 (67.89s)
+FAIL

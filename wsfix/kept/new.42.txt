@@ -1,0 +1,40 @@
+    used_storm_sync_test.go:78: LUNAFOLD_TEST_SEED=211880835 breaks a promise:
+        - the server sends runs with the list ["notes/more/extra" "todo.txt"]
+        - the server sends runs/runs with the list ["notes/more/extra" "todo.txt"]
+        - the server sends runs/runs/r1 with the list ["notes/more/extra" "todo.txt"]
+        The shortest list of steps that still fails:
+          1 srv apply    "" "" #13
+          2 Ada clone    "play/deep/tool" "play/game" #14
+          3 Bob flush    "" "" #15
+          4 srv repo     "notes/more/extra" "" #16
+          5 srv move     "notes/more/extra" "play/deep" #17
+          6 Bob delete   ".gitignore" "" #18
+          7 Bob scan     "" "" #19
+          8 srv move     "play/deep/first.txt" "notes/more" #29
+          9 Ada apply    "" "" #30
+         10 Bob prune    "play/game" "" #31
+         11 srv clone    "play/deep" "todo.txt" #39
+         12 srv cut      "" "" #4
+         13 srv write    "play/out/x.txt" "" #41
+         14 srv move     "notes/more" "runs/solo" #45
+         15 Bob write    "work/api/.gitignore" "" #46
+         16 Bob repo     "extra" "" #47
+         17 Bob repo     "play/game" "" #48
+         18 srv delete   "runs/solo" "" #49
+         19 srv delete   "play/deep/c21.txt" "" #50
+         20 Ada flush    "" "" #51
+         21 Ada flush    "" "" #52
+         22 srv gc       "todo.txt" "" #53
+         23 Ada mkdir    "notes" "" #54
+         24 srv full     "" "" #55
+         25 srv write    "runs/runs/r1/log.txt" "" #56
+         26 srv write    "notes/more/extra/a.txt" "" #57
+         27 srv use      "play/deep/tool" "" #58
+         28 Bob write    "work/api/.gitignore" "" #59
+         29 Ada flush    "" "" #63
+         30 srv move     "runs/runs/r1/log.txt" "play/todo.txt" #64
+         31 srv write    "play/runs/r1/log.txt" "" #65
+    used_storm_sync_test.go:63: 113 seeds from 211880726 on: 256 projects came by Use, 374 folders joined by themselves, 123 stayed on the server
+--- FAIL: TestServerProjectsStorm (0.00s)
+    --- FAIL: TestServerProjectsStorm/part_3 (262.17s)
+FAIL

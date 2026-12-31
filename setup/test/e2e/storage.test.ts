@@ -251,8 +251,12 @@ describe("a hub that keeps its files itself", () => {
     const b = another(a);
     await b.init(args);
     const before = a.cf.holds();
-    for (const again of [[], args]) expect(await stopOf(back(a).init(again))).toMatchObject({ code: "hub_exists" });
+    // A run that says how a new hub is to be stops. A plain one joins the hub that is there, and makes nothing.
+    for (const again of [["--plan", "free"], args].filter((x) => x.length > 0)) expect(await stopOf(back(a).init(again))).toMatchObject({ code: "hub_exists" });
     expect(a.cf.holds()).toEqual(before);
+    if (args.length === 0) await back(a).init();
+    expect(a.state().joined !== undefined).toBe(args.length === 0);
+    expect([a.cf.workers.size, a.cf.buckets.size]).toEqual([1, 0]);
     expect(b.deployment()?.bootstraps).toHaveLength(1);
   });
 
@@ -264,7 +268,7 @@ describe("a hub that keeps its files itself", () => {
     expect(await stopOf(w.init(["--worker-name", "notes"]))).toMatchObject({ code: "hub_exists" });
     await w.init(["--recover"]);
     expect([w.hub, has(w), record(w), finds(w)]).toEqual(["notes", OWN, { storage: "do", own: true, bucket: undefined }, true]);
-    expect([w.deployment()?.bootstraps.length, w.deployment()?.passkeys.length, w.keychain.get("device-token")]).toEqual([1, 1, w.liveToken("laptop")]);
+    expect([w.deployment()?.bootstraps.length, w.deployment()?.list?.size, w.keychain.get("device-token")]).toEqual([1, 1, w.liveToken("laptop")]);
     const { deploys } = w.worker();
     await w.init();
     expect(w.worker().deploys).toBe(deploys);
@@ -304,7 +308,7 @@ describe("a hub that keeps its files itself", () => {
   it("and after this computer lost its record", async () => {
     const w = await ownHub();
     w.fs.files.delete(STATE);
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_exists" });
+    expect(await stopOf(w.init(["--plan", "free"]))).toMatchObject({ code: "hub_exists" });
     await w.init(["--recover"]);
     expect([has(w), w.cf.buckets.size, finds(w)]).toEqual([OWN, 0, true]);
   });
@@ -521,19 +525,6 @@ describe("Add storage", () => {
     expect(w.cf.holds()).toEqual(updated);
   });
 
-  it("is a stop on a computer that only joined the hub: it has nothing of the account", async () => {
-    const w = await ownHub();
-    write(w, { ...w.state(), joined: { plan: "free", place: null } });
-    const before = w.cf.holds();
-    expect(await stopOf(w.init(R2))).toEqual({
-      code: "hub_elsewhere",
-      what: "This computer joined its hub, so it does not change what is in the Cloudflare account.",
-      why: undefined,
-      fix: "run it on the computer that made the hub.",
-    });
-    expect([w.cf.holds(), w.cf.logins]).toEqual([before, 1]);
-  });
-
   it("nor over a hub of a later version that keeps its files where this one does not know", async () => {
     const w = await ownHub();
     const before = w.cf.holds();
@@ -642,7 +633,7 @@ describe("two computers", () => {
     await b.init();
     const own = [...a.cf.buckets.keys()].find((name) => name !== left) as string;
     expect(has(b).bucket).toBe(own);
-    expect(await stopOf(back(a).init())).toMatchObject({ code: "hub_exists" });
+    expect(await stopOf(back(a).init(["--plan", "free"]))).toMatchObject({ code: "hub_exists" });
     expect(has(b).bucket).toBe(own);
     await another(a).init(["--recover"]);
     expect([has(b).bucket, finds(b)]).toEqual([own, true]);
@@ -662,8 +653,8 @@ describe("two computers", () => {
       const { bucket } = has(b);
       expect(bucket).toBeDefined();
       expect(back(a).state()).toEqual(recordOfA);
-      // The takeover ended the token of the first computer: only its own takeover goes on.
-      expect(await stopOf(a.init())).toMatchObject({ code: "hub_refuses" });
+      // The takeover ended the token of the first computer.
+      expect(a.keychain.get("device-token")).not.toBe(b.liveToken("laptop"));
       a.keychain.set("device-token", b.keychain.get("device-token") as string); // or it is signed in again
       a.publish("1.2.4");
       await a.init();

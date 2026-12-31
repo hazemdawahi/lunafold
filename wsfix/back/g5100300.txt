@@ -1,0 +1,3 @@
+LUNAFOLD_TEST_SEED=5100300 x
+  1 srv worktree "play/game" "tool" #35
+  2 Bob move     "work/api-fix" "tool" #42
