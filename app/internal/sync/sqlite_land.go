@@ -94,6 +94,7 @@ type dbSet struct {
 	w      *applyItem // wal, when it has rows and belongs to x (pair)
 	asked  bool       // wal did not come along: pair asked for it
 	ready  bool       // it takes its place after the downloads (place)
+	plain  bool       // it is no database and only named like one (pairSigned)
 
 	// What stands here (whose): whether it is a database, both files, whether they have the content that comes, and the paths that
 	// become a conflict copy first, since no other device has what is in them.
@@ -126,6 +127,17 @@ func (s *dbSet) loads() []*dlJob {
 func (s *dbSet) failed(err error) (jobs []*dlJob) {
 	s.each(func(it applyItem) { jobs = append(jobs, &dlJob{it: it, err: err}) })
 	return jobs
+}
+
+// both: neither writer saw the version of the other, so what is here becomes a conflict copy although it did not change.
+func (s *dbSet) both() bool { return s.x != nil && s.x.both || s.wal != nil && s.wal.both }
+
+// was is the version that is here then.
+func (s *dbSet) was() known {
+	if s.x.was.is() || s.wal == nil {
+		return s.x.was
+	}
+	return s.wal.was
 }
 
 // empty reports whether a database without any row comes: SQLite leaves such a file when a program only looks for one.
@@ -187,7 +199,7 @@ func (e *engine) takeSets(deletes, files []applyItem) (_, _ []applyItem, sets []
 	})
 	deletes = take(deletes, func(it applyItem) bool {
 		db, part := dbOf(it.path)
-		if part != dbWal || at[db] == nil && !e.comesLater(db) {
+		if part != dbWal || at[db] == nil && !e.comesLater(db) && !(e.signs() && e.isDB(db)) {
 			return false
 		}
 		set(db).wal = &it
@@ -207,7 +219,7 @@ func (e *engine) mayHaveWal(it applyItem) bool {
 		return false
 	}
 	w, err := e.fs.lstat(walOf(e.localPath(it.path)))
-	return it.refetch || err != nil || filled(w)
+	return it.refetch || err != nil || filled(w) || e.noted[wal] // one that was not used
 }
 
 // comesLater reports whether a version of p waits here, or is asked for in the next round.
@@ -255,7 +267,7 @@ func (e *engine) landSets(ctx context.Context, sets []*dbSet) (files []applyItem
 	for _, it := range rest {
 		if it.op != contract.OpDelete {
 			files = append(files, it)
-		} else if derr := e.applyDelete(ctx, it); derr != nil {
+		} else if derr := e.applyDelete(ctx, it, false); derr != nil {
 			err = cmp.Or(err, derr)
 		}
 	}
@@ -282,7 +294,17 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 		e.deferItem(*it)
 		return nil, nil
 	case it.op == contract.OpDelete:
-		if err := e.applyDelete(ctx, *it); err != nil {
+		if w, err := e.fs.lstat(walOf(e.localPath(db))); e.signs() && e.isDB(db) && (err != nil || filled(w)) {
+			if whole, err := e.pair(ctx, s); err != nil {
+				return s.failed(err), nil
+			} else if !whole {
+				return nil, nil
+			}
+			if s.x != nil && e.syncedSet(db) {
+				break // the database stays, and its -wal is kept before it goes (place)
+			}
+		}
+		if err := e.applyDelete(ctx, *it, false); err != nil {
 			return s.failed(err), nil
 		}
 		return nil, nil
@@ -301,6 +323,8 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 	}
 	if whole, err := e.pair(ctx, s); err != nil {
 		return s.failed(err), nil
+	} else if s.plain {
+		return nil, s.ordinary()
 	} else if !whole {
 		return nil, nil
 	}
@@ -320,8 +344,9 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 		return e.inPlace(s, e.localPath(db)), nil // all of it is here
 	}
 	beside := func(it applyItem) *dlJob {
-		it.path = joinPath(parentOf(e.localPath(db)), tempName())
-		return &dlJob{it: it, name: it.path}
+		from := e.localPath(it.path)
+		it.path = joinPath(parentOf(from), tempName())
+		return &dlJob{it: it, name: it.path, from: from}
 	}
 	if !s.same {
 		s.load = beside(*s.x)
@@ -335,6 +360,9 @@ func (e *engine) landSet(ctx context.Context, s *dbSet) (jobs []*dlJob, files []
 // pair asks the router for the half that did not come along, and tells whether the -wal belongs to x (walFits). false: both are
 // asked for again, or wait.
 func (e *engine) pair(ctx context.Context, s *dbSet) (whole bool, err error) {
+	if e.signs() && !(s.x != nil && s.x.trusted || s.wal != nil && s.wal.trusted) { // what the person took over goes by its versions
+		return e.pairSigned(ctx, s)
+	}
 	db, wal := s.db, walOf(s.db)
 	r, rw := e.recs[db], e.recs[wal]
 	ask := func(p string) (*applyItem, error) {
@@ -450,6 +478,7 @@ func (e *engine) leaveWal(s *dbSet) {
 	wal := walOf(s.db)
 	if s.wal.op == contract.OpDelete {
 		e.delRec(wal)
+		e.took(*s.wal)
 		return
 	}
 	n := &record{}
@@ -482,10 +511,13 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 	if !s.here && s.wal == nil && curW.Kind == kindNone {
 		return s.ordinary(), false // one file
 	}
-	if x.refetch && r.observed() && r.Version == x.entry.Version && cur.Kind == kindFile && (s.w == nil && !rw.observed() ||
+	if x.refetch && r.observed() && r.Version == x.entry.Version && !s.both() && (!e.signs() || r.ContentID == x.entry.ContentID) && cur.Kind == kindFile && (s.w == nil && !rw.observed() ||
 		s.w != nil && rw.observed() && rw.Version == s.w.entry.Version && (filled(curW) || !e.asSynced(db, cur, r))) {
 		if s.wal != nil && s.w == nil {
 			e.leaveWal(s)
+		}
+		if e.took(x); s.w != nil { // the same version can be signed again
+			e.took(*s.w)
 		}
 		e.dbWent(db) // nothing new: what is here is this version, or a change of it that goes up
 		return nil, false
@@ -498,6 +530,9 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 		s.same, id = e.localMatches(name, cur, x.entry)
 		clean = s.same || r.observed() && r.Kind == contract.EntryFile && id != "" && id == r.ContentID ||
 			x.initial && cur.Size == 0 && !filled(curW)
+	}
+	if s.both() && cur.Kind != kindNone && !s.same {
+		clean = false
 	}
 	if s.same && !s.here {
 		return s.ordinary(), false
@@ -515,6 +550,10 @@ func (e *engine) whose(s *dbSet) (files []applyItem, ready bool) {
 	}
 	if inGit(db) {
 		return nil, x.force || clean && cleanW
+	}
+	if s.here && x.know && s.same && s.wal == nil && !cleanW {
+		e.ownStays(s) // the same database, and rows of this device that the router does not have: they go up again
+		return nil, false
 	}
 	if s.here && (!clean || !cleanW) && e.keepsName(s) {
 		s.stays, s.same, s.sameW = true, false, false
@@ -623,6 +662,16 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 		}
 		return e.notPlaced(s, err), nil
 	}
+	leaves := e.signs() && s.same && s.w == nil && filled(s.curW) // the database stays, and what is in the -wal can be nowhere else
+	if len(s.copies) == 0 && (s.x.keep || s.wal != nil && s.wal.keep || leaves) {
+		if err := e.keepFirst(name, walOf(name)); err != nil {
+			return failed(err)
+		}
+	}
+	if r, rw := e.recs[db], e.recs[wal]; s.both() && e.asSynced(db, s.cur, r) && (!filled(s.curW) || e.asSynced(wal, s.curW, rw)) {
+		e.copyOf = s.was()
+		defer func() { e.copyOf = known{} }()
+	}
 	for _, p := range s.copies {
 		if _, err := e.conflictCopyLocal(p); err != nil {
 			return failed(err)
@@ -669,6 +718,7 @@ func (e *engine) place(ctx context.Context, s *dbSet) (jobs []*dlJob, files []ap
 	}
 	if late != nil {
 		// A program opened x in this moment, and has it without these rows: what it writes is a change on half of this version (wholeSet).
+		delete(e.passed, late.entry.Signed) // the rows are to come: with K of them here they would not land any more
 		e.leaveWal(s)
 		s.w, s.wal = nil, nil
 	}
@@ -977,10 +1027,14 @@ func (e *engine) copyName(db, device string) string {
 			return e.recs[q] != nil || st.Kind != kindNone
 		})
 	}
-	cp := conflictPath(db, device, e.s.id.now(), taken)
+	at := e.s.id.now()
+	if e.copyOf.is() { // a version that other machines have too: they give it the same name
+		device, at = e.listName(e.copyOf.By), time.UnixMilli(e.copyOf.Stamp)
+	}
+	cp := conflictPath(db, device, at, taken)
 	if len(baseOf(cp))+len(dbSuffixes[dbJournal]) > contract.SegmentMaxBytes { // room for SQLite's endings
 		stem, ext := splitExt(baseOf(db))
-		cp = conflictPath(joinPath(parentOf(db), truncateUTF8(stem, contract.SegmentMaxBytes/3)+ext), device, e.s.id.now(), taken)
+		cp = conflictPath(joinPath(parentOf(db), truncateUTF8(stem, contract.SegmentMaxBytes/3)+ext), device, at, taken)
 	}
 	return cp
 }
@@ -997,7 +1051,7 @@ func (e *engine) oldWals(out *scanOut) (deletes []change) {
 			continue
 		}
 		r, x := e.recs[db], out.items[db]
-		if !r.observed() || !r.remote() || r.Version == rw.Version || x == nil || x.unstable || !unchanged(x.st, r.Local) ||
+		if !r.observed() || !r.remote() || !e.signs() && r.Version == rw.Version || x == nil || x.unstable || !unchanged(x.st, r.Local) ||
 			out.items[p] != nil || out.big[p] != nil || out.excludedAt(p) || !out.covers(p) || !e.isDB(db) || e.dbComes(db) {
 			continue
 		}
@@ -1005,7 +1059,12 @@ func (e *engine) oldWals(out *scanOut) (deletes []change) {
 			continue
 		}
 		if rw.Size > 0 {
-			fits, newer, err := e.walFits(e.runCtx, db, r.Version, r.ContentID, rw.Version)
+			fits, newer, err := false, false, error(nil)
+			if e.signs() {
+				fits, newer, err = e.walBelongs(db)
+			} else {
+				fits, newer, err = e.walFits(e.runCtx, db, r.Version, r.ContentID, rw.Version)
+			}
 			if err != nil {
 				e.retryLater(p)
 			} else if fits || newer {
@@ -1014,6 +1073,9 @@ func (e *engine) oldWals(out *scanOut) (deletes []change) {
 			if err != nil || fits || newer {
 				continue
 			}
+		}
+		if e.signs() {
+			continue // its writer deletes it with the next version of the database, and nobody else says that it is an old one (state.md §18.11)
 		}
 		c := deleteChange(p, rw, gitUploadPhase(p))
 		c.counted = 0 // nobody lost it
