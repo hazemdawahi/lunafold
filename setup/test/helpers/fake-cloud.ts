@@ -347,6 +347,8 @@ export interface FakeDevice {
   kind: "laptop" | "machine";
   name: string;
   primary: boolean;
+  /** One more computer: its program says hello too. */
+  joined?: true;
   /** null after a recovery until the device is re-tokened (auth.md §6). */
   token: string | null;
   revoked: boolean;
@@ -370,6 +372,8 @@ export interface FakeDeployment {
   /** Stays when the name changes. */
   spaceDavName: string;
   bootstraps: BootstrapRequest[];
+  /** The machines of its newest list (contracts/trust.md §3); absent before the first one. */
+  list?: Set<string>;
   /** The bucket that its files are in or went to by its own record (state.md §2.4); absent: they are in its own storage. */
   bucket?: string;
 }
@@ -416,6 +420,8 @@ export class FakeRouter {
   machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
   stopMachineError: ApiError | null = null;
+  /** It has a list of machines and gives no enrollment code any more. */
+  noCodes = false;
   /** Every route that has no fake of its own (`RouterClient.call`). */
   onCall: (c: { url: string; method: string; path: string; token: string | null; body: unknown }) => unknown = (c) => {
     throw new Error(`fake hub: ${c.method} ${c.path} has no answer`);
@@ -487,7 +493,7 @@ export class FakeRouter {
     };
     const view = (e: FakeDevice): Device => ({
       deviceId: e.deviceId, kind: e.kind, name: e.name, primary: e.primary, createdAt: 0, lastSeenAt: null,
-      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      presence: e.kind === "laptop" && (e.primary || e.joined === true) && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
       ...(e.addedVia && { addedVia: e.addedVia }),
     });
     const bundleVersion = () => /\/\/ router (\S+)/.exec(dep().w.bundle ?? "")?.[1] ?? "0.0.0-dev";
@@ -564,6 +570,7 @@ export class FakeRouter {
         if (req.recover) {
           if (d === undefined) throw routerErr(409, "invalid_state", { state: "not_bootstrapped" });
           if (d.usedHashes.has(hash)) throw routerErr(401, "code_invalid");
+          if (req.passkeys === "none" && d.list !== undefined) throw routerErr(409, "invalid_state", { state: "listed" });
           if (req.passkeys === "none" && d.passkeys.length > 0) throw routerErr(409, "invalid_state", { state: "passkey_exists" });
         } else if (d !== undefined) {
           throw routerErr(409, "already_bootstrapped");
@@ -638,6 +645,7 @@ export class FakeRouter {
       createEnrollmentCode: async (token, req) => {
         const { name = "", deviceId } = req as { name?: string; deviceId?: string };
         const d = admin(token);
+        if (this.noCodes) throw routerErr(403, "forbidden", { reason: "list" });
         const servers = serversOf(d);
         const its = deviceId === undefined && servers.length === 1 ? servers[0]?.deviceId : deviceId;
         const reason = its !== undefined && !servers.some((s) => s.deviceId === its) ? "unknown" : its === undefined && servers.length > 0 ? "required" : null;
