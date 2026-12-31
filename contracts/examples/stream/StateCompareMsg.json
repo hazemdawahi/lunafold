@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "state.compare",
+  "id": "r01m9zkryy0ys2p98t5whwhykhk",
+  "ts": 1798603605000,
+  "spaceId": "spc_01m9zkryy0ys2p98t5whwhykhk",
+  "ask": "q7mXv0yJb2n4T8sLwE1cRg",
+  "after": "work/shop/a.txt"
+}

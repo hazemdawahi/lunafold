@@ -64,10 +64,10 @@ func TestNewServerCode(t *testing.T) {
 		}
 	})
 	ctx, name, address := context.Background(), "build-box", "root@build-box.example.com"
-	if got, err := c.NewServerCode(ctx, name, address); err != nil || !reflect.DeepEqual(got, want) || asked.Load() != 2 {
+	if got, err := c.NewServerCode(ctx, name, address, true); err != nil || !reflect.DeepEqual(got, want) || asked.Load() != 2 {
 		t.Fatalf("%+v, %v, %d requests", got, err, asked.Load())
 	}
-	if _, err := c.NewServerCode(ctx, name, address); err == nil || strings.Contains(err.Error(), "something else") {
+	if _, err := c.NewServerCode(ctx, name, address, true); err == nil || strings.Contains(err.Error(), "something else") {
 		t.Fatalf("no code: %v", err)
 	}
 }
@@ -168,5 +168,17 @@ func TestAddCallsDoNotWaitForHours(t *testing.T) {
 		if tc.asked == 1 && slept != 0 || tc.asked == 2 && slept < tc.wait {
 			t.Fatalf("%v: slept %v", tc.wait, slept)
 		}
+	}
+}
+
+func TestWholeFolder(t *testing.T) {
+	c, asked := addServer(t, "POST /v1/devices/dev_1/whole-folder", "Bearer "+fakeDeviceToken, "", func(n int32, w http.ResponseWriter) {
+		if n == 1 {
+			panic(http.ErrAbortHandler) // the answer gets lost, and a yes said twice changes nothing
+		}
+		w.WriteHeader(204)
+	})
+	if err := c.WholeFolder(context.Background(), "dev_1"); err != nil || asked.Load() != 2 {
+		t.Fatalf("%v, %d requests", err, asked.Load())
 	}
 }
