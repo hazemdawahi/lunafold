@@ -50,6 +50,9 @@ type JoinOpenResponse struct {
 	// Host is the router's own, which the owner's passkey signs for.
 	Host      string `json:"host"`
 	ExpiresAt int64  `json:"expiresAt"`
+	// DeploymentID and DeviceID, the id that a list will name, are there with a list of machines (trust.md §15.1).
+	DeploymentID string `json:"deploymentId,omitempty"`
+	DeviceID     string `json:"deviceId,omitempty"`
 }
 
 // JoinWaitState is how a request stands for the computer that asked.

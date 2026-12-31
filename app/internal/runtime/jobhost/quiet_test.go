@@ -38,7 +38,10 @@ func newTold(now time.Time) *told {
 	h := &told{clock: fakes.NewClock(now), home: []contract.LocalSpace{{SpaceID: "spc_01a", Path: full("/work/a")}}}
 	h.store = fakes.NewJobStore(h.clock.Now)
 	h.Host = New(Options{Store: h.store, Clock: h.clock, Spaces: func() []contract.LocalSpace { return h.home }, Send: func() { h.sends++ },
-		Tell: func(_ context.Context, m *contract.JobEndedMsg) error { h.ends = append(h.ends, m); return nil }})
+		Tell: func(_ context.Context, m *contract.JobEndedSignedMsg) error {
+			h.ends = append(h.ends, endOf(nil, m))
+			return nil
+		}, Book: machines.Book(devHere)})
 	return h
 }
 
@@ -68,6 +71,9 @@ func ask[T any](t testing.TB, h *Host, msg contract.Message) (T, error) {
 	if err != nil {
 		var none T
 		return none, err
+	}
+	if a, ok := answer.(contract.SignedAnswer); ok {
+		return resultOf[T](t, a)
 	}
 	return *answer.(*T), nil
 }
@@ -181,11 +187,12 @@ func TestWhatTheListTakesAlong(t *testing.T) {
 
 // A job whose time is over and that still runs: the answer says so.
 func TestAStopThatEndsNothing(t *testing.T) {
+	id := contract.NewID(contract.IDPrefixJob, time.Now())
 	h := newTold(time.Now())
-	h.store.Put(running("job_01a", h.clock.Now()))
+	h.store.Put(running(id, h.clock.Now()))
 	h.Store = stubborn{h.store}
 	h.look(t)
-	got, err := ask[contract.JobStopResult](t, h.Host, &contract.JobStopMsg{JobID: "job_01a", For: contract.JobForOwner})
+	got, err := ask[contract.JobStopResult](t, h.Host, stopOf(t, id, devAir))
 	if err != nil || got.Job.EndedAt != nil || got.Job.StoppedBy != contract.JobStopperOwner {
 		t.Errorf("%+v, %v", got, err)
 	}

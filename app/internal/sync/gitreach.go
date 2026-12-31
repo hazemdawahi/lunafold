@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -54,7 +55,7 @@ func (l ledTo) sameAs(was ledTo) bool {
 	return l.mark != "" && l.mark == was.mark && l.waits == was.waits
 }
 
-// objectFile says which repository has p among its objects, a .git or that of a submodule inside one (modules/<name>), and in which file:
+// objectFile says which repository has p among its objects, a .git or that of a submodule inside one (inSubmodule), and in which file:
 // a loose object is one of its own, and all files of a pack share a name without the ending. Both are "" for any other path.
 func objectFile(p string) (repo, file string) {
 	repo, name := objectsOf(p)
@@ -79,7 +80,7 @@ func objectsOf(p string) (repo, name string) {
 		return "", ""
 	}
 	repo = p[:i]
-	if _, inner, ok := gitDirOf(repo); !ok || inner != "" && !strings.HasPrefix(inner, "modules/") {
+	if _, inner, ok := gitDirOf(repo); !ok || inner != "" && !inSubmodule(inner) {
 		return "", ""
 	}
 	return repo, strings.TrimSuffix((p + "/")[i+len(objects):], "/")
@@ -132,10 +133,104 @@ func (e *engine) objectsLedTo(ctx context.Context, it applyItem) (ledTo, error) 
 		} else {
 			led.files = files
 			e.gitLooks[repo] = led
+			e.zz("LOOK goes %d, needed %d, waits %v, what names commits moved under it: %v", len(led.goes), len(led.files), led.waits, e.gitMark(repo) != led.mark)
 		}
 	}
 	e.gitLed[repo] = led
+	for p, r := range e.recs {
+		if r.Alone && led.stays(p) { // something needs it by now, and nobody else has it
+			e.delRec(p)
+			e.markDirty(p)
+		}
+	}
 	return led, nil
+}
+
+// usedAgain sends the objects that this device alone still has (record.Alone) once more, when something that git made or moved here since the last
+// look leads to them: the text of a stash that a server dropped, say, which somebody commits here after all. git finds the file of such an object and
+// writes none anew, so no look would ever see a change, and the commit would lack it on every other device (D-1670). They go in front of what names
+// them.
+func (e *engine) usedAgain(out *scanOut) {
+	alone := map[string]map[string]bool{} // by repository
+	for p, r := range e.recs {
+		if !r.Alone || !holdsObjects(p) {
+			continue
+		}
+		repo, f := objectFile(p)
+		if alone[repo] == nil {
+			alone[repo] = map[string]bool{}
+		}
+		alone[repo][f] = true
+	}
+	if len(alone) == 0 {
+		return
+	}
+	from := map[string][]string{}
+	for p, it := range out.items {
+		if r := e.recs[p]; it.unstable || it.st.Kind != kindFile || !inGit(p) || r.observed() && unchanged(it.st, r.Local) {
+			continue
+		}
+		repo, f := objectFile(p)
+		if f == "" {
+			repo = e.repoIn(p)
+		}
+		if alone[repo] != nil && (f == p || f == "" && e.namesObjects(repo, p)) { // what git packs or fetches is whole without them
+			from[repo] = append(from[repo], p)
+		}
+	}
+	for repo, files := range from {
+		led := ledTo{goes: alone[repo]}
+		var err error
+		if led.files, err = lookTwice(func() (map[string]bool, error) { return e.newLeadsTo(repo, led.goes, files) }); err != nil {
+			e.log.Warn("what leads to the objects that are on this device alone cannot be read, so all of them go up again", "path", repo, "err", err)
+			led.all = true
+		}
+		for p, r := range e.recs {
+			if !r.Alone || !led.stays(p) {
+				continue
+			}
+			e.delRec(p)
+			d, st, err := e.hashFile(e.localPath(p))
+			if err != nil {
+				e.markDirty(p) // the next look takes it along, or finds it gone
+				continue
+			}
+			out.items[p] = &localItem{path: p, name: e.localPath(p), st: st, digest: &d}
+		}
+	}
+}
+
+// newLeadsTo is ledTo.files for goes, as far as the files from of a look lead there: through the objects among them, and through those that go. Every
+// other object went up after all that it names.
+func (e *engine) newLeadsTo(repo string, goes map[string]bool, from []string) (map[string]bool, error) {
+	w, err := e.walkGit(repo, goes)
+	defer w.close()
+	if err != nil {
+		return nil, err
+	}
+	if w.left = w.uncovered(); w.left == 0 {
+		return w.needed, nil
+	}
+	made := map[string]bool{}
+	for _, p := range from {
+		if _, f := objectFile(p); f != "" {
+			made[p] = true
+		}
+	}
+	w.through = func(file string) bool { return made[file] || goes[file] }
+	for _, p := range from {
+		if made[p] {
+			w.meet(looseID(p), false)
+			continue
+		}
+		name := strings.TrimPrefix(p, repo+"/")
+		data, err := w.read(name)
+		if err != nil {
+			return nil, err
+		}
+		w.names(name, data)
+	}
+	return w.needed, w.run(context.Background())
 }
 
 // whatGoes lists the objects of repo that another device's deletes take away here. When the repository goes as a whole, that is for
@@ -152,6 +247,11 @@ func (e *engine) whatGoes(repo string) (led ledTo) {
 	}
 	for p := range e.gitGoes {
 		note(p)
+	}
+	for p, r := range e.recs {
+		if r.Alone { // what else is only in it is not at the hub either
+			note(p)
+		}
 	}
 	for p, it := range e.deferred {
 		if it.op == contract.OpDelete {
@@ -271,7 +371,7 @@ func (e *engine) goneHere(repo string) (files []string) {
 func (e *engine) soonBack() (n int) {
 	for _, m := range e.gitMissing {
 		for p, goes := range m.files {
-			if !goes && e.urgentLater[p] {
+			if !goes && (e.urgentLater[p] || e.stand.later[p]) {
 				n++
 			}
 		}
@@ -368,11 +468,12 @@ func (e *engine) objectFate(ctx context.Context, repo string) (fate, error) {
 	if !e.isRepo(repo) {
 		return fateSend, nil // the repository went too
 	}
-	if e.indexLocked(repo) || e.refsWait(repo) || e.unsettled(repo) {
+	if e.indexLocked(repo) || e.refsWait(repo) || e.unsettled(repo) || e.pathWaits(repo, false) {
 		return fateWait, nil
 	}
 	if p := e.gitAwaits[repo]; p != "" {
-		if _, comes := e.refetch[p]; comes || e.deferred[p].path != "" {
+		_, comes := e.refetch[p]
+		if it := e.deferred[p]; comes || it.path != "" && it.op != contract.OpDelete { // a delete can wait for what is decided here
 			return fateWait, nil
 		}
 		delete(e.gitAwaits, repo)
@@ -395,21 +496,36 @@ func (e *engine) objectFate(ctx context.Context, repo string) (fate, error) {
 	return f, nil
 }
 
-// refsWait reports whether a file of repo that names commits changed here and did not go up.
+// refsWait reports whether a file of repo that names commits changed here and did not go up, also a ref that git packed since the last look.
 func (e *engine) refsWait(repo string) bool {
+	packed := joinPath(repo, "packed-refs") // asked below: it can wait for a branch that waits for a delete here
 	waits := func(p string) bool {
 		_, inner, _ := gitDirOf(p)
-		return namesCommit(inner) && e.repoIn(p) == repo
+		return p != packed && namesCommit(inner) && e.repoIn(p) == repo
 	}
-	for p := range e.left {
-		if waits(p) {
-			return true
+	for _, paths := range []map[string]bool{e.left, e.urgent, e.urgentLater} {
+		for p := range paths {
+			if waits(p) {
+				return true
+			}
 		}
 	}
-	return slices.ContainsFunc(e.pending, func(c change) bool { return waits(c.path) })
+	if slices.ContainsFunc(e.pending, func(c change) bool { return waits(c.path) }) {
+		return true
+	}
+	f, err := e.packedRefs(repo)
+	if r := e.recs[packed]; err == nil && r != nil && r.ContentID == f.contentID {
+		return false
+	}
+	if alone, _ := e.packedAlone(repo, f, nil); err != nil || alone {
+		e.retryLater(packed)
+		return true
+	}
+	return false
 }
 
-// refsComing are the files of repo that name objects, and that the router has in a version which waits here: for git's lock, or for room.
+// refsComing are the files of repo that name objects, and that the router has in a version which waits here: for git's lock, for room, or
+// for the owner's yes.
 func (e *engine) refsComing(ctx context.Context, repo string) (map[string][]byte, error) {
 	come := map[string][]byte{}
 	take := func(p string, en *contract.Entry) (err error) {
@@ -439,7 +555,20 @@ func (e *engine) refsComing(ctx context.Context, repo string) (map[string][]byte
 			return nil, err
 		}
 	}
-	return come, nil
+	for p, r := range e.meta.Reviews {
+		if r.Kind == reviewProtected && r.Entry != nil {
+			if err := take(p, r.Entry); err != nil {
+				return nil, err
+			}
+		}
+	}
+	wait, err := e.notesWait(repo)
+	for _, p := range wait {
+		if err := take(p, nil); err != nil {
+			return nil, err
+		}
+	}
+	return come, err
 }
 
 // leadsBack is objectFate as far as the walk tells: come are the files that wait (refsComing).
@@ -463,7 +592,9 @@ func (e *engine) leadsBack(ctx context.Context, repo string, come map[string][]b
 	if len(loose) == 0 && !pack {
 		return fateSend, nil
 	}
-	others, back := w.otherPack(gone), false
+	others, unread := w.otherPack(gone)
+	pack = pack || unread
+	back := false
 	for _, refs := range []bool{true, false} { // a log or an index may name what is nowhere, and a partial clone lacks what it did not need
 		some := pack && refs && !w.partial()
 		w.lacks = func(id string, blob bool) {
@@ -509,24 +640,28 @@ func (e *engine) leadsBack(ctx context.Context, repo string, come map[string][]b
 	return fateSend, nil
 }
 
-// otherPack is a pack that the router has and that is not here, though git here did not delete it (gone); "" for none. Nobody knows what is
-// in that one.
-func (w *gitWalk) otherPack(gone map[string]bool) string {
-	is := func(p string) bool {
-		in, _ := objectFile(p)
-		return in == w.git && strings.HasSuffix(p, ".pack") && !gone[p] && w.e.hubHas(p) && !w.hasPack(p)
+// otherPack is a pack that the router has and that is still to come here, though git here did not delete it (gone); "" for none. unread: there
+// is one of which nothing more comes. Its file is here and its list nowhere, since git was stopped between the two, or a look came in
+// between. Nobody knows what is in either.
+func (w *gitWalk) otherPack(gone map[string]bool) (comes string, unread bool) {
+	look := func(p string) {
+		if in, _ := objectFile(p); in != w.git || !strings.HasSuffix(p, ".pack") || gone[p] || !w.e.hubHas(p) || w.hasPack(p) {
+			return
+		}
+		list := strings.TrimSuffix(p, ".pack") + ".idx"
+		if st, err := w.e.lstatPath(p); err == nil && st.Kind == kindFile && (gone[list] || !w.e.hubHas(list)) {
+			unread = true
+		} else {
+			comes = p
+		}
 	}
 	for p := range w.e.recs {
-		if is(p) {
-			return p
-		}
+		look(p)
 	}
 	for p := range w.e.deferred {
-		if is(p) {
-			return p
-		}
+		look(p)
 	}
-	return ""
+	return comes, unread
 }
 
 // hubHas reports whether the router has p, as far as this device has read: what waits here, for room say, may have no record yet.
@@ -534,7 +669,8 @@ func (e *engine) hubHas(p string) bool {
 	if it, waits := e.deferred[p]; waits {
 		return it.op != contract.OpDelete
 	}
-	return e.recs[p].remote()
+	r := e.recs[p]
+	return r.remote() && !r.Alone
 }
 
 // incomplete are the repositories of jobs, true for one of which the router has a file of objects that is not on this disk. Git may have
@@ -577,9 +713,9 @@ func (e *engine) awaited(ctx context.Context, p string, data []byte) (waits bool
 	if err != nil {
 		return false, err
 	}
-	pack := w.otherPack(nil) != ""
+	pack, _ := w.otherPack(nil)
 	w.lacks = func(id string, _ bool) {
-		waits = waits || pack || e.hubHas(w.looseFile(id))
+		waits = waits || pack != "" || e.hubHas(w.looseFile(id))
 		w.done = waits
 	}
 	w.names(strings.TrimPrefix(p, repo+"/"), data)
@@ -607,7 +743,8 @@ func (e *engine) mendShallow(ctx context.Context, repo string, had []string) err
 	if err != nil {
 		return err
 	}
-	came, others := len(w.ends), w.otherPack(nil)
+	came := len(w.ends)
+	others, unread := w.otherPack(nil)
 	before, whole := map[string][]string{}, []string{}
 	for _, id := range slices.Sorted(maps.Keys(w.ends)) {
 		parents, here, err := w.parents(id)
@@ -624,7 +761,7 @@ func (e *engine) mendShallow(ctx context.Context, repo string, had []string) err
 			return err
 		}
 		if here && !w.ends[id] && slices.ContainsFunc(parents, func(id string) bool {
-			return !w.has(id) && others == "" && !e.hubHas(w.looseFile(id))
+			return !w.has(id) && others == "" && !unread && !e.hubHas(w.looseFile(id))
 		}) {
 			w.ends[id] = true
 			came = -1
@@ -694,21 +831,75 @@ func (w *gitWalk) unshallow(ctx context.Context, lines []string, before map[stri
 
 // parents are the commits right before the commit id, when that is here.
 func (w *gitWalk) parents(id string) (ids []string, here bool, err error) {
-	at := gitPlace{id: id}
+	ids, _, here, err = w.before(id)
+	return ids, here, err
+}
+
+// before is parents with the second in which the commit was made. For a tag it is what the tag names.
+func (w *gitWalk) before(id string) (ids []string, at int64, here bool, err error) {
+	place := gitPlace{id: id}
 	if _, loose := w.loose[id]; !loose {
-		if at.p, at.at = findIn(w.packs, id); at.p == nil {
-			return nil, false, nil
+		if place.p, place.at = findIn(w.packs, id); place.p == nil {
+			return nil, 0, false, nil
 		}
 	}
-	o, err := w.open(at)
+	o, err := w.open(place)
 	for _, line := range strings.Split(string(o.data), "\n") {
-		if key, id, _ := strings.Cut(line, " "); line == "" {
+		key, rest, _ := strings.Cut(line, " ")
+		if line == "" {
 			break
-		} else if key == "parent" && isObjectID(id) {
-			ids = append(ids, unhex(id))
+		}
+		switch {
+		case key == "parent" && isObjectID(rest), key == "object" && o.kind == gitTag && isObjectID(rest):
+			ids = append(ids, unhex(rest))
+		case key == "committer", key == "tagger":
+			if f := strings.Fields(rest); len(f) > 1 {
+				at, _ = strconv.ParseInt(f[len(f)-2], 10, 64)
+			}
 		}
 	}
-	return ids, err == nil, err
+	return ids, at, err == nil, err
+}
+
+// stillNamed reports whether git finds commit id without the file inner of the repository g, a ref, a HEAD or packed-refs, which gets
+// data now: another name leads to it, or what comes. A commit that is older than its own child is not found, and then it gets a name
+// too many.
+func (e *engine) stillNamed(g, inner, id string, data []byte) bool {
+	w, err := e.walkGit(g, nil)
+	defer w.close()
+	next, want := hexIDs(data), unhex(id)
+	err = errors.Join(err, w.sources(true, func(name string) error {
+		if name == inner || name == "packed-refs" {
+			return nil
+		}
+		data, err := w.read(name)
+		next = append(next, hexIDs(data)...)
+		return err
+	}))
+	f, perr := e.packedRefs(g)
+	for ref, id := range f.refs {
+		if st, err := e.lstatPath(joinPath(g, ref)); inner != "packed-refs" && ref != inner && err == nil && st.Kind == kindNone {
+			next = append(next, unhex(id))
+		}
+	}
+	_, born, here, berr := w.before(want)
+	if errors.Join(err, perr, berr) != nil || !here {
+		return false
+	}
+	for seen := map[string]bool{}; len(next) > 0; {
+		id := next[len(next)-1]
+		if next = next[:len(next)-1]; id == want {
+			return true
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if ids, at, here, err := w.before(id); err == nil && here && at >= born {
+			next = append(next, ids...)
+		}
+	}
+	return false
 }
 
 // isRefFile reports whether the file name of a repository says where a ref or a HEAD is now: neither a log nor an index.
@@ -764,22 +955,23 @@ func unhex(s string) string { b, _ := hex.DecodeString(s); return string(b) }
 
 // gitWalk follows what one repository on this disk leads to. Ids are raw bytes here, not hex digits.
 type gitWalk struct {
-	e      *engine
-	git    string
-	loose  map[string]bool            // the loose objects here; true: something leads to it
-	packs  []*gitPack                 // those that stay come first
-	stay   int                        // how many of them stay
-	goes   map[string]bool            // the files (objectFile) that another device deletes
-	needed map[string]bool            // those of them that hold something to which something leads
-	left   int                        // how many more may be needed; with none left the walk ends
-	ends   map[string]bool            // the commits at which a shallow clone ends
-	lacks  func(id string, blob bool) // told of each id that nothing here has; nil: nobody asks
-	only   byte                       // gitCommit: the trees are left out
-	done   bool
-	todo   []gitPlace
-	src    bufio.Reader
-	zr     io.ReadCloser
-	held   int // bytes of the packs' bases
+	e       *engine
+	git     string
+	loose   map[string]bool            // the loose objects here; true: something leads to it
+	packs   []*gitPack                 // those that stay come first
+	stay    int                        // how many of them stay
+	goes    map[string]bool            // the files (objectFile) that another device deletes
+	needed  map[string]bool            // those of them that hold something to which something leads
+	left    int                        // how many more may be needed; with none left the walk ends
+	ends    map[string]bool            // the commits at which a shallow clone ends
+	lacks   func(id string, blob bool) // told of each id that nothing here has; nil: nobody asks
+	through func(file string) bool     // whether the walk goes on behind an object in that file (objectFile); nil: always
+	only    byte                       // gitCommit: the trees are left out
+	done    bool
+	todo    []gitPlace
+	src     bufio.Reader
+	zr      io.ReadCloser
+	held    int // bytes of the packs' bases
 }
 
 // gitPlace is where the object id is: in the pack p at place at of its list, or, without a pack, in a file of its own.
@@ -1098,7 +1290,7 @@ func (w *gitWalk) meet(id string, blob bool) {
 		if met, here := w.loose[id]; here {
 			if w.loose[id] = true; !met {
 				w.need(w.looseFile(id))
-				w.follow(gitPlace{id: id}, blob)
+				w.follow(w.looseFile(id), gitPlace{id: id}, blob)
 			}
 			return
 		}
@@ -1112,7 +1304,7 @@ func (w *gitWalk) meet(id string, blob bool) {
 	if !p.met[at] {
 		p.met[at] = true
 		w.need(p.name)
-		w.follow(gitPlace{id, p, at}, blob)
+		w.follow(p.name, gitPlace{id, p, at}, blob)
 	}
 }
 
@@ -1124,8 +1316,8 @@ func (w *gitWalk) need(file string) {
 	}
 }
 
-func (w *gitWalk) follow(at gitPlace, blob bool) {
-	if !blob {
+func (w *gitWalk) follow(file string, at gitPlace, blob bool) {
+	if !blob && (w.through == nil || w.through(file)) {
 		w.todo = append(w.todo, at)
 	}
 }
