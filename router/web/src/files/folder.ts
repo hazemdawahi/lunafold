@@ -31,9 +31,10 @@ export function lockOf(path: string, locks: readonly Lock[]): Lock | null {
 /**
  * The rows of a folder: its folders, then its files, in the hub's order. A copy that a second machine left stands with
  * its file and not beside it; it has a row of its own only where its file is gone. `all` shows the system's own files.
+ * `apart` where the page changes no file: nobody can choose there, so the two are two files with two names.
  */
-export function folderRows(entries: readonly Entry[], locks: readonly Lock[], all = false): FolderRow[] {
-  const files = new Set(entries.filter((e) => e.kind !== "dir" && !e.conflictOf).map((e) => e.path));
+export function folderRows(entries: readonly Entry[], locks: readonly Lock[], all = false, apart = false): FolderRow[] {
+  const files = new Set(entries.filter((e) => !apart && e.kind !== "dir" && !e.conflictOf).map((e) => e.path));
   const copies = new Map<string, Entry[]>();
   for (const e of entries) {
     const of = e.conflictOf?.path;

@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schema.lunafold.invalid/v1/job-signed.json",
+  "title": "Lunafold jobs: what a computer and the machine it commands sign for each other (jobs.md §15)",
+  "anyOf": [
+    { "$ref": "#/$defs/StartText" }, { "$ref": "#/$defs/StopText" }, { "$ref": "#/$defs/AnswerText" }, { "$ref": "#/$defs/ReportText" },
+    { "$ref": "#/$defs/SignedAsk" }, { "$ref": "#/$defs/SignedAnswer" }, { "$ref": "#/$defs/JobOrder" }, { "$ref": "#/$defs/JobEndedSigned" }
+  ],
+  "$defs": {
+    "Ask16": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "16 random bytes as base64url, new for each question" },
+    "StartText": {
+      "description": "purpose start; a target that finds a field that it does not know refuses the start with update",
+      "type": "object",
+      "required": ["job", "to", "spaceId", "cwd", "command", "seq", "at", "until"],
+      "properties": {
+        "job": { "$ref": "jobs.json#/$defs/JobId" },
+        "to": { "$ref": "common.json#/$defs/DeviceId", "description": "the one machine that may take it" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "cwd": { "$ref": "common.json#/$defs/RelPathOrRoot" },
+        "command": { "$ref": "job-start.json#/$defs/JobCommand", "description": "the whole line, quoted for the target's system" },
+        "seq": { "$ref": "common.json#/$defs/Seq", "description": "the commit that the target needs first" },
+        "withoutEnv": { "const": true },
+        "live": {"const": true, "description": "the command has to see each change of its project while it runs (jobs.md §13.11); absent: it keeps the files that it started with"},
+        "olderFiles": { "const": true, "description": "the command may start with older files of its project, while newer ones wait on the device for another command (jobs.md §13.11); absent: the start ends then" },
+        "results": { "$ref": "job-start.json#/$defs/JobResultPaths" },
+        "stays": { "$ref": "config.json#/$defs/HomeFilesList", "description": "what of the project never leaves the caller (jobs.md §14.3)" },
+        "git": { "$ref": "job-start.json#/$defs/JobGitAuthor", "description": "only for a server" },
+        "agent": { "type": "string", "minLength": 1, "maxLength": 64, "description": "it is shown and decides nothing" },
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "the caller's clock" },
+        "until": { "$ref": "common.json#/$defs/TimestampMs", "description": "at most orderValidMs behind at" }
+      },
+      "unevaluatedProperties": false
+    },
+    "StopText": {
+      "description": "purpose stop; it has no time, since no job runs twice",
+      "type": "object",
+      "required": ["job", "to"],
+      "properties": { "job": { "$ref": "jobs.json#/$defs/JobId" }, "to": { "$ref": "common.json#/$defs/DeviceId" } },
+      "unevaluatedProperties": false
+    },
+    "AnswerText": {
+      "description": "purpose answer: what the target says, with the question in it",
+      "type": "object",
+      "required": ["ask", "of", "job", "at"],
+      "properties": {
+        "ask": { "$ref": "#/$defs/Ask16" },
+        "of": { "enum": ["start", "stop", "read"] },
+        "job": { "$ref": "jobs.json#/$defs/JobId" },
+        "tail": { "type": "integer", "minimum": 1, "maximum": 65536 },
+        "from": { "$ref": "common.json#/$defs/Bytes" },
+        "find": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "the target's clock" },
+        "result": { "type": "object", "description": "a JobStartResult, a JobStopResult or a JobReadResult, by of" },
+        "error": { "enum": ["not_found", "forbidden", "unavailable"] }
+      },
+      "allOf": [
+        { "oneOf": [ { "required": ["result"] }, { "required": ["error"] } ] },
+        { "if": { "properties": { "of": { "const": "read" } } },
+          "then": { "oneOf": [ { "required": ["tail"] }, { "required": ["from"] }, { "required": ["find"] } ] },
+          "else": { "properties": { "tail": false, "from": false, "find": false } } },
+        { "if": { "properties": { "of": { "const": "start" } } }, "then": { "properties": { "result": { "$ref": "job-start.json#/$defs/JobStartResult" } } } },
+        { "if": { "properties": { "of": { "const": "stop" } } }, "then": { "properties": { "result": { "$ref": "jobs.json#/$defs/JobStopResult" } } } },
+        { "if": { "properties": { "of": { "const": "read" } } }, "then": { "properties": { "result": { "$ref": "jobs.json#/$defs/JobReadResult" } } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "JobKeptEnd": {
+      "description": "the masked end of an output, as in job.ended",
+      "type": "object",
+      "required": ["from", "size", "text"],
+      "properties": { "from": { "$ref": "common.json#/$defs/Bytes" }, "size": { "$ref": "common.json#/$defs/Bytes" }, "text": { "type": "string" } },
+      "unevaluatedProperties": false
+    },
+    "ReportText": {
+      "description": "purpose jobs: what a device says of itself without being asked",
+      "type": "object",
+      "required": ["at"],
+      "properties": {
+        "at": { "$ref": "common.json#/$defs/TimestampMs", "description": "the device's clock" },
+        "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "the whole list, at most jobsReportMax; absent: not read yet" },
+        "os": { "$ref": "common.json#/$defs/Os" },
+        "hardware": { "$ref": "stream.json#/$defs/Hardware" },
+        "end": { "$ref": "#/$defs/JobKeptEnd", "description": "the end of the one job in jobs; a text with it is never a list" }
+      },
+      "if": { "required": ["end"] }, "then": { "required": ["jobs"], "properties": { "jobs": { "type": "array", "minItems": 1, "maxItems": 1 } } },
+      "unevaluatedProperties": false
+    },
+    "SignedAsk": {
+      "description": "PUT /v1/devices/{deviceId}/jobs/{jobId} and .../stop, from a computer",
+      "type": "object",
+      "required": ["signed", "ask"],
+      "properties": { "signed": { "$ref": "trust.json#/$defs/Signed" }, "ask": { "$ref": "#/$defs/Ask16" } },
+      "unevaluatedProperties": false
+    },
+    "SignedAnswer": {
+      "description": "the ack's result and the router's answer to a computer: an AnswerText, or for an output a ReportText with end when the device cannot be asked",
+      "type": "object",
+      "properties": { "answer": { "$ref": "trust.json#/$defs/Signed" }, "kept": { "$ref": "trust.json#/$defs/Signed" } },
+      "oneOf": [ { "required": ["answer"] }, { "required": ["kept"] } ],
+      "unevaluatedProperties": false
+    },
+    "JobOrder": {
+      "description": "router -> device: the second form of job.start and of job.stop, the only one that a device takes (stream.md §13.2)",
+      "$ref": "stream.json#/$defs/Envelope", "required": ["id", "jobId", "signed", "ask"],
+      "properties": {
+        "type": { "enum": ["job.start", "job.stop"] },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "signed": { "$ref": "trust.json#/$defs/Signed" },
+        "ask": { "$ref": "#/$defs/Ask16" }
+      },
+      "unevaluatedProperties": false
+    },
+    "JobEndedSigned": {
+      "description": "device -> router: the second form of job.ended, a ReportText with end",
+      "$ref": "stream.json#/$defs/Envelope", "required": ["id", "jobId", "signed"],
+      "properties": {
+        "type": { "const": "job.ended" },
+        "jobId": { "$ref": "jobs.json#/$defs/JobId" },
+        "signed": { "$ref": "trust.json#/$defs/Signed" }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}
