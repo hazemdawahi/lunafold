@@ -92,7 +92,7 @@ func (fr *fakeRouter) serve(w http.ResponseWriter, r *http.Request) {
 	if st := fr.reject.Load(); st != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(int(st))
-		code := map[int32]contract.ErrorCode{401: contract.CodeUnauthorized, 403: contract.CodeOriginMismatch, 400: contract.CodeUnsupportedVersion, 426: contract.CodeUpgradeRequired, 429: contract.CodeRateLimited}[st]
+		code := map[int32]contract.ErrorCode{401: contract.CodeUnauthorized, 403: contract.CodeOriginMismatch, 404: contract.CodeNotFound, 400: contract.CodeUnsupportedVersion, 426: contract.CodeUpgradeRequired, 429: contract.CodeRateLimited}[st]
 		retry := int64(30)
 		_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.ErrorBody{Code: code, Message: "rejected", RetryAfterMs: &retry}})
 		return
@@ -814,6 +814,65 @@ func TestAGatewaysPageStopsNothing(t *testing.T) {
 	}
 }
 
+// ahead is the system's clock, some time ahead of it.
+type ahead struct {
+	contract.Clock
+	by atomic.Int64
+}
+
+func (c *ahead) Now() time.Time { return c.Clock.Now().Add(time.Duration(c.by.Load())) }
+
+// Cloudflare's own 404 for minutes is a deploy or an outage: nothing is said of the hub, and it goes on. One that stays is a hub
+// that somebody deleted, and the client still tries, for it may come back.
+func TestAHubThatIsGone(t *testing.T) {
+	fr := newFakeRouter(t)
+	fr.page.Store("<html>There is nothing here yet</html>")
+	fr.reject.Store(404)
+	cfg, clock := testConfig(fr), &ahead{Clock: contract.SystemClock}
+	cfg.Clock = clock
+	c := New(cfg)
+	_, done := start(t, c)
+	tries := func(n int) *contract.ErrorBody {
+		t.Helper()
+		for range n {
+			select {
+			case <-fr.headers:
+			case err := <-done:
+				t.Fatalf("it stopped: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no more tries")
+			}
+		}
+		return c.Status().LastError
+	}
+	gone := func(e *contract.ErrorBody) bool { return e != nil && e.Details["gone"] == true }
+	tries(2)
+	clock.by.Store(int64(contract.HubGoneAfterMs*time.Millisecond - time.Minute))
+	if e := tries(3); e == nil || gone(e) {
+		t.Errorf("after nine minutes: %+v", e)
+	}
+	fr.reject.Store(0)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	if e := c.Status().LastError; e != nil {
+		t.Errorf("it is back: %+v", e)
+	}
+	fr.reject.Store(404)
+	_ = rc.ws.CloseNow()
+	if e := tries(4); gone(e) {
+		t.Error("the time before it was back counts")
+	}
+	clock.by.Store(int64(2 * contract.HubGoneAfterMs * time.Millisecond))
+	if e := tries(3); !gone(e) {
+		t.Errorf("after ten minutes more: %+v", e)
+	}
+	// The hub's own 404 is a hub.
+	fr.page.Store("")
+	if e := tries(3); gone(e) {
+		t.Errorf("the hub's own answer: %+v", e)
+	}
+}
+
 // Cloudflare stopped the hub for the day: its answer stays whole, for the status names the time that stands in it.
 func TestAUsedUpDayKeepsItsTime(t *testing.T) {
 	const body = `{"error":{"code":"platform_quota_exceeded","message":"a Cloudflare daily quota is used up","retryable":true,"retryAfterMs":62484000,` +
@@ -943,5 +1002,56 @@ func TestWelcomeRejectedByOnWelcomeDispatchesNothing(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("push on the accepted socket not dispatched")
+	}
+}
+
+// What sleeps does not pass the connection (contracts/launch.md §3): an order gets the refusal and not the ack of an unknown
+// type, one without an id is dropped, no handler sees either, and nothing of it goes out. The rest goes on.
+func TestWhatSleepsDoesNotPass(t *testing.T) {
+	fr := newFakeRouter(t)
+	cfg := testConfig(fr)
+	cfg.Sleeping = contract.SleepingIn(nil)
+	c := New(cfg)
+	for typ := range contract.SleepingMessages {
+		c.Handle(typ, func(context.Context, contract.Message) (any, error) {
+			t.Errorf("a handler got %s", typ)
+			return nil, nil
+		})
+	}
+	settings := make(chan struct{}, 2)
+	c.Handle(contract.TypeSettingsChanged, func(context.Context, contract.Message) (any, error) {
+		settings <- struct{}{}
+		return nil, nil
+	})
+	start(t, c)
+	rc := fr.accept(t)
+	waitState(t, c, contract.ConnReady)
+	rc.send(t, &contract.SessionPromptMsg{SessionID: "s1", Epoch: 1}, "")
+	rc.send(t, &contract.SessionPromptMsg{SessionID: "s1", Epoch: 1}, "p1")
+	f := rc.next(t) // the first reply is to the second one: the first got none
+	if d, _ := f["details"].(map[string]any); f["type"] != "error" || f["replyTo"] != "p1" || f["code"] != string(contract.CodeNotSupported) ||
+		f["message"] != contract.NotInThisVersion || d["reason"] != "not_in_this_version" || d["feature"] != string(contract.FeatureSessions) {
+		t.Errorf("a prompt got %v", f)
+	}
+	rc.send(t, &contract.SettingsChangedMsg{}, "")
+	select {
+	case <-settings:
+	case <-time.After(5 * time.Second):
+		t.Error("what is in this version did not come")
+	}
+
+	msg := &contract.LeaseRenewMsg{Leases: []contract.HeldLease{{SessionID: "s1", Epoch: 1}}}
+	_, called := c.Call(t.Context(), msg)
+	for name, err := range map[string]error{"Call": called, "Send": c.Send(msg)} {
+		var e *contract.Error
+		if !errors.As(err, &e) || e.Code != contract.CodeNotSupported {
+			t.Errorf("%s of a lease: %v", name, err)
+		}
+	}
+	if err := c.Send(&contract.DeviceStatusMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	if f = rc.next(t); f["type"] != contract.TypeDeviceStatus {
+		t.Errorf("sent %v", f)
 	}
 }

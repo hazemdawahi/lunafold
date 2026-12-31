@@ -1,0 +1,15 @@
+LUNAFOLD_TEST_SEED=3800084 x
+          1 srv full     "" "" #20
+          2 srv move     "play/deep/tool" "lib" #21
+          3 srv repo     "play/deep/api" "" #22
+          4 Ada apply    "" "" #30
+          5 Ada worktree "play/deep/tool" "play/solo" #31
+          6 Ada flush    "" "" #32
+          7 srv move     "solo" "notes/lib" #33
+          8 Ada move     "solo" "play/solo" #34
+          9 srv clone    "play/game" "runs/extra" #38
+         10 Ada flush    "" "" #39
+         11 srv flush    "" "" #40
+         12 srv move     "notes" "play/deep" #41
+         13 srv move     "play/solo/solo" "runs/lib" #42
+         14 Bob write    "work/.lunafoldignore" "" #43
