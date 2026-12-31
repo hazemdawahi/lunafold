@@ -1,67 +1,67 @@
 darwin, online, job_start true
     Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, no command of Lunafold runs there
-    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, runs python train.py since 14:02
+    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, runs "python train.py" since 14:02
     run: 
 darwin, asleep, job_start true
     Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode
-    Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode, stands still with python train.py since 14:02
+    Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode, stands still with "python train.py" since 14:02
     run: Mac mini is asleep since 14:02. Wake it, then ask again.
 darwin, offline, job_start true
     Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode
-    Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode, was last heard of with python train.py since 14:02
+    Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode, was last heard of with "python train.py" since 14:02
     run: Mac mini is not there since 14:02. It is off, logged out or has no network.
 darwin, online, job_start false
-    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, no commands before Lunafold is updated there
-    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, no commands before Lunafold is updated there
-    run: Update Lunafold on Mac mini.
+    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, no commands before Lunafold is updated there. Type there: npx lunafold
+    Mac mini: computer, macOS, online, 10 cores, 32 GB memory, Xcode, no commands before Lunafold is updated there. Type there: npx lunafold
+    run: Update Lunafold on Mac mini. Type there: npx lunafold
 darwin, asleep, job_start false
     Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode
-    Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode, stands still with python train.py since 14:02
+    Mac mini: computer, macOS, asleep since 14:02, 10 cores, 32 GB memory, Xcode, stands still with "python train.py" since 14:02
     run: Mac mini is asleep since 14:02. Wake it, then ask again.
 darwin, offline, job_start false
     Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode
-    Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode, was last heard of with python train.py since 14:02
+    Mac mini: computer, macOS, offline since 14:02, 10 cores, 32 GB memory, Xcode, was last heard of with "python train.py" since 14:02
     run: Mac mini is not there since 14:02. It is off, logged out or has no network.
 linux, online, job_start true
     Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, no command of Lunafold runs there
-    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, runs python train.py since 14:02
+    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, runs "python train.py" since 14:02
     run: 
 linux, asleep, job_start true
     Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB
-    Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, stands still with python train.py since 14:02
+    Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, stands still with "python train.py" since 14:02
     run: Linux box is asleep since 14:02. Wake it, then ask again.
 linux, offline, job_start true
     Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB
-    Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, was last heard of with python train.py since 14:02
+    Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, was last heard of with "python train.py" since 14:02
     run: Linux box is not there since 14:02. It is off, logged out or has no network.
 linux, online, job_start false
-    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, no commands before Lunafold is updated there
-    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, no commands before Lunafold is updated there
-    run: Update Lunafold on Linux box.
+    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, no commands before Lunafold is updated there. Type there: npx lunafold
+    Linux box: computer, Linux, online, 16 cores, NVIDIA RTX 4090 24 GB, no commands before Lunafold is updated there. Type there: npx lunafold
+    run: Update Lunafold on Linux box. Type there: npx lunafold
 linux, asleep, job_start false
     Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB
-    Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, stands still with python train.py since 14:02
+    Linux box: computer, Linux, asleep since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, stands still with "python train.py" since 14:02
     run: Linux box is asleep since 14:02. Wake it, then ask again.
 linux, offline, job_start false
     Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB
-    Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, was last heard of with python train.py since 14:02
+    Linux box: computer, Linux, offline since 14:02, 16 cores, NVIDIA RTX 4090 24 GB, was last heard of with "python train.py" since 14:02
     run: Linux box is not there since 14:02. It is off, logged out or has no network.
 windows, online, job_start true
     My PC: computer, Windows, online, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, no command of Lunafold runs there
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
-    My PC: computer, Windows, online, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, runs python train.py since 14:02
+    My PC: computer, Windows, online, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, runs "python train.py" since 14:02
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
     run: 
 windows, asleep, job_start true
     My PC: computer, Windows, asleep since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
-    My PC: computer, Windows, asleep since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, stands still with python train.py since 14:02
+    My PC: computer, Windows, asleep since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, stands still with "python train.py" since 14:02
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
     run: My PC is asleep since 14:02. Wake it, then ask again. On My PC you can set it to never sleep while plugged in: Settings, System, Power.
 windows, offline, job_start true
     My PC: computer, Windows, offline since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
-    My PC: computer, Windows, offline since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, was last heard of with python train.py since 14:02
+    My PC: computer, Windows, offline since 14:02, 16 cores, 64 GB memory, NVIDIA RTX 4090 24 GB, 1.2 TB free, was last heard of with "python train.py" since 14:02
     Commands for My PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. PyTorch from PyPI has no GPU support on Windows: check torch.cuda.is_available() before a long training.
     run: My PC is not there since 14:02. It is off, logged out or has no network.
 windows, online, job_start false
@@ -79,19 +79,19 @@ windows, offline, job_start false
 windows, online, job_start true
     Office PC: computer, Windows, online, 8 cores, 16 GB memory, no command of Lunafold runs there
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
-    Office PC: computer, Windows, online, 8 cores, 16 GB memory, runs python train.py since 14:02
+    Office PC: computer, Windows, online, 8 cores, 16 GB memory, runs "python train.py" since 14:02
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
     run: 
 windows, asleep, job_start true
     Office PC: computer, Windows, asleep since 14:02, 8 cores, 16 GB memory
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
-    Office PC: computer, Windows, asleep since 14:02, 8 cores, 16 GB memory, stands still with python train.py since 14:02
+    Office PC: computer, Windows, asleep since 14:02, 8 cores, 16 GB memory, stands still with "python train.py" since 14:02
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
     run: Office PC is asleep since 14:02. Wake it, then ask again. On Office PC you can set it to never sleep while plugged in: Settings, System, Power.
 windows, offline, job_start true
     Office PC: computer, Windows, offline since 14:02, 8 cores, 16 GB memory
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
-    Office PC: computer, Windows, offline since 14:02, 8 cores, 16 GB memory, was last heard of with python train.py since 14:02
+    Office PC: computer, Windows, offline since 14:02, 8 cores, 16 GB memory, was last heard of with "python train.py" since 14:02
     Commands for Office PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \.
     run: Office PC is not there since 14:02. It is off, logged out or has no network.
 windows, online, job_start false
@@ -109,19 +109,19 @@ windows, offline, job_start false
 windows, online, job_start true
     Radeon PC: computer, Windows, online, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, no command of Lunafold runs there
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
-    Radeon PC: computer, Windows, online, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, runs python train.py since 14:02
+    Radeon PC: computer, Windows, online, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, runs "python train.py" since 14:02
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
     run: 
 windows, asleep, job_start true
     Radeon PC: computer, Windows, asleep since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
-    Radeon PC: computer, Windows, asleep since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, stands still with python train.py since 14:02
+    Radeon PC: computer, Windows, asleep since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, stands still with "python train.py" since 14:02
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
     run: Radeon PC is asleep since 14:02. Wake it, then ask again. On Radeon PC you can set it to never sleep while plugged in: Settings, System, Power.
 windows, offline, job_start true
     Radeon PC: computer, Windows, offline since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
-    Radeon PC: computer, Windows, offline since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, was last heard of with python train.py since 14:02
+    Radeon PC: computer, Windows, offline since 14:02, 16 cores, "AMD Radeon RX 7900 XTX" 24 GB, was last heard of with "python train.py" since 14:02
     Commands for Radeon PC run in cmd.exe: one line, double quotes only, `python` or `py` instead of `python3`, a program's own path with \. The graphics card of Radeon PC is from AMD, so CUDA does not run there. PyTorch's ROCm build answers as torch.cuda: put its install and a check of torch.cuda.is_available() in front of a long training.
     run: Radeon PC is not there since 14:02. It is off, logged out or has no network.
 windows, online, job_start false
@@ -139,30 +139,30 @@ windows, offline, job_start false
 linux, online, job_start true
     Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", no command of Lunafold runs there
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
-    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", runs python train.py since 14:02
+    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", runs "python train.py" since 14:02
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
     run: 
 linux, asleep, job_start true
     Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580"
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
-    Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580", stands still with python train.py since 14:02
+    Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580", stands still with "python train.py" since 14:02
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
     run: Arc box is asleep since 14:02. Wake it, then ask again.
 linux, offline, job_start true
     Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580"
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
-    Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580", was last heard of with python train.py since 14:02
+    Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580", was last heard of with "python train.py" since 14:02
     The graphics card of Arc box is from Intel, so CUDA does not run there. PyTorch's XPU build answers as torch.xpu, with the device `xpu`: put its install and a check of torch.xpu.is_available() in front of a long training.
     run: Arc box is not there since 14:02. It is off, logged out or has no network.
 linux, online, job_start false
-    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", no commands before Lunafold is updated there
-    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", no commands before Lunafold is updated there
-    run: Update Lunafold on Arc box.
+    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", no commands before Lunafold is updated there. Type there: npx lunafold
+    Arc box: computer, Linux, online, 16 cores, "Intel Arc B580", no commands before Lunafold is updated there. Type there: npx lunafold
+    run: Update Lunafold on Arc box. Type there: npx lunafold
 linux, asleep, job_start false
     Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580"
-    Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580", stands still with python train.py since 14:02
+    Arc box: computer, Linux, asleep since 14:02, 16 cores, "Intel Arc B580", stands still with "python train.py" since 14:02
     run: Arc box is asleep since 14:02. Wake it, then ask again.
 linux, offline, job_start false
     Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580"
-    Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580", was last heard of with python train.py since 14:02
+    Arc box: computer, Linux, offline since 14:02, 16 cores, "Intel Arc B580", was last heard of with "python train.py" since 14:02
     run: Arc box is not there since 14:02. It is off, logged out or has no network.
