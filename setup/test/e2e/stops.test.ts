@@ -112,7 +112,7 @@ describe("a stop", () => {
 
   it("nobody confirms", () =>
     saved("nobody", async (t) => {
-      t.router.onSetupCode = () => undefined;
+      t.trustSays.push({ ok: false, code: "nobody", what: "Nobody answered. Nothing was changed.", fix: "run npx lunafold again" });
       expect(await t.run()).toBe(1);
       toldAndTrue(t);
     }));
@@ -153,15 +153,14 @@ describe("Ctrl-C", () => {
       toldAndTrue(t);
     }));
 
-  it("at the dashboard", () =>
-    saved("cut-at-the-phone", async (t) => {
-      t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for you in the browser/);
+  it("at the recovery code", () =>
+    saved("cut-at-the-code", async (t) => {
+      await t.cut("at the code");
       toldAndTrue(t);
     }));
 
-  it("after the dashboard", () =>
-    saved("cut-after-the-phone", async (t) => {
+  it("after the recovery code", () =>
+    saved("cut-after-the-code", async (t) => {
       await t.cut(/^Waiting for your hub to see/);
       toldAndTrue(t);
     }));
@@ -175,16 +174,15 @@ describe("an uninstall after a run that was cut", () => {
     ...(t.hooksInstalled > t.hooksUninstalled ? ["the hooks"] : []),
   ];
 
-  it.each<[string, string, RegExp]>([
+  it.each<[string, string, RegExp | "at the code"]>([
     ["at Cloudflare's page", "gone-after-cloudflare", /^Waiting for Allow/],
     ["in the hub's upload", "gone-after-the-upload", /^The upload runs/],
-    ["at the dashboard", "gone-after-the-code", /^Waiting for you in the browser/],
-    ["after the dashboard", "gone-after-the-phone", /^Waiting for your hub to see/],
+    ["at the recovery code", "gone-at-the-code", "at the code"],
+    ["after the recovery code", "gone-after-the-code", /^Waiting for your hub to see/],
   ])("%s: takes away what is there, and names in the account only what was made", (_when, name, at) =>
     saved(name, async (t) => {
       if (name === "gone-after-cloudflare") t.cf.loginEnds = ["waits"];
       if (name === "gone-after-the-upload") uploadsForEver(t);
-      if (name === "gone-after-the-code") t.router.onSetupCode = () => undefined;
       await t.cut(at);
       t.prompt.on(/^Remove /, true);
       expect(await t.run("uninstall")).toBe(0);
@@ -192,8 +190,8 @@ describe("an uninstall after a run that was cut", () => {
       expect(t.text.includes("npx wrangler delete")).toBe(t.cf.workers.size > 0);
       expect(t.text.includes("empty it, then delete it")).toBe(t.cf.buckets.size > 0);
       expect(t.text.includes("security delete-generic-password")).toBe(t.keychain.size > 0);
-      // Before the first passkey nobody can open it.
-      expect(t.text.replace(/\s+/g, " ").includes("open your dashboard")).toBe(name === "gone-after-the-phone");
+      // Only a computer of the list can be taken off it, and never by itself.
+      expect(t.text.replace(/\s+/g, " ").includes("run this on another computer of yours: `lunafold remove")).toBe(name === "gone-after-the-code");
       overAtOnce(t);
       // A second one finds nothing.
       const { text } = t;
@@ -205,8 +203,7 @@ describe("an uninstall after a run that was cut", () => {
 
   it("says what it could not remove, does the rest, and a later one finishes it", () =>
     saved("gone-but-for-the-program", async (t) => {
-      t.router.onSetupCode = () => undefined;
-      await t.cut(/^Waiting for you in the browser/);
+      await t.cut("at the code");
       t.prompt.on(/^Remove /, true);
       t.fs.fault("remove", `${HOME}/.lunafold/bin`, "EACCES");
       expect(await t.run("uninstall")).toBe(0);
@@ -231,10 +228,7 @@ describe("all saved texts", () => {
     const words = text.replace(/https:\/\/\S+/g, "").replace(/\s+/g, " ");
     // A command is as it is, and a plan of Cloudflare has its name.
     const prose = words.replace(/`[^`]*`/g, "").replace("Workers Paid", "");
-    // The steps of a server from before are as they were.
-    if (!/^from-before-with-a/.test(name)) {
-      expect(prose).not.toMatch(/\b(?:router|workers?|buckets?|space|daemon|adapter|machine|deployment|lease|laptop|chat|self-hosted)\b/i);
-    }
+    expect(prose).not.toMatch(/\b(?:router|workers?|buckets?|space|daemon|adapter|machine|deployment|lease|laptop|chat|self-hosted)\b/i);
     expect(prose).not.toMatch(/\b(?:beta|planned|coming soon|experimental)\b/i);
     expect(words).not.toMatch(/[–—]|\p{Extended_Pictographic}/u);
     for (const [command, here] of Object.entries(HAS)) if (!here) expect(words).not.toMatch(new RegExp(`\\blunafold ${command}\\b`));
