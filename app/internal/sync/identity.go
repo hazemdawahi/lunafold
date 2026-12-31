@@ -23,6 +23,7 @@ type identity struct {
 	deviceName string
 	hub        contract.RouterClock
 	spaces     map[string]contract.Space
+	folds      map[string]bool // caseInsensitive as fixCase keeps it
 	settings   contract.Settings
 }
 
@@ -47,6 +48,14 @@ func (i *identity) refresh() {
 		i.spaces[sp.SpaceID] = sp
 	}
 	i.settings = w.Settings
+}
+
+// welcomeAt is the hub's time in the latest welcome: another one with each new connection.
+func (i *identity) welcomeAt() int64 {
+	i.refresh()
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.serverTime
 }
 
 func (i *identity) known() bool {
@@ -74,8 +83,30 @@ func (i *identity) now() time.Time {
 func (i *identity) caseInsensitive(ns string) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if folds, kept := i.folds[ns]; kept {
+		return folds
+	}
 	sp, ok := i.spaces[ns]
 	return !ok || sp.CaseInsensitive
+}
+
+// fixCase has caseInsensitive say first from now on, or with nil what the latest welcome says. It returns that, nil: no welcome named the
+// space. other: the latest welcome says something else.
+func (i *identity) fixCase(ns string, first *bool) (kept *bool, other bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	sp, ok := i.spaces[ns]
+	if first == nil {
+		if !ok {
+			return nil, false
+		}
+		first = &sp.CaseInsensitive
+	}
+	if i.folds == nil {
+		i.folds = map[string]bool{}
+	}
+	i.folds[ns] = *first
+	return first, ok && sp.CaseInsensitive != *first
 }
 
 // trackedFiles are the files that the router had in the space when it said the welcome (0 when unknown).
