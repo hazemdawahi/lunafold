@@ -19,7 +19,7 @@ describe("uninstall while a command runs here", () => {
     await expect(w.uninstall(args)).rejects.toMatchObject({
       code: "program_runs",
       message: "train.py still runs on this computer.",
-      hint: "wait for it, or stop it: lunafold stop job_1. Then run the same command again.",
+      hint: "wait for it, or stop it: `lunafold stop job_1`. Then run the same command again.",
     });
     expect([files(w), w.loaded.size, w.keychain.size]).toEqual(before);
     expect([w.prompt.asked, w.hooksUninstalled]).toEqual([[], 0]);
@@ -51,7 +51,7 @@ describe("uninstall while a command runs here", () => {
     await expect(pc.uninstall()).rejects.toMatchObject({
       code: "program_runs",
       message: "train.py and pytest still run on this computer.",
-      hint: "wait for them, or stop them: lunafold stop job_1, lunafold stop job_2. Then run the same command again.",
+      hint: "wait for them, or stop them: `lunafold stop job_1`, `lunafold stop job_2`. Then run the same command again.",
     });
     expect([files(pc.w), pc.runs, pc.ran()]).toEqual([before, true, []]);
     pc.w.runningJobs = [];
