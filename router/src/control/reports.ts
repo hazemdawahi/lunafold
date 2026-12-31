@@ -20,6 +20,7 @@ import {
   type JsonObject,
   type ListeningPort,
   type NamespaceSyncStatus,
+  type NoRoom,
   type PowerAdopted,
   type PowerReport,
   type RestoreCount,
@@ -87,6 +88,8 @@ export interface NsReport {
   problemCount?: number;
   /** Of a server: the projects that it has, sorted (server-projects.md §1); absent when it has everything. */
   projects?: string[];
+  /** Of a server: the folder does not fit there (whole-folder.md §3). */
+  noRoom?: NoRoom;
 }
 
 /** For each field its check: the value to keep, or undefined for a wrong one. A new field is one line in its table. */
@@ -214,24 +217,46 @@ function warnings(v: unknown): Warning[] | undefined {
 }
 
 const count = whole(0, Number.MAX_SAFE_INTEGER);
-const WAITING: Checks<SyncWaiting> = { bytes: count, files: count, for: (v) => (v === "room" || v === "day" ? v : undefined), until: count };
+const WAITING: Checks<SyncWaiting> = {
+  bytes: count,
+  files: count,
+  for: (v) => (v === "room" || v === "day" ? v : undefined),
+  until: count,
+  names: (v) => {
+    const right = (Array.isArray(v) ? v : []).filter((p): p is string => typeof p === "string" && p.length <= DEFAULTS.pathMaxBytes);
+    return right.length > 0 ? right.slice(0, DEFAULTS.syncProblemsMax) : undefined;
+  },
+  more: count,
+};
+/** For everybody but the owner's own eyes (`DeviceView.names`): how much waits, and not what. */
+export function onlyHowMuch<T extends SyncWaiting>({ names: _names, more: _more, ...rest }: T): Omit<T, "names" | "more"> {
+  return rest;
+}
 const namespacesOf = (sync: unknown) => (isRecord(sync) && Array.isArray(sync["namespaces"]) ? sync["namespaces"].filter(isRecord) : []);
 function waitOf(n: Record<string, unknown>): SyncWaiting | undefined {
-  const { bytes, files, for: why, until } = isRecord(n["waiting"]) ? take(n["waiting"], WAITING) : {};
+  const { bytes, files, for: why, until, names, more } = isRecord(n["waiting"]) ? take(n["waiting"], WAITING) : {};
   if (bytes === undefined || files === undefined || why === undefined || files === 0) return undefined;
-  return { bytes, files, for: why, ...(until !== undefined && { until }) };
+  return { bytes, files, for: why, ...(until !== undefined && { until }), ...(names !== undefined && { names }), ...(more ? { more } : {}) };
 }
 /** Room stands before the day: a new day ends only the second (files-api.md §14.1). */
 function waiting(sync: unknown): SyncWaiting | undefined {
   let all: SyncWaiting | undefined;
-  for (const { bytes, files, for: why, until } of namespacesOf(sync).map(waitOf).filter((w) => w !== undefined)) {
+  const named: string[] = [];
+  let others = 0;
+  for (const { bytes, files, for: why, until, names = [], more = 0 } of namespacesOf(sync).map(waitOf).filter((w) => w !== undefined)) {
     all ??= { bytes: 0, files: 0, for: "day" };
     all.bytes += bytes;
     all.files += files;
+    named.push(...names);
+    others += more;
     if (why === "room") all.for = why;
     else if (until !== undefined) all.until = Math.max(all.until ?? 0, until);
   }
-  if (all?.for === "room") delete all.until;
+  if (all === undefined) return undefined;
+  if (all.for === "room") delete all.until;
+  if (named.length > 0) all.names = named.slice(0, DEFAULTS.syncProblemsMax);
+  others += named.length - (all.names?.length ?? 0);
+  if (others > 0) all.more = others;
   return all;
 }
 
@@ -265,6 +290,18 @@ const restore = (v: unknown) => exact(v, RESTORE, ["state"]);
 
 const REPORT: Checks<Omit<Report, "waiting" | "restoredAt">> = { hardware, diskFreeBytes: whole(0, DEFAULTS.hardwareBytesMax), warnings, power: takePower, powers: takePowers, gpu: takeGpu, restore, ports, keptHere: whole(1, DEFAULTS.keepHereFoldersMax) };
 
+/** What a device hears of the details of a server's warning: a word for the kind and a number, no name of a file and no text (files-api.md §12). */
+export function kindAndCount(details: JsonObject | null): JsonObject | null {
+  const word = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_]{1,40}$/.test(v);
+  const { reason, rule, count } = details ?? {};
+  const out: JsonObject = {
+    ...(word(reason) ? { reason } : {}),
+    ...(word(rule) ? { rule } : {}),
+    ...(typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? { count } : {}),
+  };
+  return Object.keys(out).length === 0 ? null : out;
+}
+
 /**
  * What is right in a `device.status`. A wrong field is left out and costs no other one. The hardware and the power of the
  * `last` report stay while this one names none: a device that has just started has not read them yet. A graphics card's
@@ -295,6 +332,7 @@ function projects(v: unknown): string[] | undefined {
   const right = new Set(v.map(folder).filter((p) => p !== undefined));
   return [...right].sort(cmpCodePoints).filter((p) => (left -= addressChars(JSON.stringify(p)) + 3) >= 0);
 }
+const NO_ROOM: Checks<NoRoom> = { spaceBytes: count, freeBytes: count };
 const NAMESPACE: Checks<Omit<NamespaceSyncStatus, "namespace" | "lastError" | "waiting">> = {
   appliedSeq: count,
   pendingUploads: count,
@@ -326,6 +364,7 @@ export function takeSync(sync: unknown, position: (ns: string) => { head_seq: nu
     const hub = position(ns);
     const whole = appliedSeq !== undefined && pendingUploads !== undefined && pendingDownloads !== undefined;
     const error = isRecord(n["lastError"]) ? errorCode(n["lastError"]["code"]) : undefined;
+    const room = pausedReason === "space_too_large" && isRecord(n["lastError"]) && isRecord(n["lastError"]["details"]) ? take(n["lastError"]["details"], NO_ROOM) : {};
     const why = pausedReason ?? (pausedUntil !== undefined ? "user" : undefined);
     namespaces.push({
       ns,
@@ -343,6 +382,7 @@ export function takeSync(sync: unknown, position: (ns: string) => { head_seq: nu
       ...(problems !== undefined && { problems }),
       ...((problems ?? problemCount) !== undefined && { problemCount: Math.max(problemCount ?? 0, problems?.length ?? 0) }),
       ...(kind === "machine" && list !== undefined && { projects: list }),
+      ...(kind === "machine" && room.spaceBytes !== undefined && room.freeBytes !== undefined && { noRoom: { spaceBytes: room.spaceBytes, freeBytes: room.freeBytes } }),
     });
   }
   return { at, namespaces };
@@ -364,7 +404,7 @@ export function otherLists(before: SyncReport | undefined, now: SyncReport): str
 export function newsIn(before: { report?: Report; sync?: SyncReport }, now: { report?: Report; sync?: SyncReport }): "news" | "counts" | "none" {
   const fixed = ({ report, sync }: typeof now) => {
     const { diskFreeBytes: _free, waiting: waits, restore: back, ...rest } = report ?? {};
-    const namespaces = sync?.namespaces.map(({ applied: _a, changes: _c, up: _u, down: _d, oldestUpAt: _o, lastSyncAt: _l, state, ...n }) => ({ ...n, state: state === "syncing" ? "idle" : state }));
+    const namespaces = sync?.namespaces.map(({ applied: _a, changes: _c, up: _u, down: _d, oldestUpAt: _o, lastSyncAt: _l, state, noRoom, ...n }) => ({ ...n, noRoom: noRoom !== undefined, state: state === "syncing" ? "idle" : state }));
     return canonicalJson({ ...rest, waits: waits?.for, restore: back && { state: back.state, last: back.last, cannot: back.cannot }, namespaces });
   };
   if (fixed(before) !== fixed(now)) return "news";
