@@ -151,7 +151,9 @@ func newHarness(t *testing.T, mod ...func(*Deps)) *harness {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(leasesDir) })
 	h.leases = leases.New(leases.Config{Router: h.r, Clock: h.clk, Mono: func() time.Duration { return h.clk.Now().Sub(t0) }, StateDir: leasesDir})
-	h.sink = events.New(events.Config{Router: h.r, Leases: h.leases, Clock: h.clk, Keys: &fakeKeys{}})
+	// What a cut kept from the router is said again after a pause by the real clock, as on a device: the pretended one stands still
+	// while a test waits, and the word that waits would hold every later one of its session up.
+	h.sink = events.New(events.Config{Router: h.r, Leases: h.leases, Keys: &fakeKeys{}})
 	h.adapter.SpawnFunc = h.spawn
 	d := Deps{Role: contract.DeviceLaptop, Version: "0.1.0", DeviceID: func() string { return devID }, Router: h.r, Leases: h.leases,
 		Events: h.sink, Syncer: h.syncer, Agent: h.agent, Adapter: h.adapter, Clock: h.clk, StateDir: h.state,

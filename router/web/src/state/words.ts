@@ -37,7 +37,7 @@ export const helloWords = (name: string, late: boolean): string => `${name} ${la
 /** Under a project that one computer keeps for itself, while the hub has something of it from before. */
 export const OLD_COPY = "Your hub still has the old copy.";
 /** A server that no project has. */
-export const NO_PROJECT_ON = "No projects yet. One comes with its first job.";
+export const NO_PROJECT_ON = "No projects yet.";
 
 /** Over the text of a new session. */
 export const ASK_TO_BUILD = "What would you like to build?";
