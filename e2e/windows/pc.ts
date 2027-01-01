@@ -96,7 +96,7 @@ export class Pc extends NewComputer {
     const dir = join(s.runDir, "pc");
     const pc = new Pc(
       { ...first.o, dir, logFile: join(s.logsDir, "daemon-pc.log"), stubs: writeStubPrograms(join(dir, "bin")), deviceName: name, folder: null, ...(WINDOWS && { home: homedir() }) },
-      { router: s.router, workspace: s.space.name, madeOn: LAPTOP_NAME, logFile: join(s.logsDir, "join-pc.log") },
+      { router: s.router, workspace: s.space.name, madeOn: LAPTOP_NAME, place: first.o.folder ?? "", logFile: join(s.logsDir, "join-pc.log") },
     );
     pc.proxy = first.o.binaries.unixProxy ?? (await buildUnixProxy(join(dir, "bin")));
     s.moreLaptops.push(pc);
@@ -130,17 +130,12 @@ export class Pc extends NewComputer {
     this.before = null;
   }
 
-  /** It joins with the line that the page shows, the phone lets it in, and its workspace is in `folder` of its home. */
-  async joins(s: Stack, folder: string): Promise<void> {
-    const line = await s.phone.addComputer();
-    // With the port, which a hub at Cloudflare has not.
-    const run = this.join(`${new URL(s.router.url).host}/${line.code}`);
-    const number = await run.number();
-    const asks = await waitFor("the phone shows the PC that asks", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    expect([asks.name, asks.os]).toEqual([this.o.deviceName, WINDOWS ? "windows" : process.platform]);
-    await s.phone.letIn(asks.requestId, number);
+  /** It joins by the number and the two yeses, and its workspace is in `folder` of its home. `name` is what it is called then. */
+  async joins(s: Stack, folder: string, name = this.o.deviceName): Promise<void> {
+    const run = this.join();
+    await run.letInBy(s.laptop!);
     const said = await run.ok();
-    expect(said).toContain(`This computer is ${this.o.deviceName} in Demo`);
+    expect(said).toContain(`This computer is ${name} in Demo`);
     this.spacePath = join(this.home, folder);
     // The shells of Windows know no `~`, so a PC is told the whole path.
     expect(said).toContain(`Your folder is ${WINDOWS ? this.spacePath : `~/${folder}`}.`);
