@@ -85,8 +85,8 @@ func order(state string) int {
 	return slices.Index([]string{datasync.JobRuns, datasync.JobEnded, datasync.JobWaits}, state)
 }
 
-// runsIn reports whether a command of a start runs in a project, or in one below or above it.
-func (s *Starts) runsIn(spaceID, root string) bool {
+// RunsIn reports whether a command of a start runs in the project at root, or in one below or above it. root can be a file too.
+func (s *Starts) RunsIn(spaceID, root string) bool {
 	return slices.ContainsFunc(s.Spans(), func(p datasync.JobSpan) bool {
 		return p.State == datasync.JobRuns && p.SpaceID == spaceID &&
 			(p.Root == root || p.Root == "" || root == "" || isBelow(root, p.Root) || isBelow(p.Root, root))

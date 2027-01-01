@@ -9,7 +9,8 @@ export default defineConfig({
   test: {
     include: ["real/test/**/*.test.ts"],
     // A folder of their own: they remove what they find there, and beside it a real run keeps its notes and numbers.
-    env: { LUNAFOLD_E2E_STATE_DIR: join(harnessEnv().stateDir, "t") },
+    // The scripts are about sessions of our own, so what else sleeps in this version is awake too (src/position.ts).
+    env: { LUNAFOLD_E2E_STATE_DIR: join(harnessEnv().stateDir, "t"), LUNAFOLD_E2E_AWAKE: "all" },
     pool: "forks",
     fileParallelism: false,
     testTimeout: 900_000,
