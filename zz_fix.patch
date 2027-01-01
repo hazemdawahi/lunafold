@@ -1,0 +1,29 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index e6f5d8e4f..568e1335d 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -463,8 +463,8 @@ func (e *engine) listAll(ctx context.Context) (out []contract.Entry, gone []cont
+ func nextPage(cursor string, next *string) (string, error) {
+ 	if next == nil || *next == "" {
+ 		return "", nil
+-	} else if *next == cursor {
+-		return "", contract.NewError(contract.CodeUnavailable, "sync: the hub says that there is more, and gives the same page again")
++	} else if *next <= cursor {
++		return "", contract.NewError(contract.CodeUnavailable, "sync: the hub says that there is more, and gives a page again")
+ 	}
+ 	return *next, nil
+ }
+diff --git a/app/internal/sync/signedrules.go b/app/internal/sync/signedrules.go
+index a7d9d0e0d..44fc5662e 100644
+--- a/app/internal/sync/signedrules.go
++++ b/app/internal/sync/signedrules.go
+@@ -313,6 +313,9 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
+ 		}
+ 		on = after(on, c, do)
+ 		next.OfServer = on.OfServer
++		if next.Keep || next.Do == deedBoth || next.Do == deedStays {
++			next.In.From = 0 // what is here is put away or beside for it: what comes on top of it later, alone, has to do that too
++		}
+ 	}
+ 	if next != nil && (next.Do == deedLand || next.Do == deedBoth) {
+ 		switch {
