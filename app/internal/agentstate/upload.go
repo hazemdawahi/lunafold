@@ -140,6 +140,9 @@ func (s *Sync) commitStored(ctx context.Context, puts []put, epochs map[string]i
 		}
 		s.mu.Unlock()
 		for i, r := range res.Results {
+			if r.Entry != nil && i < len(batch) && batch[i].change.Path == r.Path {
+				r.Entry.Chunks = batch[i].change.Chunks // the answer leaves them out, and the next merge starts from this text
+			}
 			if i < len(batch) && batch[i].done != nil {
 				batch[i].done(r.Entry)
 			}
