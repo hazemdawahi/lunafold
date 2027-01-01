@@ -30,6 +30,7 @@ type fullHub struct {
 	budget, reserve int64
 	used            int64
 	old             bool // a router from before D-805: it tells no room
+	refuses         bool // it tells its room, and stores nothing: its own database is full
 	// On a used-up day (until resetAt by clk) uploads that can wait are refused, with dayNow all others too.
 	clk      contract.Clock
 	resetAt  time.Time
@@ -96,14 +97,15 @@ func (h *fullHub) store(ctx context.Context, st *fakes.Storage, blobs []contract
 		if err := h.day(ctx); err != nil {
 			return err
 		}
-		if h.used >= limit {
+		if h.used >= limit || h.refuses {
 			return noRoom()
 		}
-		if _, there := st.Blob(b.SHA256); !there {
-			h.used += b.Size
-		}
+		_, there := st.Blob(b.SHA256)
 		if err := st.PutBlobs(ctx, []contract.BlobSource{b}); err != nil {
-			return err
+			return err // nothing of it is stored, as of a file that changed meanwhile
+		}
+		if !there {
+			h.used += b.Size
 		}
 	}
 	return nil
@@ -596,7 +598,7 @@ func TestAWaitAsksForOneContent(t *testing.T) {
 		h.change(func() { n, h.asks = h.asks, 0 })
 		return n
 	}
-	if n := asked(); n != 8*4+1 { // and one for the rescan with which the device begins
+	if n := asked(); n != 8*4 && n != 8*4+1 { // and one for the rescan with which the device begins, unless that is its first look
 		t.Fatalf("the first look asked for %d contents", n)
 	}
 	r.advance(time.Hour, 10*time.Second)

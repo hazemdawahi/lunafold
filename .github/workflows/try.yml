@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd setup   npm ci --ignore-scripts --no-audit --no-fund   /d", "os": "ubuntu-24.04", "run": "cd setup && npm ci --ignore-scripts --no-audit --no-fund > /dev/null 2>&1 && npx tsc -p tsconfig.json && npx vitest run 2>&1 | tail -150", "shell": "bash"}, {"name": "linux 2: echo H4sIALH9N2sCA91b63LbRpb r6dooVwzZAhCom6W6Pii2EqsHVtyScp", "os": "ubuntu-24.04", "run": "echo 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 | base64 -d | gunzip | git apply -R && echo H4sIALH9N2sCA71TTU/bQBC9+1c8QkA2zi62FUIoQuJQ9cqlUg8RQht7jbeyd6m9aaAhv6f/o7+s47XdhAI91gevdua9N7Pzkak8B2P3ykKcZvKhNE+nSjdWlCVvCixf2zylM/mI5TJK5lF0NuV8nkYX0/nZLEccRbPp1GOMvaXmhWH4puL1Ndhsfj6JI4TuPAeZyvzuu6wbZfSdXlVLWfsBNh4AmRYGY9/3K/HV1Dhpw9KHEJXSpg72LQ/CpkUQeNh68NghvhTSFrJGr4xxDNVAyzXZbCHIkHDcaIm1sgUEmlWeq8cJnSldGyQ84hGrUx5PkJpKNljK3NSSyBIPpVAaRkvuhf8r1ARCZzA57Np0SuRuwzeiImlTZw0ISf1taV0hIbqbJGYjnghgOT4PfOOy7pipWWnbJuPS/tCyNNYF8ekpLU6CukgK/kcWn8/mAffavjn00C53uRr7r/qJ0TgeBTg+himzdyEJQZ6fUUu7qjVijwELMjvVEdi9pYvjj3DbAjcv3PLbvptCLVxUXNGxiY+O2Ml2z5GMcOA8yeC5pMEJAZW/r3rpqtKi/uD6AEmfUi/9t7Ir5vCuS+TqLY1dki8J0Y7QF3gTHx6eLA4idnG7HSq6SXa2PXX2Y/eYPkNn2q/jogs+4La70gy4fyTV/d/tU7eOaHekH8V6pTW1200jDbOyDdbiiSbXGucvVkv4qdG2FqltTiuRFor2rMrw6+eMnwUcn4Qqm26CE9Ce0F5AVeJeIq9N1e8O934D4ntnkvEEAAA= | base64 -d | gunzip | git apply -R && cd setup && npm ci --ignore-scripts --no-audit --no-fund > /dev/null 2>&1; npx vitest run test/e2e/older-hub.test.ts test/unit/hand-over.test.ts test/join/run.test.ts 2>&1 | grep -E 'FAIL|✗|×|Tests|passed|failed' | sort -u | head -80; cd ../deploy/test && go test -count=1 -run 'TestAddWhichVersionIsNewer' . 2>&1 | grep -v '^ *$' | head -40; true", "shell": "bash"}, {"name": "linux 3: cd deploy/test   go vet ./...   DEPLOY_TEST_BUSYBOX_IMAGE al", "os": "ubuntu-24.04", "run": "cd deploy/test && go vet ./... && DEPLOY_TEST_BUSYBOX_IMAGE=alpine:3.22 go test -race -count=1 -run 'TestAdd|TestLinux' . 2>&1 | tail -30; docker run --rm -v $PWD/..:/d koalaman/shellcheck:stable /d/install.sh 2>&1 | head -30", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
