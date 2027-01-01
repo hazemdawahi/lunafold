@@ -67,6 +67,9 @@ export interface JoinOpenResponse {
   /** The router's own host, which the owner's passkey signs for. */
   host: string;
   expiresAt: TimestampMs;
+  /** Both with a list of machines (trust.md §15.1): the workspace, and the id that a list will name. */
+  deploymentId?: DeploymentId;
+  deviceId?: DeviceId;
 }
 /** `ended`: the time is over, the numbers are used up, or the computer is in. */
 export type JoinWaitState = "asks" | "approved" | "denied" | "ended";
