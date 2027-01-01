@@ -43,7 +43,8 @@ func (r *runner) newJobs() *jobhost.Host {
 	}
 	return jobhost.New(jobhost.Options{Dir: dir, Store: jobs, Shell: r.jobCall, Spaces: r.spaces, Clock: r.clock, Log: log,
 		Send: func() { r.node().Engine.RefreshStatus() },
-		Tell: func(ctx context.Context, m *contract.JobEndedMsg) error {
+		Book: r.book, Refusals: &r.unsigned,
+		Tell: func(ctx context.Context, m *contract.JobEndedSignedMsg) error {
 			_, err := r.node().WS.Call(ctx, m)
 			return err
 		}})
