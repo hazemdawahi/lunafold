@@ -33,10 +33,13 @@ export interface Platform {
   service(ctx: Ctx): Promise<Service>;
   /** What a first setup says under its last lines: when the background program does not run by itself. */
   lastWords(ctx: Ctx): Promise<void>;
-  /** What uninstall says of this computer's key, which it leaves; `purged`: ~/.lunafold is gone. */
-  keyStays(purged: boolean): string[];
-  /** Warns when `folder` holds more folders than this computer may watch, with the one command that helps. */
-  watches(io: Io, folder: string, folders: number): Promise<void>;
+  /** What uninstall says of this computer's key, which it leaves; `purged`: ~/.lunafold is gone. `agents`: they may have keys too. */
+  keyStays(purged: boolean, agents: boolean): string[];
+  /**
+   * Warns when `folder` holds more folders than this computer may watch, with the one command that helps. `gets`: they are
+   * still to come, and `n` is how many files there will be.
+   */
+  watches(io: Io, folder: string, n: number, how?: "has" | "gets"): Promise<void>;
 }
 
 /** Any other system is refused before something is asked of it (`checkPlatform`). */
