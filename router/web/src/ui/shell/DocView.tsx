@@ -3,6 +3,8 @@ import { ChevronLeft, FolderOpen, Pencil, X, type LucideIcon } from "lucide-reac
 import { isEditable } from "../../files/fileTypes.ts";
 import { baseName } from "../../files/paths.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import type { DocRef } from "../../state/docLinks.ts";
 import { FileBody } from "../files/FileBody.tsx";
 import { useOpenFile } from "../files/useOpenFile.ts";
@@ -46,6 +48,7 @@ function HeadLink({ to, label, icon: Icon, ...on }: { to: string; label: string;
 function OpenedFile({ doc, closeHref, linkTo, variant }: DocViewProps) {
   const file = useOpenFile(doc.ns, doc.path);
   const { path, entry: there } = file;
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   const scroller = useRef<HTMLDivElement>(null);
   useReadingPlace(scroller);
   // What scrolls fades out under the head, as on a page (index.css).
@@ -77,7 +80,7 @@ function OpenedFile({ doc, closeHref, linkTo, variant }: DocViewProps) {
             </div>
           </div>
           <div className="flex shrink-0 items-center justify-end">
-            {isEditable(there) ? <HeadLink to={href(["edit", doc.ns], { path })} label="Edit" icon={Pencil} {...onTheWay(warmEditor)} /> : null}
+            {awake && isEditable(there) ?<HeadLink to={href(["edit", doc.ns], { path })} label="Edit" icon={Pencil} {...onTheWay(warmEditor)} /> : null}
             <HeadLink to={href(["file", doc.ns], { path, full: 1 })} label="Open in Files" icon={FolderOpen} />
             {screen ? null : <HeadLink to={closeHref} label="Close" icon={X} />}
           </div>

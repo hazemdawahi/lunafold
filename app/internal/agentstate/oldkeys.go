@@ -254,6 +254,7 @@ type keyCutter struct {
 	last, n int
 	named   int // the names before this place are done
 	known   *[]string
+	cuts    []string // the values that went
 }
 
 // cut puts a placeholder in the place of s[from:to] and of what a terminal broke off. In a list each line gets its own.
@@ -262,6 +263,7 @@ func (c *keyCutter) cut(from, to int) {
 		return
 	}
 	v, end := c.unbroken(from, to, len(c.s))
+	c.cuts = append(c.cuts, v)
 	c.out.WriteString(c.s[c.last:from])
 	parts := []string{v}
 	if c.lines {
@@ -550,7 +552,7 @@ func longRandom(v string) bool {
 
 // exactForm: back is how much of the key stands before i.
 func (c *keyCutter) exactForm(i, back int, re *regexp.Regexp) {
-	if i-back < c.last || back == 0 && !c.begins(i) {
+	if i-back < c.last || back == 0 && (!c.begins(i) || c.inPicture(i)) {
 		return
 	}
 	if m := re.FindStringIndex(c.s[i-back : min(len(c.s), i+16<<10)]); m != nil {
@@ -572,7 +574,7 @@ var (
 func (c *keyCutter) awsKey(i, end int) {
 	to := end + 16
 	if to > len(c.s) || !awsIDRe.MatchString(c.s[end:to]) || isWords(c.s[i:to]) || maskedRe.MatchString(c.s[i:to]) ||
-		strings.Contains(c.s[i:to], "AAAA") || c.s[i:end] != "AKIA" && c.s[i:end] != "ASIA" && !c.begins(i) {
+		strings.Contains(c.s[i:to], "AAAA") || c.s[i:end] != "AKIA" && c.s[i:end] != "ASIA" && !c.begins(i) || c.inPicture(i) {
 		return
 	}
 	c.cut(i, to)
