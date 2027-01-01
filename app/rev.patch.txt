@@ -1,0 +1,920 @@
+diff --git a/app/internal/runtime/cli/history.go b/app/internal/runtime/cli/history.go
+index 7962bc189..b73f7fdd6 100644
+--- a/app/internal/runtime/cli/history.go
++++ b/app/internal/runtime/cli/history.go
+@@ -98,6 +98,9 @@ func pastErr(err error, name string) error {
+ 	if errors.Is(err, lfsync.ErrNotSigned) {
+ 		return fmt.Errorf("no machine on your list signed this version of %s, so nothing was changed", statustext.Safe(name))
+ 	}
++	if errors.Is(err, lfsync.ErrNoRows) {
++		return fmt.Errorf("your hub does not have the newest rows of this version of %s, so nothing was changed. Take another version: lunafold history %s", statustext.Safe(name), shellWord(name))
++	}
+ 	var ce *contract.Error
+ 	if !errors.As(err, &ce) {
+ 		return err
+@@ -779,6 +782,7 @@ type comeback struct {
+ 	earlier     bool     // more was deleted in the folder before that
+ 	gits        []string // the repositories that are here: what was deleted in them at that time stays away
+ 	inGits      bool     // something was deleted in one, at any time
++	older       []string // whoever deleted it had seen a newer version than the hub shows as the last one
+ }
+ 
+ // comesBack is one delete in the folder: the last one, or the one with that version, all: every one. Without a version, what the hub still has and
+@@ -826,6 +830,9 @@ func (p *past) comesBack(ctx context.Context, version int64, all bool) (c comeba
+ 			c.first = at
+ 		}
+ 		newest = max(newest, at)
++		if s := it.LastEntry.Signed; s != nil && it.Signed != nil && s.Stamp < it.Signed.Before && it.LastEntry.Kind != contract.EntryDir {
++			c.older = append(c.older, it.Path)
++		}
+ 		c.items = append(c.items, lfsync.PastItem{Entry: it.LastEntry, Seq: it.DeletedSeq - 1})
+ 		return true
+ 	})
+@@ -881,7 +888,9 @@ func (p *past) restoreFolder(ctx context.Context, version int64, yes, asJSON, al
+ 			mine, known := isServer[by]
+ 			risk, name := strings.HasPrefix(by, contract.IDPrefixDevice) && (mine || !known), it.Entry.DeviceName
+ 			if p.back.Book != nil {
+-				if m, _, err := p.signedBy(ctx, it.Entry); err == nil {
++				if m, _, err := p.signedBy(ctx, it.Entry); err != nil {
++					risk, name = true, notByYours
++				} else {
+ 					risk, name = risk || m.Kind == contract.KindServer, m.Name
+ 				}
+ 			}
+@@ -923,6 +932,9 @@ func (p *past) restoreFolder(ctx context.Context, version int64, yes, asJSON, al
+ 	if c.earlier && !asJSON {
+ 		fmt.Fprintf(e.Stderr, "More was deleted in %s before that. All of it, with the version of each delete: lunafold history %s\n", name, shellWord(p.arg))
+ 	}
++	for _, at := range c.older {
++		fmt.Fprintf(e.Stderr, "Your hub does not show the newest version of %s, only an older one.\n", statustext.Safe(p.shown(at)))
++	}
+ 	left := []leftRow{}
+ 	switch {
+ 	case !yes && (!e.Interactive || asJSON):
+@@ -1010,6 +1022,8 @@ func (p *past) leftWhy(l lfsync.PastLeft) string {
+ 		return "this PC cannot have it. Bring it back on another computer"
+ 	case errors.Is(l.Err, lfsync.ErrNotSigned):
+ 		return "no machine on your list signed it. To look at it: lunafold restore " + shellWord(p.shown(l.Path))
++	case errors.Is(l.Err, lfsync.ErrNoRows):
++		return "your hub does not have its newest rows. Other versions of it: lunafold history " + shellWord(p.shown(l.Path))
+ 	case contract.IsCode(l.Err, contract.CodeForbidden):
+ 		return "it never syncs"
+ 	case contract.IsCode(l.Err, contract.CodeLocked):
+diff --git a/app/internal/runtime/runner/runner.go b/app/internal/runtime/runner/runner.go
+index 55ee5eff8..fc853b524 100644
+--- a/app/internal/runtime/runner/runner.go
++++ b/app/internal/runtime/runner/runner.go
+@@ -210,6 +210,9 @@ func Run(ctx context.Context, o Options) error {
+ 			return err
+ 		}
+ 	}
++	if r.book.Begun() {
++		tok.env.EnrollCode = "" // its key gets it a token, and what the hub answers to a code would take its lists away (forgetHub)
++	}
+ 	switch err := tok.resolve(ctx); {
+ 	case err != nil && r.book.Me() != "": // its key gets it a token at the first connection (trust.md §10.2)
+ 	case errors.Is(err, ErrRefused), errors.Is(err, ErrExpired):
+@@ -292,8 +295,8 @@ func (r *runner) enrollment(api *routerapi.Client) func(ctx context.Context, cod
+ }
+ 
+ // forgetHub deletes what the state directory holds of a hub, before the token of another one is kept (machine.md §1.4,
+-// D-634). The claim, what `runner who` tells and the environment values are this server's own. welcome.json, by which the
+-// next start knows that it has to go on after a cut, goes last.
++// D-634). The claim, what `runner who` tells and the environment values are this server's own, and a text in kept/ may be
++// nowhere else. welcome.json, by which the next start knows that it has to go on after a cut, goes last.
+ func forgetHub(dir string) error {
+ 	all, err := os.ReadDir(dir)
+ 	if err != nil {
+@@ -301,7 +304,7 @@ func forgetHub(dir string) error {
+ 	}
+ 	for _, f := range all {
+ 		switch f.Name() {
+-		case "claim", "who", "values", "welcome.json":
++		case "claim", "who", "values", "kept", "welcome.json":
+ 		default:
+ 			if err := os.RemoveAll(filepath.Join(dir, f.Name())); err != nil {
+ 				return fmt.Errorf("runner: %w", err)
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 46959b21d..31da4b3c8 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -124,14 +124,14 @@ func (e *engine) pull(ctx context.Context) (err error) {
+ 	if err := e.listsNow(ctx); err != nil {
+ 		return err
+ 	}
+-	since := e.feedPos
+-	if e.meta.Last.Seq > 0 && e.newWelcome() {
++	since, fresh := e.feedPos, e.newWelcome()
++	if fresh && e.meta.Last.Seq > 0 {
+ 		since = min(since, e.meta.Last.Seq-1)
+ 	}
+ 	// Its own last commit comes by here once more. The hub can have gone back since, before the new connection is known.
+ 	check := e.signs() && since < e.meta.Last.Seq
++	at := e.s.id.welcomeAt()
+ 	if e.signs() {
+-		at := e.s.id.welcomeAt()
+ 		defer func() {
+ 			if err == nil {
+ 				e.checkedAt.Store(at)
+@@ -157,7 +157,11 @@ func (e *engine) pull(ctx context.Context) (err error) {
+ 		if check {
+ 			same, reached := e.meta.Last.in(page)
+ 			if reached && !same { // its number is higher again, and what was written in between has numbers that this device has passed
+-				e.hubWentBack(0)
++				again := maps.Clone(e.againAt)
++				if e.hubWentBack(0); !fresh && e.backAt == at { // a hub that hides each commit: else the same files go up without an end
++					e.againAt = again
++				}
++				e.backAt = at
+ 				return e.relist(ctx, false)
+ 			}
+ 			check = !reached
+@@ -796,7 +800,12 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 	defer e.nameAllNewer(items)
+ 	defer e.lookAtStashes(items)
+ 	items = slices.DeleteFunc(slices.Clone(items), e.skip)
+-	items, err = e.dropStopping(ctx, e.takeMarked(e.leaveStill(items)))
++	came := items
++	items = e.leaveStill(items)
++	if err := e.countStill(slices.DeleteFunc(slices.Clone(came), func(it applyItem) bool { _, waits := e.stand.still[it.path]; return !waits })); err != nil {
++		return err
++	}
++	items, err = e.dropStopping(ctx, e.takeMarked(items))
+ 	if err != nil || len(items) == 0 {
+ 		return err
+ 	}
+diff --git a/app/internal/sync/bringback.go b/app/internal/sync/bringback.go
+index 1e08a3462..648a57ca9 100644
+--- a/app/internal/sync/bringback.go
++++ b/app/internal/sync/bringback.go
+@@ -120,6 +120,17 @@ func (p Past) version(ctx context.Context, was contract.Entry, seq int64) (contr
+ 	return en, p.signed(&en)
+ }
+ 
++// pair reports whether a -wal belongs to the version db: both were signed at once. The numbers of the hub say it only without a list.
++func (p Past) pair(db, wal contract.Entry) bool {
++	if p.Book == nil {
++		return db.Version == wal.Version
++	}
++	return db.Signed != nil && wal.Signed != nil && db.Signed.By == wal.Signed.By && db.Signed.Stamp == wal.Signed.Stamp
++}
++
++// ErrNoRows: the writer of a database says that it has a -wal, and the hub does not give that one.
++var ErrNoRows = contract.NewError(contract.CodeBlobMissing, "the hub does not give the newest rows of this database (its -wal)")
++
+ // ErrNotSigned: no machine of the list signed the version, so it does not go into the folder.
+ var ErrNotSigned = contract.NewError(contract.CodeForbidden, "no machine of the list signed this version")
+ 
+@@ -220,7 +231,11 @@ func (p Past) File(ctx context.Context, rel string, was contract.Entry, seq int6
+ 	if err != nil && !contract.IsCode(err, contract.CodeNotFound) {
+ 		return "", false, err
+ 	}
+-	two := err == nil && wal.Path == walOf(was.Path) && wal.Kind == contract.EntryFile && wal.Size > 0 && wal.Version == en.Version
++	two := err == nil && wal.Path == walOf(was.Path) && wal.Kind == contract.EntryFile && p.pair(en, wal)
++	if en.Wal && !two {
++		return "", false, ErrNoRows
++	}
++	two = two && wal.Size > 0
+ 	switch {
+ 	case l.dbParts(rel) || two && stood.Kind != kindNone:
+ 		return "", false, database(map[string]any{"database": true})
+@@ -427,13 +442,16 @@ func (p Past) Folder(ctx context.Context, items []PastItem) (left []PastLeft, er
+ 		return left, pastError(err, stage)
+ 	}
+ 	var mu gosync.Mutex
+-	var taken []PastItem // the name of a newer item is in the way
++	var taken []PastItem                // the name of a newer item is in the way
++	came := map[string]contract.Entry{} // as they were signed
+ 	bring := func(ctx context.Context, it PastItem, to string) error {
+-		err := p.stage(ctx, l, joinPath(stage, to), it)
++		en, err := p.stage(ctx, l, joinPath(stage, to), it)
+ 		perr := pastError(err, it.Entry.Path)
+ 		mu.Lock()
+ 		defer mu.Unlock()
+ 		switch {
++		case err == nil:
++			came[to] = en
+ 		case errors.Is(err, errLocalChanged):
+ 			taken = append(taken, it)
+ 		case contract.IsCode(perr, contract.CodeParentNotDir):
+@@ -482,13 +500,24 @@ func (p Past) Folder(ctx context.Context, items []PastItem) (left []PastLeft, er
+ 		left = append(left, PastLeft{Path: it.Entry.Path, As: to})
+ 	}
+ 	// A database and its -wal are one version (state.md §8.3). An older -wal is from before a program closed the database.
+-	version := map[string]int64{}
+-	for _, it := range items {
+-		version[it.Entry.Path] = it.Entry.Version
++	for at, en := range came {
++		if wal, two := came[walOf(at)]; !en.Wal || two && p.pair(en, wal) {
++			continue
++		}
++		for _, half := range []string{at, walOf(at)} {
++			if _, there := came[half]; !there {
++				continue
++			}
++			if err := l.remove(joinPath(stage, half), false); err != nil && !isNotExist(err) {
++				return left, pastError(err, half)
++			}
++			delete(came, half)
++			left = append(left, PastLeft{Path: half, Err: ErrNoRows})
++		}
+ 	}
+ 	for _, it := range items {
+ 		at := it.Entry.Path
+-		if db, _ := dbOf(at); version[db] == it.Entry.Version || !l.walHere(joinPath(stage, at)) {
++		if db, _ := dbOf(at); p.pair(came[db], came[at]) || !l.walHere(joinPath(stage, at)) {
+ 			continue
+ 		}
+ 		if err := l.remove(joinPath(stage, at), false); err != nil && !isNotExist(err) {
+@@ -521,25 +550,24 @@ func deadStage(name string) bool {
+ }
+ 
+ // stage writes one item to the place at, where nothing may be.
+-func (p Past) stage(ctx context.Context, l *localFS, at string, it PastItem) error {
++func (p Past) stage(ctx context.Context, l *localFS, at string, it PastItem) (en contract.Entry, err error) {
+ 	if it.Entry.Kind == contract.EntryDir {
+ 		if p.signed(&it.Entry) != nil {
+-			return nil // it comes with a file in it that checks out, and an empty one holds nothing of a person
++			return it.Entry, nil // it comes with a file in it that checks out, and an empty one holds nothing of a person
+ 		}
+ 		_, err := l.mkdir(at)
+-		return err
++		return it.Entry, err
+ 	}
+-	en, err := p.version(ctx, it.Entry, it.Seq)
+-	if err != nil {
+-		return err
++	if en, err = p.version(ctx, it.Entry, it.Seq); err != nil {
++		return en, err
+ 	}
+ 	if inGit(it.Entry.Path) { // git deletes an old object that nothing names yet, so it is new
+ 		if st, err := l.lstat(at); err != nil || st.Kind != kindNone {
+-			return cmp.Or(err, errLocalChanged)
++			return en, cmp.Or(err, errLocalChanged)
+ 		}
+-		return p.put(ctx, l, at, en, 0, nil)
++		return en, p.put(ctx, l, at, en, 0, nil)
+ 	}
+-	return p.put(ctx, l, at, en, en.MtimeMs, free)
++	return en, p.put(ctx, l, at, en, en.MtimeMs, free)
+ }
+ 
+ // land moves what stage has in dir to its place in dir.
+diff --git a/app/internal/sync/db.go b/app/internal/sync/db.go
+index cce7072c6..cabda60a2 100644
+--- a/app/internal/sync/db.go
++++ b/app/internal/sync/db.go
+@@ -68,6 +68,8 @@ type record struct {
+ 	K known `json:"y,omitzero"`
+ 	// OfServer: a server wrote what is here. A server that signs a text again did not write it (state.md §18.5).
+ 	OfServer bool `json:"os,omitempty"`
++	// Other: a result that another machine made and that has not landed here yet, also once this computer signed it again (state.md §18.8).
++	Other bool `json:"ot,omitempty"`
+ 	// Alone: a file of git's objects that a server deleted, so the hub has it no more. This computer keeps it (state.md §18.11).
+ 	Alone bool `json:"al,omitempty"`
+ 	// signed is the signature of the entry that setRemote took. setRec takes the K of it.
+diff --git a/app/internal/sync/git_keep_sync_test.go b/app/internal/sync/git_keep_sync_test.go
+index 23439bb02..d5e27d33b 100644
+--- a/app/internal/sync/git_keep_sync_test.go
++++ b/app/internal/sync/git_keep_sync_test.go
+@@ -1952,6 +1952,14 @@ func (w *gitWorld) act(d *device) {
+ 			w.dropped[id] = d.name
+ 		}
+ 	}
++	if slices.Contains(cmd, "--amend") { // a sync can have moved HEAD since before: what git amended stands first in its line of the log
++		log, _ := d.read(".git/logs/HEAD")
++		for line := range strings.Lines(log) {
++			if id, _, _ := strings.Cut(line, " "); strings.HasSuffix(strings.TrimSpace(line), "(amend): "+n) && !after[id] {
++				w.dropped[id] = d.name
++			}
++		}
++	}
+ 	head, _ := d.tryGit("", "rev-parse", "--short=8", "HEAD")
+ 	w.log = append(w.log, fmt.Sprintf("%s: git %v, %v %.80q, HEAD %s", d.name, cmd, err, out, head))
+ }
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index efd388ba3..014601d00 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -942,7 +942,7 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 	name := e.localPath(p)
+ 	got := func(st localStat) {
+ 		r := *e.recs[p]
+-		r.Got = &gotResult{V: en.Version, St: st}
++		r.Got, r.Other = &gotResult{V: en.Version, St: st}, false
+ 		e.setRec(p, &r)
+ 	}
+ 	if free, err := diskFree(e.fs); err == nil {
+@@ -979,8 +979,8 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 			return "", nil
+ 		}
+ 	}
+-	signedAgain := e.signs() && e.laptop() && e.recs[p].OfServer // a server's, which this computer signed once more (state.md §18.8)
+-	if changed && en.DeviceID == e.deviceID() && !signedAgain {  // this program was killed before it wrote down that it went: what is here is no older
++	signedAgain := e.signs() && e.laptop() && (e.recs[p].OfServer || e.recs[p].Other) // of another machine, and this computer signed it once more (state.md §18.8)
++	if changed && en.DeviceID == e.deviceID() && !signedAgain {                       // this program was killed before it wrote down that it went: what is here is no older
+ 		got(localStat{})
+ 		return "", nil
+ 	}
+diff --git a/app/internal/sync/signed_again.go b/app/internal/sync/signed_again.go
+index 019ad0ffa..88311e418 100644
+--- a/app/internal/sync/signed_again.go
++++ b/app/internal/sync/signed_again.go
+@@ -610,6 +610,15 @@ type recoverWork struct {
+ 	Answers map[string]bool `json:"answers,omitempty"`
+ 	Stuck   bool            `json:"stuck,omitempty"`
+ 	Done    bool            `json:"done,omitempty"`
++	// Left are the entries that the first whole walk could not finish, by the content that they had then: his yes to the files of the hub
++	// is for that day. nil: no walk came to its end yet, and each entry counts.
++	Left map[string]string `json:"left"`
++}
++
++// takes reports whether an entry that nobody signed is one that the person took over.
++func (w recoverWork) takes(e *contract.Entry) bool {
++	id, left := w.Left[e.Path]
++	return w.Left == nil || left && id == e.ContentID
+ }
+ 
+ // recoverHub is what that walk needs besides.
+@@ -678,9 +687,11 @@ func (s *stampBook) takeOver(ctx context.Context, hub recoverHub, rules signedRu
+ 	}
+ 	var review []string
+ 	var stuck []error
++	left := map[string]string{}
+ 	for last := math.MaxInt; ; last = len(stuck) {
+ 		var err error
+-		if review, stuck, err = s.takeOverOnce(ctx, hub, rules, w); err != nil {
++		clear(left)
++		if review, stuck, err = s.takeOverOnce(ctx, hub, rules, w, left); err != nil {
+ 			return err
+ 		}
+ 		if len(stuck) == 0 || len(stuck) >= last {
+@@ -691,16 +702,19 @@ func (s *stampBook) takeOver(ctx context.Context, hub recoverHub, rules signedRu
+ 		return err
+ 	}
+ 	w.Review = slices.DeleteFunc(review, func(p string) bool { _, said := w.Answers[p]; return said })
+-	w.Stuck = len(stuck) > 0
++	w.Stuck, w.Left = len(stuck) > 0, left
+ 	w.Done = len(review) == 0 && !w.Stuck
+ 	return errors.Join(append(stuck[:min(len(stuck), linePaths)], s.setWork(keyRecover, w))...)
+ }
+ 
+-func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules signedRules, w recoverWork) (review []string, stuck []error, err error) {
+-	waits := func(err error) error { // for an error of one path
++func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules signedRules, w recoverWork, left map[string]string) (review []string, stuck []error, err error) {
++	waits := func(err error, of ...*contract.Entry) error { // for an error of one path
+ 		if ctx.Err() != nil || errors.Is(err, errWorkStopped) {
+ 			return err
+ 		}
++		for _, e := range of {
++			left[e.Path] = e.ContentID
++		}
+ 		stuck = append(stuck, err)
+ 		return nil
+ 	}
+@@ -726,7 +740,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 	look := func(items []incoming) error {
+ 		var again []incoming
+ 		for _, it := range items {
+-			if it.Entry == nil || known(it) || s.free[it.Path] {
++			if it.Entry == nil || known(it) || s.free[it.Path] || !w.takes(it.Entry) {
+ 				continue
+ 			}
+ 			if !hub.syncs(it.Path) || !wholeEntry(*it.Entry) {
+@@ -740,7 +754,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 			switch is {
+ 			case standsOwn:
+ 				if err := hub.beside(ctx, *it.Entry); err != nil {
+-					if err := waits(err); err != nil {
++					if err := waits(err, it.Entry); err != nil {
+ 						return err
+ 					}
+ 					continue
+@@ -749,10 +763,11 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 				continue
+ 			case standsNone:
+ 				if it.Entry.Kind != contract.EntryDir && asks(it.Path) { // a folder starts no program
++					left[it.Path] = it.Entry.ContentID
+ 					continue
+ 				}
+ 				if err := hub.land(ctx, *it.Entry); err != nil {
+-					if err := waits(err); err != nil {
++					if err := waits(err, it.Entry); err != nil {
+ 						return err
+ 					}
+ 					continue
+@@ -777,7 +792,7 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 			single = append(single, db)
+ 			continue
+ 		}
+-		if (known(db) || s.free[p]) && (known(wal) || s.free[wal.Path]) {
++		if (known(db) || s.free[p]) && (known(wal) || s.free[wal.Path]) || !known(db) && !w.takes(db.Entry) || !known(wal) && !w.takes(wal.Entry) {
+ 			continue
+ 		}
+ 		err := s.takeOverPair(ctx, hub, *db.Entry, *wal.Entry, asks)
+@@ -785,8 +800,11 @@ func (s *stampBook) takeOverOnce(ctx context.Context, hub recoverHub, rules sign
+ 		case errors.Is(err, errNotItsWal):
+ 			single, alone = append(single, db), append(alone, *db.Entry)
+ 		case errors.Is(err, errPairStays):
++			if slices.Contains(review, p) {
++				left[p], left[wal.Path] = db.Entry.ContentID, wal.Entry.ContentID
++			}
+ 		case err != nil:
+-			if err := waits(err); err != nil {
++			if err := waits(err, db.Entry, wal.Entry); err != nil {
+ 				return review, stuck, err
+ 			}
+ 		default:
+diff --git a/app/internal/sync/signed_ahead.go b/app/internal/sync/signed_ahead.go
+index ba4a02f4a..80c7a2a6b 100644
+--- a/app/internal/sync/signed_ahead.go
++++ b/app/internal/sync/signed_ahead.go
+@@ -134,24 +134,43 @@ func (e *engine) countWaiting() error {
+ 	}))
+ }
+ 
++// countStill is countAhead for those of items that wait for a command from now on: only their names wait, and a list can take their writer
++// off before it ends.
++func (e *engine) countStill(items []applyItem) error {
++	var all []checked
++	for _, it := range items {
++		all = append(all, e.passedIn(it)...)
++	}
++	if len(all) == 0 {
++		return nil
++	}
++	return e.countAhead(all)
++}
++
+ // passedWaiting is what passed the door and waits here.
+ func (e *engine) passedWaiting() (all []checked) {
+ 	for _, it := range e.deferred {
+-		for _, w := range append([]applyItem{it}, it.then...) {
+-			if w.trusted || !w.k.is() {
+-				continue
+-			}
+-			by := contract.Machine{ID: w.k.By, Name: goneName, Kind: contract.KindComputer}
+-			if w.ofServer {
+-				by.Kind = contract.KindServer
+-			}
+-			for _, m := range slices.Concat(e.book.List().Machines, e.lost) {
+-				if m.ID == by.ID {
+-					by = m
+-				}
++		all = append(all, e.passedIn(it)...)
++	}
++	return all
++}
++
++// passedIn is what passed the door of it and of what lands after it.
++func (e *engine) passedIn(it applyItem) (all []checked) {
++	for _, w := range append([]applyItem{it}, it.then...) {
++		if w.trusted || !w.k.is() {
++			continue
++		}
++		by := contract.Machine{ID: w.k.By, Name: goneName, Kind: contract.KindComputer}
++		if w.ofServer {
++			by.Kind = contract.KindServer
++		}
++		for _, m := range slices.Concat(e.book.List().Machines, e.lost) {
++			if m.ID == by.ID {
++				by = m
+ 			}
+-			all = append(all, checked{incoming: w.incoming(), By: by, K: w.k})
+ 		}
++		all = append(all, checked{incoming: w.incoming(), By: by, K: w.k})
+ 	}
+ 	return all
+ }
+diff --git a/app/internal/sync/signed_back_sync_test.go b/app/internal/sync/signed_back_sync_test.go
+index 984132014..5ce45dba0 100644
+--- a/app/internal/sync/signed_back_sync_test.go
++++ b/app/internal/sync/signed_back_sync_test.go
+@@ -270,7 +270,7 @@ func (s skewed) Now() time.Time { return s.Clock.Now().Add(s.by) }
+ // Random stories with a hub that goes back to an older state, again and again, while machines are on or off. In the end all have the same, and
+ // every text that nobody who had seen it wrote over or deleted is somewhere.
+ func TestAHubThatGoesBackAgainAndAgain(t *testing.T) {
+-	for seed := range int64(48) {
++	for seed := range int64(1200) {
+ 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+ 			t.Parallel()
+ 			r := rand.New(rand.NewSource(seed))
+@@ -300,9 +300,9 @@ func TestAHubThatGoesBackAgainAndAgain(t *testing.T) {
+ 				switch k := r.Intn(12); {
+ 				case k < 4 && !d.stopped:
+ 					n++
+-					over(d, p)
+ 					text := fmt.Sprintf("text %d of %s", n, d.name)
+ 					d.tick()
++					over(d, p) // right before it: a text that lands in between would count as lost
+ 					d.write(p, text)
+ 					alive[text] = d.name + " " + p
+ 					say("%s writes %q at %s", d.name, text, p)
+@@ -490,3 +490,96 @@ func TestTheHubGoesBackTwice(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// A hub that went back shows a file again that was deleted. The delete goes up once more (D-1701): a computer that was off loses the file
++// too, and what it wrote since stays.
++func TestTheHubForgotADelete(t *testing.T) {
++	const p = "work/1.txt"
++	for _, tc := range []struct{ name, late, want string }{
++		{"the other one only slept", "", ""},
++		{"the other one wrote it meanwhile", "two of Gamma", "two of Gamma"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c := newCluster(t)
++			a, b, g := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceLaptop), c.device("Gamma", contract.DeviceLaptop)
++			a.puts(p, "one")
++			b.apply()
++			g.apply()
++			g.mustRead(p, "one")
++			g.stop()
++			save := c.base.Copy()
++			a.remove(p)
++			a.flush()
++			b.apply()
++			if b.exists(p) {
++				t.Fatal("the delete did not come to Beta")
++			}
++			if tc.late != "" {
++				g.write(p, tc.late)
++			}
++			c.base = save
++			a.reconnects(c.base)
++			b.reconnects(c.base)
++			c.round(a, b)
++			if en := c.nowAt(p).entry; en != nil {
++				t.Errorf("the hub still shows %q", c.textOf(en))
++			}
++			g.on(c.base)
++			c.round(a, b, g)
++			for _, d := range []*device{a, b, g} {
++				if got, _ := d.read(p); got != tc.want {
++					t.Errorf("%s has %q, want %q", d.name, got, tc.want)
++				}
++			}
++		})
++	}
++}
++
++// Gamma deleted the database and made a new one without a -wal. Its hub, which went back, shows a pair that the delete had not seen: the new
++// one goes up over it, and its -wal alone keeps nobody waiting.
++func TestANewDatabaseAgainstAnOlderPair(t *testing.T) {
++	c := newCluster(t)
++	b, g := c.device("Beta", contract.DeviceLaptop), c.device("Gamma", contract.DeviceLaptop)
++	b.putDB(shopDB, "1", "2")
++	b.flush()
++	g.apply()
++	g.holdsDB(shopDB, "1", "2")
++	save := c.base.Copy()
++	g.stop()
++	b.putDB(shopDB, "3", "4")
++	b.flush()
++	later := c.base.Copy()
++	c.base = save
++	g.tick()
++	g.on(c.base)
++	g.remove(shopWal)
++	g.remove(shopDB)
++	g.flush()
++	g.stop()
++	g.putDB(shopDB, "5", "")
++	c.base = later
++	g.on(c.base)
++	b.reconnects(c.base)
++	c.round(b, g)
++	for _, d := range []*device{b, g} {
++		if w := d.halves(); len(w) > 0 {
++			t.Errorf("%s waits for %q", d.name, w)
++		}
++		d.holdsDB(shopDB, "5", "")
++		t.Log(d.dbSays())
++	}
++	if b.keptTexts()[walText("3", "4")] == 0 && len(b.conflictCopies("shop", "app.db")) == 0 {
++		t.Error("the rows of Beta are nowhere")
++	}
++}
++
++// round has all devices look and send until each has what the others have.
++func (c *cluster) round(devs ...*device) {
++	for range 4 {
++		for _, d := range devs {
++			d.rescan()
++			d.flush()
++			d.apply()
++		}
++	}
++}
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index 15b63a5f7..fa77ec360 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -25,6 +25,8 @@ type signedIn struct {
+ 	// when one went last: once in a full rescan interval.
+ 	onTop   map[string]shownThere
+ 	againAt map[string]time.Time
++	// backAt is the connection at which the hub was last seen to have gone back: one that goes back has a new one soon.
++	backAt  int64
+ 	askThen map[string]bool // the hub is asked for these once what comes is here (recordEntry): it shows less than that, or nothing
+ 	// passed are the changes that checked out in the apply that runs, each with its K: a record of one takes it (setRec).
+ 	passed map[*contract.ChangeSigned]passing
+@@ -355,6 +357,9 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	if plan.Send && h.Is == standsTaken && !e.private(p) && !e.isResult(p) && !e.fromWhoLeft(checks) {
+ 		e.sendAgain(p, checks, plan.Base)
+ 	}
++	if plan.Send && h.Is == standsNone && k.Gone && len(plan.Steps) == 0 && last.entry != nil && !e.private(p) {
++		e.deleteAgain(p, k, last.entry)
++	}
+ 	if last.absent && !plan.Send && h.Is == standsNone && !e.recs[p].observed() {
+ 		e.delRec(p) // neither side has it
+ 		e.clearWarn(contract.WarnUnsafePath, p)
+@@ -450,27 +455,76 @@ func (e *engine) noteNot(p string, not []checked, all bool) {
+ 	}
+ }
+ 
+-// sendAgain has a file that did not change here go up again, on top of what the hub shows: it shows less than this device knows.
++// sendAgain has a file that did not change here go up again, on top of what the hub shows: it shows less than this device knows. The next
++// scan does it. An ordinary file keeps a record, of the other text that the hub shows or of none: when somebody deletes it before that scan,
++// the delete counts, and the old text does not stay at the hub.
+ func (e *engine) sendAgain(p string, shown []checked, base *contract.Base) {
+-	now := e.clock().Now()
+-	if at, was := e.againAt[p]; was && now.Before(at.Add(e.s.opts.FullRescanInterval)) {
++	if !e.mayGoAgain(p) {
+ 		return
+ 	}
+-	e.againAt[p] = now
++	var en *contract.Entry
++	if n := len(shown); n > 0 {
++		en = shown[n-1].Entry
++	}
+ 	if delete(e.onTop, p); base != nil {
+ 		there := shownThere{base: base}
+-		if n := len(shown); n > 0 && shown[n-1].Entry != nil {
+-			there.kind = shown[n-1].Entry.Kind
++		if en != nil {
++			there.kind = en.Kind
+ 		}
+ 		e.onTop[p] = there
+ 	}
+-	e.delRec(p)
++	db, _ := dbOf(p)
++	r := e.recs[p]
++	plain := r != nil && r.Kind == contract.EntryFile && !inGit(p) && !e.isDB(db)
++	switch {
++	case plain && en == nil:
++		was := *r
++		was.ContentID, was.Local = "", noDisk(r.Kind)
++		e.setRec(p, &was)
++	case plain && en.Kind == r.Kind && en.ContentID != r.ContentID:
++		e.recordEntry(p, en, noDisk(en.Kind), e.localPath(p))
++	default:
++		e.delRec(p)
++	}
+ 	if inGit(p) {
+ 		e.refGoesAgain(p)
+ 	}
+ 	e.markDirty(p)
+ }
+ 
++// mayGoAgain reports whether p goes up again now: once in a full rescan interval, whatever the hub shows.
++func (e *engine) mayGoAgain(p string) bool {
++	now := e.clock().Now()
++	if at, was := e.againAt[p]; was && now.Before(at.Add(e.s.opts.FullRescanInterval)) {
++		return false
++	}
++	e.againAt[p] = now
++	return true
++}
++
++// deleteAgain has the delete k go up again on top of en, which the hub shows since it went back: a machine that was off has that text still.
++// The record gets what no disk has, so the next scan finds the file missing. Only a computer does it for another computer: in its name the
++// delete of a server would take a text away that nobody keeps first. In .git an old value stays (state.md §18.5).
++func (e *engine) deleteAgain(p string, k known, en *contract.Entry) {
++	db, part := dbOf(p)
++	if k.By != e.book.Me() && !(e.laptop() && e.ofComputer(k.By)) || inGit(p) || en.Result || part != dbMain && e.isHere(db) || !e.mayGoAgain(p) {
++		return
++	}
++	e.recordEntry(p, en, noDisk(en.Kind), e.localPath(p))
++	e.markDirty(p)
++}
++
++// noDisk is what no disk has at a path of this kind, for the record of something that is to be sent again or deleted.
++func noDisk(kind contract.EntryKind) localStat {
++	switch kind {
++	case contract.EntryDir:
++		return localStat{Kind: kindDir}
++	case contract.EntrySymlink:
++		return localStat{Kind: kindSymlink}
++	}
++	return localStat{Kind: kindFile}
++}
++
+ // inPlaceOf is the delete that goes before c, a change on top of what the hub shows: a folder takes the place of a file, or a file that of
+ // a folder, only through a delete, in a commit before that of c. Without it the hub would refuse c, and all that goes with it, each time.
+ func (e *engine) inPlaceOf(c change) []change {
+@@ -578,13 +632,7 @@ func (e *engine) recordKnown(ctx context.Context, it applyItem, cur localStat, n
+ 		e.afterApply(ctx, it)
+ 		return
+ 	}
+-	was := localStat{Kind: kindFile}
+-	switch en.Kind {
+-	case contract.EntryDir:
+-		was.Kind = kindDir
+-	case contract.EntrySymlink:
+-		was.Kind = kindSymlink
+-	}
++	was := noDisk(en.Kind)
+ 	if cur.Kind == kindNone && r.observed() {
+ 		was = r.Local
+ 	}
+@@ -618,6 +666,8 @@ func (e *engine) takePassed(p string, r *record) {
+ 		r.signed = nil
+ 		return
+ 	}
++	old := e.recs[p]
++	r.Other = r.comes() && (r.signed.By != e.book.Me() || old != nil && old.Other && old.ContentID == r.ContentID)
+ 	if c, ok := e.passed[r.signed]; ok {
+ 		r.OfServer = c.ofServer
+ 		e.took(applyItem{path: p, signedItem: signedItem{k: c.k}})
+@@ -748,14 +798,15 @@ func (e *engine) thenItems(items []applyItem) (then []applyItem) {
+ }
+ 
+ // oldHalf reports whether c is a -wal of an older pair than the database that is known here, whose writer had seen as much. Both halves go up
+-// together, so what the database says counts for it too, also when nothing is known of the -wal itself.
++// together, so what the database says counts for it too, also when nothing is known of the -wal itself. Who deleted the database and made a
++// new one here sends that over the pair, seen or not (unseen): its -wal alone would never fit.
+ func (e *engine) oldHalf(c checked) bool {
+ 	db, part := dbOf(c.Path)
+ 	if part != dbWal || c.Why != "" || c.Entry == nil || inGit(c.Path) {
+ 		return false
+ 	}
+ 	k, err := e.stamps.at(db)
+-	return err == nil && c.K.Stamp < k.Stamp && c.K.Stamp <= k.Saw
++	return err == nil && c.K.Stamp < k.Stamp && (c.K.Stamp <= k.Saw || k.Gone && e.isHere(db))
+ }
+ 
+ // askHalf asks the hub for one half of a database, a file or its signed delete, and checks it. nil: nothing there counts. not: it shows an
+diff --git a/app/internal/sync/signed_keep.go b/app/internal/sync/signed_keep.go
+index 4fc416c34..456c6b768 100644
+--- a/app/internal/sync/signed_keep.go
++++ b/app/internal/sync/signed_keep.go
+@@ -231,7 +231,7 @@ func (e *engine) nextWork(now time.Time) (func(w *slowWork) error, error) {
+ 			return func(w *slowWork) error {
+ 				err := e.stamps.takeOver(e.runCtx, &signedHub{e: e, w: w}, e.signed)
+ 				e.reviewWarning()
+-				return err
++				return errors.Join(err, e.endRecover())
+ 			}, nil
+ 		}
+ 		if from, err := e.stamps.againDue(now.UnixMilli()); err != nil {
+@@ -372,7 +372,10 @@ func (h *signedHub) stands(en contract.Entry) (standing, error) {
+ 
+ func (h *signedHub) waits(p string) bool { return h.e.reviewHeld(p) }
+ 
+-func (h *signedHub) comes(in incoming) bool { _, ok := h.e.cameBefore(in); return ok }
++func (h *signedHub) comes(in incoming) bool {
++	_, ok := h.e.cameBefore(in)
++	return ok && !(namedByContent(in.Path) && h.e.recs[in.Path].remote()) // an object that is here has no K that says so
++}
+ 
+ func (h *signedHub) ever(in incoming) bool { return h.e.book.Ever(h.e.ns, in.entry(), *in.Signed) }
+ 
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index de42b2a3f..6a7ed4d5e 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -392,6 +392,7 @@ func (e *engine) signedConflict(ctx context.Context, c change, it *conflictItem)
+ 		}
+ 		if e.oldHalf(got) {
+ 			got.Why = reasonOlder
++			c.over = max(c.over, in.Signed.Stamp) // its database here has seen it: with no K of its own this -wal would be refused for ever
+ 		}
+ 		items = append(items, got)
+ 		if k = got.K; got.Why == "" && in.Entry != nil {
+diff --git a/app/internal/sync/signed_pairs_sync_test.go b/app/internal/sync/signed_pairs_sync_test.go
+index 3302c38a8..0b1c52b8a 100644
+--- a/app/internal/sync/signed_pairs_sync_test.go
++++ b/app/internal/sync/signed_pairs_sync_test.go
+@@ -350,7 +350,7 @@ func TestSignedPairs(t *testing.T) {
+ 		// landed goes up again on top (D-1626). The other one had seen them.
+ 		{name: "the hub shows older ones of both, that nobody here saw", has: pair, db: x("db 0", -100, -50), wal: l("rows 0", -100, -50), want: "db 0 | rows 0; copy db 1 | rows 1; sends"},
+ 		// This hub refuses the first try, which has the delete of the old -wal, and shows that one once more: it stays until the next version.
+-		{name: "the hub shows older ones of both", has: was, db: x("db 0", -1<<40, -1<<39), wal: l("rows 0", -1<<40, -1<<39), want: "db 1 | -; kept db 1; kept rows 1; sends; sends it alone"},
++		{name: "the hub shows older ones of both", has: was, db: x("db 0", -1<<40, -1<<39), wal: l("rows 0", -1<<40, -1<<39), want: "db 1 | -; kept db 1; kept rows 1; sends; sends it alone; sends; sends it alone"}, // it hides what came, as if it went back: once more
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			c := newCluster(t)
+diff --git a/app/internal/sync/signed_say.go b/app/internal/sync/signed_say.go
+index 94e84471e..fb7cb8817 100644
+--- a/app/internal/sync/signed_say.go
++++ b/app/internal/sync/signed_say.go
+@@ -338,8 +338,9 @@ func (e *engine) recoverIfAsked() error {
+ 		return err
+ 	}
+ 	first := e.book.Since(0, "")
+-	if len(first) == 0 || strings.TrimSpace(string(hash)) != first[0].Hash {
+-		return nil // of a chain that is over
++	said := strings.Fields(string(hash))
++	if len(first) == 0 || len(said) == 0 || said[0] != first[0].Hash || slices.Contains(said[1:], e.ns) {
++		return nil // of a chain that is over, or this folder had its walk
+ 	}
+ 	if begun, err := e.stamps.beginRecover(e.nowMs(), first[0].Hash); err != nil || !begun {
+ 		return err
+@@ -348,6 +349,28 @@ func (e *engine) recoverIfAsked() error {
+ 	return e.saveStamps()
+ }
+ 
++// endRecover writes behind the yes that a whole walk of this folder is over: a sync database that begins anew begins no other one.
++func (e *engine) endRecover() error {
++	var w recoverWork
++	if ok, err := e.stamps.getWork(keyRecover, &w); err != nil || !ok || w.Left == nil {
++		return err
++	}
++	file := contract.RecoveredFile(e.s.deps.StateDir)
++	said, err := os.ReadFile(file)
++	if err != nil || slices.Contains(strings.Fields(string(said)), e.ns) {
++		return err
++	}
++	if err := e.saveStamps(); err != nil {
++		return err
++	}
++	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
++	if err != nil {
++		return err
++	}
++	_, err = f.WriteString("\n" + e.ns + "\n")
++	return errors.Join(err, f.Close())
++}
++
+ // recovered are the protected files of before `--recover` that nobody has here and that wait for `lunafold review` (state.md §18.8).
+ func (e *engine) recovered() []string {
+ 	if !e.signs() {
+diff --git a/app/internal/sync/signed_storm_sync_test.go b/app/internal/sync/signed_storm_sync_test.go
+index c40611263..552d7a09b 100644
+--- a/app/internal/sync/signed_storm_sync_test.go
++++ b/app/internal/sync/signed_storm_sync_test.go
+@@ -60,7 +60,7 @@ func TestStormSigned(t *testing.T) {
+ 	}
+ 	seedAt := func(i int64) int64 { return seed + i }
+ 	if seed == 0 { // these first: each one lost a row or a text once, or left a computer without it
+-		once := []int64{1300323, 2197, 1196, 1395, 1160, 1809, 50151, 1300915, 1501046, 1500603, 3743, 1100343, 1300286, 1501443, 700161, 1549, 7934}
++		once := []int64{3001935, 3003015, 3004374, 3001002, 1300323, 2197, 1196, 1395, 1160, 1809, 50151, 1300915, 1501046, 1500603, 3743, 1100343, 1300286, 1501443, 700161, 1549, 7934}
+ 		seedAt = func(i int64) int64 {
+ 			if n := int64(len(once)); i >= n {
+ 				return i - n + 1
+diff --git a/app/internal/sync/signedrules.go b/app/internal/sync/signedrules.go
+index 80511d37b..e241de3d0 100644
+--- a/app/internal/sync/signedrules.go
++++ b/app/internal/sync/signedrules.go
+@@ -423,6 +423,8 @@ func (r signedRules) settle(out *signedPlan, h here, items []checked) {
+ 		out.Send = true
+ 	case h.Is == standsTaken: // the hub shows less than this device knows: nothing, an older one or one that does not check out
+ 		out.Send = !shown || h.K.Gone || c.Entry != nil && !h.same(c.Entry) // or it landed over a change that did not see it (unseen)
++	case h.Is == standsNone && h.K.Gone: // the hub forgot a delete, and shows an entry that its writer had seen
++		out.Send = !shown && c != nil && c.Why == "" && c.Entry != nil && c.K.Stamp <= h.K.Saw
+ 	}
+ 	out.Before, out.Base = h.K.Stamp, base
+ }
+diff --git a/app/internal/sync/signedrules_test.go b/app/internal/sync/signedrules_test.go
+index fe4595fbf..0956f6fec 100644
+--- a/app/internal/sync/signedrules_test.go
++++ b/app/internal/sync/signedrules_test.go
+@@ -500,8 +500,9 @@ func TestSignedRulesTable(t *testing.T) {
+ 		{"made anew by one that knew of no delete", gone100, []incoming{file("b", 0, 200)}, "land 200"},
+ 		// The delete says that its writer knew 50. So a text of 90 is no old version of what it deleted: nobody who deleted has seen it, as when
+ 		// that one's clock was ahead and the hub's storage went back. Until D-1589 it was not used, for as long as the clock had been ahead.
+-		{"an old version of a deleted file", gone100, []incoming{file("old", 0, 40)}, "not older"},
+-		{"the very text that was deleted", gone100, []incoming{file("old", 0, 50)}, "not older"},
++		// The hub forgot that delete, and its writer had seen both: it goes up again (D-1701).
++		{"an old version of a deleted file", gone100, []incoming{file("old", 0, 40)}, "send on 100 v1040, not older"},
++		{"the very text that was deleted", gone100, []incoming{file("old", 0, 50)}, "send on 100 v1050, not older"},
+ 		{"a text that the delete did not see", gone100, []incoming{file("new", 50, 90)}, "land 90"},
+ 		{"two of them, one on top of the other", gone100, []incoming{file("new", 50, 80), file("newer", 80, 90)}, "land 90"},
+ 		{"an older delete", gone100, []incoming{gone(50, 90)}, "not older"},
+diff --git a/app/internal/sync/standstill.go b/app/internal/sync/standstill.go
+index aba651952..b4c3730d6 100644
+--- a/app/internal/sync/standstill.go
++++ b/app/internal/sync/standstill.go
+@@ -223,11 +223,19 @@ func (e *engine) askStill() {
+ 			e.waitStill(p, stillName{force: force})
+ 		}
+ 	}
++	var wait []applyItem
+ 	for p, it := range e.deferred {
+ 		if now.at(p) {
+-			e.waitStill(p, stillOf(it))
++			wait = append(wait, it)
+ 		}
+ 	}
++	if err := e.countStill(wait); err != nil {
++		e.log.Warn("what waits for a command could not be written down", "err", err)
++		wait = nil // they wait as they did until the next round
++	}
++	for _, it := range wait {
++		e.waitStill(it.path, stillOf(it))
++	}
+ 	if len(e.stand.later) > 0 && !e.clock().Now().Before(e.stand.laterAt) {
+ 		maps.Copy(e.urgent, e.stand.later)
+ 		clear(e.stand.later)

@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do /tmp/s.test -test.v -test.run '^TestAHubThatGoesBackAgainAndAgain$' > /tmp/b.log 2>&1; echo round $i; grep -a -E '^ +--- FAIL' /tmp/b.log || echo green; grep -a -v 'level=\\|=== \\|--- PASS' /tmp/b.log | grep -a -A34 '^ *--- FAIL: .*Again/' | cut -c1-500 | head -70 >> /tmp/all.log; done; head -c 60000 /tmp/all.log; exit 0", "shell": "bash"}, {"name": "linux 2: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; echo ==== mine; /tmp/s.test -test.count=25 -test.run '^(TestSignedGitWhatWasHiddenIsKept|TestSignedInAHiddenStepIsKeptFirst|TestHackedHubHidesAStep)$' 2>&1 | grep -a -E '^ +--- FAIL|^--- FAIL|^PASS|^FAIL' | sed 's/(.*//' | sort | uniq -c; cd ../..; rm -f internal/sync/attack_hub_test.go internal/sync/meets_directed_test.go; cd ..; git apply -R app/rev.patch.txt && git status --short | head -30; cd app; go test -c -o /tmp/o.test ./internal/sync || exit 2; cd internal/sync; echo ==== base; /tmp/o.test -test.count=25 -test.run '^(TestSignedGitWhatWasHiddenIsKept|TestSignedInAHiddenStepIsKeptFirst|TestHackedHubHidesAStep)$' 2>&1 | grep -a -E '^ +--- FAIL|^--- FAIL|^PASS|^FAIL' | sed 's/(.*//' | sort | uniq -c; /tmp/o.test -test.count=3 -test.run '^TestSignedPairs$' 2>&1 | grep -a -v level= | cut -c1-300 | tail -12; exit 0", "shell": "bash"}, {"name": "linux 3: cd app   go test -race -count 1 -timeout 24m -run  Signed Re", "os": "ubuntu-24.04", "run": "cd app && go test -race -count=1 -timeout 24m -run 'Signed|Recover|TakeOver|Restore|Bring|Result|Keep|Attack|Meet|TheHub|NewDatabase|Back|Still|Hold|Ahead' ./internal/sync 2>&1 | grep -a -v level= | cut -c1-500 | tail -70; exit 0", "shell": "bash"}, {"name": "linux 4: set  e  cd app   go vet ./internal/sync ./internal/runtime/c", "os": "ubuntu-24.04", "run": "set +e; cd app && go vet ./internal/sync ./internal/runtime/cli ./internal/runtime/runner; GOOS=windows go vet ./internal/sync ./internal/runtime/cli ./internal/runtime/runner; echo vet over; go test -race -c -o /tmp/r.test ./internal/sync; cd internal/sync; for s in 3001935 3003015 3004374 3001002 3002698 3003475 3003855; do LUNAFOLD_TEST_SEED=$s LUNAFOLD_TEST_SEEDS=1 /tmp/r.test -test.v -test.count=10 -test.run '^TestStormSigned$' > /tmp/$s.log 2>&1; echo $s red $(grep -a -c -E '^ +--- FAIL' /tmp/$s.log); done; /tmp/r.test -test.run '^(TestStorm|TestStormSigned|TestStormHolds|TestOrdinaryStorm|TestStormLimits|TestResultsStorm)$' 2>&1 | grep -a -v level= | cut -c1-600 | tail -60; cd ../..; go test -race -count=1 -timeout 24m ./internal/runtime/runner ./internal/runtime/cli 2>&1 | grep -v level= | grep -E '^(---|ok|FAIL|panic|WARNING: DATA)|^ +--- FAIL|_test.go' | cut -c1-400 | tail -40; cd ..; make contracts 2>&1 | tail -15; exit 0", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

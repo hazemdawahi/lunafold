@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEFAULTS, type GpuReport } from "../../../contracts/ts/src/index.ts";
 import { GPU_LOOK, gpuReader } from "../../src/add/facts.ts";
-import { LEFT, SAYS, WAITS } from "../../src/add/words.ts";
+import { LEFT, LIST, SAYS, WAITS } from "../../src/add/words.ts";
 import { World } from "./world.ts";
 
 // A server's GPU in an add (contracts/machine.md §6.7, §6.8, §7.9): one look, one question for all that changes, and then
@@ -62,7 +62,7 @@ describe("the question", () => {
       const w = withGpu(needs, []);
       Object.assign(w.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
       expect(await w.add()).toBe(0);
-      expect(asked(w)).toBe(0);
+      expect([asked(w), w.hub.yeses]).toEqual([0, 1]); // the folder is the program's question (contracts/trust.md §17)
       expect(flags(w)).toEqual([null]);
     }
   });
@@ -92,7 +92,9 @@ describe("the question", () => {
     const nobody = withGpu("driver", []);
     nobody.terminal = false;
     const ready = { docker: "sudo", image: "no", container: "none", volumes: "no" };
-    Object.assign(nobody.server.facts, ready);
+    // The hub has it, with the yes to the whole folder: only the driver is left to ask for.
+    Object.assign(nobody.server.facts, { docker: "sudo", image: "no", container: "older", files: "yes", volumes: "yes", who: "connected", device: "dev_1" });
+    nobody.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
     nobody.hub.gpu = [{ after: 0, is: gpu({ state: "off", reason: "not_agreed", line: "Found." }) }];
     expect(await nobody.add()).toBe(0);
     expect(text(nobody)).not.toContain("NVIDIA");
@@ -210,7 +212,7 @@ describe("after the add", () => {
     const lines = w.lines();
     expect(lines.at(-1)).toBe(gpu().line);
     // What comes next stands there first.
-    expect(lines.indexOf(SAYS.projects)).toBe(lines.length - 2);
+    expect(lines.slice(-4, -1)).toEqual([SAYS.projects, SAYS.next, LIST]);
     const seen = waits(w);
     expect(seen.slice(-2)).toEqual([said(WAITS.gpu), said(WAITS.gpu_restart)]);
     // Another setup can run meanwhile, and the server has one login less.
@@ -237,7 +239,7 @@ describe("after the add", () => {
       if (waits(w).at(-1) === said(WAITS.gpu_restart)) w.stop.abort();
     };
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toBe(SAYS.projects);
+    expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     for (const line of Object.values(LEFT)) expect(text(w)).not.toContain(said(line));
     // The same command goes on telling.
     w.before = null;
@@ -253,7 +255,9 @@ describe("after the add", () => {
 
     const off = withGpu("driver", []);
     off.terminal = false;
-    Object.assign(off.server.facts, { docker: "sudo", image: "no", container: "none", volumes: "no" });
+    // The hub has it, with the yes to the whole folder.
+    Object.assign(off.server.facts, { docker: "sudo", image: "no", container: "older", files: "yes", volumes: "yes", who: "connected", device: "dev_1" });
+    off.hub.server = { deviceId: "dev_1", name: "build-box", state: "offline" };
     off.server.signedIn = [{ agent: "claude", at: 0 }];
     off.hub.gpu = [{ after: 3_000, is: gpu({ state: "off", reason: "not_agreed", line: "Found." }) }];
     expect(await off.add()).toBe(0);
@@ -266,7 +270,7 @@ describe("after the add", () => {
     const since = w.clock.time;
     expect(await w.add()).toBe(0);
     expect(waits(w).at(-1)).toBe(said(WAITS.gpu_quiet));
-    expect(w.lines().at(-1)).toBe(said(SAYS.gpu_goes_on));
+    expect(w.lines().slice(-2)).toEqual([said(SAYS.gpu_goes_on), LIST]);
     expect(w.clock.time - since).toBeLessThan(DEFAULTS.addGpuWaitMs + 5 * MIN);
   });
 
@@ -274,7 +278,7 @@ describe("after the add", () => {
     const w = withGpu();
     const since = w.clock.time;
     expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toBe(SAYS.projects);
+    expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     expect(w.clock.time - since).toBeLessThan(DEFAULTS.addLookTimeoutMs + 4 * MIN);
   });
 
