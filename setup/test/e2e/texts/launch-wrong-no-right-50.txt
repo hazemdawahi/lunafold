@@ -1,0 +1,9 @@
+
+  ☾ Lunafold 0.4.0
+
+  × macOS does not let Lunafold read your folder
+    ~/dev.
+    Fix: allow it: System Settings, Privacy &
+    Security, Files and Folders. Until then
+    nothing syncs, and then it goes on by
+    itself.

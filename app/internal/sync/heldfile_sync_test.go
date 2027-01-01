@@ -261,6 +261,9 @@ func TestWindowsDiskKeepsItsOwnRulesOfAHeldIgnoreFile(t *testing.T) {
 			if op == "deletes" {
 				change = contract.Delete(".gitignore", base, false)
 			}
+			r.c.mu.Lock()
+			r.c.kinds["dev_vm"] = contract.DeviceMachine
+			r.c.mu.Unlock()
 			seq := r.c.commitAs("dev_vm", "VM", change).Seq
 			r.d.apply()
 			r.d.mustRead(".gitignore", "keys.txt\n")
