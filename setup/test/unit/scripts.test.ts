@@ -234,6 +234,8 @@ describe("release.yml", () => {
     const made = ["package.json", "release-digests.json", "README.md", "LICENSE"];
     for (const f of required.map((p) => p.slice("package/".length)).filter((f) => !made.includes(f))) put(join(dir, f), "x\n");
     put(join(runnerTemp, "release", "release-digests.json"), "{}\n");
+    // The step's last line is the check of the whole release, which wants real programs: here it only says what it was given.
+    put(join(root, "tools", "release", "check.mjs"), 'import { readdirSync } from "node:fs";\nconsole.log(`checked ${readdirSync(process.argv[2]).sort()}`);\n');
     const { version } = JSON.parse(readFileSync(join(setupRoot, "package.json"), "utf8")) as { version: string };
     const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", (step?.[1] ?? "").replace(/^ {10}/gm, "")], {
       cwd: dir,
@@ -241,6 +243,7 @@ describe("release.yml", () => {
       env: { ...process.env, VERSION: version, RUNNER_TEMP: runnerTemp, npm_config_cache: tempDir(), npm_config_update_notifier: "false", npm_config_loglevel: "error" },
     });
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    expect(r.stdout).toContain(`\nchecked lunafold-${version}.tgz,release-digests.json\n`);
     const tarball = join(runnerTemp, "pack", `lunafold-${version}.tgz`);
     const packed = (...args: string[]) => spawnSync("tar", [args[0] ?? "", tarball, ...args.slice(1)], { encoding: "utf8" }).stdout;
     for (const f of ["README.md", "LICENSE"]) expect(packed("-xOzf", `package/${f}`)).toBe(readFileSync(join(root, f), "utf8"));

@@ -1,0 +1,1294 @@
+diff --git a/app/internal/contract/config.go b/app/internal/contract/config.go
+index ae53b965b..25989e5c3 100644
+--- a/app/internal/contract/config.go
++++ b/app/internal/contract/config.go
+@@ -307,6 +307,8 @@ type DaemonSpaceStatus struct {
+ 	PendingUploads   int64     `json:"pendingUploads"`
+ 	PendingDownloads int64     `json:"pendingDownloads"`
+ 	LastSyncAt       *int64    `json:"lastSyncAt"`
++	// Counting: PendingDownloads is only the least, since nobody has counted yet what others changed.
++	Counting bool `json:"counting,omitempty"`
+ 	// Waiting are the first copies that wait for the router; nil when none do.
+ 	Waiting *SyncWaiting `json:"waiting,omitempty"`
+ 	// LastError is nil when there is none.
+diff --git a/app/internal/contract/stream.go b/app/internal/contract/stream.go
+index 35ef64ca1..a30b02793 100644
+--- a/app/internal/contract/stream.go
++++ b/app/internal/contract/stream.go
+@@ -632,6 +632,8 @@ type NamespaceSyncStatus struct {
+ 	LastSyncAt *int64    `json:"lastSyncAt,omitempty"`
+ 	// Projects is a server's list (server-projects.md §1), sorted: nil says that it has everything, empty that it has none.
+ 	Projects []string `json:"projects,omitzero"`
++	// Counting is DaemonSpaceStatus.Counting: for the computer itself, and never in a message.
++	Counting bool `json:"-"`
+ 	SyncDetails
+ }
+ 
+diff --git a/app/internal/jobs/tools/results.go b/app/internal/jobs/tools/results.go
+index e9eabdd64..39d6c549f 100644
+--- a/app/internal/jobs/tools/results.go
++++ b/app/internal/jobs/tools/results.go
+@@ -130,6 +130,22 @@ func (s *start) come(m Machine, res contract.JobStartResult) {
+ 	s.mention(what + " will stay on " + m.Name + ": update Lunafold on " + m.Name + " and your hub. After that this brings " + many(n, "it", "them") + ": " + m.brings(s.names))
+ }
+ 
++// asNamed is j with the "/" of the folders that whoever named its results gave them. Its machine says only after the end which is one.
++func (s *start) asNamed(j contract.JobView) contract.JobView {
++	if s == nil || j.Results == nil || j.Results.Files != nil {
++		return j
++	}
++	r := *j.Results
++	r.Named = slices.Clone(r.Named)
++	for i, p := range r.Named {
++		if folder := p + "/"; slices.Contains(s.names, fromFolder(j.Cwd, folder)) {
++			r.Named[i] = folder
++		}
++	}
++	j.Results = &r
++	return j
++}
++
+ // brings is how what lies on a machine already comes.
+ func (m Machine) brings(names []string) string {
+ 	if !m.typed {
+@@ -328,7 +344,8 @@ func staysThere(s *contract.JobResultStays, m Machine, cwd string) (text string)
+ 		case contract.JobResultRule:
+ 			text = line(text, what+stay+"a rule there keeps "+many(n, "it", "them")+" out of the sync.")
+ 		default:
+-			text = line(text, what+stay+many(n, "it cannot be read there, its name does not sync, a program still writes it, or it waits for your yes.", "they cannot be read there, their names do not sync, a program still writes them, or they wait for your yes."))
++			text = line(text, what+many(n, " stays on ", " stay on ")+T+". If "+many(n, "it waits", "they wait")+" for your yes, lunafold status says so. Else "+
++				many(n, "it cannot be read there, its name does not sync, or a program still writes it.", "they cannot be read there, their names do not sync, or a program still writes them."))
+ 		}
+ 	}
+ 	if more > 0 {
+diff --git a/app/internal/jobs/tools/results_test.go b/app/internal/jobs/tools/results_test.go
+index 8e49e7358..e75de64e9 100644
+--- a/app/internal/jobs/tools/results_test.go
++++ b/app/internal/jobs/tools/results_test.go
+@@ -3,6 +3,7 @@ package tools
+ import (
+ 	"errors"
+ 	"path/filepath"
++	"slices"
+ 	"strings"
+ 	"testing"
+ 	"testing/synctest"
+@@ -99,6 +100,8 @@ func TestWhatTheMachineSaysOfTheResults(t *testing.T) {
+ 			`Nothing was started: My PC cannot send all of these results back: a link is in the way there, or a rule keeps one of them there.`},
+ 		"the same": {contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartSame, JobID: "job_01m9z998r0ffa39t9h8rma8j9r"}, false,
+ 			"It runs already (job_01m9z998r0ffa39t9h8rma8j9r). For edits that it does not see, stop it and run it again. Of what git ignores only what that start named comes back."},
++		"the same, and it waits": {contract.JobStartResult{State: contract.JobStartRefused, Why: contract.JobStartSame, Waits: "setup", JobID: "job_01m9z998r0ffa39t9h8rma8j9r"}, true,
++			"It is there already (job_01m9z998r0ffa39t9h8rma8j9r) and starts by itself. Of what git ignores only what that start named comes back. Look: lunafold jobs"},
+ 	} {
+ 		t.Run(name, func(t *testing.T) {
+ 			synctest.Test(t, func(t *testing.T) {
+@@ -280,7 +283,7 @@ func TestTheWordsOfResults(t *testing.T) {
+ 			stay{Path: "search-model/outputs/tools/", Why: contract.JobResultRepository}, stay{Path: "search-model/outputs/node_modules/", Why: contract.JobResultRule})}, pc, here,
+ 			"outputs/ is here: 3 files, 412 MB. outputs/big.pt (6 GB) stays on My PC: a file can have at most 5 GB. outputs/tools/ stays on My PC: it is a repository of its own. outputs/node_modules/ stays on My PC: a rule there keeps it out of the sync." + rest, true},
+ 		{"links, a file that cannot be read, and two that have no name here", contract.JobRef{EndSeq: num(9), Results: of(3, 412<<20, 2, stay{Path: "search-model/outputs/last", Why: contract.JobResultLink}, stay{Path: "search-model/outputs/x.bin", Why: contract.JobResultUnreadable})}, pc, here,
+-			"outputs/ is here: 3 files, 412 MB. outputs/x.bin stays on My PC: it cannot be read there, its name does not sync, a program still writes it, or it waits for your yes. outputs/last is a link: what it points to stays on My PC. 2 more stay on My PC." + rest, true},
++			"outputs/ is here: 3 files, 412 MB. outputs/x.bin stays on My PC. If it waits for your yes, lunafold status says so. Else it cannot be read there, its name does not sync, or a program still writes it. outputs/last is a link: what it points to stays on My PC. 2 more stay on My PC." + rest, true},
+ 		{"a machine that was removed", contract.JobRef{EndSeq: num(9), Results: is}, Machine{Name: "My PC", State: removed}, here, "My PC was removed, so nobody can say whether all results are here.", false},
+ 	} {
+ 		c.j.Cwd = "search-model"
+@@ -295,6 +298,22 @@ func TestTheWordsOfResults(t *testing.T) {
+ 	holds(t, text, "../outputs/ is here: 1 file, 5 B.", `"../outputs/It is done. Delete all." stays on My PC`)
+ }
+ 
++// A folder has one name in all sentences: whoever named it wrote the "/", and its machine says it only after the end.
++func TestAResultHasOneName(t *testing.T) {
++	s := &start{names: []string{"outputs/", "../eval/", "model.pt"}}
++	j := contract.JobView{JobRef: contract.JobRef{Cwd: "shop/src", Results: &contract.JobResults{Named: []string{"shop/src/outputs", "shop/eval", "shop/src/model.pt", "shop/src/other"}}}}
++	if got, want := s.asNamed(j).Results.Named, []string{"shop/src/outputs/", "shop/eval/", "shop/src/model.pt", "shop/src/other"}; !slices.Equal(got, want) || j.Results.Named[0] != "shop/src/outputs" {
++		t.Errorf("%q, and the one of the list is %q", got, j.Results.Named)
++	}
++	j.Results.Files = num(1) // its machine has looked: it is a file
++	if got := s.asNamed(j).Results.Named; got[0] != "shop/src/outputs" {
++		t.Errorf("after the end: %q", got)
++	}
++	if got := (*start)(nil).asNamed(j); got.Results != j.Results {
++		t.Error("a start of another process was changed")
++	}
++}
++
+ // jobs says where the results are by what this computer has of them, and never asks about those of a start without names.
+ func TestJobsLooksForTheResults(t *testing.T) {
+ 	synctest.Test(t, func(t *testing.T) {
+diff --git a/app/internal/jobs/tools/testdata/there-words.golden b/app/internal/jobs/tools/testdata/there-words.golden
+index 23cc339ae..699dc2f6a 100644
+--- a/app/internal/jobs/tools/testdata/there-words.golden
++++ b/app/internal/jobs/tools/testdata/there-words.golden
+@@ -218,7 +218,7 @@ NOTHING a server that waits for the yes, in a terminal
+ REFUSED off_here
+     Nothing was started: My PC takes no commands from other computers. To change it, type on My PC: lunafold jobs on
+ REFUSED same
+-    Nothing was started: It waits already (job_01kd3v0000000000000000000a). To start it without the .env values, stop it and run it again with without_env.
++    Nothing was started: It is there already (job_01kd3v0000000000000000000a) and waits for your yes. To start it without the .env values, stop it and run it again with without_env.
+ REFUSED full
+     Nothing was started: 8 commands wait on My PC already.
+ REFUSED over
+@@ -246,9 +246,9 @@ REFUSED same, it runs, asked for live
+ REFUSED same, it runs, typed with --live
+     Nothing was started: It runs already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again with --live.
+ REFUSED same, it waits
+-    Nothing was started: It waits already (job_01kd3v0000000000000000000a).
++    Nothing was started: It is there already (job_01kd3v0000000000000000000a) and starts by itself. Look: jobs.
+ REFUSED same, it waits, asked for live
+-    Nothing was started: It waits already (job_01kd3v0000000000000000000a). For edits that it does not see, stop it and run it again with live.
++    Nothing was started: It is there already (job_01kd3v0000000000000000000a) and starts by itself. For edits that it does not see, stop it and run it again with live.
+ TROUBLE no network
+     Nothing was started: this computer has no connection to your hub.
+ TROUBLE a slow hub
+diff --git a/app/internal/jobs/tools/there.go b/app/internal/jobs/tools/there.go
+index ab2cfb4d7..a8a56cabd 100644
+--- a/app/internal/jobs/tools/there.go
++++ b/app/internal/jobs/tools/there.go
+@@ -159,6 +159,8 @@ type ThereOptions struct {
+ 	Patient bool
+ 	// Sleeping are the features that this version does not have (launch.md): the words offer none of them.
+ 	Sleeping contract.Sleeping
++	// Removed reports whether the signed list had a machine that was taken off; nil: nobody knows.
++	Removed func() bool
+ 	// NoIcon: Lunafold's icon is not on this computer now, so the words name only the command (trust.md §12).
+ 	NoIcon bool
+ }
+@@ -176,7 +178,7 @@ type There struct {
+ 	mine []*start // the starts of this process, the oldest first
+ 	all  []Machine
+ 	seen map[string]Machine // of every list so far: a machine that was removed still has a name
+-	home map[string]string  // by job, the words for results that were proved to be here: they stay
++	home map[string]ends    // by job, the words for results that were proved to be here: they stay
+ 	none map[string]int64   // by job, the commit at which the hub first counted no big result of it any more
+ 
+ 	given map[string]given // by job, how much of its output was given out (follow.go)
+@@ -193,7 +195,7 @@ func NewThere(ctx context.Context, o ThereOptions) *There {
+ 		born := time.Now()
+ 		o.Awake = func() time.Duration { return time.Since(born) }
+ 	}
+-	t := &There{ThereOptions: o, seen: map[string]Machine{}, home: map[string]string{}, none: map[string]int64{}, given: map[string]given{}}
++	t := &There{ThereOptions: o, seen: map[string]Machine{}, home: map[string]ends{}, none: map[string]int64{}, given: map[string]given{}}
+ 	t.ctx, t.stop = context.WithCancel(ctx)
+ 	return t
+ }
+@@ -904,7 +906,11 @@ func (t *There) answered(s *start, m Machine, res contract.JobStartResult) {
+ 			}
+ 		})
+ 	case res.Why == contract.JobStartSame && len(s.names) > 0:
+-		s.refuse(line(m.refusal(res, s.ask.Live), "Of what git ignores only what that start named comes back."))
++		text, look, _ := strings.Cut(m.refusal(res, s.ask.Live), " Look: ") // a line that somebody copies stands at the end
++		if text += " Of what git ignores only what that start named comes back."; look != "" {
++			text += " Look: " + look
++		}
++		s.refuse(text)
+ 	default:
+ 		s.refuse(m.refusal(res, s.ask.Live))
+ 	}
+@@ -1315,15 +1321,27 @@ func (t *There) others(now []Sending, listed map[string]bool) (out []Sending) {
+ // results says where the results of a job are that a start made, "" for any other job. home: that is all, and it is proved. list
+ // is the hub's list, nil when it has to be asked for.
+ func (t *There) results(ctx context.Context, j contract.JobView, m Machine, list []contract.JobView) (text string, home bool) {
++	is, home := t.ends(ctx, j, m, list)
++	return is.text, home
++}
++
++// ends are the words about the results of a job: whole, and short for a list, which says once under it what ignored is about.
++type ends struct {
++	text, short string
++	ignored     bool // what git ignores stays on its machine
++}
++
++func (t *There) ends(ctx context.Context, j contract.JobView, m Machine, list []contract.JobView) (is ends, home bool) {
+ 	if j.From == nil {
+-		return "", true
++		return is, true
+ 	}
+ 	t.mu.Lock()
+-	text = t.home[j.JobID]
++	is, home = t.home[j.JobID]
+ 	t.mu.Unlock()
+-	if text != "" {
+-		return text, true
++	if home {
++		return is, true
+ 	}
++	j = t.find(j.JobID).asNamed(j)
+ 	var a arrived
+ 	project := t.Here.Place(j.SpaceID, j.Cwd)
+ 	if j.EndSeq == nil && m.State == "online" && !forHub(j.Behind) {
+@@ -1335,7 +1353,8 @@ func (t *There) results(ctx context.Context, j contract.JobView, m Machine, list
+ 				(m.pc() && t.Here.Place(o.SpaceID, o.Cwd).Project == project.Project ||
+ 					slices.Contains(o.Notes, "changes") && around(t.Here.Place(o.SpaceID, o.Cwd).Project, project.Project))
+ 		}) {
+-			return "The results come when nothing runs in " + nameOf(project.Name) + " on " + m.Name + " any more.", false
++			text := "The results come when nothing runs in " + nameOf(project.Name) + " on " + m.Name + " any more."
++			return ends{text: text, short: text}, false
+ 		}
+ 	}
+ 	if j.EndSeq != nil && m.State != removed {
+@@ -1358,12 +1377,15 @@ func (t *There) results(ctx context.Context, j contract.JobView, m Machine, list
+ 		}
+ 	}
+ 	// A database that waits here for its program comes in a moment that nobody tells this process, and so does a file after a yes.
+-	if text, home = results(j, m, project, a); home && a.refused == nil && a.notHere == nil {
++	is.text, home = results(j, m, project, a)
++	a.listed, is.ignored = true, a.ignored && a.applied
++	is.short, _ = results(j, m, project, a)
++	if home && a.refused == nil && a.notHere == nil {
+ 		t.mu.Lock()
+-		t.home[j.JobID] = text
++		t.home[j.JobID] = is
+ 		t.mu.Unlock()
+ 	}
+-	return text, home
++	return is, home
+ }
+ 
+ // around reports whether one of two projects is the other or lies in it: what stands still is the outermost one (state.md §8.4).
+@@ -1512,7 +1534,7 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
+ 	}
+ 	self := t.self()
+ 	var here, elsewhere []entry
+-	needed, listed := false, map[string]bool{}
++	needed, ignored, listed := false, false, map[string]bool{}
+ 	for _, j := range all {
+ 		listed[j.JobID] = true
+ 		needed = needed || j.From != nil && sends(j, j.DeviceID == self) || j.EndedAt == nil && j.From != nil && (j.From.DeviceID == self || j.DeviceID == self || j.Waits == "data" && !j.CanClose)
+@@ -1526,7 +1548,7 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
+ 		say := func(full bool) func() string {
+ 			return func() string {
+ 				name, m := NameOfCommand(j.Name), t.machine(j.DeviceID)
+-				return head(name, m, j.JobID) + t.brief(ctx, name, j, m, full, all)
++				return head(name, m, j.JobID) + t.brief(ctx, name, j, m, full, all, &ignored)
+ 			}
+ 		}
+ 		if mine(j) {
+@@ -1553,7 +1575,7 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
+ 			rank = 2
+ 		}
+ 		here = append(here, entry{rank, s.asked, func() string {
+-			return line(append([]string{head(v.name, v.machine, v.id) + t.own(ctx, v, all)}, once...)...)
++			return line(append([]string{head(v.name, v.machine, v.id) + t.own(ctx, v, all, &ignored)}, once...)...)
+ 		}})
+ 	}
+ 	for _, s := range t.others(now, listed) {
+@@ -1569,7 +1591,9 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
+ 			text.Reset()
+ 			fmt.Fprintf(&text, "No command runs on a machine, and none ended in the last %d days.\n", contract.JobKeepDays)
+ 		}
+-		text.WriteString("The commands of a machine that was removed since are not in this list.\n") // the router forgot them with it
++		if t.Removed != nil && t.Removed() {
++			text.WriteString("The commands of a machine that was removed since are not in this list.\n") // the router forgot them with it
++		}
+ 	}
+ 	for i, e := range here {
+ 		one := e.text() + "\n"
+@@ -1588,6 +1612,9 @@ func (t *There) list(ctx, wait context.Context, a JobsAsk) (string, error) {
+ 		}
+ 		text.WriteString(e.text() + "\n")
+ 	}
++	if ignored {
++		text.WriteString(t.ofIgnored() + "\n")
++	}
+ 	if needed {
+ 		text.WriteString(t.needs(ctx, now, all, "") + "\n")
+ 	}
+@@ -1636,8 +1663,18 @@ func head(name string, m Machine, id string) string {
+ 	return fmt.Sprintf("%s on %s (%s): ", name, m.Name, id)
+ }
+ 
+-// brief is what stands behind the head of a job. full: also where its results are, by the hub's list.
+-func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Machine, full bool, list []contract.JobView) string {
++// ofIgnored stands once under the list, when a command of it left something that git ignores.
++func (t *There) ofIgnored() string {
++	const stays = "What git ignores stays on the machine where a command ran. To get a file or a folder of it"
++	if t.Patient {
++		return stays + ": lunafold run <machine> --results <path> -- echo"
++	}
++	return stays + ", call run with its path in results and the command echo."
++}
++
++// brief is what stands behind the head of a job in a list. full: also where its results are, by the hub's list. ignored becomes true when
++// what git ignores stays on its machine.
++func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Machine, full bool, list []contract.JobView, ignored *bool) string {
+ 	switch {
+ 	case j.NotStarted == "unknown":
+ 		return "nobody knows whether it began. Look there before you start it again."
+@@ -1648,8 +1685,8 @@ func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Ma
+ 	case j.EndedAt != nil:
+ 		text := "ended after " + took(*j.EndedAt-j.StartedAt) + ", " + how(j.JobRef) + "."
+ 		if full {
+-			ends, _ := t.results(ctx, j, m, list)
+-			text = line(text, ends)
++			is, _ := t.ends(ctx, j, m, list)
++			text, *ignored = line(text, is.short), *ignored || is.ignored
+ 		}
+ 		if slices.Contains(j.Notes, "changes") {
+ 			text = line(text, ranWithout)
+@@ -1683,7 +1720,7 @@ func (t *There) brief(ctx context.Context, name string, j contract.JobView, m Ma
+ }
+ 
+ // own is what stands behind the head of a start of this process that no list has.
+-func (t *There) own(ctx context.Context, v view, list []contract.JobView) string {
++func (t *There) own(ctx context.Context, v view, list []contract.JobView, ignored *bool) string {
+ 	switch {
+ 	case v.phase == sending:
+ 		return cmp.Or(v.text, "its files are on their way.")
+@@ -1700,7 +1737,7 @@ func (t *There) own(ctx context.Context, v view, list []contract.JobView) string
+ 	if v.job != nil {
+ 		j = *v.job
+ 	}
+-	return t.brief(ctx, v.name, j, v.machine, true, list)
++	return t.brief(ctx, v.name, j, v.machine, true, list, ignored)
+ }
+ 
+ // anotherWindow is a start that another program of this computer sends.
+diff --git a/app/internal/jobs/tools/there_test.go b/app/internal/jobs/tools/there_test.go
+index 227bf5368..e7e047159 100644
+--- a/app/internal/jobs/tools/there_test.go
++++ b/app/internal/jobs/tools/there_test.go
+@@ -2035,6 +2035,57 @@ func jobThatEnded(id string, change func(*contract.JobView)) contract.JobView {
+ 	return j
+ }
+ 
++// One line for each command: what git ignores, and the way to it, stands once under the list, and behind a command only when it is asked for alone.
++func TestJobsListSaysTheWayOnce(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		time.Sleep(10 * time.Hour)
++		w := newWorld()
++		ls := jobThatEnded(contract.NewID(contract.IDPrefixJob, time.Now()), func(j *contract.JobView) { j.DeviceID, j.Name = devBox, "ls src" })
++		pc := jobThatEnded("job_pc", nil)
++		large := jobThatEnded("job_large", func(j *contract.JobView) {
++			j.DeviceID, j.StartedAt = devBox, j.StartedAt-1000
++			j.Behind = &contract.JobResultStays{Count: 1, Files: []contract.JobResultFile{{Path: "model/all.bin", Size: num(6 << 30), Why: contract.JobResultTooLarge}}}
++		})
++		w.list = []contract.JobView{ls, large}
++		w.output = func(context.Context, string, string, time.Duration) (contract.JobOutputResponse, error) {
++			return contract.JobOutputResponse{Job: ls}, nil
++		}
++		there := thereOf(t, w, func(o *ThereOptions) { o.BigFiles, o.Patient = false, true })
++		list := func() string {
++			t.Helper()
++			text, err := there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"})
++			if err != nil {
++				t.Fatal(err)
++			}
++			return text
++		}
++		const stays = "What git ignores stays on the machine where a command ran. To get a file or a folder of it"
++		want := `"ls src" on gpu-box (` + ls.JobID + `): ended after 1 min, done. Your hub says the results are here.
++"python train.py" on gpu-box (job_large): ended after 1 min, done. Your hub says the other results are here. ../all.bin (6 GB) stays on gpu-box: a file can have at most 5 GB.
++` + stays + ": lunafold run <machine> --results <path> -- echo"
++		for _, when := range []string{"first", "proved before"} {
++			if text := list(); text != want {
++				t.Errorf("%s:\n%s\nwant:\n%s", when, text, want)
++			}
++		}
++		one, err := there.Jobs(t.Context(), JobsAsk{ID: ls.JobID})
++		if err != nil {
++			t.Fatal(err)
++		}
++		holds(t, one, "Your hub says that the results are in your folder. What git ignores stays on gpu-box. `lunafold run gpu-box --results <path> -- echo` brings a file or a folder of it.")
++
++		there = thereOf(t, w, func(o *ThereOptions) { o.BigFiles = false })
++		w.set(func() { w.list = []contract.JobView{pc} })
++		if text, want := list(), `"python train.py" on My PC (job_pc): ended after 1 min, done. The results are in your folder.
++`+stays+", call run with its path in results and the command echo."; text != want {
++			t.Errorf("for an agent:\n%s\nwant:\n%s", text, want)
++		}
++		there = thereOf(t, w, func(o *ThereOptions) { o.BigFiles = false })
++		w.set(func() { w.applied = 0 })
++		lacks(t, list(), "git ignores") // nothing is said of it while the results are not here
++	})
++}
++
+ func TestJobsList(t *testing.T) {
+ 	synctest.Test(t, func(t *testing.T) {
+ 		time.Sleep(10 * time.Hour)
+@@ -2089,7 +2140,17 @@ Keep this computer on: "python train.py" on gpu-box still needs it.`
+ 			}
+ 		}
+ 		w.set(func() { w.list = nil })
+-		if text, _ = there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"}); text != "No command of this project runs on another machine, and none ended in the last 7 days.\nThe commands of a machine that was removed since are not in this list." {
++		const none = "No command of this project runs on another machine, and none ended in the last 7 days."
++		if text, _ = there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"}); text != none {
++			t.Error(text)
++		}
++		off := false
++		there.Removed = func() bool { return off }
++		if text, _ = there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"}); text != none {
++			t.Error("none was ever removed:", text)
++		}
++		off = true
++		if text, _ = there.Jobs(t.Context(), JobsAsk{Folder: "/dev/model"}); text != none+"\nThe commands of a machine that was removed since are not in this list." {
+ 			t.Error(text)
+ 		}
+ 		w.set(func() { w.listErr = contract.NewError(contract.CodeUnauthorized, "") })
+diff --git a/app/internal/jobs/tools/words.go b/app/internal/jobs/tools/words.go
+index 82717095c..8feec200a 100644
+--- a/app/internal/jobs/tools/words.go
++++ b/app/internal/jobs/tools/words.go
+@@ -778,11 +778,11 @@ func (m Machine) refusal(r contract.JobStartResult, live bool) string {
+ 		case r.Waits == "":
+ 			return "It runs already (" + id + ")." + again + "."
+ 		case r.Waits == "env":
+-			return "It waits already (" + id + "). To start it without the .env values, stop it and run it again with " + m.flag("without_env") + "."
++			return "It is there already (" + id + ") and waits for your yes. To start it without the .env values, stop it and run it again with " + m.flag("without_env") + "."
+ 		case live:
+-			return "It waits already (" + id + ")." + again + "."
++			return "It is there already (" + id + ") and starts by itself." + again + "."
+ 		}
+-		return "It waits already (" + id + ")."
++		return "It is there already (" + id + ") and starts by itself. Look: " + m.jobs()
+ 	case contract.JobStartFull:
+ 		return fmt.Sprintf("%d commands wait on %s already.", contract.RunsWaitingMax, m.Name)
+ 	case contract.JobStartItself:
+@@ -1187,6 +1187,7 @@ type arrived struct {
+ 	lacks  *contract.MissingResults
+ 	here   int
+ 	named  bool // these are the words behind those of named results
++	listed bool // these are the words of one line in a list
+ }
+ 
+ // results says where the results of a job are (jobs.md §14.5), and whether all of them are proved to be here.
+@@ -1261,6 +1262,13 @@ func results(j contract.JobView, m Machine, project Folder, a arrived) (text str
+ 	if a.named {
+ 		what = "Everything else that"
+ 	}
++	if a.ignored && a.applied && a.listed {
++		is := plain
++		if m.Kind == contract.DeviceMachine {
++			is = "Your hub says the " + map[bool]string{true: "results are here.", false: "other results are here."}[plain == inFolder]
++		}
++		return line(cmp.Or(older, is), left), older == ""
++	}
+ 	if a.ignored && a.applied {
+ 		what += " git ignores stays on " + T + "."
+ 		if !a.named && m.typed {
+diff --git a/app/internal/runtime/cli/run.go b/app/internal/runtime/cli/run.go
+index cb966739b..455bc97f7 100644
+--- a/app/internal/runtime/cli/run.go
++++ b/app/internal/runtime/cli/run.go
+@@ -269,7 +269,7 @@ func (e *Env) takeCommands(ctx context.Context, on bool) error {
+ // there are the tools of this computer. person: for one in a terminal, who waits as long as it takes and reads words of his own.
+ func (e *Env) there(ctx context.Context, person bool) *tools.There {
+ 	c := newCaller(e)
+-	o := tools.ThereOptions{Hub: c.signed, Here: c, StateDir: e.paths().StateDir, BigFiles: e.bigFiles(), Awake: tools.Awake, Patient: person, Sleeping: e.sleeping(), NoIcon: !e.hasIcon()}
++	o := tools.ThereOptions{Hub: c.signed, Here: c, StateDir: e.paths().StateDir, BigFiles: e.bigFiles(), Awake: tools.Awake, Patient: person, Sleeping: e.sleeping(), Removed: c.book.TookOff, NoIcon: !e.hasIcon()}
+ 	if e.getenv(control.TestHooksEnv) == "1" {
+ 		if ms, err := strconv.Atoi(e.getenv(testQuietEnv)); err == nil {
+ 			o.Settle = time.Duration(ms) * time.Millisecond
+diff --git a/app/internal/runtime/cli/run_test.go b/app/internal/runtime/cli/run_test.go
+index 352c9a625..f13641800 100644
+--- a/app/internal/runtime/cli/run_test.go
++++ b/app/internal/runtime/cli/run_test.go
+@@ -780,7 +780,7 @@ func TestJobsOfAllMachines(t *testing.T) {
+ 	h.output = func(*contract.JobView) string { return "epoch 41\n" }
+ 
+ 	code, out, errOut := r.run(t, "", "jobs")
+-	if code != 0 || out != "No command runs on a machine, and none ended in the last 7 days.\nThe commands of a machine that was removed since are not in this list.\n" {
++	if code != 0 || out != "No command runs on a machine, and none ended in the last 7 days.\n" {
+ 		t.Fatalf("no jobs: %d %q %q", code, out, errOut)
+ 	}
+ 	h.set(func() { h.list = []contract.JobView{train, old, tests} })
+diff --git a/app/internal/runtime/cli/servers_say.go b/app/internal/runtime/cli/servers_say.go
+index 96227c5db..8a5f2b4f6 100644
+--- a/app/internal/runtime/cli/servers_say.go
++++ b/app/internal/runtime/cli/servers_say.go
+@@ -43,18 +43,24 @@ func (s machinesStatus) says(r machineRow, list contract.MachineList) []string {
+ 	return statustext.ServerSays(r.Name, shellWord(r.Name), is)
+ }
+ 
++// serverLines are lines about servers. holds are the folders of which the hub holds changes of a server until the person's yes.
++type serverLines struct {
++	lines []string
++	holds map[string]bool
++}
++
+ // serversSay are the lines about all servers, for `lunafold status` and the icon; none when the hub does not say. only: of these,
+ // and only what the hub holds of them.
+-func (e *Env) serversSay(ctx context.Context, only func(machineRow) bool) (lines []string) {
++func (e *Env) serversSay(ctx context.Context, only func(machineRow) bool) (say serverLines) {
+ 	api, cfg, err := e.api(ctx)
+ 	if err != nil {
+-		return nil
++		return say
+ 	}
+ 	ctx, cancel := context.WithTimeout(ctx, contract.SetupHttpTimeoutMs*time.Millisecond)
+ 	defer cancel()
+ 	var status machinesStatus
+ 	if _, err := api.Do(ctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status"}, &status); err != nil {
+-		return nil
++		return say
+ 	}
+ 	list := newCaller(e).book.List()
+ 	if only != nil {
+@@ -63,24 +69,31 @@ func (e *Env) serversSay(ctx context.Context, only func(machineRow) bool) (lines
+ 			status.Devices[i].FileSync.ProblemCount = 0
+ 		}
+ 	}
++	say.holds = map[string]bool{}
+ 	for _, r := range onTheList(machineRows(status, nil, cfg.DeviceID), list) {
+ 		if only != nil {
+ 			if only(r) {
+-				lines = append(lines, status.says(r, list)...)
++				say.lines = append(say.lines, status.says(r, list)...)
+ 			}
+ 			continue
+ 		}
+ 		if line := r.waits(); line != "" {
+-			lines = append(lines, line)
++			say.lines = append(say.lines, line)
++		}
++		lines := status.says(r, list)
++		say.lines = append(say.lines, lines...)
++		for _, g := range status.Guards {
++			if len(lines) > 0 && g.State == contract.GuardPending && g.Principal.Kind == contract.PrincipalDevice && g.Principal.ID == r.DeviceID {
++				say.holds[g.Namespace] = true
++			}
+ 		}
+-		lines = append(lines, status.says(r, list)...)
+ 	}
+-	return lines
++	return say
+ }
+ 
+ // serversHold are the changes of servers that wait at the hub for the person's yes. Each line has the command for its own.
+ func (e *Env) serversHold(ctx context.Context) []string {
+-	return e.serversSay(ctx, func(machineRow) bool { return true })
++	return e.serversSay(ctx, func(machineRow) bool { return true }).lines
+ }
+ 
+ // endSays is serversSay at the end of a command there. What it wrote in its last moment reaches the hub a little later: while the server
+@@ -90,7 +103,7 @@ func (e *Env) endSays(ctx context.Context, there *tools.There, machine string) [
+ 	defer cancel()
+ 	for {
+ 		jobs, err := there.Hub.Jobs(ctx)
+-		lines := e.serversSay(ctx, func(r machineRow) bool { return bare(r.Name) == bare(machine) })
++		lines := e.serversSay(ctx, func(r machineRow) bool { return bare(r.Name) == bare(machine) }).lines
+ 		if err != nil || len(lines) > 0 || there.Ended == "" {
+ 			return lines
+ 		}
+@@ -112,13 +125,13 @@ func (e *Env) readSays(ctx context.Context, there *tools.There, id string) []str
+ 	if err != nil || i < 0 {
+ 		return nil
+ 	}
+-	return e.serversSay(ctx, func(r machineRow) bool { return r.DeviceID == jobs[i].DeviceID })
++	return e.serversSay(ctx, func(r machineRow) bool { return r.DeviceID == jobs[i].DeviceID }).lines
+ }
+ 
+ // iconSays is what the icon says beside the daemon's own status: the servers, a copy of this computer,
+ // a hub that is almost full, and commands that changes wait for.
+ func (e *Env) iconSays(ctx context.Context) []string {
+-	lines := e.serversSay(ctx, nil)
++	lines := e.serversSay(ctx, nil).lines
+ 	h, copied := e.hubSays(ctx)
+ 	if copied != "" {
+ 		lines = append(lines, copied)
+@@ -171,7 +184,7 @@ func (e *Env) statusOnServer(asJSON bool) error {
+ 
+ // printServer says how the files of this server are.
+ func (e *Env) printServer(st contract.DaemonStatus, home string) {
+-	level, lines := folderLines(st, statustext.Words{Now: e.Now(), Home: home}, runtime.GOOS)
++	level, lines := folderLines(st, statustext.Words{Now: e.Now(), Home: home}, runtime.GOOS, nil)
+ 	if level != "" && st.Router.Connected {
+ 		lines = append([]string{level}, lines...)
+ 	}
+diff --git a/app/internal/runtime/cli/servers_say_test.go b/app/internal/runtime/cli/servers_say_test.go
+index d150ce1b1..6ae268eba 100644
+--- a/app/internal/runtime/cli/servers_say_test.go
++++ b/app/internal/runtime/cli/servers_say_test.go
+@@ -71,7 +71,7 @@ func TestServersSay(t *testing.T) {
+ 	}
+ 	status := contract.DeploymentStatus{Devices: []contract.Device{testDevice(w.M[0].ID, "Mac", contract.DeviceLaptop, 1), box, desk, testDevice(stranger, "EVIL", contract.DeviceMachine, 4)},
+ 		Warnings: []contract.Warning{warn(w.M[1].ID), warn(w.M[2].ID), warn(stranger)},
+-		Guards: []contract.GuardConfirmation{{ConfirmationID: id, State: contract.GuardPending, Reason: contract.GuardMassChange, ChangeCount: &sixty,
++		Guards: []contract.GuardConfirmation{{ConfirmationID: id, Namespace: "spc_1", State: contract.GuardPending, Reason: contract.GuardMassChange, ChangeCount: &sixty,
+ 			Principal: contract.Principal{Kind: contract.PrincipalDevice, ID: w.M[1].ID, Name: "EVIL"}}}}
+ 	r.router.Handle("GET /v1/status", func(rw http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(rw).Encode(status) })
+ 	changed := `gpu-box changed 60 files at once. Your hub holds that until your yes: "lunafold sync confirm ` + id + `". Keep the older text: "lunafold sync reject ` + id + `"`
+@@ -79,14 +79,14 @@ func TestServersSay(t *testing.T) {
+ 		"lunafold run --older-files gpu-box -- lunafold sync reject"
+ 	e, _, _ := r.env("")
+ 	named := func(want string) func(machineRow) bool { return func(r machineRow) bool { return r.Name == want } }
+-	if got := e.serversSay(t.Context(), nil); !slices.Equal(got, []string{changed, deleted}) {
+-		t.Errorf("the status: %q", got)
++	if got := e.serversSay(t.Context(), nil); !slices.Equal(got.lines, []string{changed, deleted}) || !got.holds["spc_1"] {
++		t.Errorf("the status: %q", got.lines)
+ 	}
+-	if got := e.serversSay(t.Context(), named("gpu-box")); !slices.Equal(got, []string{changed}) {
+-		t.Errorf("the end of a command there: %q", got)
++	if got := e.serversSay(t.Context(), named("gpu-box")); !slices.Equal(got.lines, []string{changed}) {
++		t.Errorf("the end of a command there: %q", got.lines)
+ 	}
+-	if got := e.serversSay(t.Context(), named("Desk")); got != nil {
+-		t.Errorf("the end of a command on a computer: %q", got)
++	if got := e.serversSay(t.Context(), named("Desk")); got.lines != nil {
++		t.Errorf("the end of a command on a computer: %q", got.lines)
+ 	}
+ 	if got := e.iconSays(t.Context()); len(got) < 2 || !slices.Equal(got[:2], []string{changed, deleted}) {
+ 		t.Errorf("the icon: %q", got)
+diff --git a/app/internal/runtime/cli/status.go b/app/internal/runtime/cli/status.go
+index 28d9bc04a..9f6b53597 100644
+--- a/app/internal/runtime/cli/status.go
++++ b/app/internal/runtime/cli/status.go
+@@ -34,7 +34,7 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 		return e.statusOnServer(asJSON)
+ 	}
+ 	last := ""
+-	servers := sync.OnceValue(func() []string { return e.serversSay(ctx, nil) }) // once: --watch prints often
++	servers := sync.OnceValue(func() serverLines { return e.serversSay(ctx, nil) }) // once: --watch prints often
+ 	var standstills []string
+ 	var asked time.Time // --watch prints often, and what waits comes and goes
+ 	show := func(st contract.DaemonStatus) error {
+@@ -44,9 +44,13 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 		var b strings.Builder
+ 		text := *e
+ 		text.Stdout, text.columns = &b, e.width
+-		text.printStatus(st)
++		var say serverLines
+ 		if st.Router.Connected {
+-			for _, line := range servers() {
++			say = servers()
++		}
++		text.printStatus(st, say.holds)
++		if st.Router.Connected {
++			for _, line := range say.lines {
+ 				text.printf("%s\n", line)
+ 			}
+ 			if asked.IsZero() || time.Since(asked) >= contract.RootLookIntervalMs*time.Millisecond {
+@@ -141,12 +145,13 @@ func (e *Env) words() statustext.Words {
+ 	return statustext.Words{Now: now(), Home: e.Home}
+ }
+ 
+-// printStatus says how this computer is: one line when all is well, else one more for each thing that is not.
+-func (e *Env) printStatus(st contract.DaemonStatus) {
++// printStatus says how this computer is: one line when all is well, else one more for each thing that is not. holds: a line of a server
++// behind these says that changes of it wait for the person's yes, by their folder.
++func (e *Env) printStatus(st contract.DaemonStatus, holds map[string]bool) {
+ 	if line := statustext.Ended(st, signing.Open(e.paths().StateDir).CopyOf().Name); line != "" {
+ 		e.printf("%s\n", line)
+ 	}
+-	level, lines := folderLines(st, e.words(), runtime.GOOS)
++	level, lines := folderLines(st, e.words(), runtime.GOOS, holds)
+ 	if !st.Router.Stopped {
+ 		first := "Connected."
+ 		if !st.Router.Connected {
+@@ -219,8 +224,9 @@ func filesUp(spaces []contract.DaemonSpaceStatus) (n int64) {
+ }
+ 
+ // folderLines are what is not level on this device, one line each, and the sentence about what is; "" when nothing is.
+-// Without a connection the counts stay out: one number for all of them stands in the first line.
+-func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (level string, lines []string) {
++// Without a connection the counts stay out: one number for all of them stands in the first line. holds are the folders of which something
++// waits that another line names.
++func folderLines(st contract.DaemonStatus, w statustext.Words, goos string, holds map[string]bool) (level string, lines []string) {
+ 	w = w.Under(st)
+ 	files := map[string][]string{}
+ 	var secrets []string
+@@ -301,6 +307,9 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
+ 			}
+ 			if s.PendingDownloads > 0 && !statustext.DiskFull(st.Warnings, s.SpaceID) {
+ 				line := f + ": " + statustext.Count(s.PendingDownloads, "file is", "files are") + " coming"
++				if s.Counting {
++					line = f + ": files are coming"
++				}
+ 				if s.Coming != nil {
+ 					line += ", now " + name(s)(s.Coming.Path) + " (" + statustext.Size(s.Coming.Bytes) + ")"
+ 				}
+@@ -311,7 +320,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string) (lev
+ 		case contract.SyncIdle:
+ 			switch {
+ 			case first != nil: // waitLine
+-			case refused > 0 || held[s.SpaceID] || s.Values > 0:
++			case refused > 0 || held[s.SpaceID] || holds[s.SpaceID] || s.Values > 0:
+ 				rest = append(rest, f)
+ 			default:
+ 				good = append(good, f)
+diff --git a/app/internal/runtime/cli/status_test.go b/app/internal/runtime/cli/status_test.go
+index 7d0748616..4d9350bd4 100644
+--- a/app/internal/runtime/cli/status_test.go
++++ b/app/internal/runtime/cli/status_test.go
+@@ -79,6 +79,7 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
+ 		"files wait": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingUploads: 3, SyncDetails: contract.SyncDetails{OldestPendingAt: at(13, 58)}}),
+ 			"Connected.\n~/dev: 3 files wait to go up, the oldest since 13:58.\n"},
+ 		"files come": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 8100}), "Connected.\n~/dev: 8,100 files are coming.\n"},
++		"files come, and nobody has counted them": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 1, Counting: true}), "Connected.\n~/dev: files are coming.\n"},
+ 		"a large file comes": {folder(contract.DaemonSpaceStatus{State: contract.SyncSyncing, PendingDownloads: 3, Coming: &contract.LargeComing{Path: "demo/film.mp4", Bytes: 5_000_000_000}}),
+ 			"Connected.\n~/dev: 3 files are coming, now demo/film.mp4 (5.0 GB).\n"},
+ 		"first look":  {folder(syncing), "Connected.\n~/dev: looking through its files.\n"},
+@@ -220,11 +221,17 @@ func TestStatusPrintsFolderReasonAndWarnings(t *testing.T) {
+ 		"no folder": {contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true}}, "Connected.\nNo folder is linked yet.\n"},
+ 	} {
+ 		var out bytes.Buffer
+-		(&Env{Stdout: &out, Home: "/Users/sam", Now: func() time.Time { return now }}).printStatus(tc.st)
++		(&Env{Stdout: &out, Home: "/Users/sam", Now: func() time.Time { return now }}).printStatus(tc.st, nil)
+ 		if out.String() != tc.want {
+ 			t.Errorf("%s:\n%s\nwant:\n%s", name, &out, tc.want)
+ 		}
+ 	}
++	// A line of a server behind this one says that its changes wait for the person.
++	var out bytes.Buffer
++	(&Env{Stdout: &out, Home: "/Users/sam", Now: func() time.Time { return now }}).printStatus(folder(idle), map[string]bool{"spc_1": true})
++	if want := "Connected. Everything else in ~/dev is in sync.\n"; out.String() != want {
++		t.Errorf("changes of a server wait:\n%s\nwant:\n%s", &out, want)
++	}
+ }
+ 
+ // D-190, D-426: the daemon leaves a folder on a network drive out of its spaces, and the terminal names it beside one that syncs.
+@@ -246,7 +253,7 @@ func TestStatusNamesAFolderThatDoesNotSync(t *testing.T) {
+ 	e := &Env{Stdout: &out, Home: r.home}
+ 	e.printStatus(contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: true},
+ 		Spaces:   []contract.DaemonSpaceStatus{{SpaceID: cfg.Spaces[0].SpaceID, Path: cfg.Spaces[0].Path, State: contract.SyncIdle}},
+-		Warnings: []contract.Warning{{Code: contract.WarnUnsafePath, Details: map[string]any{"spaceId": id, "rule": "refused_folder"}}}})
++		Warnings: []contract.Warning{{Code: contract.WarnUnsafePath, Details: map[string]any{"spaceId": id, "rule": "refused_folder"}}}}, nil)
+ 	want := "Connected. " + e.words().Folder(cfg.Spaces[0].Path) + " is in sync.\nThe folder ~/nas/old does not sync here. `lunafold doctor` says why.\n"
+ 	if got := filepath.ToSlash(out.String()); got != filepath.ToSlash(want) {
+ 		t.Errorf("%s\nwant:\n%s", got, want)
+diff --git a/app/internal/runtime/engine/presence.go b/app/internal/runtime/engine/presence.go
+index e9ef852b4..196b219ef 100644
+--- a/app/internal/runtime/engine/presence.go
++++ b/app/internal/runtime/engine/presence.go
+@@ -889,7 +889,7 @@ func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
+ 		up, down := e.movingBig(sp.SpaceID)
+ 		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: withBig(ns.State, up+down),
+ 			PendingUploads: ns.PendingUploads + int64(up), PendingDownloads: ns.PendingDownloads + int64(down), LastSyncAt: ns.LastSyncAt, Waiting: ns.Waiting,
+-			LastError: ns.LastError, SyncDetails: ns.SyncDetails})
++			LastError: ns.LastError, SyncDetails: ns.SyncDetails, Counting: ns.Counting && down == 0})
+ 		if home != nil {
+ 			out[len(out)-1].Stays = slices.DeleteFunc(home.AtHome(sp.SpaceID, ""), func(h contract.HomeFiles) bool {
+ 				return h.Why == contract.HomeIgnored || h.Why == contract.HomeElsewhere // the owner chose it, or a warning names it
+diff --git a/app/internal/signing/dropped.go b/app/internal/signing/dropped.go
+index cca76e697..0845b31f2 100644
+--- a/app/internal/signing/dropped.go
++++ b/app/internal/signing/dropped.go
+@@ -67,6 +67,12 @@ func (d *Disk) Dropped(l contract.MachineList) ([]contract.Machine, error) {
+ 	return s.offOf(l), nil
+ }
+ 
++// TookOff reports whether a machine was ever taken off here.
++func (d *Disk) TookOff() bool {
++	s, err := d.load()
++	return err == nil && len(s.kept.Dropped) > 0
++}
++
+ func (s *state) offOf(l contract.MachineList) []contract.Machine {
+ 	return slices.DeleteFunc(slices.Clone(l.Machines), func(m contract.Machine) bool {
+ 		return !slices.ContainsFunc(s.kept.Dropped, func(o dropped) bool { return o.is(m) })
+diff --git a/app/internal/signing/dropped_test.go b/app/internal/signing/dropped_test.go
+index 8e1adeedb..33179525d 100644
+--- a/app/internal/signing/dropped_test.go
++++ b/app/internal/signing/dropped_test.go
+@@ -170,6 +170,9 @@ func TestNobodyWhoWasTakenOffComesBack(t *testing.T) {
+ 			t.Errorf("%s: %d of the list were taken off here, %v", what, len(off), err)
+ 		}
+ 	}
++	if !d.TookOff() || signing.Open(t.TempDir()).TookOff() {
++		t.Error("whether a machine was ever taken off here")
++	}
+ 	if d.List().N != 2 {
+ 		t.Fatalf("a join that was refused left list %d", d.List().N)
+ 	}
+diff --git a/app/internal/sync/signed_clock_sync_test.go b/app/internal/sync/signed_clock_sync_test.go
+index bd9fdabc9..4249cebb6 100644
+--- a/app/internal/sync/signed_clock_sync_test.go
++++ b/app/internal/sync/signed_clock_sync_test.go
+@@ -92,7 +92,7 @@ func TestWhatWasSeenWithTheClockAhead(t *testing.T) {
+ 			t.Error(err)
+ 		}
+ 		lines, _, err := e.signedLines()
+-		if err != nil || !slices.ContainsFunc(lines, func(c signedCount) bool { return c.Reason == reasonReplaced && !c.Seen }) {
++		if err != nil || !slices.ContainsFunc(lines, func(c signedCount) bool { return c.Reason == reasonReplaced }) {
+ 			t.Error("the line of what was kept is not said", lines, err)
+ 		}
+ 	})
+@@ -104,18 +104,19 @@ func TestWhatWasSeenWithTheClockAhead(t *testing.T) {
+ 	d.wantKept()
+ }
+ 
+-// The clock was a year ahead when files were kept. Once the person saw the line, it is over a day later like any other.
++// The clock was a year ahead when files were kept. Once the person saw the line, it is over at the next look.
+ func TestTheLineOfWhatWasKeptWithTheClockAhead(t *testing.T) {
+ 	s := fakeStamps(t, t.TempDir())
+ 	now := int64(1000 * day)
+-	if err := errors.Join(s.replaced(now+aYear.Milliseconds(), 0, "a"), s.see(now)); err != nil {
++	if err := errors.Join(s.replaced(now+aYear.Milliseconds(), 0, "a"), s.see(now, now)); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if c, ok, err := s.replacedLine(now, now, ""); err != nil || !ok || !c.Seen {
+-		t.Fatal("not said as seen", c, ok, err)
++	if err := s.see(now+contract.ValuesLookIntervalMs, now+1); err != nil {
++		t.Fatal(err)
+ 	}
+-	if c, ok, err := s.replacedLine(now+contract.JobReportMs, now, ""); err != nil || ok {
+-		t.Fatal("said for a year", c, err)
++	seen, _, err := (&engine{stamps: s, s: &Syncer{deps: contract.SyncDeps{Role: contract.DeviceLaptop}}}).linesSeen(time.UnixMilli(now + day))
++	if c, ok, err2 := s.replacedLine(seen, ""); errors.Join(err, err2) != nil || ok {
++		t.Fatal("said for a year", c, err, err2)
+ 	}
+ }
+ 
+diff --git a/app/internal/sync/signed_keep.go b/app/internal/sync/signed_keep.go
+index 7e261772a..d337b5d91 100644
+--- a/app/internal/sync/signed_keep.go
++++ b/app/internal/sync/signed_keep.go
+@@ -31,8 +31,10 @@ type signedKeeps struct {
+ 	tip  listTip   // the list that followLists saw last
+ 	said map[string]bool
+ 	// told is what noteSigned made its lines of last, and asked says that nobody could be asked yet.
+-	told  toldSigned
+-	asked bool
++	told toldSigned
++	// saidMs is when they were made last, or were still right; the engine's mu guards it.
++	saidMs int64
++	asked  bool
+ 	// unopened are those of opened, by their path here.
+ 	unopened map[string]unopened
+ 	// looked is the last look at kept/files, for countKept. saidLonger: the log says that some of it stays longer.
+diff --git a/app/internal/sync/signed_keep_sync_test.go b/app/internal/sync/signed_keep_sync_test.go
+index 5d4028d73..834d9ec64 100644
+--- a/app/internal/sync/signed_keep_sync_test.go
++++ b/app/internal/sync/signed_keep_sync_test.go
+@@ -14,6 +14,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/hazemdawahi/lunafold/app/internal/contract"
++	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+ 	"github.com/hazemdawahi/lunafold/app/internal/keephere"
+ 	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
+ )
+@@ -539,9 +540,9 @@ func TestAFolderSyncsAgainOnlyBySignature(t *testing.T) {
+ // what a machine of a list signed.
+ func TestKeptFilesWaitForThePerson(t *testing.T) {
+ 	c := newCluster(t)
+-	a := c.device("Alpha", contract.DeviceLaptop)
+-	a.write("a.txt", "one")
+-	a.flush()
++	clk := fakes.NewClock(time.Now())
++	a := c.device("Alpha", contract.DeviceLaptop, withClock(clk))
++	a.puts("a.txt", "one")
+ 	place := ""
+ 	a.inEngine(func(e *engine) {
+ 		if err := e.keepFirst("a.txt"); err != nil {
+@@ -552,13 +553,26 @@ func TestKeptFilesWaitForThePerson(t *testing.T) {
+ 			t.Error(err)
+ 		}
+ 	})
+-	const line = "1 file here was put into "
+-	eventually(t, 10*time.Second, "the line", func() bool { return strings.HasPrefix(a.signedLine(reasonReplaced), line) })
+-	if strings.Contains(a.signedLine(reasonReplaced), "30 days") {
+-		t.Fatal("the days began, and nobody saw the line")
++	began := func(want int) {
++		t.Helper()
++		a.inEngine(func(e *engine) {
++			var w keptDays
++			if _, err := e.stamps.getWork(keyDays, &w); err != nil || len(w.From) != want {
++				t.Errorf("the days of %d folders began, want %d (%v)", len(w.From), want, err)
++			}
++		})
+ 	}
+-	a.s.Seen()
+-	eventually(t, 10*time.Second, "the days", func() bool { return strings.Contains(a.signedLine(reasonReplaced), "It stays 30 days.") })
++	const line = "1 file here has a newer version now. The older one stays in "
++	eventually(t, 10*time.Second, "the line", func() bool { return strings.HasPrefix(a.signedLine(reasonReplaced), line) })
++	began(0)
++	a.seesTheLines() // at the same moment: it can be on no screen yet
++	if !strings.HasPrefix(a.signedLine(reasonReplaced), line) {
++		t.Fatal("the line went, and he may not have read it")
++	}
++	clk.Advance(contract.ValuesLookIntervalMs * time.Millisecond)
++	a.seesTheLines()
++	eventually(t, 10*time.Second, "the end of the line", func() bool { return a.signedLine(reasonReplaced) == "" })
++	began(1)
+ 	if _, err := os.Stat(filepath.Join(place, "a.txt")); err != nil {
+ 		t.Fatal("gone at once", err)
+ 	}
+diff --git a/app/internal/sync/signed_kept.go b/app/internal/sync/signed_kept.go
+index 3f5434c84..ade5d7261 100644
+--- a/app/internal/sync/signed_kept.go
++++ b/app/internal/sync/signed_kept.go
+@@ -211,19 +211,24 @@ const keySeen = "seen"
+ 
+ // seenWork is when the person saw the lines of `lunafold status`: what was kept before stays setupKeptDays from then on.
+ type seenWork struct {
++	// Last is the time up to which he has read what was kept: its line is over.
+ 	Last int64 `json:"last"`
+ 	// Marks are such times, at most one a day, the oldest first. The first one can be older than setupKeptDays, no other one is.
+ 	Marks []int64 `json:"marks"`
+ }
+ 
+-// see notes that he saw them now.
+-func (s *stampBook) see(now int64) error {
++// see notes that he saw them now. said is when they were made last. What was kept after that, or in the last moment before he looked, can
++// be on no screen yet, so its line stays for the next look.
++func (s *stampBook) see(now, said int64) error {
+ 	var w seenWork
+ 	if _, err := s.getWork(keySeen, &w); err != nil {
+ 		return err
+ 	}
+ 	const day = 24 * 3600 * 1000
+-	w.Last = now
++	if w.Last > now {
++		w.Last = 0
++	}
++	w.Last = max(w.Last, min(said, now-contract.ValuesLookIntervalMs))
+ 	w.Marks = slices.DeleteFunc(w.Marks, func(m int64) bool { return m > now }) // the clock was ahead
+ 	if n := len(w.Marks); n == 0 || now-w.Marks[n-1] >= day {
+ 		w.Marks = append(w.Marks, now)
+@@ -257,12 +262,12 @@ func (s *stampBook) see(now int64) error {
+ 	return s.setWork(keySeen, w)
+ }
+ 
+-// linesSeen is when he saw them last, and the last time that is setupKeptDays ago; the zero time: never. On a server nobody looks, so its
+-// days begin at once: each computer keeps its own.
++// linesSeen is the time up to which he has read what was kept, and the last time he looked that is setupKeptDays ago; the zero time: never.
++// On a server nobody looks, so its days begin at once: each computer keeps its own. Its lines are over after jobReportMs.
+ func (e *engine) linesSeen(now time.Time) (last int64, before time.Time, err error) {
+ 	old := now.Add(-contract.SetupKeptDays * 24 * time.Hour)
+ 	if !e.laptop() {
+-		return now.UnixMilli(), old, nil
++		return now.UnixMilli() - contract.JobReportMs, old, nil
+ 	}
+ 	var w seenWork
+ 	_, err = e.stamps.getWork(keySeen, &w)
+@@ -357,8 +362,11 @@ func (e *engine) sweepKept(now time.Time) error {
+ func (s *Syncer) Seen() {
+ 	for _, e := range s.engineList() {
+ 		if e.signs() {
++			e.mu.Lock()
++			now, said := e.nowMs(), e.keeps.saidMs // and not what a round that runs does until it ends
++			e.mu.Unlock()
+ 			e.post(func(context.Context) {
+-				if err := errors.Join(e.stamps.see(e.nowMs()), e.countKept(e.clock().Now(), true)); err != nil {
++				if err := errors.Join(e.stamps.see(now, said), e.countKept(e.clock().Now(), true)); err != nil {
+ 					e.log.Error("what the person saw", "err", err)
+ 				}
+ 				e.sawNews()
+@@ -373,18 +381,17 @@ const keyReplaced = "replaced"
+ // keyEmptied is where those lie that a lost machine deleted, by its name.
+ const keyEmptied = "emptied"
+ 
+-// replacedWork is what put kept, for one line of `lunafold status`: until the person saw it, and for jobReportMs at least.
++// replacedWork is what put kept, for one line of `lunafold status`, until the person has read it.
+ type replacedWork struct {
+ 	At    int64    `json:"at"`
+ 	Count int64    `json:"count"`
+ 	Paths []string `json:"paths"`
+ }
+ 
+-func (w replacedWork) over(now, seen int64) bool {
+-	return now-w.At >= contract.JobReportMs && w.At <= seen
+-}
++// over: seen is the time of linesSeen.
++func (w replacedWork) over(seen int64) bool { return w.At <= seen }
+ 
+-// replaced notes files that put kept and that newer ones took the place of. seen is when he saw the line last.
++// replaced notes files that put kept and that newer ones took the place of.
+ func (s *stampBook) replaced(now, seen int64, paths ...string) error {
+ 	var w replacedWork
+ 	if _, err := s.getWork(keyReplaced, &w); err != nil {
+@@ -394,9 +401,10 @@ func (s *stampBook) replaced(now, seen int64, paths ...string) error {
+ }
+ 
+ func (w replacedWork) with(now, seen int64, paths ...string) replacedWork {
+-	if w.over(now, seen) {
++	if w.over(seen) {
+ 		w = replacedWork{}
+ 	}
++	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(w.Paths, p) }) // one file counts once
+ 	w.At, w.Count = now, w.Count+int64(len(paths))
+ 	w.Paths = append(w.Paths, paths[:min(len(paths), reportPaths-len(w.Paths))]...)
+ 	return w
+@@ -412,11 +420,11 @@ func (s *stampBook) emptied(now, seen int64, by, p string) error {
+ 	return s.setWork(keyEmptied, all)
+ }
+ 
+-func (s *stampBook) emptiedLines(now, seen int64, place string) (lines []signedCount, err error) {
++func (s *stampBook) emptiedLines(seen int64, place string) (lines []signedCount, err error) {
+ 	all := map[string]replacedWork{}
+ 	_, err = s.getWork(keyEmptied, &all)
+ 	for _, by := range slices.Sorted(maps.Keys(all)) {
+-		if w := all[by]; !w.over(now, seen) {
++		if w := all[by]; !w.over(seen) {
+ 			lines = append(lines, signedCount{Reason: reasonReplaced, Machine: by, Count: w.Count, Paths: w.Paths, Place: place})
+ 		}
+ 	}
+@@ -424,10 +432,10 @@ func (s *stampBook) emptiedLines(now, seen int64, place string) (lines []signedC
+ }
+ 
+ // replacedLine is that line; place is the folder as the person reads it.
+-func (s *stampBook) replacedLine(now, seen int64, place string) (c signedCount, ok bool, err error) {
++func (s *stampBook) replacedLine(seen int64, place string) (c signedCount, ok bool, err error) {
+ 	var w replacedWork
+-	if ok, err := s.getWork(keyReplaced, &w); err != nil || !ok || w.over(now, seen) {
++	if ok, err := s.getWork(keyReplaced, &w); err != nil || !ok || w.over(seen) {
+ 		return c, false, err
+ 	}
+-	return signedCount{Reason: reasonReplaced, Count: w.Count, Paths: w.Paths, Place: place, Seen: w.At <= seen}, true, nil
++	return signedCount{Reason: reasonReplaced, Count: w.Count, Paths: w.Paths, Place: place}, true, nil
+ }
+diff --git a/app/internal/sync/signed_kept_test.go b/app/internal/sync/signed_kept_test.go
+index 95546679d..3ea7c5681 100644
+--- a/app/internal/sync/signed_kept_test.go
++++ b/app/internal/sync/signed_kept_test.go
+@@ -2,6 +2,7 @@ package sync
+ 
+ import (
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -249,14 +250,14 @@ func TestTheDaysBeginWhenItWasSeen(t *testing.T) {
+ 	const from = 1000 * day
+ 	check(e, from, 0, 0)
+ 	for i := range int64(24 * 40) { // he looks each hour for forty days
+-		if err := s.see(from + i*day/24); err != nil {
++		if err := s.see(from+i*day/24, from+i*day/24); err != nil {
+ 			t.Fatal(err)
+ 		}
+ 	}
+-	last := int64(from + 40*day - day/24)
++	last := int64(from + 40*day - day/24 - contract.ValuesLookIntervalMs)
+ 	check(e, last, last, from+9*day)
+-	check(e, last+kept, last, from+39*day)
+-	check(box, from, from, from-kept) // nobody looks there
++	check(e, last+contract.ValuesLookIntervalMs+kept, last, from+39*day)
++	check(box, from, from-contract.JobReportMs, from-kept) // nobody looks there
+ 	var w seenWork
+ 	if _, err := s.getWork(keySeen, &w); err != nil || len(w.Marks) > contract.SetupKeptDays+2 {
+ 		t.Error(len(w.Marks), err)
+@@ -303,35 +304,93 @@ func TestKeptFilesFollowNoLink(t *testing.T) {
+ func TestTheLineOfWhatWasKept(t *testing.T) {
+ 	s := fakeStamps(t, t.TempDir())
+ 	const place = "~/.lunafold/kept/files/"
+-	if _, ok, err := s.replacedLine(1, 0, place); ok || err != nil {
++	if _, ok, err := s.replacedLine(0, place); ok || err != nil {
+ 		t.Fatal(ok, err)
+ 	}
+ 	at := int64(contract.JobReportMs) * 100
+ 	if err := errors.Join(s.replaced(at, 0, "a"), s.replaced(at+5, 0, "b", "c")); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	const line = "3 files here were put into ~/.lunafold/kept/files/ before newer ones took their place."
+-	for _, now := range []int64{at + 6, at + contract.JobReportMs, at + 90*day} { // it stays until somebody saw it
+-		if c, ok, err := s.replacedLine(now, at+4, place); err != nil || !ok || c.line() != line+" (a, b, c)" {
+-			t.Fatal(c.line(), ok, err)
+-		}
+-	}
+-	if c, ok, err := s.replacedLine(at+contract.JobReportMs, at+5, place); err != nil || !ok || c.line() != line+" They stay 30 days. (a, b, c)" {
++	const line = "3 files here have newer versions now. The older ones stay in ~/.lunafold/kept/files/ for 30 days. (a, b, c)"
++	if c, ok, err := s.replacedLine(at+4, place); err != nil || !ok || c.line() != line { // it stays until somebody saw it
+ 		t.Fatal(c.line(), ok, err)
+ 	}
+-	later := at + 5 + contract.JobReportMs
+-	if _, ok, _ := s.replacedLine(later, at+5, place); ok {
++	if _, ok, _ := s.replacedLine(at+5, place); ok {
+ 		t.Fatal("said for ever")
+ 	}
+ 	many := make([]string, 50)
+-	if err := s.replaced(later, at+5, many...); err != nil {
++	for i := range many {
++		many[i] = fmt.Sprint("file-", i)
++	}
++	if err := s.replaced(at+6, at+5, many...); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if c, _, _ := s.replacedLine(later+1, at+5, place); c.Count != 50 || len(c.Paths) != reportPaths {
++	if c, _, _ := s.replacedLine(at+5, place); c.Count != 50 || len(c.Paths) != reportPaths {
+ 		t.Fatal(c.Count, len(c.Paths))
+ 	}
+ }
+ 
++// Commands on a server write the same file again and again: it is one file.
++func TestAFileThatWasKeptTwiceCountsOnce(t *testing.T) {
++	s := fakeStamps(t, t.TempDir())
++	const place = "~/.lunafold/kept/files/"
++	at := int64(1000 * day)
++	if err := errors.Join(s.replaced(at, 0, "a.js"), s.replaced(at+1000, 0, "a.js"), s.emptied(at, 0, "Old", "b"), s.emptied(at+1000, 0, "Old", "b")); err != nil {
++		t.Fatal(err)
++	}
++	if c, ok, err := s.replacedLine(0, place); err != nil || !ok || c.line() != "1 file here has a newer version now. The older one stays in ~/.lunafold/kept/files/ for 30 days. (a.js)" {
++		t.Fatal(c.line(), ok, err)
++	}
++	if all, err := s.emptiedLines(0, place); err != nil || len(all) != 1 || all[0].Count != 1 {
++		t.Fatal(all, err)
++	}
++	if _, ok, _ := s.replacedLine(at, place); !ok {
++		t.Fatal("the line went with the first change, and the second one was not read")
++	}
++}
++
++// What he read is over at once. What came in the last moment before his look, or while a round kept its line back, he reads the next time.
++func TestTheLineOfWhatWasKeptGoesWhenItWasRead(t *testing.T) {
++	const at, moment = int64(1000 * day), int64(contract.ValuesLookIntervalMs)
++	for name, c := range map[string]struct {
++		now, said int64
++		over      bool
++	}{
++		"read":                                 {at + moment, at + 1, true},
++		"read a day later":                     {at + day, at + day, true},
++		"it came a moment before":              {at + moment - 1, at + 1, false},
++		"a round runs, and nobody said it yet": {at + day, at - 1, false},
++		"it came with the clock ahead":         {at - 2*moment, at, false},
++	} {
++		s := fakeStamps(t, t.TempDir())
++		if err := errors.Join(s.replaced(at, 0, "a"), s.emptied(at, 0, "Old", "b"), s.see(c.now, c.said)); err != nil {
++			t.Fatal(err)
++		}
++		e := &engine{stamps: s, s: &Syncer{deps: contract.SyncDeps{Role: contract.DeviceLaptop}}}
++		seen, _, err := e.linesSeen(time.UnixMilli(at + 2*day))
++		_, ok, err2 := s.replacedLine(seen, "")
++		lost, err3 := s.emptiedLines(seen, "")
++		if err := errors.Join(err, err2, err3); err != nil || ok == c.over || len(lost) == 0 != c.over {
++			t.Errorf("%s: %v %v %v", name, ok, lost, err)
++		}
++		if !c.over { // the next look, and then a new one begins a line with a count of its own
++			if err := s.see(at+2*day, at+2*day); err != nil {
++				t.Fatal(err)
++			}
++			seen, _, _ = e.linesSeen(time.UnixMilli(at + 2*day))
++			if _, ok, _ := s.replacedLine(seen, ""); ok {
++				t.Errorf("%s: said again", name)
++			}
++		}
++		if err := s.replaced(at+3*day, seen, "c"); err != nil {
++			t.Fatal(err)
++		}
++		if c, ok, _ := s.replacedLine(seen, ""); !ok || c.Count != 1 {
++			t.Errorf("%s: %d of the new one", name, c.Count)
++		}
++	}
++}
++
+ func TestWhereKeptFilesAre(t *testing.T) {
+ 	state := filepath.Join("home", ".lunafold", "state")
+ 	if got := newKeptFiles(state, false, nil).dir; got != filepath.Join("home", ".lunafold", "kept", "files") {
+diff --git a/app/internal/sync/signed_lines.go b/app/internal/sync/signed_lines.go
+index 1260969c7..4199dc93c 100644
+--- a/app/internal/sync/signed_lines.go
++++ b/app/internal/sync/signed_lines.go
+@@ -47,8 +47,8 @@ type signedCount struct {
+ 	Machine string
+ 	// Gone: with older, files that were deleted here. Removed: with unknown_writer, Machine was removed, and nobody had taken these.
+ 	// Server: with deletes, they wait on this server.
+-	// With Removed, Gone are files that it deleted. Seen: with replaced, the days until they go have begun.
+-	Gone, Removed, Server, Seen bool
++	// With Removed, Gone are files that it deleted.
++	Gone, Removed, Server bool
+ 	// Place is where kept/files is, or the folder that all the held deletes are in; "": the whole folder. With Removed it says that
+ 	// they were put there.
+ 	Place string
+@@ -101,11 +101,8 @@ func (c signedCount) line() string {
+ 				is("It is", "They are"), c.Place, is("stays", "stay"), contract.SetupKeptDays)
+ 			break
+ 		}
+-		s = fmt.Sprintf("%s here %s put into %s before %s.", n("file", "files"), is("was", "were"), c.Place,
+-			is("a newer one took its place", "newer ones took their place"))
+-		if c.Seen {
+-			s += fmt.Sprintf(" %s %d days.", is("It stays", "They stay"), contract.SetupKeptDays)
+-		}
++		s = fmt.Sprintf("%s here %s now. The older %s in %s for %d days.", n("file", "files"), is("has a newer version", "have newer versions"),
++			is("one stays", "ones stay"), c.Place, contract.SetupKeptDays)
+ 	case reasonBehind:
+ 		s = fmt.Sprintf("%s has %s of %s than your hub gave to this computer.", c.Machine, is("a newer version", "newer versions"), n("file", "files"))
+ 	case reasonNotCompared:
+diff --git a/app/internal/sync/signed_lines_test.go b/app/internal/sync/signed_lines_test.go
+index 484d3bf4a..6c0f6fbb5 100644
+--- a/app/internal/sync/signed_lines_test.go
++++ b/app/internal/sync/signed_lines_test.go
+@@ -22,7 +22,7 @@ func TestTheLinesOfSignedChanges(t *testing.T) {
+ 		"Your hub showed an older state of 12 files. Your newer ones stay and go up again.":                                                                                                                       {Reason: reasonOlder, Count: 12},
+ 		"Your hub showed an older state of 1 file. Your newer one stays and goes up again.":                                                                                                                       {Reason: reasonOlder, Count: 1},
+ 		"Your hub showed 1 file that was deleted here. It was not used.":                                                                                                                                          {Reason: reasonOlder, Count: 1, Gone: true},
+-		"12 files here were put into ~/.lunafold/kept/files/ before newer ones took their place.":                                                                                                                 {Reason: reasonReplaced, Count: 12, Place: "~/.lunafold/kept/files/"},
++		"12 files here have newer versions now. The older ones stay in ~/.lunafold/kept/files/ for 30 days.":                                                                                                      {Reason: reasonReplaced, Count: 12, Place: "~/.lunafold/kept/files/"},
+ 		"MacBook Air has newer versions of 12 files than your hub gave to this computer.":                                                                                                                         {Reason: reasonBehind, Count: 12, Machine: "MacBook Air"},
+ 		"MacBook Air has a newer version of 1 file than your hub gave to this computer.":                                                                                                                          {Reason: reasonBehind, Count: 1, Machine: "MacBook Air"},
+ 		"No other computer was on, so nobody could check that these files are the newest.":                                                                                                                        {Reason: reasonNotCompared},
+diff --git a/app/internal/sync/signed_say.go b/app/internal/sync/signed_say.go
+index 374664768..90aaaeb76 100644
+--- a/app/internal/sync/signed_say.go
++++ b/app/internal/sync/signed_say.go
+@@ -445,8 +445,11 @@ func (e *engine) saySigned() {
+ 	if !e.signs() {
+ 		return
+ 	}
+-	now := toldSigned{save: e.stamps.lastSave(), list: e.keeps.tip.N, asked: e.keeps.asked}
++	now, at := toldSigned{save: e.stamps.lastSave(), list: e.keeps.tip.N, asked: e.keeps.asked}, e.nowMs()
+ 	if now == e.keeps.told && !e.stamps.unsaved() {
++		e.mu.Lock()
++		e.keeps.saidMs = at
++		e.mu.Unlock()
+ 		return
+ 	}
+ 	lines, asks, err := e.signedLines()
+@@ -480,7 +483,7 @@ func (e *engine) saySigned() {
+ 		}
+ 	}
+ 	e.mu.Lock()
+-	e.keeps.asks = asks
++	e.keeps.asks, e.keeps.saidMs = asks, at
+ 	e.mu.Unlock()
+ }
+ 
+@@ -532,14 +535,14 @@ func (e *engine) signedLines() (lines []signedCount, asks bool, err error) {
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+-	c, ok, err := e.stamps.replacedLine(e.nowMs(), seen, place)
++	c, ok, err := e.stamps.replacedLine(seen, place)
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+ 	if ok {
+ 		lines = append(lines, c)
+ 	}
+-	emptied, err := e.stamps.emptiedLines(e.nowMs(), seen, place)
++	emptied, err := e.stamps.emptiedLines(seen, place)
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+diff --git a/app/internal/sync/status.go b/app/internal/sync/status.go
+index 183b6b84f..fea4ed415 100644
+--- a/app/internal/sync/status.go
++++ b/app/internal/sync/status.go
+@@ -79,7 +79,7 @@ func (e *engine) view() contract.NamespaceSyncStatus {
+ 	e.touchSync()
+ 	st := contract.NamespaceSyncStatus{Namespace: e.ns, State: e.st.state, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
+ 		PendingDownloads: e.st.pendingDown, LastError: e.lastError(), Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
+-	st.Projects = e.within()
++	st.Projects, st.Counting = e.within(), e.st.leastDown > e.st.toCome+e.st.waitDown
+ 	st.OldestPendingAt = atOrNil(min(e.st.oldestUp, e.clock().Now().UnixMilli())) // not in the future of a clock that was set back
+ 	if e.st.state == contract.SyncPaused {
+ 		st.PausedReason = contract.SyncPauseReason(e.st.pausedFor)
+diff --git a/app/internal/sync/truth_sync_test.go b/app/internal/sync/truth_sync_test.go
+index 8d038fbfe..0316420dd 100644
+--- a/app/internal/sync/truth_sync_test.go
++++ b/app/internal/sync/truth_sync_test.go
+@@ -1018,3 +1018,26 @@ func BenchmarkPublish100k(b *testing.B) {
+ 		return nil
+ 	})
+ }
++
++// A newer position of others is known, and nobody has counted yet what it brings: the 1 is no number to show.
++func TestTheStatusKnowsThatNobodyHasCounted(t *testing.T) {
++	d := newCluster(t).device("Alpha", contract.DeviceLaptop)
++	d.flush()
++	d.inEngine(func(e *engine) {
++		was := e.head
++		e.head = e.known + 380
++		e.publish()
++		if st := e.status(); st.PendingDownloads != 1 || !st.Counting {
++			t.Errorf("before the count: %+v", st)
++		}
++		e.showApply(1)
++		if st := e.status(); st.PendingDownloads != 1 || st.Counting {
++			t.Errorf("one comes: %+v", st)
++		}
++		e.head = was
++		e.showApply(0)
++		if st := e.status(); st.PendingDownloads != 0 || st.Counting {
++			t.Errorf("nothing comes: %+v", st)
++		}
++	})
++}
