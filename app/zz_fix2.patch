@@ -1,0 +1,34 @@
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index 7bdd79c7d..8cafbc247 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -773,6 +773,7 @@ func (e *engine) takeCurrent(ctx context.Context, err error, batch []change) (bo
+ 			if i >= 0 {
+ 				sent = batch[i]
+ 			} else if ci.Current == nil || ci.Current.Kind != contract.EntryDir { // nothing of the hub's word counts before the door saw it
++				delete(e.onTop, ci.Path)
+ 				e.askFor(ci.Path)
+ 				continue
+ 			}
+@@ -1188,7 +1189,7 @@ func (e *engine) withResults(deletes []change) []change {
+ 	var add, folders []string
+ 	projects := e.projects()
+ 	for p, r := range e.recs {
+-		if gone[p] || r.observed() || !r.remote() || !underAny(p, dirs) {
++		if gone[p] || r.observed() || !r.remote() && !r.had() || !underAny(p, dirs) {
+ 			continue
+ 		}
+ 		if r.Kind == contract.EntryDir {
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index a1b4bb72b..045f2a633 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -366,7 +366,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	if plan.Send && h.Is == standsTaken && !e.private(p) && !e.isResult(p) && !e.fromWhoLeft(k, checks) {
+ 		e.sendAgain(p, checks, plan.Base)
+ 	}
+-	if plan.Send {
++	if plan.Send && !e.fromWhoLeft(k, checks) { // a computer has to keep that text first
+ 		e.lostResult(p, h, last.absent)
+ 	}
+ 	if plan.Send && h.Is == standsNone && k.Gone && len(plan.Steps) == 0 && last.entry != nil && !e.private(p) {

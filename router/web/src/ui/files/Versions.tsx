@@ -8,15 +8,20 @@ import { dayAndTime, inSentence, versionNote, versionOp } from "../../files/file
 import { baseName } from "../../files/paths.ts";
 import { restoreVersion } from "../../files/versions.ts";
 import { DOT, formatBytes } from "../../lib/format.ts";
+import { app } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { useKept } from "../../state/kept.ts";
+import { commandWord } from "../../state/listCommands.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
 import { useFocusKept } from "../focus.ts";
 import { ActionButton, Button } from "../kit.tsx";
 import { PLAIN_BUTTON, QUIET, ROW_SIDES, ROWS } from "../projects/look.ts";
 import { Arriving, SkeletonFiles } from "../projects/skeletons.tsx";
 import { href } from "../router.ts";
+import { Sentence } from "../shared/Lines.tsx";
 import { Failed } from "../shared/Page.tsx";
 import { ItemRow, Items } from "./parts.tsx";
+import { BRING_BACK } from "./restored.ts";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +42,7 @@ export interface OldVersion {
 export function VersionList({ ns, path, entry, shown, onShow, onRestored, now }: { ns: string; path: string; entry: Entry | null; shown: number | null; onShow: (v: OldVersion | null) => void; onRestored: () => void; now: number }) {
   const res = useKept<HistoryPage>(`history:${ns}:${path}`, () => filesApi.history(ns, path));
   const { reload, setData } = res;
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   // Another commit on the file is another version of it.
   const version = entry?.version ?? null;
   const read = useRef(version);
@@ -88,7 +94,7 @@ export function VersionList({ ns, path, entry, shown, onShow, onRestored, now }:
               current={current ? shown === null : shown === v.seq}
               onOpen={current ? () => onShow(null) : old ? () => onShow(old) : undefined}
             >
-              {!current && old ? (
+              {!awake ? null : !current && old ? (
                 <ActionButton className={PLAIN_BUTTON} label={`Restore the version of ${inSentence(v.committedAt, now)}`} onClick={() => restore(v)}>
                   Restore
                 </ActionButton>
@@ -109,10 +115,16 @@ export function VersionList({ ns, path, entry, shown, onShow, onRestored, now }:
       ) : null}
       <p className={cn(QUIET, ROW_SIDES, "pt-1.5 text-pretty")}>
         {entry === null
-          ? "Tap a version to look at it. The one you restore is the file again."
+          ? `Tap a version to look at it.${awake ? " The one you restore is the file again." : ""}`
           : versions.length > 1
-            ? "Tap a version to look at it. Restore keeps the others."
+            ? `Tap a version to look at it.${awake ? " Restore keeps the others." : ""}`
             : "This is its only version so far."}
+        {awake || (entry !== null && versions.length < 2) ? null : (
+          <>
+            {" "}
+            <Sentence text={`${BRING_BACK}\`lunafold ${entry === null ? "restore" : "history"} ${commandWord(path) ?? "<path>"}\`${entry === null ? "" : ". It lists them and says how."}`} />
+          </>
+        )}
       </p>
     </Arriving>
   );
@@ -205,6 +217,7 @@ export function VersionBar({ v, ...props }: VersionBarProps & { v: OldVersion | 
 }
 
 function Bar({ ns, path, v, now, onBack, onRestored }: VersionBarProps & { v: OldVersion }) {
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   const restore = async () => {
     if (await restoreVersion(ns, path, v, now)) onRestored();
     onBack();
@@ -216,10 +229,12 @@ function Bar({ ns, path, v, now, onBack, onRestored }: VersionBarProps & { v: Ol
       </p>
       {/* The three stand in one row on a phone too, 44 px high. */}
       <div className="flex flex-wrap items-center gap-1 *:min-h-11 *:px-4 md:*:min-h-9 [&_svg]:max-md:hidden">
-        <ActionButton variant="default" onClick={restore}>
-          <RotateCcw aria-hidden="true" className="size-4" />
-          Restore
-        </ActionButton>
+        {awake ? (
+          <ActionButton variant="default" onClick={restore}>
+            <RotateCcw aria-hidden="true" className="size-4" />
+            Restore
+          </ActionButton>
+        ) : null}
         {v.entry.kind === "file" ? (
           <Button variant="ghost" onClick={() => triggerDownload(filesApi.fileUrl(ns, path, { atSeq: v.seq }), baseName(path))}>
             <Download aria-hidden="true" className="size-4" />
