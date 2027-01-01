@@ -86,10 +86,13 @@ func (e *engine) rulesFile(p string) bool { return e.s.deps.Rules != nil && e.s.
 // holdRules leaves this laptop's change c of a rules file where it is when a machine's version came before it, without a
 // conflict copy: the pull brings that version for a review, and the next scan sends c over it when it takes a rule back.
 func (e *engine) holdRules(ctx context.Context, c change, current *contract.Entry) bool {
-	if !e.rulesFile(c.path) || !e.reviewable(ctx, c.path, current.DeviceID) {
+	if !e.rulesFile(c.path) || !e.reviewable(ctx, c.path, current.DeviceID, current) {
 		return false
 	}
 	e.pullForced = true
+	if e.signs() {
+		e.askFor(c.path) // the hub may have left it out of the feed
+	}
 	e.retryLater(c.path)
 	return true
 }
@@ -100,7 +103,13 @@ type ownRules struct{ own, base []byte }
 
 // ownRulesFor is what this machine puts back after the laptop's version it: nil unless that took a rule back over the
 // machine's version that this machine has. Only a laptop's version over a machine's asks for the history.
+//
+// With a Book nothing comes back: what rule was taken back stands in a message and a text that the hub names (state.md §18.14). What this
+// machine had goes into kept/files (keepRules), and the agent asks once more.
 func (e *engine) ownRulesFor(ctx context.Context, it applyItem, name string, cur localStat) *ownRules {
+	if e.signs() {
+		return nil
+	}
 	rec, self := e.recs[it.path], e.deviceID()
 	byMachine := func(id string) bool { return id == self || e.s.devices.machine(ctx, id, self) }
 	if e.laptop() || !e.rulesFile(it.path) || it.entry.Kind != contract.EntryFile || cur.Kind != kindFile || !rec.remote() ||
@@ -120,6 +129,12 @@ func (e *engine) ownRulesFor(ctx context.Context, it applyItem, name string, cur
 		return nil
 	}
 	return &ownRules{own: own, base: base}
+}
+
+// keepRules reports whether this server's own text of a rules file at p goes into kept/files before the change by takes its place.
+func (e *engine) keepRules(p string, by contract.Machine) bool {
+	r := e.recs[p]
+	return !e.laptop() && by.Kind == contract.KindComputer && e.rulesFile(p) && r.remote() && r.OfServer
 }
 
 // takenBackFrom is the text of the version that a laptop had when it took a rule back over version had of it.path. The
@@ -172,7 +187,8 @@ func (e *engine) putRulesBack(j *dlJob) {
 	}
 }
 
-// versionText is version seq of the file at p; nil when it is no file, too big, or not kept any more.
+// versionText is version seq of the file at p; nil when it is no file, too big, or not kept any more. With a Book it has to be the text that
+// this device's own record names: the hub gives no other one.
 func (e *engine) versionText(ctx context.Context, p string, seq int64) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
@@ -182,7 +198,13 @@ func (e *engine) versionText(ctx context.Context, p string, seq int64) ([]byte, 
 		if en.Version != seq || en.Kind != contract.EntryFile || en.Size > 4*maxRuleBytes {
 			return nil, nil
 		}
+		if r := e.recs[p]; e.signs() && (r == nil || en.ContentID != r.ContentID || !wholeEntry(en)) {
+			return nil, nil
+		}
 		err = e.writeChunks(ctx, b, en.Chunks)
+	}
+	if err == nil && e.signs() && digestBytes(b.Bytes()).ContentID != en.ContentID {
+		return nil, nil
 	}
 	if contract.IsCode(err, contract.CodeNotFound) {
 		return nil, nil

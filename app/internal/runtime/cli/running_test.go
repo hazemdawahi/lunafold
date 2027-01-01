@@ -50,7 +50,7 @@ func TestRunningOfAComputer(t *testing.T) {
 		}
 		return names
 	}
-	if got, want := running(), map[string]string{train.ID: "python train.py", quoted.ID: "a command"}; !maps.Equal(got, want) {
+	if got, want := running(), map[string]string{train.ID: `"python train.py"`, quoted.ID: "a command"}; !maps.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 	train.Lose()
