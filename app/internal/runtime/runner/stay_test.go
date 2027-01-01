@@ -113,7 +113,7 @@ func newStaying(t *testing.T, status string) *staying {
 		s.ends(status)
 	}
 	s.env = []string{stayTest + "=1", EnvRouterURL + "=https://router.invalid", EnvMachineToken + "=" + machineToken, EnvEnrollCode + "=lfe_FAKE-code",
-		EnvProvider + "=local", EnvIdleExit + "=0", EnvData + "=" + data, "HOME=" + data, "PATH=" + os.Getenv("PATH"), "LUNAFOLD_SESSIONS=on",
+		EnvProvider + "=local", EnvIdleExit + "=0", EnvData + "=" + data, "HOME=" + data, "PATH=" + os.Getenv("PATH"), "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on",
 		"SOMETHING_ELSE=as it is", "GORACE=atexit_sleep_ms=0"}
 	return s
 }
