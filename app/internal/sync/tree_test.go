@@ -111,8 +111,8 @@ func restartStory(t *testing.T, c *cluster, a *device, restart func()) {
 	a.flush() // the scan that new rules bring is over then, and sees no half of what he deletes now
 	a.remove("bulk")
 	a.flush()
-	reviews, held := a.s.Reviews(testNS), c.base.Guards()
-	if len(reviews) != 2 || len(held) != 1 || held[0].State != contract.GuardPending {
+	reviews, held := a.s.Reviews(testNS), a.deletesWaiting()
+	if len(reviews) != 2 || len(held) != 1 {
 		t.Fatalf("before the restart: reviews %+v, held deletes %+v", reviews, held)
 	}
 	a.stop()
@@ -132,14 +132,22 @@ func restartStory(t *testing.T, c *cluster, a *device, restart func()) {
 	if got := c.remoteContent("notes.txt"); got != "the text of today" {
 		t.Errorf("the hub has %q", got)
 	}
-	if _, ok := c.entry("old.txt"); ok || a.exists("old.txt") {
+	if hasBook(t) { // on the device all deletes of one minute wait together
+		more := a.deletesWaiting()
+		if len(more) != 1 || more[0].(contract.HeldDeletes).Text.Count != held[0].(contract.HeldDeletes).Text.Count+2 || a.exists("old.txt") {
+			t.Fatalf("held deletes %+v, before the restart %+v", more, held)
+		}
+		held = more
+	} else if _, ok := c.entry("old.txt"); ok || a.exists("old.txt") {
 		t.Error("the file that he deleted is back")
 	}
 	a.mustRead("project/app.txt", "version 1")
 	if got := c.remoteContent("project/app.txt"); got != "version 1" || a.exists("project/new.txt") {
 		t.Errorf("his older copy of the project does not stay: the hub has %q, and here is %v", got, a.names("project"))
 	}
-	c.noEntry("project/new.txt")
+	if !hasBook(t) {
+		c.noEntry("project/new.txt")
+	}
 	for _, p := range append(c.remotePaths(""), a.names("")...) {
 		if strings.Contains(p, "(conflict from ") {
 			t.Errorf("a conflict copy that nobody caused: %s", p)
@@ -151,15 +159,17 @@ func restartStory(t *testing.T, c *cluster, a *device, restart func()) {
 	a.write("private/a.txt", "until he accepts the machine's rules, his own say what goes up")
 	a.flush()
 	c.mustEntry("private/a.txt")
-	if got := c.base.Guards(); !reflect.DeepEqual(got, held) || len(a.report().Guards) != 1 || a.exists("bulk") {
+	atHub := 1
+	if hasBook(t) {
+		atHub = 0
+	}
+	if got := a.deletesWaiting(); !reflect.DeepEqual(got, held) || len(a.report().Guards) != atHub || a.exists("bulk") {
 		t.Errorf("held deletes %+v, before the restart %+v; reported %+v", got, held, a.report().Guards)
 	}
-	yes, err := c.base.ResolveGuard(held[0].ConfirmationID, true)
-	if err != nil || yes.State != contract.GuardConfirmed {
-		t.Fatalf("his yes to the held delete: %+v, %v", yes, err)
-	}
-	a.s.OnGuardResolved(contract.GuardResolvedMsg{ConfirmationID: yes.ConfirmationID, Namespace: testNS, Decision: "confirmed", Seq: yes.ResolvedSeq})
+	a.yesToDeletes(held)
 	a.flush()
+	c.noEntry("old.txt")
+	c.noEntry("project/new.txt")
 	if c.noEntry("bulk/f00.txt"); a.exists("bulk") {
 		t.Error("the delete that he confirmed is undone")
 	}
@@ -393,16 +403,6 @@ func TestSyncAFolderThatWentBackAsksOnlyWhatWaits(t *testing.T) {
 	}
 }
 
-// noConflictCopies fails when the hub or the folder of a has one: nobody caused it.
-func noConflictCopies(t *testing.T, c *cluster, a *device) {
-	t.Helper()
-	for _, p := range append(c.remotePaths(""), a.names("")...) {
-		if strings.Contains(p, "(conflict from ") {
-			t.Errorf("a conflict copy that nobody caused: %s", p)
-		}
-	}
-}
-
 // Times that look older and tell of no loss. The folder stays the recorded one: what its owner did while Lunafold did not run goes up,
 // and nothing comes back.
 func TestSyncAFolderThatLostNothing(t *testing.T) {
@@ -499,7 +499,7 @@ func TestSyncAnOlderProjectTookThePlaceOfANewerOne(t *testing.T) {
 			for range 3 { // the newer one is forgotten by then (dropFormer)
 				a.flush()
 			}
-			if held := c.base.Guards(); len(held) != 1 || held[0].State != contract.GuardPending {
+			if held := a.deletesWaiting(); len(held) != 1 {
 				t.Fatalf("held deletes %+v, want one that waits", held)
 			}
 			c.commitAs("dev_pc", "PC", contract.Mkdir("app/src", contract.BaseVersion(c.mustEntry("app/src").Version), 1))
@@ -538,6 +538,10 @@ func TestSyncAnOlderProjectTookThePlaceOfANewerOne(t *testing.T) {
 			a.start()
 			a.away(false)
 			a.flush()
+			if hasBook(t) { // what he deleted since waits with the rest
+				a.yesToDeletes(a.deletesWaiting())
+				a.flush()
+			}
 			if got := a.names("app/src"); !slices.Equal(got, []string{"main.go"}) {
 				t.Errorf("app/src has %d files, want the one of the older project", len(got))
 			}

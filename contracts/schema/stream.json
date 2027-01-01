@@ -15,7 +15,7 @@
     { "$ref": "#/$defs/SessionSetModeMsg" }, { "$ref": "#/$defs/SessionTrustNeededMsg" }, { "$ref": "#/$defs/SessionTrustNeededResult" },
     { "$ref": "#/$defs/SessionPermissionResponseMsg" }, { "$ref": "#/$defs/SessionElicitationResponseMsg" },
     { "$ref": "#/$defs/SessionUploadRequestMsg" }, { "$ref": "#/$defs/DeviceDrainMsg" }, { "$ref": "#/$defs/GuardResolvedMsg" },
-    { "$ref": "#/$defs/LockChangedMsg" }, { "$ref": "#/$defs/ValuesChangedMsg" },
+    { "$ref": "#/$defs/LockChangedMsg" }, { "$ref": "#/$defs/ValuesChangedMsg" }, { "$ref": "#/$defs/TrustChangedMsg" }, { "$ref": "#/$defs/JoinsChangedMsg" },
     { "$ref": "#/$defs/AgentSignInMsg" }, { "$ref": "#/$defs/AgentSignInCancelMsg" },
     { "$ref": "#/$defs/MachinePlansMsg" }, { "$ref": "#/$defs/MachinePowerMsg" }, { "$ref": "#/$defs/MachinePowerResultMsg" },
     { "$ref": "#/$defs/MachineKeyMsg" }, { "$ref": "#/$defs/MachineKeyResultMsg" },
@@ -24,7 +24,7 @@
     { "$ref": "#/$defs/FolderKeptMsg" }, { "$ref": "#/$defs/FolderKeepMsg" },
     { "$ref": "#/$defs/DataSayMsg" }, { "$ref": "#/$defs/DataHoldMsg" }, { "$ref": "#/$defs/DataReportMsg" }, { "$ref": "#/$defs/DataMovedMsg" },
     { "$ref": "#/$defs/DataChangedMsg" }, { "$ref": "#/$defs/DataTransferMsg" }, { "$ref": "#/$defs/DataCancelMsg" }, { "$ref": "#/$defs/DataOnlyMsg" },
-    { "$ref": "#/$defs/JobReadMsg" }, { "$ref": "#/$defs/JobStopMsg" }, { "$ref": "#/$defs/JobEndedMsg" },
+    { "$ref": "#/$defs/JobReadMsg" }, { "$ref": "#/$defs/StateCompareMsg" }, { "$ref": "#/$defs/JobStopMsg" }, { "$ref": "#/$defs/JobEndedMsg" },
     { "$ref": "#/$defs/ViewerHelloMsg" }, { "$ref": "#/$defs/ViewerWelcomeMsg" }, { "$ref": "#/$defs/SubscribeMsg" },
     { "$ref": "#/$defs/UnsubscribeMsg" }, { "$ref": "#/$defs/SessionSubscribeMsg" }, { "$ref": "#/$defs/SessionUnsubscribeMsg" },
     { "$ref": "#/$defs/ViewerScreenMsg" },
@@ -454,6 +454,7 @@
         "agents": { "type": "array", "items": { "$ref": "agents.json#/$defs/AgentAuthStatus" } },
         "diskFreeBytes": { "type": ["integer", "null"], "minimum": 0 },
         "jobs": { "type": "array", "maxItems": 50, "items": { "$ref": "jobs.json#/$defs/JobRef" }, "description": "the jobs of this device, those that wait or run first, at most jobsReportMax (jobs.md §10); empty with none, absent from a device that did not read them yet or keeps none" },
+        "report": { "$ref": "trust.json#/$defs/Signed", "description": "a ReportText, purpose jobs, in the place of jobs (jobs.md §15.6)" },
         "uptimeS": { "type": "integer", "minimum": 0 },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
         "hardware": { "$ref": "#/$defs/Hardware" },
@@ -650,7 +651,8 @@
         "laptopPaths": { "anyOf": [ { "$ref": "#/$defs/PathProfile" }, { "type": "null" } ] },
         "data": { "const": true, "description": "this router keeps the records of big files (data-moves.md §2); absent: every file is an ordinary one" },
         "owner": { "$ref": "auth.json#/$defs/OwnerProof", "description": "absent from an older router: the device keeps what it holds (auth.md §4.5)" },
-        "kept": { "$ref": "#/$defs/KeptList", "description": "only for a device with capability keep_here; handled before it sends anything" }
+        "kept": { "$ref": "#/$defs/KeptList", "description": "only for a device with capability keep_here; handled before it sends anything" },
+        "wholeFolder": { "const": true, "description": "only for a server: the person said yes to the whole folder there; without it a server does nothing (whole-folder.md §2)" }
       },
       "unevaluatedProperties": false
     },
@@ -831,9 +833,15 @@
         "command": { "$ref": "job-start.json#/$defs/JobCommand" },
         "seq": { "$ref": "common.json#/$defs/Seq" },
         "withoutEnv": { "const": true },
+        "live": { "const": true, "description": "jobs.md §13.11" },
+        "olderFiles": { "const": true, "description": "jobs.md §13.11" },
+        "stays": { "$ref": "config.json#/$defs/HomeFilesList", "description": "what of the project never leaves the caller: the output begins with it (jobs.md §13.4)" },
         "git": { "$ref": "job-start.json#/$defs/JobGitAuthor", "description": "only to a server" },
+        "results": { "$ref": "job-start.json#/$defs/JobResultPaths", "description": "from the caller: what it named with --results (jobs.md §13.12)" },
         "from": { "$ref": "jobs.json#/$defs/JobFrom", "description": "made by the router from the caller's token" },
-        "trust": { "$ref": "#/$defs/TrustGrant", "description": "only to a server, and absent when the router holds no record for it (agents.md §3.9)" }
+        "trust": { "$ref": "#/$defs/TrustGrant", "description": "only to a server, and absent when the router holds no record for it (agents.md §3.9)" },
+        "signed": { "$ref": "trust.json#/$defs/Signed", "description": "a StartText, purpose start (jobs.md §15); the second form is job-signed.json JobOrder" },
+        "ask": { "$ref": "job-signed.json#/$defs/Ask16", "description": "from the caller; the signed answer repeats it (jobs.md §15)" }
       },
       "unevaluatedProperties": false
     },
@@ -1023,6 +1031,19 @@
       },
       "unevaluatedProperties": false
     },
+    "JoinsChangedMsg": {
+      "description": "a computer asks to join, or a step of a join is there (trust.md §15.2); to every computer and page",
+      "$ref": "#/$defs/Envelope",
+      "properties": { "type": { "const": "joins.changed" }, "id": false },
+      "unevaluatedProperties": false
+    },
+    "TrustChangedMsg": {
+      "description": "there is a newer list of machines (trust.md §11.1); to every device and page",
+      "$ref": "#/$defs/Envelope",
+      "properties": { "type": { "const": "trust.changed" }, "id": false, "n": { "type": "integer", "minimum": 1 } },
+      "required": ["n"],
+      "unevaluatedProperties": false
+    },
     "ValuesChangedMsg": {
       "$ref": "#/$defs/Envelope",
       "properties": { "type": { "const": "values.changed" }, "id": false },
@@ -1208,9 +1229,21 @@
         "tail": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "the last bytes, at most jobReadMaxBytes" },
         "from": { "$ref": "common.json#/$defs/Bytes", "description": "from this byte on" },
         "find": { "type": "string", "minLength": 1, "maxLength": 100, "description": "the lines that hold this text, at most jobFindMaxChars" },
-        "waitMs": { "type": "integer", "minimum": 1, "maximum": 20000, "description": "the longest wait for news, at most jobRemoteWaitMs" }
+        "waitMs": { "type": "integer", "minimum": 1, "maximum": 20000, "description": "the longest wait for news, at most jobRemoteWaitMs" },
+        "ask": { "$ref": "job-signed.json#/$defs/Ask16", "description": "from a computer: the ack's result is then {answer}, signed (jobs.md §15.6)" }
       },
       "oneOf": [ { "required": ["tail"] }, { "required": ["from"] }, { "required": ["find"] } ],
+      "unevaluatedProperties": false
+    },
+    "StateCompareMsg": {
+      "description": "router -> device: another machine asks which stamps this one knows (state.md §18.10); the ack has {answer: Signed}",
+      "$ref": "#/$defs/Envelope", "required": ["id", "spaceId", "ask"],
+      "properties": {
+        "type": { "const": "state.compare" },
+        "spaceId": { "$ref": "common.json#/$defs/SpaceId" },
+        "ask": { "$ref": "trust.json#/$defs/CompareRequest/properties/ask" },
+        "after": { "$ref": "common.json#/$defs/RelPath" }
+      },
       "unevaluatedProperties": false
     },
     "JobStopMsg": {
@@ -1219,7 +1252,9 @@
       "properties": {
         "type": { "const": "job.stop" },
         "jobId": { "$ref": "jobs.json#/$defs/JobId" },
-        "for": { "$ref": "jobs.json#/$defs/JobFor" }
+        "for": { "$ref": "jobs.json#/$defs/JobFor" },
+        "signed": { "$ref": "trust.json#/$defs/Signed", "description": "a StopText, purpose stop (jobs.md §15); the second form is job-signed.json JobOrder" },
+        "ask": { "$ref": "job-signed.json#/$defs/Ask16", "description": "from the computer that stops it; the signed answer repeats it (jobs.md §15)" }
       },
       "unevaluatedProperties": false
     },
@@ -1232,7 +1267,8 @@
         "sessionId": { "$ref": "common.json#/$defs/SessionId", "description": "absent for a job that no session started" },
         "from": { "$ref": "common.json#/$defs/Bytes", "description": "where text begins in the output" },
         "size": { "$ref": "common.json#/$defs/Bytes" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "signed": { "$ref": "trust.json#/$defs/Signed", "description": "a ReportText with end, purpose jobs (jobs.md §15); the second form is job-signed.json JobEndedSigned" }
       },
       "unevaluatedProperties": false
     },

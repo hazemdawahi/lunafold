@@ -36,7 +36,7 @@ export const darwin: Platform = {
   startsIt: (_, paths) => paths.plist,
 
   async service({ io, paths }) {
-    const running = () => io.launchd.isLoaded(LAUNCHD_LABEL);
+    const running = () => io.launchd.runs(LAUNCHD_LABEL);
     return {
       async install(path) {
         const plist = buildPlist({
@@ -73,10 +73,10 @@ export const darwin: Platform = {
     // launchd keeps it running.
   },
 
-  keyStays: () => [
+  keyStays: (_, agents) => [
     "This Mac's key stays in the Keychain. To delete it:",
     `  security delete-generic-password -s ${KEYCHAIN.service} -a ${KEYCHAIN.deviceTokenAccount}`,
-    `Any key that you gave an agent is there too: in Keychain Access, delete the other entries named ${KEYCHAIN.service}.`,
+    ...(agents ? [`Any key that you gave an agent is there too: in Keychain Access, delete the other entries named ${KEYCHAIN.service}.`] : []),
   ],
 
   async watches() {
