@@ -1,0 +1,107 @@
+diff --git a/app/internal/sync/diff.go b/app/internal/sync/diff.go
+index fa476d32c..64984ff17 100644
+--- a/app/internal/sync/diff.go
++++ b/app/internal/sync/diff.go
+@@ -188,6 +188,7 @@ func (e *engine) diff(out *scanOut) []change {
+ 	if !out.peek {
+ 		e.mendStashes(out)
+ 		e.usedAgain(out)
++		e.objectsOfWhoLeft(out)
+ 	}
+ 	held := e.whatWaits(out)
+ 	for p, it := range out.big {
+diff --git a/app/internal/sync/git.go b/app/internal/sync/git.go
+index 180d4dc7e..665323fa9 100644
+--- a/app/internal/sync/git.go
++++ b/app/internal/sync/git.go
+@@ -36,6 +36,9 @@ func gitApplyPhase(it applyItem) int {
+ 	if it.op == contract.OpDelete && isGitHead(it.path) {
+ 		return applyRefs // before the branches: git makes no commit without a HEAD, and one without a branch would have no history
+ 	}
++	if _, inner, _ := gitDirOf(it.path); it.op != contract.OpDelete && isIndex(inner) {
++		return applyIndex // a linked worktree's too, though it goes up with the branch: the HEAD and the gitdir beside it say whose files it names (giveListed)
++	}
+ 	switch gitUploadPhase(it.path) {
+ 	case phaseRefs:
+ 		return applyRefs
+diff --git a/app/internal/sync/gitreach.go b/app/internal/sync/gitreach.go
+index 715d6bacc..3debc8b65 100644
+--- a/app/internal/sync/gitreach.go
++++ b/app/internal/sync/gitreach.go
+@@ -214,6 +214,48 @@ func (e *engine) usedAgain(out *scanOut) {
+ 	}
+ }
+ 
++// objectsOfWhoLeft sends the objects once more that the router has from a machine that left the list: no other machine takes them from it any more,
++// and a branch of this device that leads there would stand on those without its commit (D-1737). The computer that took the machine off does it at
++// once, and every other device when something goes up that names objects of that repository. They go in front of it.
++func (e *engine) objectsOfWhoLeft(out *scanOut) {
++	if !e.signs() {
++		return
++	}
++	names, gone := map[string]bool{}, map[string]bool{"": false, e.deviceID(): false} // by repository, and by machine
++	for p, it := range out.items {
++		if r := e.recs[p]; !it.unstable && it.st.Kind == kindFile && inGit(p) && !(r.observed() && unchanged(it.st, r.Local)) {
++			repo := e.repoIn(p)
++			names[repo] = names[repo] || e.namesObjects(repo, p)
++		}
++	}
++	var w againWork
++	if _, err := e.stamps.getWork(keyAgain, &w); err != nil {
++		e.log.Warn("who left the list of machines cannot be read", "err", err)
++	}
++	if w.Left = slices.DeleteFunc(w.Left, func(l left) bool { return !l.Mine }); len(names)+len(w.Left) == 0 {
++		return
++	}
++	for p, r := range e.recs {
++		if !r.remote() || !r.observed() || r.Alone || !holdsObjects(p) {
++			continue
++		}
++		if _, asked := gone[r.Writer]; !asked {
++			_, known := e.onList(r.Writer)
++			gone[r.Writer] = !known
++		}
++		repo, _ := objectFile(p)
++		if !gone[r.Writer] || !names[repo] && !slices.ContainsFunc(w.Left, func(l left) bool { return l.ID == r.Writer }) {
++			continue
++		}
++		// Where it cannot be read, git packs it just now, and the pack goes up.
++		if d, st, err := e.hashFile(e.localPath(p)); err == nil {
++			e.delRec(p)
++			e.onTop[p] = shownThere{base: contract.BaseVersion(r.Version)}
++			out.items[p] = &localItem{path: p, name: e.localPath(p), st: st, digest: &d}
++		}
++	}
++}
++
+ // newLeadsTo is ledTo.files for goes, as far as the files from of a look lead there: through the objects among them, and through those that go. Every
+ // other object went up after all that it names.
+ func (e *engine) newLeadsTo(repo string, goes map[string]bool, from []string) (map[string]bool, error) {
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index aa724127f..40cf1531d 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -792,6 +792,7 @@ func (e *engine) hubWentBack(seq int64) {
+ 		e.deferred[p] = it
+ 	}
+ 	clear(e.gitNewer)
++	clear(e.there) // that hub can lack the pieces that the one before had
+ 	now := e.clock().Now()
+ 	e.wentBack = slices.DeleteFunc(e.wentBack, func(at time.Time) bool { return !now.Before(at.Add(e.s.opts.FullRescanInterval)) })
+ 	if len(e.wentBack) < contract.HubBackAgainMax { // else the hub lies, and this device would send one file without an end
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index 5a13a5e9c..5c5976a90 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -437,9 +437,9 @@ func (e *engine) signedConflict(ctx context.Context, c change, it *conflictItem)
+ 		(!r.remote() || r.observed() && e.away(c.path, r.Local)) {
+ 		return c, conflictReal, k, nil // another folder or drive than before, or it was left out for a while: nobody knows that this comes after it
+ 	}
+-	if plan.Send && in.Entry != nil && in.Signed != nil && !plan.Wait && !(c.op == contract.OpMkdir && in.Entry.Kind == contract.EntryDir) {
++	if plan.Send && in.Entry != nil && in.Signed != nil && !plan.Wait && !isObject(c.path) && !(c.op == contract.OpMkdir && in.Entry.Kind == contract.EntryDir) {
+ 		// A machine that left signed it, and it may be nowhere else: signAgain keeps it first (state.md §18.8). A folder has no text, and
+-		// were it to wait, no file in it could go. What came here after it, by one who had seen it, needs no walk.
++		// were it to wait, no file in it could go. An object is the same everywhere. What came here after it, by one who had seen it, needs no walk.
+ 		if !before.wentOn(in.Signed) {
+ 			if plan.Wait, err = e.leftBy(in); err != nil {
+ 				return c, conflictOver, k, err
