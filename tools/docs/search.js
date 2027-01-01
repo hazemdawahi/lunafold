@@ -3,18 +3,19 @@
 
 // Words that mean the same to a reader. A search for one of them finds the others too, a little lower in the list.
 const SAME = ['price cost costs pay bill money', 'remove uninstall delete', 'login signin sign-in passkey password', 'gpu nvidia amd cuda graphics',
-  'windows wsl wsl2 pc', 'mac macos macbook xcode', 'server vps cloud docker', 'phone iphone android mobile', 'error problem fail fix broken bug',
+  'windows wsl wsl2 pc', 'mac macos macbook xcode', 'server vps cloud docker', 'error problem fail fix broken bug',
   'job jobs background training render build', 'secret secrets token key', 'environment env variable variables vars dotenv values .env',
   'move switch swap change transfer handoff', 'install installation setup start begin', 'lost gone recover restore backup history',
-  'conversation chat context', 'database db postgres mysql redis', 'ring notification alert push', 'subscription plan', 'laptop computer desktop machine',
-  'another new second', 'add join connect', 'editor vscode cursor ide folder', 'restart reboot crash',
+  'laptop computer desktop machine', 'another new second', 'add join connect', 'editor vscode cursor ide folder', 'restart reboot crash',
 ].map((line) => line.split(' '));
 
 // Other names of a page. They count as its title does, so that a word that stands in many texts finds its page first.
 const ALSO = {
-  '/docs/setup': 'install installation get started begin', '/docs/machines': 'another new second computer laptop desktop server gpu add join',
-  '/docs/environments': 'environment env variables vars dotenv .env values secrets', '/docs/agents': 'claude codex opencode antigravity google gemini subscription',
-  '/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card', '/docs/what-syncs': 'sync editor vscode cursor folder',
+  '/docs/setup': 'install installation get started begin', '/docs/computers': 'another new second computer laptop desktop add join',
+  '/docs/servers': 'server vps cloud docker gpu add connect', '/docs/jobs': 'run command remote job background training results',
+  '/docs/env-files': 'environment env variables vars dotenv .env values secrets', '/docs/your-agent': 'mcp claude codex t3 agent tools approval permission', '/docs/for-coding-agents': 'mcp claude codex agent tools',
+  '/docs/recovery': 'backup history versions restore undo conflict', '/docs/remove-a-machine': 'revoke lost stolen hacked',
+  '/docs/cli': 'command commands terminal cli', '/docs/costs': 'price free cost card limit size', '/docs/what-syncs': 'sync private ignore folder',
 };
 
 const START = '(?<![\\p{L}\\p{N}])'; // where a word starts, in a pattern
