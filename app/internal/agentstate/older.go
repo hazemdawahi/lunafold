@@ -24,6 +24,7 @@ type olderState struct {
 	list    []contract.LocalSession // this computer's older sessions, the newest first, as the last pass listed them
 	unsaved map[string]bool         // by session listed, as in materializeRecent
 	stays   map[string]bool         // those of a kept folder: nothing comes for them
+	apart   map[string]bool         // those whose copy on this disk is of a folder that is not linked: nothing is written over it
 	skip    map[string]time.Time    // sessions whose step failed on this computer, and until when
 	places  map[string]string       // session → "<spaceId>/<folder>", as the router says it; "" when it does not
 	asked   time.Time               // when places was read

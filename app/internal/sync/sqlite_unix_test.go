@@ -611,6 +611,144 @@ func TestDBCtrlC(t *testing.T) {
 	})
 }
 
+// A program writes rows, copies them from the -wal into the database, and is killed: the database changed alone, and the -wal stays.
+const dbCheckpoint = `
+import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=10)
+con.execute("PRAGMA journal_mode=WAL")
+con.execute("PRAGMA wal_autocheckpoint=0")
+for n in range(20):
+    con.execute("INSERT INTO item(who,n,text) VALUES(?,?,?)", ("checkpoint", n, "x" * 500))
+    print("row", flush=True)
+    sys.stdin.readline()
+print("ready", flush=True)
+sys.stdin.readline()
+con.execute("PRAGMA wal_checkpoint(PASSIVE)")
+os._exit(0)
+`
+
+// The hub shows Beta one half of what a real SQLite wrote: the new database with the -wal of before, or with none. Beta never opens anything but
+// a whole database, and has every row once the hub shows both.
+func TestSignedDBHalves(t *testing.T) {
+	everySQLite(t, func(l *live) {
+		if l.mode != "WAL" {
+			l.t.Skip("it has no -wal")
+		}
+		grows := func(who string, rows int) *app { // it leaves its -wal
+			p := l.app(l.a, who)
+			p.write(rows, 0.005)
+			p.ends(os.Kill)
+			return p
+		}
+		first := grows("first", 20)
+		l.has(first)
+		rows := l.look(l.b, "app.db")
+		apps := []*app{first}
+		for i, at := range []shown{l.c.nowAt("shop/app.db-wal"), {}} {
+			l.b.lie(func(s *lies) { s.instead["shop/app.db-wal"] = at })
+			var open *app
+			if i == 1 { // a program has it open there when both come
+				open = l.app(l.b, "look")
+			}
+			was := l.c.mustEntry("shop/app.db").Signed.Stamp
+			apps = append(apps, grows(fmt.Sprintf("more %d", i), 30))
+			eventually(l.t, time.Minute, "Alpha sends it", func() bool { return l.c.mustEntry("shop/app.db").Signed.Stamp > was })
+			time.Sleep(3 * time.Second) // a minute of theirs
+			if got := l.look(l.b, "app.db"); len(got["first"]) != 20 || len(got["before"]) != 30 {
+				l.t.Fatalf("Beta has %d of the first rows, and had %d", len(got["first"]), len(rows["first"]))
+			}
+			if n, there := l.c.entry("shop/app.db-wal"); there && n.Signed.Stamp != l.c.mustEntry("shop/app.db").Signed.Stamp {
+				l.t.Error("the halves at the hub are not of one version")
+			}
+			l.b.truth()
+			if open != nil {
+				time.Sleep(time.Second)
+				open.ends(nil)
+			}
+			eventually(l.t, 90*time.Second, "Beta goes on", func() bool { return len(l.b.halves()) == 0 })
+			l.has(apps...)
+		}
+	})
+}
+
+// A database so large that it goes up by itself (alone.go). A program is killed and leaves its rows in the -wal, and the next one ends as
+// it should: it puts them into the database and takes the -wal away. Each time Beta gets every row, and nothing stays here alone.
+func TestDBOf70MBWhoseProgramEnds(t *testing.T) {
+	everySQLite(t, func(l *live) {
+		fill := `import os, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE filling(x BLOB)")
+con.executemany("INSERT INTO filling VALUES(?)", ((os.urandom(1 << 20),) for _ in range(70)))
+con.commit()
+con.close()`
+		if out, err := exec.Command(l.python, "-I", "-c", fill, l.a.abs("shop/app.db")).CombinedOutput(); err != nil {
+			l.t.Fatalf("%v: %s", err, out)
+		}
+		if st, err := os.Stat(l.a.abs("shop/app.db")); err != nil || st.Size() < contract.DataMinBytes {
+			l.t.Fatalf("the database is %d bytes, %v", st.Size(), err)
+		}
+		killed := l.app(l.a, "killed")
+		killed.write(50, 0)
+		killed.ends(os.Kill)
+		l.has(killed)
+		if _, there := l.c.entry("shop/app.db-wal"); there != (l.mode == "WAL") {
+			l.t.Fatalf("the router has a -wal: %v", there)
+		}
+		ends := l.app(l.a, "ends")
+		ends.write(50, 0)
+		ends.ends(nil)
+		l.has(killed, ends)
+		if named := l.a.stays(); len(named) != 0 {
+			l.t.Fatalf("Alpha names %+v", named)
+		}
+	})
+}
+
+// A checkpoint changes the database alone, and its -wal stays the one that belongs to it.
+func TestSignedDBCheckpoint(t *testing.T) {
+	everySQLite(t, func(l *live) {
+		if l.mode != "WAL" {
+			l.t.Skip("it has no -wal")
+		}
+		cmd := exec.Command(l.python, "-I", "-u", "-c", dbCheckpoint, l.a.abs("shop/app.db"))
+		in, err := cmd.StdinPipe()
+		out, err2 := cmd.StdoutPipe()
+		if err := errors.Join(err, err2, cmd.Start()); err != nil {
+			l.t.Fatal(err)
+		}
+		l.t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		sc := bufio.NewScanner(out)
+		for sc.Scan() && sc.Text() != "ready" {
+			_, _ = io.WriteString(in, "\n")
+		}
+		wal, _ := l.a.read("shop/app.db-wal")
+		db, _ := l.a.read("shop/app.db")
+		_, _ = io.WriteString(in, "\n")
+		for sc.Scan() {
+		}
+		if now, _ := l.a.read("shop/app.db-wal"); now != wal || wal == "" {
+			l.t.Fatalf("the -wal changed too: %d bytes, then %d", len(wal), len(now))
+		}
+		if now, _ := l.a.read("shop/app.db"); now == db {
+			l.t.Fatal("the checkpoint changed nothing")
+		}
+		eventually(l.t, time.Minute, "Beta has the new database", func() bool { x, _ := l.b.read("shop/app.db"); y, _ := l.a.read("shop/app.db"); return x == y })
+		l.level()
+		for _, d := range []*device{l.a, l.b} {
+			if got := l.look(d, "app.db")["checkpoint"]; len(got) != 20 {
+				l.t.Errorf("%s has %d of 20 rows", d.name, len(got))
+			}
+			if n := d.halves(); len(n) != 0 {
+				l.t.Errorf("%s says that %q wait", d.name, n)
+			}
+		}
+		x, w := l.c.mustEntry("shop/app.db").Signed, l.c.mustEntry("shop/app.db-wal").Signed
+		if x.Stamp != w.Stamp || x.By != w.By {
+			l.t.Error("the halves are not signed together")
+		}
+	})
+}
+
 // A database that git tracks: after a commit on A, git on B finds nothing to say.
 func TestDBInGit(t *testing.T) {
 	everySQLite(t, func(l *live) {

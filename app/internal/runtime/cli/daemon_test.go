@@ -17,7 +17,8 @@ import (
 )
 
 // Where no service manager starts the daemon, a command or a hook does. The daemon does not take the switch for sessions of
-// our own from them, since a project can fill the environment of both (config.md §3): only a test's daemon does.
+// our own from them, nor what wakes a feature that this version does not have, since a project can fill the environment of both
+// (config.md §3, launch.md §2): only a test's daemon does. A hook starts none while the agent's settings sleep.
 func TestNoShellTurnsSessionsOnInTheDaemon(t *testing.T) {
 	notOnAPC(t, "a shell script stands in for the daemon")
 	shell := []string{"daemon", "start", "--quiet"} // the line that setup writes into a shell's start file
@@ -27,9 +28,10 @@ func TestNoShellTurnsSessionsOnInTheDaemon(t *testing.T) {
 		task  func(context.Context) error
 		hooks string
 		on    bool
+		none  bool // it starts no daemon
 	}{
 		{name: "a shell", args: shell},
-		{name: "the hook of a PC on which no task starts", args: []string{"hook", "SessionStart"}, task: func(context.Context) error { return errors.New("no task") }},
+		{name: "the hook of a PC on which no task starts", args: []string{"hook", "SessionStart"}, task: func(context.Context) error { return errors.New("no task") }, none: true},
 		{name: "a test", args: shell, hooks: "1", on: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -38,13 +40,19 @@ func TestNoShellTurnsSessionsOnInTheDaemon(t *testing.T) {
 			e, _, _ := r.env(`{"session_id":"s"}`, c.args...)
 			e.Executable, e.startTask = filepath.Join(program(t, "lunafold", "env > '"+said+".new'; mv '"+said+".new' '"+said+"'\n"), "lunafold"), c.task
 			// Twice, as an environment can have a name: each entry goes.
-			e.Environ = []string{"PATH=/usr/bin:/bin", "MARK=mine", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_TEST_HOOKS=" + c.hooks}
+			e.Environ = []string{"PATH=/usr/bin:/bin", "MARK=mine", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_AWAKE=all", "LUNAFOLD_AWAKE=all", "LUNAFOLD_TEST_HOOKS=" + c.hooks}
 			Run(t.Context(), e) // the stand-in ends at once, so the start itself fails
 			b, err := os.ReadFile(said)
+			if c.none {
+				if err == nil {
+					t.Errorf("a daemon was started with %q", b)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("no daemon was started: %v", err)
 			}
-			if got := strings.Split(string(b), "\n"); contract.SessionsOn(got) != c.on || !strings.Contains(string(b), "MARK=mine\n") {
+			if got := strings.Split(string(b), "\n"); contract.SessionsOn(got) != c.on || strings.Contains(string(b), "LUNAFOLD_AWAKE=") != c.on || !strings.Contains(string(b), "MARK=mine\n") {
 				t.Errorf("the daemon's environment: %q", got)
 			}
 		})
@@ -68,7 +76,7 @@ func TestDaemonStopEndsTheSupervisor(t *testing.T) {
 			t.Fatal("the supervisor started nothing")
 		}
 	}
-	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "daemon stopped\n" {
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != stoppedHere {
 		t.Fatalf("stop: %d %q %q", code, out, errOut)
 	}
 	select {
@@ -79,7 +87,7 @@ func TestDaemonStopEndsTheSupervisor(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the supervisor runs on")
 	}
-	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "the daemon is not running\n" {
+	if code, out, errOut := r.run(t, "", "daemon", "stop"); code != 0 || out != "Lunafold did not run on this computer.\n" {
 		t.Fatalf("stop again: %d %q %q", code, out, errOut)
 	}
 }
@@ -119,7 +127,7 @@ func TestDaemonStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut := r.run(t, "", "daemon", "start")
-	if code != 0 || out != "daemon started\n" || len(asked) != 1 {
+	if code != 0 || out != "Lunafold runs on this computer now.\n" || len(asked) != 1 {
 		t.Fatalf("daemon start: exit %d, out %q, err %q, service manager asked %q", code, out, errOut, asked)
 	}
 	code, out, errOut = r.run(t, "", "daemon", "start", "--quiet")
