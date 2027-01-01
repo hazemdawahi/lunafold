@@ -31,7 +31,7 @@ const installWrapper = `docker() {
     *" compose "*" up "*)
       printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' >> "$dir/machine.env"
       if [ "$lunafold_test_sessions" = true ]; then
-        printf '%s\n' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env"
+        printf '%s\n' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_AWAKE=all' 'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env"
       fi ;;
   esac
   command docker "$@"
@@ -40,7 +40,7 @@ sudo() { return 1; }
 `
 
 // The own-machine path end to end (machine.md §6): deploy/install.sh, run as setup streams it over SSH, writes
-// machine.env and compose.yaml and starts the image with docker compose; the runner enrolls with the code, connects,
+// machine.env and compose.yaml and starts the image with docker compose; the runner, which the owner let in, connects,
 // turns healthy and serves a session with the fake ACP agent, or a job. The compose project's network is internal: the container
 // reaches only the router, through a forwarder that answers to host.docker.internal there, so no agent tool install
 // could reach the network. Needs Docker Desktop (the router listens on the host's loopback) and an image store that
@@ -98,14 +98,13 @@ func TestOwnMachineInstall(t *testing.T) {
 		}
 	}
 
-	var code struct {
-		Code string `json:"code"`
-	}
-	if err := r.Call("enrollmentCode", nil, &code); err != nil {
-		t.Fatal(err)
-	}
+	// The owner's yes stands on the volume before the server's first start: setup asks for it while the server waits (TestAddServer).
+	keys := containerName(t)
+	mustDocker(t, "create", "--name", keys, "--platform", platform(t), "-v", volume+":/data", img)
+	letIn(t, r, keys)
+	mustDocker(t, "rm", keys)
 	stream := "LUNAFOLD_INSTALL_DEFER=1\nlunafold_test_path='" + testPath + "'\nlunafold_test_sessions=" + fmt.Sprint(sessionsOn) + "\n" + string(script) + installWrapper +
-		"printf '%s\\n' 'LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "' 'LUNAFOLD_ENROLL_CODE=" + code.Code + "' 'ANTHROPIC_API_KEY=" + fakeAPIKey +
+		"printf '%s\\n' 'LUNAFOLD_ROUTER_URL=" + r.ContainerURL + "' 'ANTHROPIC_API_KEY=" + fakeAPIKey +
 		"' 'LUNAFOLD_PATH_MODE=rewrite' | lunafold_install --image '" + ref + "' --env-stdin --no-pull --dir '" + dir + "' --name " + name + " --volume " + volume + "\n"
 	// The user's own environment: the docker CLI finds its context and the compose plugin through HOME; install.sh
 	// writes only into --dir.
@@ -115,10 +114,8 @@ func TestOwnMachineInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install.sh: %v\n%s", err, out)
 	}
-	for what, secret := range map[string]string{"the enrollment code": code.Code, "the API key": fakeAPIKey} {
-		if strings.Contains(string(out), secret) {
-			t.Errorf("install.sh printed %s", what)
-		}
+	if strings.Contains(string(out), fakeAPIKey) {
+		t.Error("install.sh printed the API key")
 	}
 
 	if got := inspect(t, name, `{{index .Config.Labels "com.docker.compose.project"}} {{.HostConfig.RestartPolicy.Name}} {{range $n, $_ := .NetworkSettings.Networks}}{{$n}}{{end}}`); got != name+" unless-stopped "+network {
@@ -130,7 +127,7 @@ func TestOwnMachineInstall(t *testing.T) {
 	}
 	ready := waitLog(t, name, logReady, 90*time.Second)
 	if at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(ready["time"])); err == nil {
-		t.Logf("cold start: container start to runner ready (enrolled, connected, welcomed, set up) %s", at.Sub(started).Round(time.Millisecond))
+		t.Logf("cold start: container start to runner ready (connected, welcomed, set up) %s", at.Sub(started).Round(time.Millisecond))
 	}
 	var m struct {
 		State     string `json:"state"`
@@ -176,7 +173,7 @@ func TestOwnMachineInstall(t *testing.T) {
 		t.Errorf("the agent's file on the machine: %q, want luna's, 26 bytes", got)
 	}
 
-	// Enrolled once: the token is in the volume, root's; machine.env keeps the (now used) code, as install.sh wrote it.
+	// The token is in the volume, root's, and in no file of the host.
 	if got := strings.TrimSpace(mustDocker(t, "exec", name, "stat", "-c", "%U %a", "/data/state/device-token")); got != "root 600" {
 		t.Errorf("device token file %q, want root 600", got)
 	}
