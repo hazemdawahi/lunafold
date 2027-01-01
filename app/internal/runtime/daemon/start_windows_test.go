@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
@@ -448,9 +449,8 @@ func TestWindowsStaysAwakeForACommand(t *testing.T) {
 	}
 	named()
 	e := newEnv(t)
-	e.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"devices":[{"deviceId":"`+askerID+`","name":"MacBook Air","kind":"laptop"}]}`)
-	})
+	by := callertest.New(t, contract.KindComputer, e.paths.StateDir)
+	by.Serve(e.router.Handle, testToken)
 	e.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"files":0,"bytes":0}`) })
 	e.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"projects":[]}`) })
 	s := &startSyncer{Syncer: e.syncer}
@@ -466,8 +466,7 @@ func TestWindowsStaysAwakeForACommand(t *testing.T) {
 	e.start(t)
 	d.data = allData{BigFiles: d.data}
 	t.Cleanup(func() { _ = d.jobs.Store.Stop(context.Background(), nil, contract.JobStopperOwner, 0) })
-	if err := e.router.Push(&contract.JobStartMsg{JobID: jobA, SpaceID: e.spaceID, Cwd: "shop", Command: longRun, Seq: 5,
-		From: contract.JobFrom{DeviceID: askerID}}); err != nil {
+	if err := e.router.Push(by.Start(contract.JobStartMsg{JobID: jobA, SpaceID: e.spaceID, Cwd: "shop", Command: longRun, Seq: 5})); err != nil {
 		t.Fatal(err)
 	}
 	wait := func(what string, is func() bool) {
