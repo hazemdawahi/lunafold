@@ -26,6 +26,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
@@ -162,7 +163,7 @@ func newDevice(t testing.TB, base string, kind func(d *device, o store.Options) 
 	}
 	d.Host = New(Options{Dir: d.dir, Shell: shell, Spaces: func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: spaceID, Path: d.space}} },
 		Store: kind(d, store.Options{Fresh: func() ([]string, []string) { return []string{ownSecret}, []string{d.space} }}),
-		Send:  func() { wake(d.news) }, Tell: d.tell})
+		Send:  func() { wake(d.news) }, Tell: d.tell, Book: machines.Book(devHere), Refusals: &signed.Refusals{}})
 	d.Starts = d.starts
 	return d
 }
@@ -178,7 +179,8 @@ func shell(ctx context.Context, stdin io.Reader, args ...string) *exec.Cmd {
 }
 
 // tell is the router: it takes the end of a job only when a list named that job, and once.
-func (d *device) tell(_ context.Context, m *contract.JobEndedMsg) error {
+func (d *device) tell(_ context.Context, end *contract.JobEndedSignedMsg) error {
+	m := endOf(d.t, end)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.away != nil {
@@ -298,7 +300,9 @@ func (d *device) read(m contract.JobReadMsg) (contract.JobReadResult, error) {
 
 func (d *device) stop(m contract.JobStopMsg) (contract.JobStopResult, error) {
 	d.t.Helper()
-	m.For = cmp.Or(m.For, contract.JobForOwner)
+	if m.For == "" { // else it is one of the older form
+		m = *stopOf(d.t, m.JobID, devAir)
+	}
 	return ask[contract.JobStopResult](d.t, d.Host, &m)
 }
 
@@ -416,6 +420,26 @@ func TestTheListAndTheAnswers(t *testing.T) {
 	})
 }
 
+// A stop has begun when its message is here: the line that brought it can go, and a command that ignores it ends all the same.
+func TestAStopWhoseLineIsGone(t *testing.T) {
+	each(t, func(t *testing.T, d *device) {
+		id := d.start("trap '' TERM; echo works; while :; do sleep 0.05; done", d.space)
+		eventually(t, "it ignores the signal", func() bool {
+			got, err := d.read(contract.JobReadMsg{JobID: id, Tail: p(int64(100))})
+			return err == nil && strings.Contains(got.Text, "works")
+		})
+		line, cut := context.WithTimeout(t.Context(), time.Second)
+		defer cut()
+		got, err := d.Host.stop(line, &contract.JobStopMsg{JobID: id, For: contract.JobForOwner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j := got.(*contract.JobStopResult).Job; line.Err() == nil || j.EndedAt == nil || j.StoppedBy != contract.JobStopperOwner {
+			t.Fatalf("after a stop whose line went away: %+v", j)
+		}
+	})
+}
+
 // A reader on a page asks from where it was and waits for more, and no answer holds up another.
 func TestReadWaits(t *testing.T) {
 	each(t, func(t *testing.T, d *device) {
@@ -457,6 +481,28 @@ func TestReadWaits(t *testing.T) {
 		eventually(t, "the end", func() bool { r, ok := d.last(id); return ok && r.EndedAt != nil })
 		if again, err := d.read(contract.JobReadMsg{JobID: id, From: &got.To}); err != nil || again.From >= got.To || !strings.HasSuffix(again.Text, "\ndone\n") {
 			t.Errorf("behind %d: %+v, %v", got.To, again, err)
+		}
+	})
+}
+
+// A long output comes part by part, and whoever asks from the end of the last one gets all of it, once.
+func TestReadPartByPart(t *testing.T) {
+	each(t, func(t *testing.T, d *device) {
+		text := strings.Repeat("a line of the output\n", 4000)
+		id := storetest.Put(t, d.dir, contract.JobRecord{Command: "npm test", Cwd: d.space}, text, storetest.Ended(time.Now(), 0))
+		d.run()
+		eventually(t, "the list", func() bool { _, ok := d.last(id); return ok })
+		var all strings.Builder
+		for at := int64(0); at < int64(len(text)); {
+			r, err := d.read(contract.JobReadMsg{JobID: id, From: &at})
+			if err != nil || r.From != at || r.To <= at || r.To > at+contract.JobToolChars || r.Size != int64(len(text)) {
+				t.Fatalf("from %d: %d to %d of %d, %v", at, r.From, r.To, r.Size, err)
+			}
+			all.WriteString(r.Text)
+			at = r.To
+		}
+		if all.String() != text {
+			t.Errorf("%d bytes of %d", all.Len(), len(text))
 		}
 	})
 }
@@ -870,7 +916,7 @@ func TestAHelperThatFails(t *testing.T) {
 func standInDaemon(dir string) int {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
-	h := New(Options{Dir: dir, Store: store.New(dir, store.Options{}), Shell: shell, Send: func() {}, Tell: func(context.Context, *contract.JobEndedMsg) error { return nil },
+	h := New(Options{Dir: dir, Store: store.New(dir, store.Options{}), Shell: shell, Send: func() {}, Tell: func(context.Context, *contract.JobEndedSignedMsg) error { return nil }, Book: machines.Book(devHere),
 		Spaces: func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: spaceID, Path: "/"}} }})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
