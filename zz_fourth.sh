@@ -1,0 +1,5 @@
+cd app
+mid() { go test -v -count=1 -timeout 9m -parallel 24 -run '^TestWaitsInTheMiddleOfAPull$' ./internal/sync > mid.log 2>&1; grep -a '^ *--- FAIL' mid.log | cut -c1-140 | sed 's/, at request [0-9]* .*//' | sort | uniq -c; grep -a '^ok\|^FAIL\|panic' mid.log; grep -a -A3 'in whose middle' mid.log | tr -d '\000' | tr -c '[:print:]\n' '?' | cut -c1-260 | head -${1:-40}; grep -a 'says "' mid.log | cut -c1-260 | sort | uniq -c | sort -rn | head -8; }
+echo "=== with both repairs: in the middle"; mid 20
+echo "=== the near tests"; go test -count=1 -timeout 9m -parallel 24 -run '^(TestTheSteps|TestWhatCameAfter|TestWhatAServerMade|TestAHiddenStep|TestStormHolds|TestStormSigned|TestAListThatIsCut|TestGitListed|TestAWait|TestMeetGitStory|TestOnePathChanges|TestTheLineBreaks|TestSigned|TestHidden|TestDB|TestOpenDB|TestPair|TestStorm$)' ./internal/sync 2>&1 | grep -a '^ok\|^FAIL\|--- FAIL\|_test.go' | cut -c1-300 | tail -40
+echo "=== the stories"; WAITS_MINUTES=2 WAITS_SEEDS=30001-34000 go test -v -count=1 -timeout 15m -parallel 24 -run '^TestWaitsStory$' ./internal/sync > story.log 2>&1; grep -a 'STORY\|TOTAL\|^ok\|^FAIL\|panic' story.log | cut -c1-420 | tail -60

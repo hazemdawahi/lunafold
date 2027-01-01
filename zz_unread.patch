@@ -1,0 +1,23 @@
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -282,7 +282,7 @@
+ 		}
+ 		if lands {
+ 			use = append(use, it)
+-		} else {
++		} else if !e.stand.unread[p] {
+ 			delete(e.deferred, p)
+ 		}
+ 	}
+@@ -357,8 +357,9 @@
+ 			e.askFor(p) // what is there now?
+ 		}
+ 	}
+-	if n := len(plan.Steps); n > 0 && plan.Steps[n-1].Hidden && last.now && last.refetch && !last.force && e.stand.unread[p] {
+-		e.askFor(p) // the steps that are missing can still come with the pull of this round
++	if n := len(plan.Steps); n > 0 && plan.Steps[n-1].Hidden && last.now && last.refetch && !last.force && (e.stand.unread[p] || last.seq > e.feedPos) {
++		e.stand.unread[p], e.pullForced = true, true // what waits here stays too (useSigned)
++		e.askFor(p)                                  // the steps that are missing can still come with the pull of this round
+ 		return last, false, nil
+ 	}
+ 	plan.Not = slices.DeleteFunc(plan.Not, func(c checked) bool { // its database says it, or the folder says whose it is
