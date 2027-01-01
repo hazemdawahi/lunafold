@@ -1,0 +1,28 @@
+{
+  "deviceId": "dev_01m3f0e8y8fyaaajtar921sh8d",
+  "kind": "machine",
+  "name": "gpu-box",
+  "primary": false,
+  "createdAt": 1797000100000,
+  "lastSeenAt": 1797431405000,
+  "presence": "online",
+  "appVersion": "0.2.0",
+  "os": "linux",
+  "arch": "amd64",
+  "agents": [],
+  "claudeCodeVersion": null,
+  "revokedAt": null,
+  "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA",
+  "fileSync": {
+    "reportedAt": 1797431405000,
+    "state": "paused",
+    "up": 0,
+    "down": 0,
+    "pausedReason": "space_too_large",
+    "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+    "noRoom": {
+      "spaceBytes": 2100000000,
+      "freeBytes": 3000000000
+    }
+  }
+}
