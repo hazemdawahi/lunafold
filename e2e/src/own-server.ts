@@ -2,7 +2,9 @@
 // the phone sees it, the sessions there and the files.
 import type { MachinePower } from "../../contracts/ts/src/index.ts";
 import type { CanonicalEvent, SessionSummary } from "./phone.ts";
+import { isAwake } from "./position.ts";
 import { agentText, eventsOf, waitForSameFiles } from "./scenario.ts";
+import { serverIsUp } from "./server-holds.ts";
 import type { Stack } from "./stack.ts";
 import { waitFor } from "./wait.ts";
 
@@ -48,7 +50,11 @@ export function ownServer(stack: () => Stack) {
     session,
     turn,
     /** The server is connected, says what it is, and a computer has adopted it. */
-    ready: () => power("the server can be stopped and started", (p) => p.state === "on" && p.can.stop && !p.asleep),
+    async ready(): Promise<MachinePower> {
+      if (isAwake("power")) return power("the server can be stopped and started", (p) => p.state === "on" && p.can.stop && !p.asleep);
+      await serverIsUp(stack()); // online at the hub: while it stops and starts no server it says nothing of its power
+      return (await parts().phone.machine()).power!;
+    },
     /** A new session that the owner starts on the server; its first reply has ended. */
     async sessionThere(prompt: string): Promise<string> {
       const { s, phone, machineId } = parts();

@@ -168,6 +168,8 @@ type ExposedError struct {
 	Why  string
 	// AgentKey: only the file of an agent's key is open.
 	AgentKey bool
+	// Rights: it is this user's own, and only its rights are wrong. Setup puts them right; a link or another user's file it leaves alone.
+	Rights bool
 }
 
 func (e *ExposedError) Error() string {
@@ -175,8 +177,20 @@ func (e *ExposedError) Error() string {
 		return "secrets: " + e.Path + " " + e.Why + ": treat this key as leaked. Delete it on its maker's page, " +
 			"then give Lunafold a new one with lunafold agent key"
 	}
-	return "secrets: " + e.Path + " " + e.Why + ": treat the device token as leaked. Revoke this device in Lunafold (Devices), " +
-		"then set this computer up again; the new token is written with mode 0600"
+	return e.What() + ". " + e.WayOut()
+}
+
+// What is wrong with the token's file, and WayOut what the owner does.
+func (e *ExposedError) What() string {
+	return "secrets: " + e.Path + " " + e.Why + ": treat this computer's key as leaked"
+}
+
+func (e *ExposedError) WayOut() string {
+	npx := contract.SetupCommand("")
+	if !e.Rights {
+		return "Look at it. Is it not yours? Delete it, then type: " + npx + ". This computer gets another key. Your files stay"
+	}
+	return "Type: " + npx + ". It makes the file private again. If you do not trust the other users here: on another computer, lunafold remove \"<the name of this one>\", then here once more: " + npx + ". Your files stay"
 }
 
 func (f FileStore) path(a contract.KeychainAccount) (string, error) {
