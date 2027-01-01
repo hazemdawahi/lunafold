@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux values", "os": "ubuntu-24.04", "run": "cd app || exit 1; go test -c -o \"$RUNNER_TEMP/t.test\" ./internal/runtime/values || exit 1; test -f \"$RUNNER_TEMP/t.test\" || { echo 'no test files in ./internal/runtime/values'; exit 0; }; cd ./internal/runtime/values || exit 1; cp \"$RUNNER_TEMP/t.test\" ./t.test || exit 1; R='TestAFileThatComesDuringALook|TestAFileThatComesIntoAFolderBelowDuringALook|TestAFileThatIsLeftOutInAFolderBelow'; \"$PWD/t.test\" -test.count=1 -test.timeout=30m -test.run \"$R\" -test.v > \"$RUNNER_TEMP/all.txt\" 2>&1 < /dev/null && s=0 || s=$?; grep -a -v -E '^(=== |    --- PASS|--- PASS)' \"$RUNNER_TEMP/all.txt\" || true; rm -f ./t.test names.txt; echo \"tests green: $(grep -a -c -E '^--- PASS' \"$RUNNER_TEMP/all.txt\"), red: $(grep -a -c -E '^--- FAIL' \"$RUNNER_TEMP/all.txt\")\"; if [ $s = 0 ] && ! grep -a -q -E '^--- (PASS|SKIP)' \"$RUNNER_TEMP/all.txt\"; then echo 'NO TEST RAN: no test of this package has such a name'; s=1; fi; exit $s", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
