@@ -38,6 +38,8 @@ func (e *engine) noteUnsent(out *scanOut, changes []change) {
 	for _, f := range out.never {
 		e.unsent[f.Path] = f
 	}
+	e.noteCommand()
+	e.noteHome(out)
 	hidden := maps.Clone(out.unseen)
 	maps.DeleteFunc(hidden, func(dir string, _ bool) bool { return e.shut[dir] }) // on the list as a whole (leaveShut)
 	e.looked = e.looked || out.full && len(out.alone) == 0 && len(hidden) == 0
@@ -93,6 +95,11 @@ func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
 	}
 	e.mu.Lock()
 	files, whole := slices.Collect(maps.Values(e.unsent)), e.st.whole
+	for i := range files {
+		if underAny(files[i].Path, e.st.short) {
+			files[i].Held, files[i].Why = true, e.st.shortFor
+		}
+	}
 	e.mu.Unlock()
 	files = e.shownFiles(files)
 	if d := s.deps.Data; d != nil {
