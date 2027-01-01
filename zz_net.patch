@@ -1,0 +1,69 @@
+diff --git a/app/internal/sync/signed_word.go b/app/internal/sync/signed_word.go
+index 7c0cfafd3..9e4c406a0 100644
+--- a/app/internal/sync/signed_word.go
++++ b/app/internal/sync/signed_word.go
+@@ -56,6 +56,14 @@ func (e *engine) refusedByWord(ctx context.Context, batch []change, no error) (r
+ 		} else if inGit(p) || e.knowsTwin(p, batch) {
+ 			return nil, false, nil
+ 		}
++		// What is below a folder waits with it: sent alone, it would bring the folder back into the commit (eachPath), and hold up all the rest.
++		// But a disk that folds names can have the hub's files in this folder, and their deletes must not go without it.
++		if e.diskFold() == contract.FoldNone {
++			below := func(c change) bool { return isUnder(c.path, p) }
++			rest = slices.DeleteFunc(slices.Clone(batch), below)
++			e.hubRefused(no, slices.DeleteFunc(slices.Clone(batch), func(c change) bool { return !below(c) })...)
++			return rest, true, nil
++		}
+ 	case contract.CodeNotFound:
+ 		if i < 0 || batch[i].op != contract.OpDelete {
+ 			return nil, false, nil
+diff --git a/app/internal/sync/upload.go b/app/internal/sync/upload.go
+index d02806700..b5c8d8418 100644
+--- a/app/internal/sync/upload.go
++++ b/app/internal/sync/upload.go
+@@ -892,14 +892,17 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
+ 	return nil
+ }
+ 
+-// withoutStuck takes the changes out of batch whose conflict (err) came again and again: only they wait for the next scan, with what
+-// is below them, which would bring a folder back into the commit (onePathEach).
++// withoutStuck takes the changes out of batch whose refusal (err) came again and again: only they wait for the next scan, with what
++// is below them, which would bring a folder back into the commit (onePathEach). One that is no conflict is named in the status (hubRefused).
++// Of two names in other capitals on a disk that folds them all waits (refusedByWord).
+ func (e *engine) withoutStuck(batch []change, err error) []change {
+-	stuck := map[string]bool{}
+-	if contract.IsCode(err, contract.CodeConflict) {
++	stuck, conflict := map[string]bool{}, contract.IsCode(err, contract.CodeConflict)
++	if conflict {
+ 		for _, ci := range conflictItems(err) {
+ 			stuck[ci.Path] = true
+ 		}
++	} else if !contract.IsCode(err, contract.CodeCaseConflict) || e.diskFold() == contract.FoldNone {
++		stuck[detailString(errDetails(err), "path")] = true
+ 	}
+ 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+ 		waits := false
+@@ -907,8 +910,12 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
+ 			waits = stuck[p]
+ 		}
+ 		if waits {
+-			e.log.Warn("a change meets the same conflict again and again, so it waits", "path", c.path, "op", c.op)
+-			e.putBack(c)
++			e.log.Warn("the hub refuses a change again and again, so it waits", "path", c.path, "op", c.op, "err", err)
++			if conflict || !e.signs() {
++				e.putBack(c)
++			} else {
++				e.hubRefused(err, c)
++			}
+ 		}
+ 		return waits
+ 	})
+@@ -1420,7 +1427,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
+ 		}
+ 		full := contract.IsCode(err, contract.CodeDirNotEmpty) // and so is each folder above it
+ 		hit := func(c change) bool {
+-			return c.path == p || full && c.op == contract.OpDelete && isUnder(p, c.path) || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
++			return c.path == p || full && (c.op == contract.OpDelete && isUnder(p, c.path) || c.op != contract.OpDelete && isUnder(c.path, p)) || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
+ 		}
+ 		rest := without(hit)
+ 		if len(rest) == len(batch) {

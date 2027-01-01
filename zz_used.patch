@@ -1,0 +1,59 @@
+diff --git a/app/internal/sync/used.go b/app/internal/sync/used.go
+index a24eb5a96..cbfc978a1 100644
+--- a/app/internal/sync/used.go
++++ b/app/internal/sync/used.go
+@@ -879,8 +879,9 @@ func ruledBy(p string) string {
+ // leaveRules keeps the text of the rule files whose folder goes with these changes.
+ func (e *engine) leaveRules(items []applyItem) {
+ 	var dirs, rules, ruled, others []string
+-	gone, has := map[string]bool{}, map[string]bool{} // has: the folders that still have a file of the space after these changes
++	gone, has, with := map[string]bool{}, map[string]bool{}, map[string]bool{} // has: the folders that still have a file of the space after these changes
+ 	for _, it := range items {
++		with[it.path] = isRuleFile(it.path) && e.goesWithOthers(it, items)
+ 		if gone[it.path] = it.op == contract.OpDelete; gone[it.path] {
+ 			if dirs = append(dirs, it.path); isRuleFile(it.path) && ruledBy(it.path) != "" {
+ 				rules, ruled = append(rules, it.path), append(ruled, ruledBy(it.path))
+@@ -897,7 +898,8 @@ func (e *engine) leaveRules(items []applyItem) {
+ 		}
+ 	}
+ 	e.leaveRulesOf(dirs)
+-	if len(rules) == 0 || e.mine() != nil {
++	maps.DeleteFunc(with, func(_ string, goes bool) bool { return !goes })
++	if len(rules)+len(with) == 0 || e.mine() != nil {
+ 		return
+ 	}
+ 	note := func(p string, kind contract.EntryKind) {
+@@ -921,13 +923,32 @@ func (e *engine) leaveRules(items []applyItem) {
+ 	for _, p := range rules {
+ 		if gone[p] && (baseOf(p) == baseOf(gitExcludeRel) || !has[ruledBy(p)]) {
+ 			news = e.leaveRule(p) || news
++			delete(with, p)
+ 		}
+ 	}
++	for p := range with { // all of them first: one can name what is in the folder of another
++		news = e.leaveRule(p) || news
++	}
+ 	if news {
+-		e.persist()
++		e.endLeftRules(func(p string) bool { return with[p] })
++		e.persist() // before the files go
+ 	}
+ }
+ 
++// goesWithOthers reports whether the rule file of it goes, or has nothing in it any more, together with other files of its folder: another device
++// deleted them, or went to another branch. So nobody let in what the rules leave out here, also where something in the folder stays. One
++// that had to wait here, or is asked for again, comes after the others, and nobody can say then whether it went alone.
++func (e *engine) goesWithOthers(it applyItem, items []applyItem) bool {
++	if it.writer == e.deviceID() || !e.comes(it) || it.op != contract.OpDelete && (it.entry == nil || it.entry.Kind != contract.EntryFile || it.entry.Size > 0) {
++		return false
++	}
++	return it.tries > 0 || it.refetch || slices.ContainsFunc(items, func(o applyItem) bool {
++		repo, isHead := strings.CutSuffix("/"+o.path, "/.git/HEAD")
++		return isHead && o.writer != e.deviceID() && e.comes(o) && isUnder("/"+it.path, repo) ||
++			o.op == contract.OpDelete && !isRuleFile(o.path) && !inGit(o.path) && isUnder(o.path, ruledBy(it.path))
++	})
++}
++
+ // leaveRulesOf keeps the text of the rule files in those of paths that are folders here.
+ func (e *engine) leaveRulesOf(paths []string) {
+ 	news := false

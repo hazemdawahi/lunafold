@@ -1,0 +1,14 @@
+diff --git a/app/internal/sync/scan.go b/app/internal/sync/scan.go
+index 129803621..034e05908 100644
+--- a/app/internal/sync/scan.go
++++ b/app/internal/sync/scan.go
+@@ -808,6 +808,9 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry
+ 			p, rel := joinPath(dir, from.nfc), joinPath(dirName, from.name)
+ 			if st, err := e.fs.lstat(rel); err == nil && st.Kind != kindNone {
+ 				waits, more := older(i) && e.deleteToCome(p), st.Kind == kindDir && e.newInside(p, rel)
++				if r := e.recs[p]; waits && st.Kind == kindFile && r.observed() && !unchanged(st, r.Local) {
++					waits = false // somebody wrote in it here since: its delete does not land, and nothing else would send that text (D-1736)
++				}
+ 				if waits || st.Kind == kindDir && !more && p != joinPath(dir, entries[keep].nfc) || e.keptLocal(p, rel, st.Kind) {
+ 					if entries[i].goes, entries[i].kept = waits, !waits; more {
+ 						twins[rel] = true

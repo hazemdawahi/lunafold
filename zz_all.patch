@@ -1,0 +1,142 @@
+diff --git a/app/internal/sync/scan.go b/app/internal/sync/scan.go
+index 129803621..034e05908 100644
+--- a/app/internal/sync/scan.go
++++ b/app/internal/sync/scan.go
+@@ -808,6 +808,9 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry
+ 			p, rel := joinPath(dir, from.nfc), joinPath(dirName, from.name)
+ 			if st, err := e.fs.lstat(rel); err == nil && st.Kind != kindNone {
+ 				waits, more := older(i) && e.deleteToCome(p), st.Kind == kindDir && e.newInside(p, rel)
++				if r := e.recs[p]; waits && st.Kind == kindFile && r.observed() && !unchanged(st, r.Local) {
++					waits = false // somebody wrote in it here since: its delete does not land, and nothing else would send that text (D-1736)
++				}
+ 				if waits || st.Kind == kindDir && !more && p != joinPath(dir, entries[keep].nfc) || e.keptLocal(p, rel, st.Kind) {
+ 					if entries[i].goes, entries[i].kept = waits, !waits; more {
+ 						twins[rel] = true
+diff --git a/app/internal/sync/signed_word.go b/app/internal/sync/signed_word.go
+index 7c0cfafd3..9e4c406a0 100644
+--- a/app/internal/sync/signed_word.go
++++ b/app/internal/sync/signed_word.go
+@@ -56,6 +56,14 @@ func (e *engine) refusedByWord(ctx context.Context, batch []change, no error) (r
+ 		} else if inGit(p) || e.knowsTwin(p, batch) {
+ 			return nil, false, nil
+ 		}
++		// What is below a folder waits with it: sent alone, it would bring the folder back into the commit (eachPath), and hold up all the rest.
++		// But a disk that folds names can have the hub's files in this folder, and their deletes must not go without it.
++		if e.diskFold() == contract.FoldNone {
++			below := func(c change) bool { return isUnder(c.path, p) }
++			rest = slices.DeleteFunc(slices.Clone(batch), below)
++			e.hubRefused(no, slices.DeleteFunc(slices.Clone(batch), func(c change) bool { return !below(c) })...)
++			return rest, true, nil
++		}
+ 	case contract.CodeNotFound:
+ 		if i < 0 || batch[i].op != contract.OpDelete {
+ 			return nil, false, nil
+diff --git a/app/internal/sync/upload.go b/app/internal/sync/upload.go
+index d02806700..b5c8d8418 100644
+--- a/app/internal/sync/upload.go
++++ b/app/internal/sync/upload.go
+@@ -892,14 +892,17 @@ func (e *engine) commitBatch(ctx context.Context, batch []change, guard bool, ki
+ 	return nil
+ }
+ 
+-// withoutStuck takes the changes out of batch whose conflict (err) came again and again: only they wait for the next scan, with what
+-// is below them, which would bring a folder back into the commit (onePathEach).
++// withoutStuck takes the changes out of batch whose refusal (err) came again and again: only they wait for the next scan, with what
++// is below them, which would bring a folder back into the commit (onePathEach). One that is no conflict is named in the status (hubRefused).
++// Of two names in other capitals on a disk that folds them all waits (refusedByWord).
+ func (e *engine) withoutStuck(batch []change, err error) []change {
+-	stuck := map[string]bool{}
+-	if contract.IsCode(err, contract.CodeConflict) {
++	stuck, conflict := map[string]bool{}, contract.IsCode(err, contract.CodeConflict)
++	if conflict {
+ 		for _, ci := range conflictItems(err) {
+ 			stuck[ci.Path] = true
+ 		}
++	} else if !contract.IsCode(err, contract.CodeCaseConflict) || e.diskFold() == contract.FoldNone {
++		stuck[detailString(errDetails(err), "path")] = true
+ 	}
+ 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+ 		waits := false
+@@ -907,8 +910,12 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
+ 			waits = stuck[p]
+ 		}
+ 		if waits {
+-			e.log.Warn("a change meets the same conflict again and again, so it waits", "path", c.path, "op", c.op)
+-			e.putBack(c)
++			e.log.Warn("the hub refuses a change again and again, so it waits", "path", c.path, "op", c.op, "err", err)
++			if conflict || !e.signs() {
++				e.putBack(c)
++			} else {
++				e.hubRefused(err, c)
++			}
+ 		}
+ 		return waits
+ 	})
+@@ -1420,7 +1427,7 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
+ 		}
+ 		full := contract.IsCode(err, contract.CodeDirNotEmpty) // and so is each folder above it
+ 		hit := func(c change) bool {
+-			return c.path == p || full && c.op == contract.OpDelete && isUnder(p, c.path) || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
++			return c.path == p || full && (c.op == contract.OpDelete && isUnder(p, c.path) || c.op != contract.OpDelete && isUnder(c.path, p)) || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
+ 		}
+ 		rest := without(hit)
+ 		if len(rest) == len(batch) {
+diff --git a/app/internal/sync/used.go b/app/internal/sync/used.go
+index a24eb5a96..cbfc978a1 100644
+--- a/app/internal/sync/used.go
++++ b/app/internal/sync/used.go
+@@ -879,8 +879,9 @@ func ruledBy(p string) string {
+ // leaveRules keeps the text of the rule files whose folder goes with these changes.
+ func (e *engine) leaveRules(items []applyItem) {
+ 	var dirs, rules, ruled, others []string
+-	gone, has := map[string]bool{}, map[string]bool{} // has: the folders that still have a file of the space after these changes
++	gone, has, with := map[string]bool{}, map[string]bool{}, map[string]bool{} // has: the folders that still have a file of the space after these changes
+ 	for _, it := range items {
++		with[it.path] = isRuleFile(it.path) && e.goesWithOthers(it, items)
+ 		if gone[it.path] = it.op == contract.OpDelete; gone[it.path] {
+ 			if dirs = append(dirs, it.path); isRuleFile(it.path) && ruledBy(it.path) != "" {
+ 				rules, ruled = append(rules, it.path), append(ruled, ruledBy(it.path))
+@@ -897,7 +898,8 @@ func (e *engine) leaveRules(items []applyItem) {
+ 		}
+ 	}
+ 	e.leaveRulesOf(dirs)
+-	if len(rules) == 0 || e.mine() != nil {
++	maps.DeleteFunc(with, func(_ string, goes bool) bool { return !goes })
++	if len(rules)+len(with) == 0 || e.mine() != nil {
+ 		return
+ 	}
+ 	note := func(p string, kind contract.EntryKind) {
+@@ -921,13 +923,32 @@ func (e *engine) leaveRules(items []applyItem) {
+ 	for _, p := range rules {
+ 		if gone[p] && (baseOf(p) == baseOf(gitExcludeRel) || !has[ruledBy(p)]) {
+ 			news = e.leaveRule(p) || news
++			delete(with, p)
+ 		}
+ 	}
++	for p := range with { // all of them first: one can name what is in the folder of another
++		news = e.leaveRule(p) || news
++	}
+ 	if news {
+-		e.persist()
++		e.endLeftRules(func(p string) bool { return with[p] })
++		e.persist() // before the files go
+ 	}
+ }
+ 
++// goesWithOthers reports whether the rule file of it goes, or has nothing in it any more, together with other files of its folder: another device
++// deleted them, or went to another branch. So nobody let in what the rules leave out here, also where something in the folder stays. One
++// that had to wait here, or is asked for again, comes after the others, and nobody can say then whether it went alone.
++func (e *engine) goesWithOthers(it applyItem, items []applyItem) bool {
++	if it.writer == e.deviceID() || !e.comes(it) || it.op != contract.OpDelete && (it.entry == nil || it.entry.Kind != contract.EntryFile || it.entry.Size > 0) {
++		return false
++	}
++	return it.tries > 0 || it.refetch || slices.ContainsFunc(items, func(o applyItem) bool {
++		repo, isHead := strings.CutSuffix("/"+o.path, "/.git/HEAD")
++		return isHead && o.writer != e.deviceID() && e.comes(o) && isUnder("/"+it.path, repo) ||
++			o.op == contract.OpDelete && !isRuleFile(o.path) && !inGit(o.path) && isUnder(o.path, ruledBy(it.path))
++	})
++}
++
+ // leaveRulesOf keeps the text of the rule files in those of paths that are folders here.
+ func (e *engine) leaveRulesOf(paths []string) {
+ 	news := false
