@@ -1,0 +1,13 @@
+{
+  "heads": {
+    "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 4170
+  },
+  "stays": [
+    {
+      "count": 1,
+      "files": [
+        "shop/key.pem"
+      ]
+    }
+  ]
+}
