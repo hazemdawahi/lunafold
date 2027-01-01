@@ -34,12 +34,12 @@ func TestSyncANewComputerStartsWithAComputersProtectedFile(t *testing.T) {
 		l.flush()
 		l.write(".git/config", computersConfig)
 		l.flush()
-		for range 3 {
-			c.commitAs("dev_mach", "Mach", c.fileChange(".git/config", serversConfig+"\n", contract.BaseAny()))
-		}
 		c.mu.Lock()
 		c.kinds["dev_mach"] = contract.DeviceMachine
 		c.mu.Unlock()
+		for range 3 {
+			c.commitAs("dev_mach", "Mach", c.fileChange(".git/config", serversConfig+"\n", contract.BaseAny()))
+		}
 		c.commitAs("dev_mach", "Mach", c.fileChange(".git/config", serversConfig, contract.BaseAny()))
 		l.apply()
 		n := c.device("New", contract.DeviceLaptop)
