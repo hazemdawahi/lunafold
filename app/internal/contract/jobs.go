@@ -185,8 +185,10 @@ var JobWaits = []string{"files", "env", "setup", "data"}
 var JobNotStartedWhys = []string{"files", "env", "setup", "data", "unknown", "target"}
 
 // JobNotes are what a person should know of a job (jobs.json JobNote), in the schema's order: the first three of one on a
-// computer, and left once it ended, since some files that it wrote stay there.
-var JobNotes = []string{"sleeps", "packages", "env", "left"}
+// computer, left once it ended, since some files that it wrote stay there, and changes: while it runs, something that changed
+// elsewhere in its project waits there; after the end, something did when it began, for another command (jobs.md §13.11); deletes once it
+// ended, since many files of its project are gone there and nowhere else, until the owner says yes (jobs.md §13.9).
+var JobNotes = []string{"sleeps", "packages", "env", "left", "changes", "deletes"}
 
 // JobRef is what the router knows of a job by itself (jobs.md §10): its short name, but never its command or its output.
 // EndedAt is nil while it waits or runs, and for a lost job the time it was last heard of. Read: an agent of the
@@ -217,13 +219,66 @@ type JobRef struct {
 	// Notes are for the person (JobNotes).
 	Notes []string `json:"notes,omitempty"`
 	// NotStarted is why it ended without a command (JobNotStartedWhys); Failed is set then.
-	NotStarted string   `json:"notStarted,omitempty"`
+	NotStarted string `json:"notStarted,omitempty"`
+	// OlderFiles, with NotStarted: newer files of its project wait there for another command, or many are gone there and nowhere else, and a
+	// start with OlderFiles would run without them.
+	OlderFiles bool     `json:"olderFiles,omitempty"`
 	From       *JobFrom `json:"from,omitempty"`
 	// EndSeq is the device's last commit of the job's space after the end, nil until the router was told every result.
 	EndSeq *int64 `json:"endSeq,omitempty"`
 	// Databases are those that were still open when the results were sent, with the note left.
 	Databases *JobDatabases `json:"databases,omitempty"`
+	Results   *JobResults   `json:"results,omitempty"`
+	// Behind are files that it wrote, that nobody named, and that the router does not have: without EndSeq some of them wait for the
+	// router, and with it all of them stay there, with the note left (jobs.md §13.9).
+	Behind *JobResultStays `json:"behind,omitempty"`
 }
+
+// JobResults are the results that a start named (jobs.md §13.12). Space paths; a folder ends in "/".
+type JobResults struct {
+	Named []string `json:"named"`
+	// Files and Bytes, after the end: what the router has of them from this device. Both or neither.
+	Files *int64          `json:"files,omitempty"`
+	Bytes *int64          `json:"bytes,omitempty"`
+	Stays *JobResultStays `json:"stays,omitempty"`
+}
+
+// JobResultStays are files that did not go: Files are the first flushPendingMax of Count.
+type JobResultStays struct {
+	Count int64           `json:"count"`
+	Files []JobResultFile `json:"files"`
+}
+
+type JobResultFile struct {
+	Path string       `json:"path"`
+	Size *int64       `json:"size,omitempty"`
+	Why  JobResultWhy `json:"why"`
+}
+
+// JobResultWhy is why a file that a command wrote did not go home.
+type JobResultWhy string
+
+// Waits reports whether such a file goes by itself later. The others never do.
+func (w JobResultWhy) Waits() bool { return w == JobResultNoRoom || w == JobResultDay }
+
+const (
+	JobResultNoRoom     JobResultWhy = "no_room"
+	JobResultDay        JobResultWhy = "day" // the router's free day is used up
+	JobResultTooLarge   JobResultWhy = "too_large"
+	JobResultPrivate    JobResultWhy = "private" // it never syncs, since it can hold a secret
+	JobResultKey        JobResultWhy = "key"     // it looks like a key, and only the folder around it was named
+	JobResultUnreadable JobResultWhy = "unreadable"
+	JobResultDatabase   JobResultWhy = "database"   // a SQLite database that no program closed: a part of its rows is beside it
+	JobResultTaken      JobResultWhy = "taken"      // the router has a folder where this is a file, or the other way round
+	JobResultLink       JobResultWhy = "link"       // the named path became a link, or a link in it leads out of the named paths
+	JobResultRepository JobResultWhy = "repository" // a folder that is a repository of its own
+	JobResultRule       JobResultWhy = "rule"       // a rule other than git's keeps it there
+	JobResultMissing    JobResultWhy = "missing"    // a named path at which nothing is
+)
+
+// JobResultWhys are the reasons in the schema's order.
+var JobResultWhys = []JobResultWhy{JobResultNoRoom, JobResultDay, JobResultTooLarge, JobResultPrivate, JobResultKey, JobResultUnreadable, JobResultDatabase,
+	JobResultTaken, JobResultLink, JobResultRepository, JobResultRule, JobResultMissing}
 
 // JobDatabases are the databases of a job's project that changed while it ran and that a program on its device still had open when
 // its results were sent (jobs.md §13.9). They come when that program closes them, and stay on this list then.
@@ -248,6 +303,8 @@ type JobReadMsg struct {
 	From   *int64 `json:"from,omitempty"`
 	Find   string `json:"find,omitempty"`
 	WaitMs *int64 `json:"waitMs,omitempty"`
+	// Ask is a computer's question: the answer is a SignedAnswer then (jobs.md §15.6).
+	Ask string `json:"ask,omitempty"`
 }
 
 // JobForOwner is JobReadMsg.For and JobStopMsg.For of a question of the owner's.
@@ -269,6 +326,9 @@ type JobStopMsg struct {
 	Envelope
 	JobID string `json:"jobId"`
 	For   string `json:"for"`
+	// Signed is the stop, a StopText (jobs.md §15.5). A device reads nothing else of the message but JobID and Ask.
+	Signed *Signed `json:"signed,omitempty"`
+	Ask    string  `json:"ask,omitempty"`
 }
 
 // JobStopResult answers job.stop, once the job has ended or its time is over: then Job.EndedAt is still nil.
@@ -284,6 +344,8 @@ type JobEndedMsg struct {
 	From      int64  `json:"from"`
 	Size      int64  `json:"size"`
 	Text      string `json:"text"`
+	// Signed is all of it as a ReportText (jobs.md §15.6). A device sends only that: JobEndedSignedMsg.
+	Signed *Signed `json:"signed,omitempty"`
 }
 
 // JobView is a job as the router shows it (jobs.md §12). AsOf is when its device was last heard of with it.
@@ -301,6 +363,8 @@ type JobView struct {
 // newest first.
 type JobsResponse struct {
 	Jobs []JobView `json:"jobs"`
+	// Reports are the last ReportText of each device, for a computer: it believes these and not Jobs (jobs.md §15.6).
+	Reports []Signed `json:"reports,omitempty"`
 }
 
 // JobOutputResponse is GET /v1/devices/{deviceId}/jobs/{jobId}/output. Kept: the end that the router kept, since the
@@ -444,6 +508,9 @@ type JobRead struct {
 	From *int64
 	Find string
 	Max  int
+	// Follow, with From: one part without a hole in it, and To is where the next one begins. Else what is too long is its first
+	// half and its last one.
+	Follow bool
 }
 
 // JobOutput is a part of a job's output: Text stands for the bytes From to To of Size.
