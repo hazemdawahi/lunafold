@@ -56,6 +56,10 @@ func TestCaseVariantRuleFileNotRules(t *testing.T) {
 // A held machine change is stale once a newer delete is applied or skipped (the owner's web session
 // deletes the file, whether the laptop has no copy or edited its own): its review is dropped.
 func TestStaleHeldChangeDroppedByDelete(t *testing.T) {
+	asThePage(t, testStaleHeldChangeDroppedByDelete)
+}
+
+func testStaleHeldChangeDroppedByDelete(t *testing.T, web string) {
 	for _, edited := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no copy", true: "edited copy"}[edited], func(t *testing.T) {
 			c := newCluster(t)
@@ -77,7 +81,7 @@ func TestStaleHeldChangeDroppedByDelete(t *testing.T) {
 				l.write(".mcp.json", "laptop v2")
 			}
 			v1 := c.mustEntry(".mcp.json")
-			c.commitAs("wss_web", "Web", contract.Delete(".mcp.json", contract.BaseVersion(v1.Version), false))
+			c.commitAs(web, "Web", contract.Delete(".mcp.json", contract.BaseVersion(v1.Version), false))
 			l.apply()
 			if got := reviewPaths(l); len(got) > 0 {
 				t.Errorf("reviews %+q after the newer web delete, want none", got)
@@ -106,6 +110,22 @@ func TestStaleHeldChangeDroppedByDelete(t *testing.T) {
 	}
 }
 
+// failsToRestore has the network go before the next reject on d puts its version of p back. A device with a Book sends that version itself.
+func (d *device) failsToRestore(p string) {
+	gone := contract.NewError(contract.CodeUnavailable, "network")
+	if d.c.signs == nil {
+		d.st.FailNext("Restore", gone)
+		return
+	}
+	d.onCommit(func(req contract.CommitRequest) error {
+		if !slices.ContainsFunc(req.Changes, func(c contract.Change) bool { return c.Path == p && c.Op == contract.OpPut }) {
+			return nil
+		}
+		d.onCommit(nil)
+		return gone
+	})
+}
+
 // A failed restore's version survives a newer held change: the next reject deletes that change,
 // then restores the shared version, so the other laptops keep their deny rules.
 func TestRejectRestoreSurvivesNewerHeldChange(t *testing.T) {
@@ -127,7 +147,7 @@ func TestRejectRestoreSurvivesNewerHeldChange(t *testing.T) {
 			c.commitAs("dev_mach", "Mach", contract.Delete(p, contract.BaseVersion(held.Version), false))
 			c.commitAs("dev_mach", "Mach", contract.Mkdir(p, contract.BaseAbsent(), time.Now().UnixMilli()))
 			l.apply()
-			l.st.FailNext("Restore", contract.NewError(contract.CodeUnavailable, "network"))
+			l.failsToRestore(p)
 			if err := l.s.RejectReview(testCtx(t), testNS, p); !contract.IsCode(err, contract.CodeUnavailable) {
 				t.Fatalf("reject = %v, want unavailable", err)
 			}
