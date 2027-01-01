@@ -51,11 +51,13 @@ func ok(t testing.TB, err error) {
 
 // town is a router with the devices around it.
 type town struct {
-	t    testing.TB
-	st   *fakes.Storage
-	hub  *fakes.DataHub
-	on   atomic.Bool // the router keeps big files
-	devs []*hand
+	t   testing.TB
+	st  *fakes.Storage
+	hub *fakes.DataHub
+	// books are the keys of the devices (state.md §18); nil: the separate way for big files, which is not in the launch, has none.
+	books *lfsync.TestMachines
+	on    atomic.Bool // the router keeps big files
+	devs  []*hand
 
 	// cutAt is the number of the step at which a program is killed, points how many there were, died what the step was.
 	mu            gosync.Mutex
@@ -73,10 +75,14 @@ type town struct {
 	reads, late, heads bool
 	folderWait         time.Duration // BigFolderWait; 0: short
 	pc                 string        // the computer that goes by the rules of a Windows PC's disks
+	sleeps             bool          // the separate way for big files sleeps, on every device and at the router
 }
 
 // roomBig is what the router has for the contents of big files; the owner made it so by his budget.
 func (w *town) roomBig(free int64) {
+	if w.sleeps {
+		return
+	}
 	w.st.SetRoomBig(&free)
 	w.budget.Add(1)
 }
@@ -116,6 +122,16 @@ func newTown(t testing.TB) *town {
 	return w
 }
 
+// newOrdinaryTown is a town in which the separate way for big files sleeps (data-moves.md §2.1): every file goes the ordinary way.
+func newOrdinaryTown(t testing.TB) *town {
+	w := newTown(t)
+	w.st.SetData(nil)
+	w.st.SetRoomBig(nil)
+	w.sleeps = true
+	w.books = lfsync.NewTestMachines(t, w.st)
+	return w
+}
+
 // hand is a device.
 type hand struct {
 	w         *town
@@ -124,6 +140,7 @@ type hand struct {
 	kind      contract.DeviceKind
 	dir, root string
 	old       bool // a program that does not know big files
+	router    *fakes.Router
 	st        *cutStorage
 	s         *lfsync.Syncer
 	layer     *data.Layer
@@ -351,7 +368,7 @@ func (s *cutStorage) sent() []contract.Change {
 	return out
 }
 
-func (w *town) device(id string, kind contract.DeviceKind) *hand { return w.join(id, kind, false) }
+func (w *town) device(id string, kind contract.DeviceKind) *hand { return w.join(id, kind, w.sleeps) }
 
 func (w *town) join(id string, kind contract.DeviceKind, old bool) *hand {
 	w.t.Helper()
@@ -388,11 +405,15 @@ func (d *hand) start() {
 		welcome.Heads = map[string]int64{handNS: d.w.st.Head(handNS)}
 	}
 	router.SetWelcome(welcome)
+	d.router = router
 	deps := contract.SyncDeps{Storage: d.st, Router: router, Clock: contract.SystemClock, Role: d.kind, StateDir: state,
 		Settings: func() contract.Settings { return contract.Settings{StorageBudgetBytes: d.w.budget.Load()} }, Spaces: d.spaces}
 	if !d.old {
 		d.w.st.KnowsData(d.id, d.kind)
 		deps.Data = d
+	}
+	if d.w.books != nil {
+		deps.Book = d.w.books.Book(d.id, d.id, d.kind)
 	}
 	opts := lfsync.Options{FileSyncDebounce: 20 * time.Millisecond, FullRescanInterval: time.Hour, NoWatcher: true,
 		BigFolderWait: cmp.Or(d.w.folderWait, 3*time.Second), Logger: log}
@@ -1020,7 +1041,7 @@ func (w *town) same() {
 	w.t.Helper()
 	var first *hand
 	for _, d := range w.devs {
-		if d.s == nil || d.old {
+		if d.s == nil || d.old && !w.sleeps {
 			continue
 		}
 		if first == nil {

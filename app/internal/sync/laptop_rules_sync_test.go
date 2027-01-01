@@ -190,6 +190,7 @@ func (l *listerDown) Devices(ctx context.Context) ([]contract.Device, error) {
 
 // The router does not say who wrote the file: it waits for that word, and no review keeps the owner's own rules out.
 func TestARuleFileWaitsForTheWordWhoWroteIt(t *testing.T) {
+	withoutBook(t, "with one the signature says who wrote it, and nobody asks the hub")
 	r := newRetryRig(t, contract.DeviceLaptop)
 	r.d.write(".gitignore", "notes/\n")
 	r.d.write("notes/a.txt", "a")
