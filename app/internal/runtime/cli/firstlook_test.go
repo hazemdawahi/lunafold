@@ -16,13 +16,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store/storetest"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/databases"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 // asCLI makes this test program stand for `lunafold`: it runs the command line that it gets.
@@ -86,6 +92,8 @@ func TestFirstLookCommandLine(t *testing.T) {
 		{"--size", "/x"},
 		{"--max-bytes", "5"},
 		{"--size", "x", "--max-bytes", "5"},
+		{"--room", "x"},
+		{"--room", "/x", "--cwd", "/x"},
 		{"--size", "/x", "--max-bytes", "-1"},
 		{"--size", "/x", "--max-bytes", "1e9"},
 		{"--size", "/x", "--max-bytes", ""},
@@ -101,7 +109,7 @@ func TestFirstLookCommandLine(t *testing.T) {
 			t.Errorf("%q: exit %d, printed %q, %q", args, code, out, errOut)
 		}
 	}
-	if _, _, help := r.run(t, "", "help"); strings.Contains(help, "first-look") || !strings.Contains(help, "doctor") {
+	if _, _, help := r.run(t, "", "help", "--all"); strings.Contains(help, "first-look") || !strings.Contains(help, "doctor") {
 		t.Errorf("the help lists it:\n%s", help)
 	}
 }
@@ -185,9 +193,213 @@ func TestFirstLookHub(t *testing.T) {
 	if err := r.secrets.Delete(t.Context(), contract.KeychainDeviceToken); err != nil {
 		t.Fatal(err)
 	}
-	// Not the hub's no: a computer that only cannot read its key would join a second time.
-	if code, out, _ := r.run(t, "", "first-look", "--hub"); code != exitNoToken || exitNoToken == exitSignedOut || out != "" {
+	// Without a list nobody can sign for a new one: it comes in as any new computer.
+	if code, out, _ := r.run(t, "", "first-look", "--hub"); code != exitSignedOut || out != "" {
 		t.Errorf("without a token: exit %d, %q", code, out)
+	}
+}
+
+// lockedSecrets is a Keychain that is locked, for reading, or only for keeping something new.
+type lockedSecrets struct {
+	contract.SecretStore
+	read bool
+}
+
+func (s lockedSecrets) Get(ctx context.Context, a contract.KeychainAccount) (string, error) {
+	if s.read {
+		return "", errors.New("secrets: keychain read failed: exit status 36")
+	}
+	return s.SecretStore.Get(ctx, a)
+}
+
+func (s lockedSecrets) Set(context.Context, contract.KeychainAccount, string) error {
+	return errors.New("secrets: keychain write failed: exit status 36")
+}
+
+// listedRig is a computer with a real list, and a hub that has the list and gives tokens to its keys.
+type listedRig struct {
+	*rig
+	w      *signtest.World
+	state  string
+	tokens int
+	good   string // the token that counts
+	off    bool   // the list names this computer no more
+	device string // of this computer at the hub, as JSON
+	lists  []contract.Signed
+	silent bool // no answer to the question for a token
+}
+
+func newListedRig(t *testing.T) *listedRig {
+	r := &listedRig{rig: newRig(t, true), w: signtest.New(t, contract.KindComputer, contract.KindComputer), good: cliToken}
+	r.state = config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir
+	signtest.CopyDir(t, r.state, r.w.M[0].Dir)
+	r.device = `{"deviceId":"` + r.w.M[0].ID + `","presence":"offline"}`
+	first, err := r.w.M[0].Newest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.lists = []contract.Signed{first}
+	refuse := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"error":{"code":"unauthorized","message":"no","retryable":false}}`)
+	}
+	known := func(w http.ResponseWriter, req *http.Request) bool {
+		ok := req.Header.Get("Authorization") == "Bearer "+r.good
+		if !ok {
+			refuse(w)
+		}
+		return ok
+	}
+	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, req *http.Request) {
+		if known(w, req) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"devices":[%s]}`, r.device)
+		}
+	})
+	r.router.Handle("GET /v1/trust", func(w http.ResponseWriter, req *http.Request) {
+		if known(w, req) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"lists": r.lists})
+		}
+	})
+	r.router.Handle("POST /v1/trust/token", func(w http.ResponseWriter, req *http.Request) {
+		if r.silent {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		var s contract.Signed
+		if err := json.NewDecoder(req.Body).Decode(&s); err != nil || s.By != r.w.M[0].ID || r.off {
+			refuse(w)
+			return
+		}
+		r.tokens++
+		r.good = fmt.Sprintf("lfd_FAKE-new-%d", r.tokens)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"token":%q}`, r.good)
+	})
+	return r
+}
+
+func (r *listedRig) look(t *testing.T, store contract.SecretStore, want int) (out, errOut string) {
+	t.Helper()
+	e, o, eo := r.env("", "first-look", "--hub")
+	e.Secrets = store
+	if code := Run(context.Background(), e); code != want {
+		t.Errorf("exit %d, want %d: %s%s", code, want, o, eo)
+	}
+	if strings.Contains(o.String()+eo.String(), "lfd_") {
+		t.Error("a token on the screen")
+	}
+	return o.String(), eo.String()
+}
+
+// A token that is gone is no word to anybody: this computer signs for a new one. A Keychain that is locked is another thing.
+func TestFirstLookSignsForALostToken(t *testing.T) {
+	r := newListedRig(t)
+	ctx := t.Context()
+	if out, _ := r.look(t, r.secrets, 0); r.tokens != 0 || !strings.Contains(out, `"devices"`) {
+		t.Errorf("all is well: %d new tokens, %q", r.tokens, out)
+	}
+	if out, errOut := r.look(t, lockedSecrets{r.secrets, true}, exitNoToken); out != "" || !strings.Contains(errOut, "keychain read failed") || r.tokens != 0 {
+		t.Errorf("a locked Keychain: %d new tokens, %q, %q", r.tokens, out, errOut)
+	}
+	if err := r.secrets.Delete(ctx, contract.KeychainDeviceToken); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut := r.look(t, r.secrets, 0); r.tokens != 1 || errOut != "" || !strings.Contains(out, `"devices"`) {
+		t.Errorf("a lost token: %d new ones, %q, %q", r.tokens, out, errOut)
+	}
+	if token, err := r.secrets.Get(ctx, contract.KeychainDeviceToken); err != nil || token != r.good {
+		t.Errorf("the new token was not kept: %v", err)
+	}
+	// One that the hub refuses, though the list still names this computer: the same.
+	r.good = "lfd_FAKE-other"
+	r.look(t, r.secrets, 0)
+	if r.tokens != 2 {
+		t.Errorf("a refused token: %d new ones", r.tokens)
+	}
+	// Nothing is kept in a Keychain that takes nothing, and nobody is let in anew for it.
+	if err := r.secrets.Delete(ctx, contract.KeychainDeviceToken); err != nil {
+		t.Fatal(err)
+	}
+	r.look(t, lockedSecrets{r.secrets, false}, exitNoToken)
+	// The hub's no is one.
+	r.off = true
+	r.look(t, r.secrets, exitSignedOut)
+	// And silence is silence.
+	r.silent = true
+	r.look(t, r.secrets, exitError)
+}
+
+// goneBackend is a background program that has seen nobody at the hub's address, for as long as it takes or not yet.
+type goneBackend struct {
+	control.Backend
+	gone atomic.Bool
+}
+
+func (b *goneBackend) Status(context.Context) contract.DaemonStatus {
+	return contract.DaemonStatus{Router: contract.DaemonRouterStatus{LastError: &contract.ErrorBody{Code: contract.CodeUnavailable, Details: map[string]any{"gone": b.gone.Load()}}}}
+}
+
+// Only the background program knows for how long nobody was there. Until then a silent hub is a silent hub.
+func TestFirstLookOfAHubThatIsGone(t *testing.T) {
+	r := newListedRig(t)
+	r.good, r.silent = "lfd_FAKE-other", true
+	l, err := control.Listen(config.PathsIn(filepath.Join(r.home, ".lunafold")).Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	be := &goneBackend{}
+	go func() { _ = (&control.Server{Backend: be}).Serve(t.Context(), l) }()
+	r.look(t, r.secrets, exitError)
+	be.gone.Store(true)
+	if out, _ := r.look(t, r.secrets, exitHubGone); out != "" {
+		t.Errorf("it printed %q", out)
+	}
+}
+
+// Without its list, or without its day key, a computer comes in again, though its token still works.
+func TestFirstLookWithoutAListOrAKey(t *testing.T) {
+	for _, gone := range []string{"lists.json", "key"} {
+		r := newListedRig(t)
+		if err := os.Remove(filepath.Join(r.state, "trust", gone)); err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := r.look(t, r.secrets, exitSignedOut); out != "" || r.tokens != 0 {
+			t.Errorf("without %s: %q, %d new tokens", gone, out, r.tokens)
+		}
+		// A hub without a list: the first setup is not over, and the look goes on.
+		r.lists = []contract.Signed{}
+		r.look(t, r.secrets, 0)
+	}
+}
+
+// A copy says of which machine it is one, while that one is there; the last one that is left is the machine.
+func TestFirstLookOfACopy(t *testing.T) {
+	r := newListedRig(t)
+	d := signing.Open(r.state)
+	if err := d.SetCopy(true); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"copyOf":"computer-1"}` + "\n"
+	for _, there := range []string{`"presence":"online"`, `"presence":"offline","asleep":true`} {
+		r.device = `{"deviceId":"` + r.w.M[0].ID + `",` + there + `}`
+		if out, _ := r.look(t, r.secrets, exitCopy); out != want {
+			t.Errorf("%s: %q", there, out)
+		}
+	}
+	r.device = `{"deviceId":"` + r.w.M[0].ID + `","presence":"offline"}`
+	if out, _ := r.look(t, r.secrets, 0); !strings.Contains(out, `"devices"`) {
+		t.Errorf("the other one is gone: %q", out)
+	}
+	// It signs for no token: the two would take it from each other.
+	if err := r.secrets.Delete(t.Context(), contract.KeychainDeviceToken); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := r.look(t, r.secrets, exitCopy); out != want || r.tokens != 0 {
+		t.Errorf("without a token: %q, %d new ones", out, r.tokens)
 	}
 }
 
@@ -216,7 +428,7 @@ func computer(t *testing.T, status string) (home string, p contract.AgentProfile
 	return home, p, func(args ...string) (*exec.Cmd, *bytes.Buffer) {
 		out := &bytes.Buffer{}
 		cmd := exec.Command(exe, append([]string{"first-look"}, args...)...)
-		cmd.Env = []string{asCLI + "=1", "HOME=" + home, "PATH=" + home + "/bin", "TMPDIR=" + os.TempDir(), "LUNAFOLD_SESSIONS=on"}
+		cmd.Env = []string{asCLI + "=1", "HOME=" + home, "PATH=" + home + "/bin", "TMPDIR=" + os.TempDir(), "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on"}
 		cmd.Stdout, cmd.Stderr = out, os.Stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		return cmd, out
@@ -326,7 +538,7 @@ func TestFirstLookLeavesTheSignInAlone(t *testing.T) {
 // `first-look` answers for its own environment, and the process of its own that asks an agent has the same.
 func TestTheSwitchReachesFirstLook(t *testing.T) {
 	for value, want := range map[string]bool{"on": false, "ON": true, "": true} {
-		e := Env{Environ: []string{"LUNAFOLD_SESSIONS=" + value}}
+		e := Env{Environ: []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=" + value}}
 		if got := e.backgroundOnly(); got != want {
 			t.Errorf("%q: %v", value, got)
 		}
@@ -364,5 +576,157 @@ func TestTheSwitchReachesFirstLook(t *testing.T) {
 		} else if err != nil || string(b) != value {
 			t.Errorf("%q: the agent's check has %q, %v", value, b, err)
 		}
+	}
+}
+
+// --room counts the linked folder and asks the hub for its room, and for its files only when not everything fits.
+func TestFirstLookRoom(t *testing.T) {
+	r := newRig(t, true)
+	work := filepath.Join(r.home, "work")
+	put(t, filepath.Join(work, "shop", ".git", "HEAD"), "ref: refs/heads/main\n", 0o600)
+	put(t, filepath.Join(work, "shop", "a.txt"), strings.Repeat("a", 50_000), 0o600)
+	put(t, filepath.Join(work, "video", "b.txt"), strings.Repeat("b", 90_000), 0o600)
+	used, listed, silent, gone := int64(0), 0, false, false
+	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, req *http.Request) {
+		if silent {
+			addAnswer(503, contract.ErrorResponse{})(w, req)
+			return
+		}
+		st := contract.DeploymentStatus{Settings: contract.Settings{StorageBudgetBytes: 100_000 + used}, Storage: &contract.StorageStatus{Kind: contract.StorageR2, UsedBytes: used},
+			Spaces: []contract.Space{{SpaceID: r.spaceID, TotalBytes: used}}}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(st)
+	})
+	r.router.Handle("POST /v1/blobs/missing", func(w http.ResponseWriter, req *http.Request) {
+		var ask contract.BlobsMissingRequest
+		if json.NewDecoder(req.Body).Decode(&ask) != nil || len(ask.SHA256s) != 1 || len(ask.SHA256s[0]) != 64 {
+			t.Errorf("asked for %+v", ask)
+		}
+		if gone {
+			addAnswer(500, contract.ErrorResponse{})(w, req)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(contract.BlobsMissingResponse{Missing: ask.SHA256s})
+	})
+	r.router.Handle("GET /v1/ns/{ns}/index", func(w http.ResponseWriter, req *http.Request) {
+		listed++
+		page := contract.IndexPage{Entries: []contract.Entry{{Path: "video", Kind: contract.EntryDir}}}
+		if next := "2"; req.URL.Query().Get("cursor") == "" {
+			page.NextCursor = &next
+		} else {
+			info, err := os.Stat(filepath.Join(work, "video", "b.txt"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			page.Entries = []contract.Entry{{Path: "video/b.txt", Kind: contract.EntryFile, Size: 90_000, MtimeMs: info.ModTime().UnixMilli()}}
+		}
+		if req.PathValue("ns") != r.spaceID {
+			t.Errorf("asked for %q", req.PathValue("ns"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	})
+	look := func() (c contract.RoomCheck) {
+		t.Helper()
+		before := listing(t, r.home)
+		code, out, errOut := r.run(t, "", "first-look", "--room", work)
+		if code != 0 || json.Unmarshal([]byte(out), &c) != nil {
+			t.Fatalf("exit %d, %q, %q", code, out, errOut)
+		}
+		if listing(t, r.home) != before {
+			t.Error("the look wrote something")
+		}
+		return c
+	}
+	if c := look(); c.Fits || c.Files != 3 || listed != 0 || len(c.Projects) != 2 || c.Projects[0].Path != "video" || len(c.Waiting) != 1 {
+		t.Errorf("more than the room: %+v, listed %d times", c, listed)
+	}
+	used = 90_000
+	if c := look(); !c.Fits || c.Files != 2 || listed != 2 {
+		t.Errorf("with a file at the hub: %+v, listed %d times", c, listed)
+	}
+	// The hub answers, and the bucket behind it does not: nobody knows what fits.
+	gone = true
+	if code, out, _ := r.run(t, "", "first-look", "--room", work); code != 1 || out != "" {
+		t.Errorf("without a bucket: exit %d, %q", code, out)
+	}
+	gone = false
+	if code, out, _ := r.run(t, "", "first-look", "--room", r.home); code != exitUsage || out != "" {
+		t.Errorf("a folder that is not linked: exit %d, %q", code, out)
+	}
+	if code, out, _ := r.run(t, "", "projects", "--keep-here", "video"); code != 0 {
+		t.Fatalf("exit %d, %q", code, out)
+	}
+	used = 0
+	if c := look(); !c.Fits || c.Files != 2 {
+		t.Errorf("without a project that stays here: %+v", c)
+	}
+	// `lunafold status` asks the same hub how full it is.
+	used = 30_000
+	e, _, _ := r.env("")
+	if h, _ := e.hubSays(t.Context()); h == nil || *h != (contract.HubUse{UsedBytes: 30_000, LimitBytes: 130_000}) {
+		t.Errorf("the hub's use: %+v", h)
+	}
+	silent = true
+	if h, _ := e.hubSays(t.Context()); h != nil {
+		t.Errorf("without an answer: %+v", h)
+	}
+}
+
+// trust.md §1: the hub stopped a computer with the same key as this one, and says so. This one keeps its place, and its status says
+// what to do; a word about any other machine is none about this one.
+func TestStatusSaysThatACopyWasStopped(t *testing.T) {
+	r := newRig(t, true)
+	w := signtest.New(t, contract.KindComputer)
+	signtest.CopyDir(t, config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir, w.M[0].Dir)
+	of := ""
+	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(contract.DeploymentStatus{Warnings: []contract.Warning{{Code: contract.WarnDuplicateInstance, Details: map[string]any{"deviceId": of}}}})
+	})
+	e, _, _ := r.env("")
+	for id, want := range map[string]string{w.M[0].ID: statustext.Copied(w.M[0].Disk.Name()), "dev_other": "", "": ""} {
+		of = id
+		if _, said := e.hubSays(t.Context()); said != want {
+			t.Errorf("a copy of %q: %q", id, said)
+		}
+	}
+	if !strings.Contains(statustext.Copied("Desk"), "`lunafold remove \"Desk\"`") {
+		t.Error("it does not say how the other one is stopped for good")
+	}
+}
+
+// config.md: doctor gives no "ok" on a computer that syncs nothing, whether the background program runs or not.
+func TestDoctorOnAComputerWithoutAPlace(t *testing.T) {
+	r := newRig(t, true)
+	w := signtest.New(t, contract.KindComputer)
+	state := config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir
+	machine := func() string {
+		_, out, _ := r.run(t, "", "doctor", "--json")
+		var res contract.DoctorResponse
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		for _, c := range res.Checks {
+			if c.ID == "machine" && !c.OK && c.Severity == "error" {
+				return c.Message
+			}
+		}
+		return ""
+	}
+	if said := machine(); !strings.Contains(said, "is on no list yet") {
+		t.Errorf("without its list: %q", said)
+	}
+	signtest.CopyDir(t, state, w.M[0].Dir)
+	if said := machine(); said != "" {
+		t.Errorf("with its place: %q", said)
+	}
+	if err := signing.Open(state).SetCopy(true); err != nil {
+		t.Fatal(err)
+	}
+	if said := machine(); !strings.HasPrefix(said, "Nothing syncs here: ") || !strings.Contains(said, w.M[0].Disk.Name()) {
+		t.Errorf("a stopped copy: %q", said)
 	}
 }

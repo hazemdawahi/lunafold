@@ -2,6 +2,9 @@ package store
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -216,9 +219,75 @@ func fileSecrets(dir string, spaces []string) []string {
 	}
 }
 
+// masking is the masker of a job: what is secret now, and what its record knows from when its command began.
+type masking struct {
+	masker
+	was *contract.JobMasked
+}
+
+func (m masking) mask(text string) string {
+	if was := secretThen(m.was, text); len(was) > 0 {
+		m.masker = longestFirst(append(was, m.masker...))
+	}
+	return m.masker.mask(text)
+}
+
+func longestFirst(m masker) masker {
+	slices.SortFunc(m, func(a, b string) int { return len(b) - len(a) })
+	return m
+}
+
+// secretThen are the pieces of a text that were secret when the command began. Few pieces of a length have the sum of a value.
+func secretThen(was *contract.JobMasked, text string) (found masker) {
+	if was == nil {
+		return nil
+	}
+	for _, v := range was.Values {
+		if v.Bytes < contract.JobMaskMinChars { // no value is so short: somebody else wrote it
+			continue
+		}
+		for sum, i := 0, 0; i < len(text); i++ {
+			sum += int(text[i])
+			from := i + 1 - v.Bytes
+			if from > 0 {
+				sum -= int(text[from-1])
+			}
+			if from >= 0 && sum == v.Sum && !slices.Contains(found, text[from:i+1]) && hmac.Equal(v.MAC, macOf(was.Key, text[from:i+1])) {
+				found = append(found, text[from:i+1])
+			}
+		}
+	}
+	return found
+}
+
+func macOf(key []byte, v string) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(v))
+	return h.Sum(nil)
+}
+
+// Remember is JobRecord.Masked for a command that begins now, nil without a secret: its environment files can say something else later, or
+// be gone with their project, and its output is there still. The values themselves are not written to the disk a second time.
+func (s *Store) Remember(j contract.Job) *contract.JobMasked {
+	m := s.masker(j).masker
+	if len(m) == 0 {
+		return nil
+	}
+	was := &contract.JobMasked{Key: make([]byte, sha256.Size)}
+	_, _ = rand.Read(was.Key)
+	for _, v := range m[:min(len(m), contract.JobRecordMaxBytes/256)] { // a record has an end
+		sum := 0
+		for _, b := range []byte(v) {
+			sum += int(b)
+		}
+		was.Values = append(was.Values, contract.JobMaskedValue{Bytes: len(v), Sum: sum, MAC: macOf(was.Key, v)})
+	}
+	return was
+}
+
 // masker is what is masked in the text of a job: the secrets of the folder it was started in and of the one that a
 // `cd <folder> &&` in front of its command names (jobs.md §3.1), as of a package in a repository, and the store's own.
-func (s *Store) masker(j contract.Job) masker {
+func (s *Store) masker(j contract.Job) masking {
 	secrets, spaces := s.o.fresh()
 	m := masker(fileSecrets(j.Cwd, spaces))
 	if to, _ := cutFolder(jobs.Words(j.Command)); to != "" {
@@ -233,8 +302,16 @@ func (s *Store) masker(j contract.Job) masker {
 			m = append(m, v)
 		}
 	}
-	slices.SortFunc(m, func(a, b string) int { return len(b) - len(a) })
-	return m
+	was := j.Masked
+	if was == nil && contract.IsJobID(j.JobID) { // a job of a list, which comes without it
+		if f, err := jobs.Open(s.jobs, j.JobID); err == nil {
+			if of, err := f.Look(); err == nil {
+				was = of.Masked
+			}
+			f.Close()
+		}
+	}
+	return masking{longestFirst(m), was}
 }
 
 // Within reports whether a folder is another one or below it. Names that lead to the same folder count as the same.
