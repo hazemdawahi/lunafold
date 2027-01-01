@@ -19,6 +19,7 @@ import {
   DEFAULT_SESSION_MODE,
   NEVER_REMOTE_SESSION_MODES,
   isNeverSynced,
+  type CopyNames,
   isProtected,
   PATH_RULES,
   capsFor,
@@ -476,6 +477,13 @@ describe("path rules", () => {
     [".kimi-code/mcp.json", false, false],
     [".kimi/skills/x/SKILL.md", false, false],
     [".lunafold/secrets/device-token", true, false],
+    ["home/.lunafold/state/trust/key", true, false],
+    [".lunafold/state/values/key", true, false],
+    [".lunafold/state/jobs.json", false, false],
+    ["lunafold-recovery-code.txt", true, false],
+    ["Downloads/lunafold-recovery-code (1).txt", true, false],
+    ["lunafold-recovery-code copy.txt", true, false],
+    ["docs/recovery-code.txt", false, false],
     [".lunafold/machine-setup.sh", false, false],
     ["dotfiles/.config/gh/hosts.yml", true, false],
     ["dotfiles/.config/gh/config.yml", false, false],
@@ -531,6 +539,17 @@ describe("path rules", () => {
     ["client_secrets.json", true, false],
     ["fixtures/client_secret_basic.json", false, false],
     ["fixtures/client_secret.example.json", false, false],
+    // The name of a branch or a tag is no name of a file (D-1209); every other name in a .git is.
+    [".git/refs/heads/kubeconfig-new", false, false],
+    ["proj/.git/logs/refs/heads/server.key", false, false],
+    ["proj/.git/refs/tags/secrets.json (1)", false, false],
+    ["proj/.git/refs/heads/id_rsa/refs/x", false, false],
+    [".git/modules/lib/refs/heads/.aws/x", false, true],
+    ["proj/.git/id_rsa", true, true],
+    ["proj/.git/hooks/refs/x", true, true],
+    ["proj/.git.pem/refs/x", true, false],
+    [".ssh/.git/refs/heads/main", true, false],
+    ["refs/heads/id_rsa", true, false],
     // A copy counts as the name it is a copy of (D-561).
     [".env (conflict from MacBook 2026-12-21 101010)", true, false],
     ["app/.env (conflict from MacBook 2026-12-21 101010 2).local", true, false],
@@ -568,6 +587,16 @@ describe("path rules", () => {
     expect(isProtected(path)).toBe(prot);
     // The same path in a case-insensitive space.
     expect(isNeverSyncedIn(path.toUpperCase(), true)).toBe(neverSynced);
+  });
+
+  it("knows the names that a file manager gives a copy in each language, and names that are no copy (examples/state/CopyNames.json)", () => {
+    const { cases } = readJson(join(examplesDir, "state", "CopyNames.json")) as CopyNames;
+    for (const { from, path, neverSynced } of cases) {
+      expect([from, path, isNeverSynced(path), isNeverSyncedIn(path.toUpperCase(), true)]).toEqual([from, path, neverSynced, neverSynced]);
+    }
+    const started = performance.now();
+    for (const word of [" copy 2", "副本2", " 副本 2", " - コピー (2)", "~"]) isNeverSynced(`x${word.repeat(250 / word.length)}y`);
+    expect(performance.now() - started, "no name takes for ever").toBeLessThan(1000);
   });
 
   it("a copy of a listed name is listed, whatever made the copy (D-561)", () => {

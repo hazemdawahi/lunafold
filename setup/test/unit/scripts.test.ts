@@ -31,6 +31,42 @@ const digestOf = (c: string): string => `sha256:${c.repeat(64)}`;
 const script = (name: string, args: string[]) =>
   spawnSync(process.execPath, [join(setupRoot, "scripts", name), ...args], { encoding: "utf8" });
 
+describe("the version of a build from source", () => {
+  it("is that of the newest release before the code; without one, or ahead of it, that of package.json", async () => {
+    const { sourceVersion } = (await import("../../scripts/source-version.mjs" as string)) as { sourceVersion: (root: string) => string };
+    const root = tempDir();
+    const version = (v: string) => put(join(root, "setup/package.json"), JSON.stringify({ version: v }));
+    version("0.1.0");
+    expect(sourceVersion(root)).toBe("0.1.0");
+    const git = (...args: string[]) => {
+      const { status, stderr } = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
+      if (status !== 0) throw new Error(stderr);
+    };
+    const commit = () => git("commit", "-q", "--allow-empty", "-m", "c");
+    git("init", "-q");
+    commit();
+    expect(sourceVersion(root)).toBe("0.1.0");
+    for (const tag of ["v0.1.3", "v0.4.0-rc.1", "v0.4.0-rc.2", "v0.4.0"]) {
+      git("tag", tag);
+      commit();
+      git("tag", `not-a-version-${tag}`);
+      expect(sourceVersion(root)).toBe(tag.slice(1));
+      commit();
+    }
+    // A tag of our form that is no version, and a tag that the code is ahead of.
+    version("0.4.0");
+    expect(sourceVersion(root)).toBe("0.4.0");
+    version("0.10.0");
+    expect(sourceVersion(root)).toBe("0.10.0");
+    git("tag", "v0.10.0-rc.1");
+    expect(sourceVersion(root)).toBe("0.10.0");
+    git("tag", "-d", "v0.10.0-rc.1");
+    version("0.1.0");
+    git("tag", "very-new");
+    expect(sourceVersion(root)).toBe("0.4.0");
+  });
+});
+
 describe("release.yml", () => {
   const yml = readFileSync(resolve(setupRoot, "../.github/workflows/release.yml"), "utf8");
 
@@ -156,6 +192,21 @@ describe("release.yml", () => {
     });
   });
 
+  it("the page of a test version shows the line that works without npm", () => {
+    const cwd = tempDir();
+    put(join(cwd, "bin", "gh"), '#!/bin/sh\nprintf "%s\\n" "$@" > gh.txt\n');
+    chmodSync(join(cwd, "bin", "gh"), 0o755);
+    const env = { PATH: `${join(cwd, "bin")}:${process.env.PATH}`, VERSION: "1.2.3-rc.1", TAG: "v1.2.3-rc.1", SIGNED: "true", REPOSITORY: "hazemdawahi/lunafold" };
+    const r = bash(step("release", "Create the release"), cwd, env);
+    expect(r.status, r.stderr).toBe(0);
+    const said = readFileSync(join(cwd, "gh.txt"), "utf8");
+    expect(said).toContain("\n--prerelease\n");
+    expect(said).toContain("`npm install -g --allow-remote=all https://github.com/hazemdawahi/lunafold/releases/download/v1.2.3-rc.1/lunafold-1.2.3-rc.1.tgz && npx lunafold`");
+    expect(said).not.toContain("npx lunafold@");
+    expect(said).toContain("`npm config set prefix ~/.npm-global`");
+    expect(said).toContain("A newer test version goes in with its own line, in the same way.");
+  });
+
   it("attaches the packed npm package to the GitHub Release", () => {
     const release = job("release");
     expect(release).toMatch(/- uses: actions\/download-artifact@[0-9a-f]{40} # \S+\n {8}with:\n {10}name: npm-package\n {10}path: dist\n/);
@@ -234,6 +285,8 @@ describe("release.yml", () => {
     const made = ["package.json", "release-digests.json", "README.md", "LICENSE"];
     for (const f of required.map((p) => p.slice("package/".length)).filter((f) => !made.includes(f))) put(join(dir, f), "x\n");
     put(join(runnerTemp, "release", "release-digests.json"), "{}\n");
+    // The step's last line is the check of the whole release, which wants real programs: here it only says what it was given.
+    put(join(root, "tools", "release", "check.mjs"), 'import { readdirSync } from "node:fs";\nconsole.log(`checked ${readdirSync(process.argv[2]).sort()}`);\n');
     const { version } = JSON.parse(readFileSync(join(setupRoot, "package.json"), "utf8")) as { version: string };
     const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", (step?.[1] ?? "").replace(/^ {10}/gm, "")], {
       cwd: dir,
@@ -241,6 +294,7 @@ describe("release.yml", () => {
       env: { ...process.env, VERSION: version, RUNNER_TEMP: runnerTemp, npm_config_cache: tempDir(), npm_config_update_notifier: "false", npm_config_loglevel: "error" },
     });
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    expect(r.stdout).toContain(`\nchecked lunafold-${version}.tgz,release-digests.json\n`);
     const tarball = join(runnerTemp, "pack", `lunafold-${version}.tgz`);
     const packed = (...args: string[]) => spawnSync("tar", [args[0] ?? "", tarball, ...args.slice(1)], { encoding: "utf8" }).stdout;
     for (const f of ["README.md", "LICENSE"]) expect(packed("-xOzf", `package/${f}`)).toBe(readFileSync(join(root, f), "utf8"));
