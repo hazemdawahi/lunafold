@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // machineRow is one machine of `lunafold machines --json` (files-api.md §12, D-613).
@@ -31,6 +33,11 @@ type machineRow struct {
 	Hardware      *contract.Hardware  `json:"hardware,omitempty"`
 	DiskFreeBytes *int64              `json:"diskFreeBytes,omitempty"`
 	GPU           *contract.GPUReport `json:"gpu,omitempty"`
+	// Why a server does not have the whole folder (whole-folder.md §2, §3).
+	WaitsForYes *contract.WaitsForYes `json:"waitsForYes,omitempty"`
+	NoRoom      *contract.NoRoom      `json:"noRoom,omitempty"`
+
+	version string // of its Lunafold, as the hub has it
 }
 
 // machineWords are the web app's words for a state.
@@ -55,6 +62,9 @@ type (
 		Devices  []machineDevice `json:"devices"`
 		Machine  machinePower    `json:"machine"`
 		Machines []machinePower  `json:"machines"`
+		// What the servers have to say (servers_say.go).
+		Warnings eachOf[contract.Warning]           `json:"warnings"`
+		Guards   eachOf[contract.GuardConfirmation] `json:"guards"`
 	}
 	machinePower struct {
 		Provider string                `json:"provider"`
@@ -62,17 +72,23 @@ type (
 		DeviceID *string               `json:"deviceId"`
 	}
 	machineDevice struct {
-		DeviceID      string              `json:"deviceId"`
-		Kind          contract.DeviceKind `json:"kind"`
-		Name          string              `json:"name"`
-		Primary       bool                `json:"primary"`
-		CreatedAt     int64               `json:"createdAt"`
-		LastSeenAt    *int64              `json:"lastSeenAt"`
-		Presence      contract.Presence   `json:"presence"`
-		RevokedAt     *int64              `json:"revokedAt"`
-		Hardware      *contract.Hardware  `json:"hardware"`
-		DiskFreeBytes *int64              `json:"diskFreeBytes"`
-		GPU           *contract.GPUReport `json:"gpu"`
+		DeviceID      string                `json:"deviceId"`
+		Kind          contract.DeviceKind   `json:"kind"`
+		Name          string                `json:"name"`
+		Primary       bool                  `json:"primary"`
+		AppVersion    string                `json:"appVersion"`
+		CreatedAt     int64                 `json:"createdAt"`
+		LastSeenAt    *int64                `json:"lastSeenAt"`
+		Presence      contract.Presence     `json:"presence"`
+		RevokedAt     *int64                `json:"revokedAt"`
+		Hardware      *contract.Hardware    `json:"hardware"`
+		DiskFreeBytes *int64                `json:"diskFreeBytes"`
+		GPU           *contract.GPUReport   `json:"gpu"`
+		WaitsForYes   *contract.WaitsForYes `json:"waitsForYes"`
+		FileSync      struct {
+			NoRoom       *contract.NoRoom `json:"noRoom"`
+			ProblemCount int64            `json:"problemCount"`
+		} `json:"fileSync"`
 	}
 	machineSessions struct {
 		Sessions []struct {
@@ -84,6 +100,24 @@ type (
 		NextCursor *string `json:"nextCursor"`
 	}
 )
+
+// eachOf is a list of which an entry that this version cannot read is left out, and costs the others nothing.
+type eachOf[T any] []T
+
+func (l *eachOf[T]) UnmarshalJSON(raw []byte) error {
+	var all []json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil // no list: it says nothing
+	}
+	*l = nil
+	for _, one := range all {
+		var v T
+		if json.Unmarshal(one, &v) == nil {
+			*l = append(*l, v)
+		}
+	}
+	return nil
+}
 
 // runMachines is `lunafold machines [--json]`: every computer and every server, what each is made of and how many
 // sessions work there, read with the laptop's device token.
@@ -108,18 +142,63 @@ func runMachines(ctx context.Context, e *Env, args []string) error {
 	if _, err := api.Do(rctx, routerapi.Request{Method: http.MethodGet, Path: "/v1/status", Retry: true}, &status); err != nil {
 		return err
 	}
-	working, err := workingSessions(rctx, api)
-	if err != nil {
-		return err
+	var working map[string]int
+	if e.sleeping().Awake(contract.FeatureAgentState) { // else the router knows no session, and refuses the question
+		if working, err = workingSessions(rctx, api); err != nil {
+			return err
+		}
 	}
-	rows := machineRows(status, working, cfg.DeviceID)
+	book := newCaller(e).book
+	rows := onTheList(machineRows(status, working, cfg.DeviceID), book.List())
 	if _, ok := f["json"]; ok {
 		return e.printJSON(struct {
 			Machines []machineRow `json:"machines"`
 		}{rows})
 	}
 	e.printf("%s", machinesTable(rows, terminalColumns(e.Stdout)))
+	for _, r := range rows {
+		if line := r.waits(); line != "" {
+			e.printf("%s\n", line)
+		}
+		for _, line := range status.says(r, book.List()) {
+			e.printf("%s\n", line)
+		}
+	}
+	for _, line := range olderVersions(rows, e.Version) {
+		e.printf("%s\n", line)
+	}
+	for _, line := range unheard(rctx, api, book) {
+		e.printf("%s\n", line)
+	}
 	return nil
+}
+
+// waits is why this server does not have the whole folder, "" for every other machine.
+func (r machineRow) waits() string { return statustext.Server(r.Name, r.WaitsForYes, r.NoRoom) }
+
+// onTheList are the machines that the signed list names, by the names that it has for them (trust.md §3): the hub can add one or
+// call one something else, and an agent reads this table. A computer without a list has only the hub's word.
+func onTheList(rows []machineRow, list contract.MachineList) []machineRow {
+	if len(list.Machines) == 0 {
+		return rows
+	}
+	out := make([]machineRow, 0, len(rows))
+	for _, r := range rows {
+		if i := slices.IndexFunc(list.Machines, func(m contract.Machine) bool { return m.ID == r.DeviceID }); i >= 0 {
+			r.Name = contract.HardwareText(list.Machines[i].Name)
+			out = append(out, r)
+		}
+	}
+	for _, m := range list.Machines { // the hub cannot leave one out
+		if !slices.ContainsFunc(out, func(r machineRow) bool { return r.DeviceID == m.ID }) {
+			kind := contract.DeviceLaptop
+			if m.Kind == contract.KindServer {
+				kind = contract.DeviceMachine
+			}
+			out = append(out, machineRow{DeviceID: m.ID, Name: contract.HardwareText(m.Name), Kind: kind, State: "offline"})
+		}
+	}
+	return out
 }
 
 // workingSessions is how many sessions work on each device: one that moves when its reply ends (modes.md §4.1) still does.
@@ -186,7 +265,8 @@ func machineRows(status machinesStatus, working map[string]int, self string) []m
 			state = "offline"
 		}
 		rows = append(rows, machineRow{DeviceID: d.DeviceID, Name: contract.HardwareText(d.Name), Kind: d.Kind, State: state,
-			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes, GPU: contract.TakeGPU(d.GPU)})
+			ThisComputer: d.DeviceID == self, Sessions: working[d.DeviceID], Hardware: cleanHardware(d.Hardware), DiskFreeBytes: d.DiskFreeBytes, GPU: contract.TakeGPU(d.GPU),
+			WaitsForYes: d.WaitsForYes, NoRoom: d.FileSync.NoRoom, version: d.AppVersion})
 	}
 	return rows
 }

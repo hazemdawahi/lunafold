@@ -2,8 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseJoinArgs } from "../../src/join/args.ts";
 import { joinRun } from "../../src/join/run.ts";
-import { ApiError } from "../../src/errors.ts";
-import { JoinWorld, LINE } from "../join/world.ts";
+import { JoinWorld } from "../join/world.ts";
 import { inside, onPc, onWindowsHere, PC_BIN, WindowsPc } from "../helpers/windows-pc.ts";
 
 vi.mock("node:path", () => import("./paths.ts"));
@@ -30,24 +29,13 @@ function newPc() {
 }
 
 describe("a PC that joins", () => {
-  it("says to update the computer that made the hub, when the hub knows no Windows", async () => {
+  it("tells the program what it is, and a no leaves nothing outside Lunafold's own folder", async () => {
     const { pc, w, join } = newPc();
     const outside = pc.outsideFiles();
-    w.hub1.before = (call) => {
-      if (call.startsWith("POST /v1/join-requests")) throw new ApiError("router", 422, "invalid_request", "Router: os", false, undefined, { field: "os" });
-    };
-    expect(await stop(join(LINE))).toMatchObject({
-      code: "hub_too_old",
-      message: "Your hub is an older version and cannot take a computer with Windows yet.",
-      hint: expect.stringMatching(/^update it on .+: `npx\u00a0lunafold init`\nThen run this again\.$/),
-    });
+    w.hub1.answers = ["no"];
+    expect(await stop(join("my-workspace"))).toMatchObject({ code: "no", message: "MacBook-Pro said no. Nothing was changed." });
+    expect(w.hub1.asked).toMatchObject([{ name: "DESKTOP-7Q2", os: "windows" }]);
     expect(pc.outsideFiles()).toEqual(outside);
     expect(w.fs.files.has(inside(`${PC_BIN}\\lunafold.exe`))).toBe(false);
-  });
-
-  it("names the command of the other computer, and not its own, when nobody has confirmed the hub", async () => {
-    const { w, join } = newPc();
-    w.hub1.passkeys = false;
-    expect(await stop(join(LINE))).toMatchObject({ code: "no_passkey", hint: "run `npx\u00a0lunafold` again on the computer that made it. It goes on from there." });
   });
 });

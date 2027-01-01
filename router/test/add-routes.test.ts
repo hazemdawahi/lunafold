@@ -11,7 +11,7 @@ import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { base64url, randomBytes, sha256Hex } from "../src/lib/crypto.ts";
-import { bootstrap, call, device, fails, ok, registers, runOn, stepUp, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
+import { bootstrap, call, device, fails, ok, registers, runOn, stepUp, webLogin, yes, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { joinComputer, NewComputer, openDoor, sayYes } from "./helpers/join.ts";
 import { asRelease, HUB, setVars } from "./helpers/release-hub.ts";
 import { addPasskey } from "./helpers/second-passkey.ts";
@@ -21,7 +21,7 @@ const QUIET = DEFAULTS.addQuietMs;
 const INFO = { appVersion: "0.2.0", os: "linux", arch: "amd64" };
 const LINE = { kind: "machine", for: "new", via: "line" };
 const OLD = { kind: "machine", name: "box" };
-const ssh = (name: string) => ({ kind: "machine", for: "new", via: "ssh", name, address: `root@${name}` });
+const ssh = (name: string) => ({ kind: "machine", for: "new", via: "ssh", name, address: `root@${name}`, wholeFolder: true });
 const newClaim = () => base64url(randomBytes(32));
 
 // Ahead of the real time, so that no alarm comes by itself.
@@ -83,6 +83,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  yes.given = true;
   await stepUp(web);
   for (const d of await servers()) await ok(remove(d.deviceId, page), 204);
   for (const a of (await status()).adds ?? []) await ok(call("DELETE", `/v1/adds/${a.addId}`, page), 204);
@@ -526,6 +527,7 @@ describe("an older or a failing hub", () => {
   });
 
   it("does all of a request or nothing when the database refuses a write", async () => {
+    yes.given = false; // the store has only what the requests write
     const dump = () =>
       withApp((app) =>
         ["device", "cred", "code", "adds", "push_ring", "outbox"].map((t) => `${t}: ${JSON.stringify(app.db.all(`SELECT * FROM ${t}`))}`).join("\n"),
@@ -564,6 +566,7 @@ describe("an older or a failing hub", () => {
     const first = await ok(await worn("the token", () => enroll(line.code, claim)), 201);
     const his = await ok(code(admin, OLD), 201);
     const again = await ok(await worn("an admin's code", () => enroll(his.code)), 201);
+    await ok(call("POST", `/v1/devices/${again.device.deviceId}/whole-folder`, admin), 204);
     expect([again.device.deviceId, await works(again.token)]).toEqual([first.device.deviceId, true]);
     await ok(await worn("a removal", () => remove(first.device.deviceId)), 204);
     // A computer goes with its codes, or stays with them.
