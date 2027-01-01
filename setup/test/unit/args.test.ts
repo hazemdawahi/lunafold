@@ -17,6 +17,7 @@ describe("command line", () => {
       verbose: false,
       adapter: false,
       modifyPath: true,
+      sendWhatFits: false,
       ownOneLiner: false,
       purge: false,
     });
@@ -24,6 +25,12 @@ describe("command line", () => {
     expect(parseOptions(["uninstall", "--purge"])).toMatchObject({ command: "uninstall", purge: true });
   });
 
+  it("--send-what-fits: with a run that links a folder", () => {
+    expect(parseOptions([]).sendWhatFits).toBe(false);
+    expect(parseOptions(["--send-what-fits"])).toEqual({ ...parseOptions([]), sendWhatFits: true });
+    for (const wrong of [["init", "--adapter", "--send-what-fits"], ["uninstall", "--send-what-fits"]]) expect(() => parseOptions(wrong), wrong.join(" ")).toThrow();
+    expect(usage(false)).toContain("--send-what-fits");
+  });
   it("--keep-here: once for each project, with init alone", () => {
     expect(parseOptions(["--keep-here", "personal", "--keep-here", "shop/site"])).toEqual({ ...parseOptions([]), keepHere: ["personal", "shop/site"] });
     for (const wrong of [["--keep-here", " "], ["--keep-here"], ["--recover", "--keep-here", "a"], ["init", "--adapter", "--keep-here", "a"], ["uninstall", "--keep-here", "a"]]) {
@@ -64,6 +71,7 @@ describe("command line", () => {
       verbose: false,
       adapter: false,
       modifyPath: true,
+      sendWhatFits: false,
       ownOneLiner: false,
       purge: false,
       folder: "/Users/o/notes",
@@ -89,7 +97,7 @@ describe("command line", () => {
   });
 
   it("the help names add and join only when this version has them", () => {
-    expect(usage(true).includes("npx lunafold add")).toBe(HAS.add);
+    expect(usage(true).includes("npx lunafold [add] <user@server>")).toBe(HAS.add);
     expect(usage(true).includes("npx lunafold join")).toBe(HAS.join);
     expect(usage(true).split("\n").filter((line) => line.length > 80)).toEqual([]);
   });
