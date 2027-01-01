@@ -48,6 +48,7 @@ var registry = map[string]func() any{
 	"state/EncVectors":         ctor[EncVectors](),
 	"state/PathRules":          ctor[PathRules](),
 	"state/WithinCases":        ctor[WithinCases](),
+	"state/CopyNames":          ctor[CopyNames](),
 
 	"machine/ProviderStatus":             ctor[ProviderStatus](),
 	"machine/SizeOption":                 ctor[SizeOption](),
@@ -134,6 +135,8 @@ var registry = map[string]func() any{
 	"config/FlushRequest":             ctor[FlushRequest](),
 	"config/FlushResponse":            ctor[FlushResponse](),
 	"config/AppliedResponse":          ctor[AppliedResponse](),
+	"config/SyncResultsRequest":       ctor[SyncResultsRequest](),
+	"config/SyncResultsResponse":      ctor[SyncResultsResponse](),
 	"config/SpaceScopeRequest":        ctor[SpaceScopeRequest](),
 	"config/SyncPauseRequest":         ctor[SyncPauseRequest](),
 	"config/GuardRejectRequest":       ctor[GuardRejectRequest](),
@@ -141,6 +144,7 @@ var registry = map[string]func() any{
 	"config/LocalSessionsResponse":    ctor[LocalSessionsResponse](),
 	"config/FirstLook":                ctor[FirstLook](),
 	"config/FolderSize":               ctor[FolderSize](),
+	"config/RoomCheck":                ctor[RoomCheck](),
 	"config/FolderProjects":           ctor[FolderProjects](),
 	"config/LocalProjects":            ctor[LocalProjects](),
 	"config/LocalProjectRequest":      ctor[LocalProjectRequest](),
@@ -183,6 +187,9 @@ var registry = map[string]func() any{
 	"stream/GuardResolvedMsg":              ctor[GuardResolvedMsg](),
 	"stream/LockChangedMsg":                ctor[LockChangedMsg](),
 	"stream/ValuesChangedMsg":              ctor[ValuesChangedMsg](),
+	"stream/TrustChangedMsg":               ctor[TrustChangedMsg](),
+	"stream/StateCompareMsg":               ctor[StateCompareMsg](),
+	"stream/JoinsChangedMsg":               ctor[JoinsChangedMsg](),
 	"stream/MachinePlansMsg":               ctor[MachinePlansMsg](),
 	"stream/MachinePowerMsg":               ctor[MachinePowerMsg](),
 	"stream/MachinePowerResultMsg":         ctor[MachinePowerResultMsg](),
@@ -362,6 +369,8 @@ var registry = map[string]func() any{
 	"values/PutValuesFileResponse":    ctor[PutValuesFileResponse](),
 	"values/MyValuesResponse":         ctor[MyValuesResponse](),
 	"values/MyValuesCopy":             ctor[MyValuesCopy](),
+	"values/ValuesText":               ctor[ValuesText](),
+	"values/RecoveryCopies":           ctor[RecoveryCopies](),
 	"values/ValuesYesOptionsRequest":  ctor[ValuesYesOptionsRequest](),
 	"values/ValuesYesOptionsResponse": ctor[ValuesYesOptionsResponse](),
 	"values/ValuesYes":                ctor[ValuesYes](),
@@ -374,6 +383,29 @@ var registry = map[string]func() any{
 	"values/OwnerCopiesResponse":      ctor[OwnerCopiesResponse](),
 	"values/PutOwnerCopiesRequest":    ctor[PutOwnerCopiesRequest](),
 	"values/SealVectors":              ctor[SealVectors](),
+
+	"trust/Signed":            ctor[Signed](),
+	"trust/ChangeSigned":      ctor[ChangeSigned](),
+	"trust/HeldDeletesText":   ctor[HeldDeletesText](),
+	"trust/HereText":          ctor[HereText](),
+	"trust/CompareRequest":    ctor[CompareRequest](),
+	"trust/CompareAnswer":     ctor[CompareAnswer](),
+	"trust/MachineList":       ctor[MachineList](),
+	"trust/TokenText":         ctor[TokenText](),
+	"trust/TokenAnswer":       ctor[TokenAnswer](),
+	"trust/ListsAnswer":       ctor[ListsAnswer](),
+	"trust/JoinAsk":           ctor[JoinAsk](),
+	"trust/JoinView":          ctor[JoinView](),
+	"trust/JoinCommit":        ctor[JoinCommit](),
+	"trust/JoinAnswer":        ctor[JoinAnswer](),
+	"trust/JoinOpen":          ctor[JoinOpen](),
+	"trust/JoinReady":         ctor[JoinReady](),
+	"trust/JoinNo":            ctor[JoinNo](),
+	"trust/JoinReadyText":     ctor[JoinReadyText](),
+	"trust/RunnerKeys":        ctor[RunnerKeys](),
+	"trust/RunnerTrust":       ctor[RunnerTrust](),
+	"trust/RunnerTrustAnswer": ctor[RunnerTrustAnswer](),
+	"trust/SignedVectors":     ctor[SignedVectors](),
 }
 
 // eventDataDefs are the per-type event data defs (checked through DecodeData, not as roots).
@@ -821,6 +853,10 @@ func (c *checker) value(path string, t reflect.Type, nodes []node) {
 	case reflect.Float64:
 		want("number", "integer")
 	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 { // bytes, which go as base64
+			want("string")
+			return
+		}
 		want("array")
 		c.value(path+"[]", t.Elem(), c.s.sub(nodes, "items"))
 	case reflect.Map:
@@ -837,6 +873,22 @@ func (c *checker) value(path string, t reflect.Type, nodes []node) {
 	default:
 		c.errorf("%s: unexpected Go kind %s", path, t.Kind())
 	}
+}
+
+// startsAtOne says whether the schema of an integer allows nothing below 1.
+func (s schemaSet) startsAtOne(nodes []node) bool {
+	for _, n := range nodes {
+		m, _ := n.v.(map[string]any)
+		if least, ok := m["minimum"].(float64); ok && least >= 1 {
+			return true
+		}
+		if r, ok := m["$ref"].(string); ok {
+			if target, ok := s.ref(n.file, r); ok && s.startsAtOne([]node{target}) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *checker) object(path string, t reflect.Type, nodes []node) {
@@ -861,7 +913,9 @@ func (c *checker) object(path string, t reflect.Type, nodes []node) {
 			c.errorf("%s: Go field %q (%s) not in schema", path, f.name, t)
 			continue
 		}
-		c.field(path+"."+f.name, f, schemaNodes, required[f.name])
+		// The head of a signed text is one Go type: its chain is absent in a list and required in a change.
+		shared := t == reflect.TypeFor[ChangeSigned]() && f.name == "chain"
+		c.field(path+"."+f.name, f, schemaNodes, required[f.name] && !shared)
 	}
 	for k := range props {
 		if !goNames[k] {
@@ -892,6 +946,10 @@ func (c *checker) field(path string, f goField, nodes []node, required bool) {
 		c.errorf("%s: optional but not omitted when empty", path)
 	case !required && !nullable && !nilable:
 		ok := t.Kind() == reflect.String && strings.Contains(f.omit, "omitempty")
+		if t.Kind() == reflect.Int64 && strings.Contains(f.omit, "omitempty") {
+			// 0 is no value of a field that starts at 1, so it says that the field is absent.
+			ok = c.s.startsAtOne(nodes)
+		}
 		if t.Kind() == reflect.Bool {
 			for _, n := range nodes {
 				if m, isMap := n.v.(map[string]any); isMap && m["const"] == true {
