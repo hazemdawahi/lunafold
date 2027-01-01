@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: echo H4sICDr8NmsCA3BhZ2Utc2l6ZXMuc2gAhVRdb6MwEHznV6yiqIAKBtK", "os": "ubuntu-24.04", "run": "echo H4sICDr8NmsCA3BhZ2Utc2l6ZXMuc2gAhVRdb6MwEHznV6yiqIAKBtKmOqWllSr16e6huo+ntqocvAluwOZsU9pTfvzZ0ITk7qSzoiTeHc/Omlk0GjhFbyUVcOACMpjBGZzDHC4ugUmo6Qahw2W8bHnF4BoSUzdJtyTmzcDs+iSDkxNYKqSbS1grbCD+CRPR1IBKSTU5gm+3O6Su0EKzuSsh0MOilDDJ87HQZMdG72Dy+Xa7uYX1L95sGyWXFdbbnn0rX/HPEmAoryCezb2CgZKtQZVYVk9IhsCwlknPT+oXDXFclFhsdk2xsalLGCS5AzB0Pr2xmgby+SH+gLln+ydzccBc5NMb+03NYW68AlMiVGisbg3UNiBYH8IaGNXlxGP5NKhsBQaMaxP3CmfXCcPXRLRV5S55SBOS2I/mBhMHCnc9TdnEa95NKcUZxP0Wrq78e9/jdSOVAf2uI6l7RygpTfQcCVqjduaQmnS02gQWQqhavz5kT+HCA7scWjhIjx1ibvEVCGlAEBRMd9yUQeCTF+1HPil0/1OauvLDcAGFFIaLFvdnTS4bFIEt2lBTkhfJRdArEmGEopCMi3Xut2YVf/Kj3hA6961pKlqgHxLrNBaEo5I8tb5DFHm6jznVNVUbJzzwH9tZmp1bTY8f/8Kxj4HBkBUXLHBHwqNUV/IKgV/nKVD7wFyZq2x2fNytRnFhAhH51PgRj/yFH1nBKjAPNX0L0ojH2UUaLvhplqZPYTgIPs2zv4iOtEQWH3r3o4eWSnbaGmjikcTZ87mWrK1QJ2TJRWIv6L1TfF0a27c21Jomjt2zsWZqNBSlkjVvazeMG252Hm66ceS3uzE7O8z9r5hBbdxkSLHi62FixiwZwsTofUFzMDRNPzS72T4EfHT99e7bjy/fYRi7aRHt7wCmjR3cBxuDHFJ4cu8ru2uGnfcb+u1NPAAFAAA= | base64 -d | gunzip > /tmp/r.sh; bash /tmp/r.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
