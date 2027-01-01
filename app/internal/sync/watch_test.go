@@ -118,6 +118,58 @@ func TestInotifyAFolderMovesWhileItIsLookedAt(t *testing.T) {
 	}
 }
 
+// A directory that moved is told so last of all, after the folder that it came to. When it has its new watch by then, that one hears of the
+// move, and fsnotify drops it as a watch whose folder went away. A word about a folder that was at this place before comes late in the same way.
+func TestInotifyALateWordTakesNoWatchAway(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("inotify")
+	}
+	for _, op := range []fsnotify.Op{fsnotify.Rename, fsnotify.Remove} {
+		t.Run(op.String(), func(t *testing.T) {
+			root := t.TempDir()
+			a, x := filepath.Join(root, "n", "a"), filepath.Join(root, "n", "a", "x")
+			if err := os.MkdirAll(x, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			told := make(chan []string, 64)
+			w, err := startFsnotify(root, nil, func(rel []string, _ bool) { told <- rel })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { w.Close() })
+			fw := w.(*fsnotifyWatcher)
+			isTold := func(name string) {
+				t.Helper()
+				for end := time.After(5 * time.Second); ; {
+					select {
+					case rel := <-told:
+						if slices.Contains(rel, name) {
+							return
+						}
+					case <-end:
+						t.Fatalf("nobody was told of %s; watched are %q", name, fw.w.WatchList())
+					}
+				}
+			}
+			hears := func(name string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(root, name), []byte("text"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				isTold(name)
+			}
+			hears("n/a/x/before")
+			if op == fsnotify.Rename {
+				_ = fw.w.Remove(a) // as fsnotify does before it says so
+			}
+			fw.w.Events <- fsnotify.Event{Name: a, Op: op}
+			isTold("n/a") // what came while it had no watch is found by the look at the folder that this begins
+			hears("n/a/after")
+			hears("n/a/x/after")
+		})
+	}
+}
+
 // inotify has a watch for every folder of the space and for no other, whatever was made, moved and deleted in it.
 func TestInotifyWatchesWhatIsThere(t *testing.T) {
 	if runtime.GOOS != "linux" {

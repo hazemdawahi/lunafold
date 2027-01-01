@@ -3,6 +3,7 @@
 import type { AgentKind, MachineStatus, PausedReason } from "../contract.ts";
 import { relativeTime } from "../lib/format.ts";
 import { FIRST_AGENT } from "./agents.ts";
+import { app } from "./app.ts";
 import { type At, type Words, pausedWords } from "./words.ts";
 
 /** Reasons whose help holds for a new session too. The others say to retry, which only a session has. */
@@ -25,7 +26,7 @@ export function startingWords(s: Pick<MachineStatus, "retry" | "settingUp"> | nu
 
 /** Why a server cannot be used yet, and the one command that helps. Setting it up again signs everything else out. */
 export function notSetUpWords(provider: string): Words {
-  const cost = "Every other machine, browser and app password is then signed out.";
+  const cost = `Every other machine${app.get().status?.awake?.includes("file_apps") ? ", browser and app password" : " and browser"} is then signed out.`;
   switch (provider) {
     case "none":
       return { line: "No server is set up. Sessions wait while your computer sleeps." };
