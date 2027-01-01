@@ -1,5 +1,5 @@
 import { onBothSides, test } from "./fixtures.ts";
-import { fallsBehindAndCatchesUp, filesOfTheProject, filesOnlyThere, onlyWhatDoesNotPass, theLineHasItsPlace } from "./sync-cases.ts";
+import { fallsBehindAndCatchesUp, filesOfTheProject, filesOnlyThere, onlyWhatDoesNotPass, serverWithoutTheFolder, theLineHasItsPlace } from "./sync-cases.ts";
 
 // How far a machine's files are, beside the sidebar at 1440x900.
 
@@ -27,4 +27,8 @@ onBothSides(() => {
 
 test("laptop: the sentence has its place before the hub has said it", async ({ page, mock }) => {
   await theLineHasItsPlace(page, mock);
+});
+
+test("laptop: a server without the folder says why, and what to type", async ({ page, mock }) => {
+  await serverWithoutTheFolder(page, mock);
 });
