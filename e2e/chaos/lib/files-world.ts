@@ -7,19 +7,23 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rea
 import { dirname, join, relative } from "node:path";
 import { DEFAULTS } from "../../../contracts/ts/src/index.ts";
 import { runOnce, type Laptop, type Runner } from "../../src/instances.ts";
+import { chunksOfBytes, chunkSize, contentIdOfChunks, crc32Hex, type Chunk } from "../../src/content.ts";
 import { idempotencyKey, type JsonResponse } from "../../src/http.ts";
 import type { Entry, Phone } from "../../src/phone.ts";
-import { sessionsOn } from "../../src/position.ts";
+import { isAwake, sessionsOn } from "../../src/position.ts";
 import type { ManagedProcess } from "../../src/proc.ts";
 import type { LocalProviderServer } from "../../src/provider-server.ts";
 import { localTree, sha256, treeString } from "../../src/scenario.ts";
 import { MACHINE_NAME, type Stack } from "../../src/stack.ts";
 import { waitFor } from "../../src/wait.ts";
 
+export { chunksOfBytes, chunkSize, contentIdOfChunks, crc32Hex, type Chunk };
+
 export const SYNC_MS = 90_000;
 
-/** What the second computer calls itself (`sides`). */
+/** What the second computer calls itself (`sides`), and the third one (`third`). */
 const OTHER_NAME = "e2e-laptop-2";
+const THIRD_NAME = "e2e-laptop-3";
 
 /** A side beside the laptop. */
 export interface Side {
@@ -61,7 +65,7 @@ export interface World {
 export function world(s: Stack): World {
   const { laptop, runner, provider } = s;
   if (laptop === null || runner === null || provider === null) throw new Error("the stack has no devices");
-  const second = s.moreLaptops[0];
+  const second = s.moreLaptops.find((l) => l.o.deviceName !== THIRD_NAME);
   const w: Omit<World, "other" | "server"> = {
     s,
     phone: s.phone,
@@ -128,11 +132,41 @@ export async function sides(s: Stack): Promise<World> {
 }
 
 /**
- * The owner types `command` for the server (`lunafold run`, contracts/jobs.md §14) in `folder` of the laptop's linked
- * folder; returns what it said once the command began there.
+ * One more computer of the owner, which writes while the two sides cannot sync. Only a machine of the signed list changes a
+ * file: no page, no phone and no file app (contracts/trust.md §3.6).
  */
-export async function runOnServer(w: Pick<World, "laptop" | "laptopRoot">, folder: string, command: string, timeoutMs = 120_000): Promise<string> {
-  const r = await runOnce(w.laptop.o.binaries.lunafold, ["run", MACHINE_NAME, "--", command], w.laptop.env(), "", local(w.laptopRoot, folder), timeoutMs);
+export async function third(s: Stack): Promise<Side> {
+  const l = s.moreLaptops.find((x) => x.o.deviceName === THIRD_NAME) ?? (await s.addLaptop(THIRD_NAME, { routerUrl: s.router.url }));
+  return computer(l);
+}
+
+/** `side` saves `data` under `path`, or deletes it (null), on top of the version that the hub has; returns once the hub has it. */
+export async function saves(w: AtHub, side: Side, path: string, data: string | Buffer | null): Promise<void> {
+  await holdsWhatTheHubHas(w, side, path);
+  if (data === null) removeAt(side.root, path);
+  else writeAt(side.root, path, data);
+  const id = data === null ? undefined : contentIdOfChunks(chunksOfBytes(Buffer.from(data)));
+  await waitFor(`${path} of ${side.name} is at the hub`, async (seen) => ((seen.value = (await entryAt(w, path))?.contentId ?? undefined) === id ? true : undefined), { timeoutMs: SYNC_MS });
+}
+
+/** Whoever goes on from the hub's version has it first. */
+export async function holdsWhatTheHubHas(w: AtHub, side: Side, path: string): Promise<void> {
+  const id = (await entryAt(w, path))?.contentId;
+  await waitFor(`${side.name} has the hub's ${path}`, () => {
+    const here = readAt(side.root, path);
+    return id === undefined || (here !== null && contentIdOfChunks(chunksOfBytes(here)) === id) ? true : undefined;
+  }, { timeoutMs: SYNC_MS });
+}
+
+/** What the hub alone is asked about. */
+export type AtHub = Pick<World, "phone" | "ns">;
+
+/**
+ * The owner types `command` for the server (`lunafold run`, contracts/jobs.md §14) in `folder` of the laptop's linked
+ * folder, with these options; returns what it said once the command began there.
+ */
+export async function runOnServer(w: Pick<World, "laptop" | "laptopRoot">, folder: string, command: string, options: string[] = [], timeoutMs = 120_000): Promise<string> {
+  const r = await runOnce(w.laptop.o.binaries.lunafold, ["run", ...options, MACHINE_NAME, "--", command], w.laptop.env(), "", local(w.laptopRoot, folder), timeoutMs);
   if (r.code !== 0) throw new Error(`lunafold run ended with ${r.code}: ${r.stdout}${r.stderr}`);
   return r.stdout;
 }
@@ -171,31 +205,6 @@ export function bytesOf(seed: string, size: number): Buffer {
   const out = Buffer.allocUnsafe(size);
   for (let off = 0; off < size; off += zeros.length) keystream.update(zeros.subarray(0, Math.min(zeros.length, size - off))).copy(out, off);
   return out;
-}
-
-// ---- Content ids (state.md §2.3: one chunk up to singleChunkMaxBytes, else fixed workerChunkBytes chunks) ----
-
-export interface Chunk {
-  sha256: string;
-  size: number;
-}
-
-export function chunkSize(size: number): number {
-  return size <= DEFAULTS.singleChunkMaxBytes ? Math.max(size, 1) : DEFAULTS.workerChunkBytes;
-}
-
-export function chunksOfBytes(b: Buffer): Chunk[] {
-  const out: Chunk[] = [];
-  const n = chunkSize(b.length);
-  for (let off = 0; off < b.length; off += n) {
-    const part = b.subarray(off, Math.min(off + n, b.length));
-    out.push({ sha256: sha256(part), size: part.length });
-  }
-  return out;
-}
-
-export function contentIdOfChunks(chunks: Chunk[]): string {
-  return sha256(`lf1\n${chunks.map((c) => `${c.sha256} ${c.size}\n`).join("")}`);
 }
 
 /** Chunk hashes of a local file, read chunk by chunk (big files never sit in memory whole). */
@@ -294,7 +303,7 @@ export function short(t: Map<string, string>): string {
 // ---- The router as the phone sees it ----
 
 /** path → contentId of every live file in the router (the phone's listing). */
-export async function routerIds(w: World, prefix = ""): Promise<Map<string, string>> {
+export async function routerIds(w: AtHub, prefix = ""): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const [p, e] of await w.phone.tree(w.ns)) if (prefix === "" || p === prefix || p.startsWith(`${prefix}/`)) out.set(p, e.contentId ?? "");
   return out;
@@ -329,7 +338,7 @@ export async function hashesEverywhere(w: World, prefix: string): Promise<{ lapt
   return { laptop: pick(localTree(w.laptopRoot)), other: pick(localTree(w.other.root)), router };
 }
 
-export async function entryAt(w: World, path: string): Promise<Entry | null> {
+export async function entryAt(w: AtHub, path: string): Promise<Entry | null> {
   const res = await w.phone.web<{ entry?: Entry } & Entry>("GET", `/v1/ns/${w.ns}/entry?path=${encodeURIComponent(path)}`, undefined, [404]);
   if (res.status === 404) return null;
   const body = res.body as { entry?: Entry } & Entry;
@@ -346,7 +355,7 @@ export interface HistoryVersion {
   message: string | null;
 }
 
-export async function historyOf(w: World, path: string): Promise<HistoryVersion[]> {
+export async function historyOf(w: AtHub, path: string): Promise<HistoryVersion[]> {
   return (await w.phone.web<{ versions: HistoryVersion[] }>("GET", `/v1/ns/${w.ns}/history?path=${encodeURIComponent(path)}&limit=100`)).body.versions;
 }
 
@@ -394,7 +403,7 @@ export interface Guard {
   resolvedSeq: number | null;
 }
 
-export async function guardList(w: World, state: "pending" | "all" = "all"): Promise<Guard[]> {
+export async function guardList(w: AtHub, state: "pending" | "all" = "all"): Promise<Guard[]> {
   return (await w.phone.web<{ guards: Guard[] }>("GET", `/v1/guards?state=${state}`)).body.guards;
 }
 
@@ -422,12 +431,13 @@ export async function headSeq(w: World): Promise<number> {
   return st.sync?.namespaces?.find((x) => x.namespace === w.ns)?.headSeq ?? 0;
 }
 
-/** POST /v1/blobs/missing with the laptop's device token (web sessions are told every hash is missing). */
-export async function missingBlobs(w: World, hashes: string[]): Promise<string[]> {
+/** POST /v1/blobs/missing with a device token, the laptop's by default (web sessions are told every hash is missing). */
+export async function missingBlobs(w: World | (AtHub & { token: string }), hashes: string[]): Promise<string[]> {
+  const token = "token" in w ? w.token : w.laptop.deviceToken();
   const out: string[] = [];
   for (let i = 0; i < hashes.length; i += DEFAULTS.blobMissingQueryMax) {
     const part = hashes.slice(i, i + DEFAULTS.blobMissingQueryMax);
-    out.push(...(await w.phone.bearer<{ missing: string[] }>(w.laptop.deviceToken(), "POST", "/v1/blobs/missing", { sha256s: part })).body.missing);
+    out.push(...(await w.phone.bearer<{ missing: string[] }>(token, "POST", "/v1/blobs/missing", { sha256s: part })).body.missing);
   }
   return out;
 }
@@ -450,12 +460,12 @@ export async function corruptBlobs(w: World, hashes: string[]): Promise<string[]
 
 export type Base = { version: number } | { absent: true } | { any: true } | { etag: string };
 
-export async function webCommit(w: World, changes: unknown[], options: Record<string, unknown> = { autoParents: true }, accept: number[] = []): Promise<JsonResponse<Record<string, unknown>>> {
+export async function webCommit(w: AtHub, changes: unknown[], options: Record<string, unknown> = { autoParents: true }, accept: number[] = []): Promise<JsonResponse<Record<string, unknown>>> {
   return w.phone.web<Record<string, unknown>>("POST", `/v1/ns/${w.ns}/commit`, { idempotencyKey: idempotencyKey(), changes, options, message: "web edit" }, accept);
 }
 
 /** Uploads the chunks of `bytes` as the web page does (missing → PUT each blob) and returns the put change. */
-export async function webPutChange(w: World, path: string, bytes: Buffer, base: Base, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+export async function webPutChange(w: AtHub, path: string, bytes: Buffer, base: Base, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const chunks = chunksOfBytes(bytes);
   if (chunks.length > 0) {
     const missing = (await w.phone.web<{ missing: string[] }>("POST", "/v1/blobs/missing", { sha256s: chunks.map((c) => c.sha256) })).body.missing;
@@ -496,27 +506,12 @@ export async function webPutChange(w: World, path: string, bytes: Buffer, base: 
   };
 }
 
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-
-export function crc32Hex(b: Buffer): string {
-  let c = 0xffffffff;
-  for (const x of b) c = (CRC_TABLE[(c ^ x) & 0xff] as number) ^ (c >>> 8);
-  return ((c ^ 0xffffffff) >>> 0).toString(16).padStart(8, "0");
-}
-
 // ---- Devices and faults ----
 
-export async function machineOnline(w: Pick<World, "phone" | "machineId">, timeoutMs = 90_000): Promise<void> {
+export async function machineOnline(w: Pick<World, "phone" | "machineId" | "provider">, timeoutMs = 90_000): Promise<void> {
   const m = await w.phone.machine();
-  if (m.state !== "started" && m.state !== "starting") {
+  if (!isAwake("power")) w.provider.start(); // the hub starts no server in this version
+  else if (m.state !== "started" && m.state !== "starting") {
     const res = await w.phone.machineAction("start", {}, [202, 200, 409]);
     if (res.status === 409) throw new Error(`machine start: 409 ${JSON.stringify(res.body)}`);
   }
