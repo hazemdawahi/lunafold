@@ -297,6 +297,12 @@ describe("waiting", () => {
     await later(180);
     show(list(false, "slow"));
     expect(faded()).toBe(true);
+    // A short wait that follows another one in the same place is one with it.
+    show(<Shape key="hub">the hub</Shape>);
+    await later(150);
+    show(list(true, "second"));
+    show(list(false, "second"));
+    expect(faded()).toBe(true);
   });
 });
 
