@@ -282,52 +282,59 @@ func TestSyncAReviewWaitsForWhatBecomesOfALostRun(t *testing.T) {
 		for _, accept := range []bool{true, false} {
 			for _, until := range []bool{true, false} { // the agent is gone
 				t.Run(fmt.Sprintf("kept %v, accept %v, the agent is gone %v", kept, accept, until), func(t *testing.T) {
-					c, l, m := shop(t, npm)
-					loss := contract.LostLease{SessionID: "s1", Epoch: 4, SpaceID: testNS, Cwd: "shop", LastAck: tick()}
-					l.s.OnLeaseLost(loss)
-					l.write("shop/main.go", "package main // by the run")
-					loss.Until = tick()
-					if until {
+					putBack(t, func(t *testing.T, book bool, own func(rules ...string) []string) {
+						c, l, m := shop(t, npm)
+						loss := contract.LostLease{SessionID: "s1", Epoch: 4, SpaceID: testNS, Cwd: "shop", LastAck: tick()}
 						l.s.OnLeaseLost(loss)
-					}
-					l.write(shopRules, allowing(ls)) // he takes a permission back
-					decide := l.s.RejectReview
-					if accept {
-						decide = l.s.AcceptReview
-					}
-					if err := decide(testCtx(t), testNS, shopRules); !contract.IsCode(err, contract.CodeConflict) {
-						t.Fatalf("a decision while the folder waits: %v", err)
-					}
-					l.held(1)
-					l.mustRead(shopRules, allowing(ls))
-					if got := c.remoteContent(shopRules); got != allowing(ls, rm, npm) {
-						t.Fatalf("the router has %q", got)
-					}
-					l.s.SettleLoss("s1", 4, kept)
-					if !until {
-						l.s.OnLeaseLost(loss)
-					}
-					l.flush()
-					if err := decide(testCtx(t), testNS, shopRules); !contract.IsCode(err, contract.CodeNotFound) {
-						t.Errorf("a decision after his word went out: %v", err)
-					}
-					m.apply()
-					m.mustRead(shopRules, allowing(ls, npm))
-					l.mustRead(shopRules, allowing(ls))
-					m.flush()
-					l.apply()
-					l.held(1) // what the server had added itself
-					if err := decide(testCtx(t), testNS, shopRules); err != nil {
-						t.Fatal(err)
-					}
-					want := allowing(ls)
-					if accept {
-						want = allowing(ls, npm)
-					}
-					m.apply()
-					for _, d := range []*device{l, m} {
-						d.mustRead(shopRules, want)
-					}
+						l.write("shop/main.go", "package main // by the run")
+						loss.Until = tick()
+						if until {
+							l.s.OnLeaseLost(loss)
+						}
+						l.write(shopRules, allowing(ls)) // he takes a permission back
+						decide := l.s.RejectReview
+						if accept {
+							decide = l.s.AcceptReview
+						}
+						if err := decide(testCtx(t), testNS, shopRules); !contract.IsCode(err, contract.CodeConflict) {
+							t.Fatalf("a decision while the folder waits: %v", err)
+						}
+						l.held(1)
+						l.mustRead(shopRules, allowing(ls))
+						if got := c.remoteContent(shopRules); got != allowing(ls, rm, npm) {
+							t.Fatalf("the router has %q", got)
+						}
+						l.s.SettleLoss("s1", 4, kept)
+						if !until {
+							l.s.OnLeaseLost(loss)
+						}
+						l.flush()
+						if err := decide(testCtx(t), testNS, shopRules); !contract.IsCode(err, contract.CodeNotFound) {
+							t.Errorf("a decision after his word went out: %v", err)
+						}
+						m.apply()
+						m.mustRead(shopRules, allowingToo(own(npm), ls))
+						l.mustRead(shopRules, allowing(ls))
+						m.flush()
+						l.apply()
+						if book { // the server put nothing back (state.md §18.14), so nothing waits
+							l.held(0)
+							m.wantKept(allowing(ls, rm, npm))
+							return
+						}
+						l.held(1) // what the server had added itself
+						if err := decide(testCtx(t), testNS, shopRules); err != nil {
+							t.Fatal(err)
+						}
+						want := allowing(ls)
+						if accept {
+							want = allowing(ls, npm)
+						}
+						m.apply()
+						for _, d := range []*device{l, m} {
+							d.mustRead(shopRules, want)
+						}
+					})
 				})
 			}
 		}
