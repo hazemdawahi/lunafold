@@ -133,15 +133,42 @@ func (r reviewQueue) Reviews(context.Context) ([]control.ReviewItem, error) {
 	out := []control.ReviewItem{}
 	for _, sp := range r.s.Report() {
 		for _, it := range sp.Reviews {
-			out = append(out, control.ReviewItem{Namespace: it.Namespace, Path: it.Path, Kind: it.Kind, Writer: it.Writer, Seq: it.Seq, Deleted: it.Entry == nil})
+			out = append(out, waiting(it))
 		}
 	}
 	return out, nil
 }
 
+func waiting(it lfsync.ReviewItem) control.ReviewItem {
+	return control.ReviewItem{Namespace: it.Namespace, Path: it.Path, Kind: it.Kind, Writer: it.Writer, Seq: it.Seq, Deleted: it.Entry == nil,
+		ContentID: it.ContentID(), Stamp: it.Stamp}
+}
+
+func (r reviewQueue) Change(ctx context.Context, namespace, path string) (control.ReviewChange, error) {
+	c, err := r.s.ReviewChange(ctx, namespace, path)
+	out := control.ReviewChange{ReviewItem: waiting(c.ReviewItem), Old: c.Old, New: c.New, Whole: c.Whole}
+	if c.Entry != nil {
+		out.Size = c.Entry.Size
+	}
+	return out, err
+}
+
 func (r reviewQueue) Decide(ctx context.Context, d control.ReviewDecision) error {
+	if d.Accept && d.Held != nil {
+		return r.accept(ctx, d)
+	}
 	if d.Accept {
 		return r.s.AcceptReview(ctx, d.Namespace, d.Path)
 	}
 	return r.s.RejectReview(ctx, d.Namespace, d.Path)
+}
+
+// accept takes exactly the change that the owner signed: another one that waits there by now is not his.
+func (r reviewQueue) accept(ctx context.Context, d control.ReviewDecision) error {
+	for _, it := range r.s.Reviews(d.Namespace) {
+		if it.Path == d.Path && it.Writer == d.Held.From && it.ContentID() == d.Held.ContentID && it.Stamp == d.Held.Stamp {
+			return r.s.AcceptReviewOf(ctx, it)
+		}
+	}
+	return contract.NewError(contract.CodeConflict, "another change of "+d.Path+" waits by now: look at it first")
 }
