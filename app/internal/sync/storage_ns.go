@@ -178,6 +178,9 @@ func (s *HTTPStorage) Deleted(ctx context.Context, ns string, opts contract.Dele
 	if opts.Limit > 0 {
 		q.Set("limit", strconv.Itoa(opts.Limit))
 	}
+	if opts.Chunks {
+		q.Set("chunks", "1")
+	}
 	var page contract.DeletedPage
 	err := s.getJSON(ctx, nsPath(ns, "/deleted"), q, &page)
 	return page, err
@@ -211,4 +214,23 @@ func (s *HTTPStorage) RejectGuard(ctx context.Context, confirmationID string) (c
 	var out contract.GuardRejectResponse
 	err := s.sendJSON(ctx, http.MethodPost, "/v1/guards/"+url.PathEscape(confirmationID)+"/reject", contract.EmptyObject{}, &out)
 	return out.Guard, err
+}
+
+// Compare asks another machine which stamps it knows (state.md §18.10), once: another one may be on. The caller checks the answer.
+func (s *HTTPStorage) Compare(ctx context.Context, deviceID string, q contract.CompareRequest) (contract.Signed, error) {
+	var res struct {
+		Answer contract.Signed `json:"answer"`
+	}
+	hreq, err := jsonRequest(http.MethodPost, "/v1/devices/"+url.PathEscape(deviceID)+"/compare", q)
+	if err != nil {
+		return res.Answer, err
+	}
+	once, end := context.WithCancel(context.Background())
+	end()
+	resp, _, err := s.do(withRetryWaits(ctx, once), hreq)
+	if err != nil {
+		return res.Answer, err
+	}
+	err = decodeBody(resp, &res)
+	return res.Answer, err
 }
