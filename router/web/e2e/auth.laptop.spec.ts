@@ -1,4 +1,4 @@
-import { approveAndStepUp, lostAnswer, setsUp, setup, signIn } from "./auth-cases.ts";
+import { approveAndStepUp, knownHub, lostAnswer, setsUp, setup, signIn } from "./auth-cases.ts";
 import { onBothSides, test } from "./fixtures.ts";
 import { LAPTOP, TABLET } from "./look.ts";
 
@@ -14,6 +14,10 @@ test.describe("before sign-in", () => {
 
   test("laptop: the setup screen has one button and nothing to fill in", async ({ page }) => {
     await setup(page, "laptop");
+  });
+
+  test("laptop: the hub has a passkey: the sign-in with it comes first", async ({ page, mock }) => {
+    await knownHub(page, mock, "laptop");
   });
 
   test("laptop: the answer to the new passkey gets lost, and the passkey signs in", async ({ page, mock }) => {
