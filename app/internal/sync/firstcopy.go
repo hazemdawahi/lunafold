@@ -47,6 +47,8 @@ type firstCopies struct {
 	firsts map[waitKey]waitChange
 	// firstSums counts them, by project.
 	firstSums map[string]firstSum
+	// lone are the units that are one file, or one .git, and no project (alone.go). true: a small one.
+	lone map[string]bool
 	// told are the projects that the router had no room or no day for, why the reason (nil: none waits for that).
 	told map[string]bool
 	why  *contract.SyncWaiting
@@ -81,8 +83,12 @@ type waitChange struct {
 
 func (e *engine) wait(c change, unit string) {
 	k := waitKey{c.path, c.op == contract.OpDelete}
+	small, alone := e.lone[unit]
 	e.unwait(k)
 	e.firsts[k] = waitChange{c, unit}
+	if alone {
+		e.lone[unit] = small
+	}
 	e.countFirst(e.firsts[k], 1)
 	now := e.clock().Now().UnixMilli()
 	e.mu.Lock()
@@ -128,6 +134,7 @@ func (e *engine) countFirst(c waitChange, by int64) {
 	}
 	if e.firstSums[c.unit] = s; s.changes == 0 {
 		delete(e.firstSums, c.unit)
+		delete(e.lone, c.unit)
 	}
 }
 
@@ -140,6 +147,7 @@ type firstUnit struct {
 	bytes   int64
 	usedAt  time.Time
 	now     bool // it cannot wait: an agent made it on a server, or a session goes to another device with it
+	lone    bool // it is no project (alone.go)
 	yields  bool // it lets an edit go before it, see givesWay
 	n       int  // the contents and changes of its steps in this round, and their bytes
 	sent    int64
@@ -211,6 +219,9 @@ func (p projects) around(q string, isDir bool) string {
 // inFirst reports whether what is at path q now goes with a first copy that is not whole in the router yet: it belongs to
 // that project, or it is gone because it moved there.
 func (e *engine) inFirst(in projects, q string, st localStat) bool {
+	if _, alone := e.lone[e.aloneKey(q)]; alone {
+		return true
+	}
 	if len(in.first) == 0 {
 		return false
 	}
@@ -221,6 +232,14 @@ func (e *engine) inFirst(in projects, q string, st localStat) bool {
 	}
 	_, first := in.first[in.of(q, st.Kind == kindDir)]
 	return first
+}
+
+// unitProject is the project of a unit of firsts.
+func (e *engine) unitProject(in projects, unit string) string {
+	if _, alone := e.lone[unit]; alone {
+		return in.of(unit, false)
+	}
+	return unit
 }
 
 // routerHas reports whether there is a record of project u in the router.
@@ -281,6 +300,7 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 			n++
 		}
 	}
+	e.takeAlone(changes, waits)
 	for p := range e.meta.Inside {
 		if !e.firstAround(p) {
 			delete(e.meta.Inside, p)
@@ -314,7 +334,7 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 	var with map[string]string // the folders with such a file in them → its project; made once, when it is needed
 	var held []string
 	for i, c := range changes {
-		if c.op != contract.OpDelete {
+		if c.op != contract.OpDelete || waits[i] {
 			continue
 		}
 		put, ok := e.firsts[waitKey{path: c.path}]
@@ -359,7 +379,7 @@ func (e *engine) takeFirst(out *scanOut, changes []change) []change {
 			}
 		}
 	}
-	rest := make([]change, 0, len(changes)-n)
+	rest := make([]change, 0, max(len(changes)-n, 0))
 	for i, c := range changes {
 		if !waits[i] {
 			rest = append(rest, c)
@@ -550,6 +570,9 @@ func (e *engine) firstUnits() map[string]*firstUnit {
 		u := units[c.unit]
 		if u == nil {
 			u = &firstUnit{key: c.unit, cost: map[string]int64{}, now: !e.laptop()}
+			if small, alone := e.lone[c.unit]; alone { // a large one never takes what is kept for the newest work
+				u.lone, u.now = true, small
+			}
 			units[c.unit] = u
 		}
 		u.changes = append(u.changes, c.change)
@@ -774,6 +797,7 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
 		list = append(list, pace.Unit{Key: u.key, Bytes: u.bytes, UsedAt: u.usedAt, Started: named || e.meta.First[u.key]})
 	}
 	order, _ := pace.Order(list, pace.Room{}) // the room is looked at again before each one
+	order = loneLast(order, units)
 	before := e.heard
 	var later []*firstUnit
 	var day *contract.Error
@@ -825,26 +849,54 @@ func (e *engine) sendFirst(ctx context.Context, kind stepKind) (err error) {
 // engine: what cannot wait may still have room. No session stays for another project than its own.
 func (e *engine) sendNow(ctx context.Context, dir string, moves bool) error {
 	own := e.projects().of(strings.Join(cleanFirstPaths([]string{dir}), ""), true) // "" for the linked folder itself
-	units := e.firstUnits()
+	units, in := e.firstUnits(), e.projects()
 	var list []pace.Unit
 	for _, u := range units {
-		if u.key == own || !e.laptop() {
-			list = append(list, pace.Unit{Key: u.key, UsedAt: u.usedAt, Started: moves && u.key == own})
+		if at := e.unitProject(in, u.key); at == own || !e.laptop() {
+			list = append(list, pace.Unit{Key: u.key, UsedAt: u.usedAt, Started: moves && at == own})
 		}
 	}
 	order, _ := pace.Order(list, pace.Room{})
-	for _, o := range order {
+	for _, o := range loneLast(order, units) {
 		u := units[o.Key]
+		if u.lone {
+			// The flush is complete without a file that has no room: its warning names it, and it is tried again as ever.
+			if e.told[u.key] && !e.s.hold.Ready(e.clock().Now()) {
+				continue
+			}
+			if err := e.sendUnit(ctx, u, stepFlush, e.told[u.key]); err != nil && !contract.IsNoRoom(err) {
+				return err
+			}
+			continue
+		}
 		u.now = true
 		err := e.sendUnit(ctx, u, stepFlush, e.told[u.key])
 		if err != nil && !contract.IsNoRoom(err) {
 			return err
 		}
 		if u.key == own || !moves {
+			var full *contract.Error
+			if errors.As(err, &full) && contract.IsRouterFull(err) { // the answer names how much waits
+				err = routerFull().WithDetails(map[string]any{"limitName": full.Details["limitName"], "bytes": u.bytes})
+			}
 			e.stayed = cmp.Or(e.stayed, err)
 		}
 	}
 	return nil
+}
+
+// loneLast puts the single files behind the projects.
+func loneLast(order []pace.Unit, units map[string]*firstUnit) []pace.Unit {
+	slices.SortStableFunc(order, func(a, b pace.Unit) int {
+		switch x, y := units[a.Key].lone, units[b.Key].lone; {
+		case x == y:
+			return 0
+		case x:
+			return 1
+		}
+		return -1
+	})
+	return order
 }
 
 // newFirst reports whether first copies go though the router said no a moment ago: a project that it was not asked for
@@ -898,10 +950,20 @@ func (e *engine) waiting() *contract.SyncWaiting {
 	w := *e.why
 	for unit := range e.told {
 		s := e.firstSums[unit]
-		w.Files, w.Bytes = w.Files+s.files, w.Bytes+s.bytes
+		if w.Files, w.Bytes = w.Files+s.files, w.Bytes+s.bytes; s.files > 0 {
+			w.Names = append(w.Names, unit)
+		}
 	}
 	if w.Files == 0 {
 		return nil
+	}
+	slices.SortFunc(w.Names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(e.firstSums[b].bytes, e.firstSums[a].bytes), cmp.Compare(a, b))
+	})
+	names, more := most(w.Names, contract.SyncProblemsMax)
+	if w.Names = names; more > 0 {
+		n := int64(more)
+		w.More = &n
 	}
 	return &w
 }
@@ -930,6 +992,11 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 	}
 	ready, held := e.filter(list, kind)
 	e.putBack(held...)
+	ready, guard, err := e.guardedChanges(ready)
+	if err != nil {
+		e.putBack(ready...)
+		return err
+	}
 	e.publish() // syncing, before the first byte
 	var puts, deletes []change
 	for _, c := range ready {
@@ -939,11 +1006,10 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 			puts = append(puts, c)
 		}
 	}
-	guard := e.needGuard(ready)
 	e.movePuts = putIDs(ready)
 	defer func() { e.movePuts = nil }()
 	groups := append(e.plan(puts, guard), e.plan(deletes, guard)...) // what moved here goes from its old place last
-	if !e.meta.First[u.key] {
+	if !u.lone && !e.meta.First[u.key] {
 		e.meta.First[u.key], e.metaDirty = true, true
 	}
 	if e.metaDirty {
@@ -956,7 +1022,11 @@ func (e *engine) sendUnit(ctx context.Context, u *firstUnit, kind stepKind, agai
 		waits := errors.Is(err, errGoesOn) || contract.IsRouterFull(err) || e.retryable(err)
 		for _, c := range left {
 			if waits && e.blockedBy(c.path, c.recursive) == nil {
-				e.wait(c, u.key)
+				if u.lone {
+					e.waitAlone(c, u.key, u.now)
+				} else {
+					e.wait(c, u.key)
+				}
 			} else {
 				e.putBack(c)
 			}
