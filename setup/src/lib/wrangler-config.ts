@@ -30,6 +30,8 @@ export interface WorkerConfigParams {
   workspace: string;
   madeOn: string;
   installSha256: string;
+  /** The version that is uploaded: the next upload reads it at Cloudflare, not from the hub. */
+  version: string;
   /** For tests: sessions of our own (config.md §3). The hub gets the variable only then. */
   sessions?: boolean;
 }
@@ -48,6 +50,7 @@ export function buildWranglerConfig(p: WorkerConfigParams): Record<string, unkno
     LUNAFOLD_WORKSPACE: p.workspace,
     LUNAFOLD_MADE_ON: p.madeOn,
     LUNAFOLD_INSTALL_SHA256: p.installSha256,
+    LUNAFOLD_HUB_VERSION: p.version,
   };
   if (p.machine.provider === "fly") {
     vars.FLY_APP_NAME = p.machine.app;
