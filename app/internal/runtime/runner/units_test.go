@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -403,6 +404,23 @@ func TestClaudeVersionAlignment(t *testing.T) {
 		offline.primary = func(context.Context) (string, error) { return v, nil }
 		if err := offline.Prepare(ctx); !contract.IsCode(err, contract.CodeInstallFailed) || offline.executable() != "" {
 			t.Fatalf("laptop %q, pinned version not installable: %v %q", v, err, offline.executable())
+		}
+	}
+}
+
+// machine.md §1.8: a command on the server cannot look into the state folder, so what it may know lies beside it.
+func TestAStatusThatEverybodyOnTheServerReads(t *testing.T) {
+	dir, now := t.TempDir(), time.UnixMilli(1_800_000_000_000)
+	h := &healthFile{path: filepath.Join(dir, "health.json"), open: StatusFile(dir), version: "0.1.0", clock: fakeClock{now}, probe: func() (bool, int, string) { return true, 2, "/Users/sam" },
+		sync: func() *contract.RunnerSync { return &contract.RunnerSync{Unsigned: []string{"x"}} }}
+	h.set(StateReady)
+	st, home, ok := StatusNow(StatusFile(dir), now)
+	if !ok || home != "/Users/sam" || !st.Router.Connected || len(st.Unsigned) != 1 {
+		t.Errorf("%+v %q %v", st, home, ok)
+	}
+	for file, want := range map[string]os.FileMode{h.path: 0o600, h.open: 0o644} {
+		if is, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && is.Mode().Perm() != want {
+			t.Errorf("%s: %v %v", file, is, err)
 		}
 	}
 }
