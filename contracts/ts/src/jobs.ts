@@ -1,5 +1,6 @@
 // Jobs: commands that Lunafold keeps and that outlive what started them (contracts/jobs.md, contracts/schema/jobs.json).
 // The records come first and stay in files of the device that runs the job; what the router knows comes behind them.
+import type { Signed } from "./signed.ts";
 import type { AbsPath, AgentKind, Bytes, DeviceId, DeviceName, RelPath, RelPathOrRoot, Seq, SessionId, SpaceId, TimestampMs } from "./index.ts";
 
 /** `job_<ulid>` */
@@ -119,8 +120,11 @@ export type JobWait = (typeof JOB_WAITS)[number];
 export const JOB_NOT_STARTED = ["files", "env", "setup", "data", "unknown", "target"] as const;
 export type JobNotStarted = (typeof JOB_NOT_STARTED)[number];
 
-/** What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. */
-export const JOB_NOTES = ["sleeps", "packages", "env", "left"] as const;
+/**
+ * What a person should know of a job (jobs.md §13): the first three of one on a computer, `left` once it ended. `changes` (§13.11): while it
+ * runs, something that changed elsewhere in its project waits there; after the end, something did when it began, for another command.
+ */
+export const JOB_NOTES = ["sleeps", "packages", "env", "left", "changes", "deletes"] as const;
 export type JobNote = (typeof JOB_NOTES)[number];
 
 /** The computer that asked for a job, and its agent when it said its name. */
@@ -162,11 +166,39 @@ export interface JobRef {
   notes?: JobNote[];
   /** It ended without a command. */
   notStarted?: JobNotStarted;
+  /** With `notStarted`: newer files of its project wait there for another command, and a start with `olderFiles` would run without them. */
+  olderFiles?: true;
   from?: JobFrom;
   /** The device's last commit of this space after the end, once every result was told to the router. */
   endSeq?: Seq;
   /** Those that were still open when the results were sent. Only with `endSeq`. */
   databases?: JobDatabases;
+  results?: JobResults;
+  /** Files that it wrote, that nobody named, and that the router does not have (jobs.md §13.9): without `endSeq` some of them wait for the router, with it all stay there. */
+  behind?: JobResultStays;
+}
+
+/**
+ * Why a file of a command did not go home (jobs.md §13.12). `no_room` and `day` wait, the others do not go. `key`: it looks like a key, and only
+ * the folder around it was named. `missing`: the named path is not there.
+ */
+export const JOB_RESULT_WHYS = ["no_room", "day", "too_large", "private", "key", "unreadable", "database", "taken", "link", "repository", "rule", "missing"] as const;
+export type JobResultWhy = (typeof JOB_RESULT_WHYS)[number];
+
+/** Files that did not go: `files` are the first of `count`, at most `flushPendingMax`. A folder ends in `/`. */
+export interface JobResultStays {
+  count: number;
+  files: { path: RelPath; size?: Bytes; why: JobResultWhy }[];
+}
+
+/** The results that a start named (jobs.md §13.12). A folder ends in `/`. */
+export interface JobResults {
+  /** At most `runResultsMax`. */
+  named: RelPath[];
+  /** After the end: how many files below them the router has from this device, and their size. Both or neither. */
+  files?: number;
+  bytes?: Bytes;
+  stays?: JobResultStays;
 }
 
 /** The databases that changed while a command ran and that a program on its machine had open at its end (jobs.md §13.9). */
@@ -199,7 +231,7 @@ export interface JobSpan {
 interface JobPart extends JobSpan {
   size: Bytes;
   text: string;
-  /** What is kept no more of `from` to `to`. */
+  /** What is kept no more of `from` to `to`, and of what stands between the byte that was asked for and `from`. */
   gone?: JobSpan;
 }
 
@@ -215,6 +247,8 @@ export interface JobStopResult {
 /** `GET /v1/jobs`: what needs the owner's yes, what went wrong, what waits or runs, then the rest; in each the newest first. */
 export interface JobsResponse {
   jobs: JobView[];
+  /** For a computer: the last ReportText of each device. It believes these and not `jobs` (jobs.md §15.6). */
+  reports?: Signed[];
 }
 /** `GET /v1/devices/{deviceId}/jobs/{jobId}/output` */
 export interface JobOutputResponse extends JobPart {

@@ -1,46 +1,61 @@
-# Jobs keep running
+# Run a command on another machine
 
-Tests, renders, builds and AI training go on without the agent that started them, and the result waits for you. A job
-belongs to your workspace, not to the agent.
+Run a command on your desktop or your server, with your files as they are now. There's nothing to push or copy first.
 
-![A session with Codex. It needs 40 GB, so it runs on gpu-box and not on the PC. Its job python train.py has run for 2 h 07 min.](img/jobs.webp "A training on gpu-box. Your laptop can be closed.")
+## Start it
 
-## Start one and leave
+1. In a terminal, go to your project in the synced folder. Type the machine's name, then your command after `--`:
 
-1. Start a session on the machine that should do the work, or [move one there](sessions.md#change-the-machine). Pick one
-   that stays on, such as a server or a desktop.
-2. Ask in plain words: "Run all the tests", "Render the video" or "Train on the full dataset".
-3. Do something else. Start another session, [switch the agent](agents.md), close the laptop or go to sleep.
+   ```sh
+   lunafold run gpu-box -- npm test
+   ```
 
-[Your phone rings](setup.md#let-your-phone-ring) when a job of more than 5 minutes ends.
+2. Lunafold syncs the latest files there first. Wait until it prints "You can close this computer." The job goes on while your
+   laptop is closed. The remote machine must be running, and stay on.
 
-## Read the result later
+`lunafold machines` lists the names. Put a name with a space in quotes, such as `"My PC"`. Packages don't sync, so on a new machine,
+install them first, all in quotes: `lunafold run gpu-box -- "npm ci && npm test"`.
 
-- **Ask any agent** in that session: "What failed?" It reads what the job printed, so nothing has to run twice.
-- **Open the files.** A video or a report that the job wrote is in your project, and syncs like every other file.
-- **Look at the job.** The web app shows each machine's jobs, also while they run.
+## Look at it later
 
-## What ends a job
+```sh
+lunafold jobs
+lunafold jobs read "npm test"
+```
 
-It ends when it's done, when you stop it, or when its machine turns off. It goes on when:
+They list your jobs of the last 7 days on all machines, such as `"npm test" on gpu-box: ended after 4 min, done.`, and show what one
+printed. To end one, type `lunafold jobs stop "npm test"`. A job is named by the start of its command. Python shows its output late,
+so type `python -u train.py`.
 
-- the agent finishes its reply, or reaches its usage limit
-- you switch the agent, or close the session
-- you move the session to another machine: the job stays where it runs
-- you close your laptop, and the job runs on another machine.
+## Get the results
 
-## When a machine restarts
+Results sync back automatically, like any other change. A folder that Git ignores syncs back only when you name it:
 
-Lunafold asks the agent to go on with the work, so you don't have to. Tests and builds start again. A training continues
-from its last checkpoint. Where running twice could do harm, such as in a database, the agent looks first at what's done.
+```sh
+lunafold run "My PC" --results checkpoints/ -- python train.py
+```
+
+It syncs to all your computers when the command ends, even if it failed. That happens once: what you change in it later stays on
+that computer. You can name up to 8 files or folders. If you forgot, run the line again with `echo` as the command.
+
+**Check `lunafold jobs` before you delete a server.** It names results that wait there because your hub is full, and files with a
+key in them. To get one of those, name the file itself. One with a key's name, such as `credentials.json`, never syncs.
+
+## Ask your agent
+
+Tell your agent "Run the tests on gpu-box". It types the same command, or uses [Lunafold's MCP tools](your-agent.md).
 
 ## Details
 
-- A job on your laptop stands still while the laptop sleeps.
-- Before you stop a server that still runs a job, Lunafold asks you.
-- What a job printed is deleted after some days. To keep it, ask for a file in your project.
+- **A job keeps the files it started with.** Later edits wait until it ends, and meanwhile no second command starts in that project.
+  Stop the first one, or add `--older-files` to run without the edits. `--live` lets edits in at once, for a dev server.
+- **It ends when its machine restarts,** and doesn't start again by itself, so save checkpoints. On Windows, signing out ends it
+  too. On a Linux computer, the last log-out does, unless you ran `loginctl enable-linger`.
+- **A computer that's plugged in stays awake for a job,** unless its lid is closed. A sleeping computer can't start one, so set your
+  PC to never sleep while it's plugged in. After a restart, somebody has to sign in first.
+- **On your own computer** it runs with your rights. `lunafold jobs off` there stops other machines from starting any.
+- **On a Windows PC** it runs in cmd.exe: type `python`, not `python3`, and use double quotes.
 
 ## Next
 
-- [Examples](examples.md): tests, a render, AI training and an iPhone app, step by step.
-- [Add your machines](machines.md): a server that stays on while your laptop sleeps.
+- [Connect a server](servers.md): what a command can do there.
