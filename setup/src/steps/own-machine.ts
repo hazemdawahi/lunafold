@@ -3,9 +3,9 @@
 // install.sh with only `--image` (SEC-12/S-3): the host keeps its machine.env.
 import { join } from "node:path";
 import { type Look, lookReader, lookScript } from "../add/facts.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type DeploymentStatus, type Device, type EnrollmentCodeResponse, type MachineStatus } from "../contract.ts";
-import { SetupError } from "../errors.ts";
+import { ApiError, SetupError } from "../errors.ts";
 import { devInstallInstructions, type Installer, oneLiner, sshInstallStream } from "../lib/remote-script.ts";
 import { withRetry } from "../lib/retry.ts";
 import { sha256Hex } from "../lib/tokens.ts";
@@ -69,7 +69,7 @@ async function lookAt(ctx: Ctx, host: string, inst: Installer, image: string): P
 
 /** Whether install.sh gets `--at-home` (power.md §1.3). What the look cannot tell, or was told before, is no question. */
 const atHomeOf = async ({ io, paths }: Ctx, look: Look | null): Promise<boolean> =>
-  look !== null && look.at_home !== "yes" && (await io.lunafold.atHome(paths.bin, look.home_ip, look.home_gateway));
+  awakeOn({ io })("power") && look !== null && look.at_home !== "yes" && (await io.lunafold.atHome(paths.bin, look.home_ip, look.home_gateway));
 
 /** Prints the command for the host (the release one-liner, or copy instructions in dev mode) and waits for the owner. */
 async function printForHost(ctx: Ctx, inst: Installer, args: { image: string; routerUrl?: string; enrollmentCode?: string }): Promise<void> {
@@ -167,7 +167,7 @@ function codeFor(ctx: Ctx, servers: Device[], look: Look | null): string {
 /** Nothing was installed on this server. `had`: the hub has it, and the recovery has ended its key. */
 function sayNoKey(ctx: Ctx, why: string, when: string, had = true): void {
   const add = `run \`npx lunafold add ${need(ctx.state.own?.host, "SSH host")}\`.`;
-  ctx.io.out.warn(had ? `${why}, so it did not get its new key.\n${when}, remove it on your dashboard, then ${add}` : `${why}, so nothing was installed there.\n${when}, ${add}`);
+  ctx.io.out.warn(had ? `${why}, so it did not get its new key.\n${when}, take it off with \`lunafold remove\`, then ${add}` : `${why}, so nothing was installed there.\n${when}, ${add}`);
 }
 
 /** The server of the record: its first install, its new key in a recovery, or its update. A recovery names each other one. */
@@ -189,16 +189,26 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
   const target = !isOwn ? "no code" : asks ? codeFor(ctx, servers, look) : "none";
   for (const { deviceId, name } of servers) {
     const address = known.find((s) => s.deviceId === deviceId)?.host ?? "user@server";
-    if (deviceId !== target) io.out.info(`${oneLine(name)} lost its key. Remove it on your dashboard, then run \`npx lunafold add ${address}\`.`);
+    if (deviceId !== target) io.out.info(`${oneLine(name)} lost its key. Take it off with \`lunafold remove\`, then run \`npx lunafold add ${address}\`.`);
   }
   await persist(ctx);
   if (target === "no code" || inst === undefined) return;
 
   const { name } = need(state.machine, "machine choice");
   const deviceId = target === "none" ? undefined : target;
-  const enrollment: EnrollmentCodeResponse =
-    session.enrollment ??
-    (await withRetry(io.clock, () => routerFor(ctx).createEnrollmentCode(admin, { kind: "machine", name, ...(deviceId !== undefined && { deviceId }) })));
+  // A code lets it reach the hub. In the list of machines it comes by the owner's yes alone (contracts/trust.md §17).
+  const byYes = `${name} gets your files after your yes. Run \`npx lunafold add ${host ?? "user@server"}\`.`;
+  let enrollment: EnrollmentCodeResponse;
+  try {
+    enrollment =
+      session.enrollment ??
+      (await withRetry(io.clock, () => routerFor(ctx).createEnrollmentCode(admin, { kind: "machine", name, ...(deviceId !== undefined && { deviceId }) })));
+  } catch (e) {
+    // A hub with a list gives no code any more (§10.2).
+    if (!(e instanceof ApiError) || e.status !== 403) throw e;
+    io.out.info(byYes);
+    return;
+  }
   if (enrollment.deviceId !== undefined && enrollment.deviceId !== deviceId) {
     // The hub had none when setup asked for its servers. This code would give that one's place to another.
     const add = `npx lunafold add ${state.own?.host ?? "user@server"}`;
@@ -237,21 +247,15 @@ export async function ownMachine(ctx: Ctx): Promise<void> {
   state.done.machineSecrets = io.clock.now();
   await persist(ctx);
   if (await waitOnline(ctx, replaced, enrollment.expiresAt)) await isOnline(ctx, "Own machine installed and online.");
+  io.out.info(byYes);
 }
 
-/**
- * Says so, and has this computer read the server's key over the SSH that just worked: it then seals the owner's .env
- * values for a key that the router had no part in (values.md §3.3). Without it the owner's yes vouches for the key, so
- * a failure stops nothing. Then the server gets the key for big files.
- */
+/** Says so. Then the server gets the key for big files. */
 async function isOnline(ctx: Ctx, says: string): Promise<void> {
-  const { io, state, paths } = ctx;
+  const { io, state } = ctx;
   io.out.success(says);
   const { mode, host } = need(state.own, "own machine settings");
   if (mode !== "ssh" || host === undefined) return;
-  if (!(await io.lunafold.valuesTrust(paths.bin, host))) {
-    io.out.info(`This computer could not read the key of ${serverName(host)}, which it seals your .env values for. To try again: \`lunafold values trust --ssh ${host}\`.`);
-  }
   await bigFilesKey(ctx, "installed");
 }
 
@@ -431,19 +435,19 @@ async function waitOnline(ctx: Ctx, replaced: boolean, codeExpiresAt?: number): 
   const reach = `the server cannot reach ${routerUrl(ctx)} over HTTPS (port 443 out)`;
   const later = `It comes online by itself once it can${codeExpiresAt !== undefined ? ` (its enrollment code works until ${fmtTime(codeExpiresAt)})` : ""}; \`npx lunafold init\` looks again.`;
   if (unclear) {
-    const todo = own.host === undefined ? "look at your dashboard, which shows whether it is online" : `run \`npx lunafold add ${own.host}\`, which asks that server`;
+    const todo = own.host === undefined ? "run `lunafold machines`, which shows whether it is online" : `run \`npx lunafold add ${own.host}\`, which asks that server`;
     io.out.warn(`Setup cannot tell which server of your hub is ${where}.\nThe one thing to do: ${todo}.`);
     return false;
   }
   if (status === null) {
     io.out.warn(
-      `Setup could not ask your router whether ${where} is online.\n` +
-        `The one thing to do: look at the web page, or run \`lunafold machine\`, in a minute; if it is not online, run ${logs} on the server.`,
+      `Setup could not ask your hub whether ${where} is online.\n` +
+        `The one thing to do: run \`lunafold machines\` in a minute; if it is not online, run ${logs} on the server.`,
     );
     return false;
   }
-  const shows = seen === undefined ? "has not seen it enroll" : `shows it ${seen.state}`;
-  const first = `${where[0]?.toUpperCase()}${where.slice(1)} is not online after ${minutes}: the router ${shows}.`;
+  const shows = seen === undefined ? "has not heard from it yet" : `shows it ${seen.state}`;
+  const first = `${where[0]?.toUpperCase()}${where.slice(1)} is not online after ${minutes}: your hub ${shows}.`;
   // Setup cannot see how the pasted line ended on the server; over SSH it saw install.sh finish.
   const todo =
     own.mode === "oneliner"
