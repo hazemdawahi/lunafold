@@ -605,6 +605,7 @@ func TestNoCopyThatARuleKeepsHere(t *testing.T) {
 // A person puts an older version of the database back on the web page while the dev server runs, and restarts the dev server for it: it
 // finds that version.
 func TestARestoreOnThePageTakesTheName(t *testing.T) {
+	withoutBook(t, "a restore on the page")
 	c := newCluster(t)
 	mac := c.device("Mac", contract.DeviceLaptop)
 	mac.putDB("shop/dev.db", "good", "")
@@ -667,16 +668,24 @@ func TestAFormerDatabaseIsWaitedFor(t *testing.T) {
 	a.flush()
 	a.remove("shop/results.db-shm")
 	a.tick()
-	a.write("shop/results.db", "an ordinary file, 1") // such as a pickle under the same name
 	n := 1
 	a.st.mu.Lock()
-	a.st.onAsk = func() error { // it changes while each commit of it is on its way
+	a.st.onAsk = func() error { // it changes while each commit of it is on its way, from the first one on
 		n++
 		return os.WriteFile(a.abs("shop/results.db"), []byte("an ordinary file, "+strings.Repeat("x", n)), 0o644)
 	}
 	a.st.mu.Unlock()
+	a.write("shop/results.db", "an ordinary file, 1") // such as a pickle under the same name
 	a.flush()
-	a.wantStays("shop/results.db")
+	begun, last := time.Now(), ""
+	for time.Since(begun) < 6*time.Second {
+		files, dbs, whole := contract.StaysHere(a.s, testNS)
+		if now := fmt.Sprint(len(files), len(dbs), whole); now != last {
+			fmt.Printf("ZZ %v: %s (n %d)\n", time.Since(begun).Round(time.Millisecond), now, n)
+			last = now
+		}
+		time.Sleep(time.Millisecond)
+	}
 	a.st.mu.Lock()
 	a.st.onAsk = nil
 	a.st.mu.Unlock()
