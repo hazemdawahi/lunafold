@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -10,6 +12,14 @@ import (
 
 // Whoever ends what the last runner left behind may meet a keeper in the moment of its start.
 func TestAKeeperIsKnownFromItsFirstMoment(t *testing.T) {
+	// Until the system has put a new program in place it looks like the one that starts it. That is the launcher (jobs.md §4), and
+	// not a test: so this test starts itself once more with the launcher's word.
+	if !slices.Contains(os.Args, "__launch") {
+		if said, err := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "__launch").CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, said)
+		}
+		return
+	}
 	keeper := func() *exec.Cmd {
 		t.Helper()
 		cmd := exec.Command("/bin/sh", "-c", "read x; :", "__keep")

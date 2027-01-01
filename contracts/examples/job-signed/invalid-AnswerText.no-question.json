@@ -1,0 +1,20 @@
+{
+  "ask": "q7mXv0yJb2n4T8sLwE1cRg",
+  "of": "read",
+  "job": "job_01kdq0000000000000000000ff",
+  "at": 1798603605000,
+  "result": {
+    "job": {
+      "jobId": "job_01kdq0000000000000000000ff",
+      "spaceId": "spc_01kdq0000000000000000000cc",
+      "cwd": "work/search-model",
+      "startedAt": 1798600004000,
+      "endedAt": null,
+      "name": "python train.py"
+    },
+    "from": 0,
+    "to": 18,
+    "size": 18,
+    "text": "epoch 1 loss 0.41\n"
+  }
+}

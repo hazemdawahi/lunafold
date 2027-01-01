@@ -881,6 +881,7 @@ func TestAddOpensTheSignInWhereSudoAsked(t *testing.T) {
 		for login, status := range map[string]int{"0": 0, "1": 1, "3": 0} {
 			for name, prepare := range map[string]func(s *server){"docker is missing": (*server).noDocker, "docker is there": func(s *server) {}, "connected": looks["connected"]} {
 				s := newServer(t, sh)
+				s.sessions()
 				prepare(s)
 				s.write("who", "connected - dev_0a1b2c3d4e5f6071\n")
 				s.write("login", login+"\n")
@@ -905,6 +906,7 @@ func TestAddOpensTheSignInWhereSudoAsked(t *testing.T) {
 			},
 		} {
 			s := newServer(t, sh)
+			s.sessions()
 			prepare(s)
 			if screen, code := add(s); code != 0 || !strings.HasSuffix(screen, "\r\noutcome=done\r\n") {
 				t.Errorf("%s: status %d\n%s", name, code, screen)
@@ -913,6 +915,7 @@ func TestAddOpensTheSignInWhereSudoAsked(t *testing.T) {
 
 		// Where sudo asked for nothing the add opens the sign-in itself.
 		s := newServer(t, sh)
+		s.sessions()
 		s.write("who", "connected - dev_0a1b2c3d4e5f6071\n")
 		if r := s.run("", "--router-url", router, "--enroll-code", enrollCode, "--image", image, "--report", "--sign-in", "claude"); r.code != 0 || !strings.HasSuffix(r.stdout, "\noutcome=done\n") {
 			t.Errorf("no password: %+v", r)

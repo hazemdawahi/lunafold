@@ -16,10 +16,10 @@
     },
     "endSeq": 4182
   },
-  "from": 0,
-  "to": 90000000,
+  "from": 22891136,
+  "to": 22891146,
   "size": 90000000,
-  "text": "first line\n[Lunafold: bytes 1048576 to 22891136 are left out here.]\nlast line\n",
+  "text": "next line\n",
   "gone": {
     "from": 1048576,
     "to": 22891136
