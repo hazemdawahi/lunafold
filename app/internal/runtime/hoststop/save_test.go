@@ -421,6 +421,9 @@ var _ Storage = (*lfsync.HTTPStorage)(nil)
 func (h *hub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
 
 func (h *hub) ListSessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
+func (h *hub) Compare(context.Context, string, contract.CompareRequest) (contract.Signed, error) {
+	return contract.Signed{}, nil
+}
 
 func (h *hub) Hold() *pace.Hold { return h.hold }
 
@@ -609,6 +612,9 @@ func TestAMeterHidesNothing(t *testing.T) {
 		name := client.Method(i).Name
 		if name == "Guards" || name == "RejectGuard" {
 			continue // nobody asks the storage of a server for them
+		}
+		if name == "LineDied" {
+			continue // package node has the client itself for it, from before there is a Meter around it
 		}
 		if _, ok := meter.MethodByName(name); !ok {
 			t.Errorf("a Meter hides %s", name)
