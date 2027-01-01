@@ -138,7 +138,7 @@ export async function oneComputer(page: Page, mock: MockClient): Promise<void> {
 export async function emptyFolder(page: Page, mock: MockClient): Promise<void> {
   await open(page, mock, "empty");
   await expect(rows(page)).toHaveCount(0);
-  await expect(screen(page).locator('[data-slot="no-project"] p')).toHaveText(["Put a project into dev.", "Open with any tool."]);
+  await expect(screen(page).locator('[data-slot="no-project"] p')).toHaveText(["What you put into dev syncs by itself. A git repository in it shows here as a project.", "Open with any tool."]);
   await expect(line(page)).toHaveText(FINE);
   // The first one that comes takes its place.
   await mock.projects([{ root: "shop" }]);
@@ -154,7 +154,7 @@ export async function firstMinute(page: Page, mock: MockClient): Promise<void> {
   await expect(screen(page).locator('[data-slot="no-project"]')).toHaveText("MacBook Pro is connecting. That takes a few seconds.");
   await expect(line(page)).toHaveText("");
   await mock.patchDevice("laptop", { presence: "online", lastSeenAt: Date.now(), fileSync: { reportedAt: Date.now(), state: "in_sync", up: 0, down: 0 } });
-  await expect(screen(page).locator('[data-slot="no-project"]')).toContainText("Put a project into dev.");
+  await expect(screen(page).locator('[data-slot="no-project"]')).toContainText("What you put into dev syncs by itself. A git repository in it shows here as a project.");
   await expect(line(page)).toHaveText(FINE);
 }
 
@@ -207,7 +207,7 @@ export async function threeServers(page: Page, mock: MockClient): Promise<void> 
   await open(page, mock, "servers");
   expect(await places(page)).toEqual({ "ml-training": "All computers + gpu-box + render-box", backend: "All computers + gpu-box", dashboard: "All computers", website: "All computers + render-box" });
   await expect(machines(page).getByRole("link")).toHaveText(["MacBook Air", "My PC", "gpu-box", "render-box", "spare-box"]);
-  const empty = "No projects yet. One comes with its first job.";
+  const empty = "No projects yet.";
   await expect(screen(page).getByText(empty)).toHaveCount(1);
   await expect(machine(page, "spare-box")).toContainText(empty);
   // With letters twice as large a fact goes under the name, and the name stands whole.
@@ -248,7 +248,7 @@ export async function fiveJobs(page: Page, mock: MockClient): Promise<void> {
   await expect(values(page)).toHaveCount(1);
   await expect(values(page).getByRole("heading")).toHaveText("Give dashboard its 3 values?");
   await expect(values(page)).toContainText("gpu-box");
-  await job(page, "npm run import", "gpu-box").getByRole("link", { name: "needs your yes", exact: true }).click();
+  await job(page, "npm run import", "gpu-box").getByRole("link", { name: "waits for its values", exact: true }).click();
   await expect(values(page).getByRole("heading")).toBeFocused();
   await expect(values(page)).toBeInViewport();
   await stands(page);
@@ -279,7 +279,7 @@ export async function threeLinesOfFive(page: Page, mock: MockClient): Promise<vo
   await expect.poll(() => jobNames(page)).toEqual(["npm run import", "npm run migrate", "pytest", "npm run build", "python train.py"]);
   await expect(page).toHaveURL(/\/(#\/)?$/);
   // Only what runs or waits can be stopped.
-  await expect(jobs(page).getByRole("button", { name: /^Stop / })).toHaveCount(4);
+  await expect(jobs(page).getByText("To stop it, on a computer:")).toHaveCount(4);
   await part(page, "Running now").getByRole("button", { name: "Show less", exact: true }).click();
   await expect(jobs(page)).toHaveCount(3);
   await noSidewaysScroll(page);
@@ -338,7 +338,8 @@ export async function storageFull(page: Page, mock: MockClient): Promise<void> {
   await mock.dashboard("storage-full");
   await expect(line(page)).toHaveText(/wait for room/);
   await stands(page);
-  expect(await over()).toBe(calm);
+  // In the last frame of a movement Safari says 23.9999 of 24.
+  await expect.poll(over).toBe(calm);
   comes();
   await expect(asks(page).locator('[data-slot="storage-card"]')).toBeVisible();
   await expect(cards(page)).toHaveCount(0);

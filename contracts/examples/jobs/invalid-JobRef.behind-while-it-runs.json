@@ -1,0 +1,22 @@
+{
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "search-model",
+  "startedAt": 1797420000000,
+  "endedAt": null,
+  "name": "python train.py",
+  "from": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "agent": "claude-code"
+  },
+  "behind": {
+    "count": 1,
+    "files": [
+      {
+        "path": "search-model/outputs/model.bin",
+        "size": 125829120,
+        "why": "no_room"
+      }
+    ]
+  }
+}
