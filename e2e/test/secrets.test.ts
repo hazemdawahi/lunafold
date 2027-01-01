@@ -11,16 +11,15 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpat
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { chunksOfBytes, contentIdOfChunks, crc32Hex } from "../chaos/lib/files-world.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { transcriptAt } from "../chaos/lib/terminal.ts";
-import { idempotencyKey } from "../src/http.ts";
 import type { Laptop } from "../src/instances.ts";
 import { runs, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { CanonicalEvent, Entry, Phone } from "../src/phone.ts";
+import type { CanonicalEvent, Phone } from "../src/phone.ts";
 import { sessionsOn } from "../src/position.ts";
 import { CONFLICT_COPY, eventsOf, sha256, step } from "../src/scenario.ts";
-import { SPACE_NAME, startStack, type Stack } from "../src/stack.ts";
+import { MACHINE_NAME, SPACE_NAME, startStack, type Stack } from "../src/stack.ts";
 import { sessionAt } from "../src/talk.ts";
 import { codexHome, open, TypedClaude, type Typed } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -66,6 +65,8 @@ interface Mark {
   secret: boolean;
   /** Of an agent: without sessions of our own a server that has it is a leak too. */
   ofAgent?: boolean;
+  /** Where it can come by the owner's yes, and need not: one version of a file takes the place of the other. */
+  may?: Place[];
 }
 const marks: Mark[] = [];
 const names: string[] = [];
@@ -79,6 +80,14 @@ const text = (what: string, ...where: Place[]): string => thrice(mark(what, wher
 const agentText = (what: string, ...where: Place[]): string => {
   const value = text(what, ...where);
   marks.at(-1)!.ofAgent = !sessionsOn;
+  return value;
+};
+/** A value of the project's .env files. A command on a server waits for the owner's yes to them, and then that server has them (values.md §12.1). */
+const VALUES: Place[] = sessionsOn ? ["laptop"] : ["laptop", "machine"];
+/** The same for a version of the allowed file, which is one of the .env files too. */
+const allowedVersion = (what: string): string => {
+  const value = secret(what, "laptop", "bucket");
+  marks.at(-1)!.may = VALUES;
   return value;
 };
 const name = (): string => {
@@ -126,16 +135,6 @@ async function move(s: Stack, laptop: Laptop, sessionId: string, to: "machine" |
   await s.phone.switchToLaptop(sessionId, "turn_end");
 }
 
-/** Another computer of the owner puts its own version of an allowed file into the router (state.md §10.3). */
-async function otherComputerWrites(s: Stack, token: string, path: string, data: string): Promise<void> {
-  const bytes = Buffer.from(data);
-  const chunks = chunksOfBytes(bytes);
-  await s.phone.bearer(token, "PUT", `/v1/blobs/${sha256(bytes)}`, new Uint8Array(bytes));
-  const seen = (await s.phone.bearer<Entry & { entry?: Entry }>(token, "GET", `/v1/ns/${s.spaceNs}/entry?path=${encodeURIComponent(path)}`)).body;
-  const change = { op: "put", path, base: { version: (seen.entry ?? seen).version }, kind: "file", size: bytes.length, chunks, crc32: crc32Hex(bytes), contentId: contentIdOfChunks(chunks), exec: false, mtimeMs: Date.now(), neverSyncOverride: true };
-  await s.phone.bearer(token, "POST", `/v1/ns/${s.spaceNs}/commit`, { idempotencyKey: idempotencyKey(), changes: [change] });
-}
-
 if (gate.binaries === null) {
   it.skip(`marked secrets wait for: ${gate.missing.join("; ")}`, () => {});
 }
@@ -175,7 +174,7 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     ];
 
     await step("files on the never-synced list, and copies of them", "state.md §10.3", async () => {
-      write(join(at, ".env"), `KEY=${secret("a key in .env", "laptop")}\n`);
+      write(join(at, ".env"), `KEY=${secret("a key in .env", ...VALUES)}\n`);
       write(join(at, ".env copy"), `KEY=${secret("a key in a copy of .env", "laptop")}\n`);
       write(join(at, ".env (conflict from build-box 2026-12-22 101010)"), `KEY=${secret("a key in a conflict copy of .env", "laptop")}\n`);
       write(join(at, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: secret("a login", "laptop") }));
@@ -184,13 +183,13 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       write(join(at, "deploy.key.bak"), `-----BEGIN PRIVATE KEY-----\n${secret("a backup of a private key", "laptop")}\n-----END PRIVATE KEY-----\n`);
       write(join(at, ".config", "gcloud", "credentials.db"), secret("a login in a listed folder", "laptop"));
       write(join(at, ".git", "hooks", "pre-push"), `#!/bin/sh\n# ${secret("a key in a git hook", "laptop")}\n`);
-      write(join(at, ".env.production"), `KEY=${secret("a key of .env that a tool printed", "laptop")}\n`);
+      write(join(at, ".env.production"), `KEY=${secret("a key of .env that a tool printed", ...VALUES)}\n`);
     });
 
-    const allowed = `KEY=${secret("a key in an allowed file", "laptop", "bucket")}\n`;
+    const allowed = `KEY=${allowedVersion("a key in an allowed file")}\n`;
     await step("a listed file that the owner allows for his computers", "lunafold spaces allow-secret (config.md §1)", async () => {
       write(join(at, ".env.shared"), allowed);
-      expect(await lunafold(laptop, ["spaces", "allow-secret", SPACE_NAME, ".env.shared", "--yes"])).toContain("allowed");
+      await laptop.yesTo(/Your hub can read them, and your other computers get them\./, "spaces", "allow-secret", SPACE_NAME, ".env.shared");
     });
 
     await step("project files that can hold a key, and one with a name and a text", "state.md §10.3", async () => {
@@ -283,14 +282,14 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       await laptop.control.flush();
     });
 
-    const machineToken = (): string => readFileSync(join(runner.data, "state", "device-token"), "utf8").trim();
     const allowedFile = async () => {
-      const answer = await fetch(`${phone.url}/v1/ns/${s.spaceNs}/file?path=${encodeURIComponent(`${project}/.env.shared`)}`, { headers: { authorization: `Bearer ${machineToken()}` } });
+      const answer = await fetch(`${phone.url}/v1/ns/${s.spaceNs}/file?path=${encodeURIComponent(`${project}/.env.shared`)}`, { headers: { authorization: `Bearer ${runner.token()}` } });
       write(join(s.runDir, "answer"), await answer.text());
     };
     if (!sessionsOn)
       await step("a command runs at the machine, which has a key of its own and asks for the allowed file", "jobs.md §6, §13; state.md §10.3", async () => {
         await takesJobs(s, `${project}/from-laptop.md`);
+        await laptop.yesTo(/Everything that runs on \S+ can read them\./, "values", "allow", MACHINE_NAME, project);
         write(join(on, project, ".env.local"), `KEY=${secret("a key in the machine's own .env", "machine")}\n`);
         write(join(on, project, ".env.agent"), `NOTES_API_KEY=${secret("a key in the machine's own .env, which a command printed", "machine")}\n`);
         const said = await runs(laptop, project, `printf %s '${text("a file a command wrote on the machine", ...EVERYWHERE)}' > from-machine.md; cat .env.agent; echo '${text("what a command printed on the machine", "machine")}'`);
@@ -311,12 +310,12 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
       await allowedFile();
     });
 
-    const other = (await phone.bearer<{ token: string }>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name: "other-computer" })).body.token;
-    await step("two computers change the allowed file while this one is away; a file app sends files", "state.md §8, §10.3; webdav.md §6", async () => {
-      write(join(at, ".env.shared"), `${allowed}MINE=${secret("this laptop's version of an allowed file", "laptop", "bucket")}\n`);
-      await otherComputerWrites(s, other, `${project}/.env.shared`, `${allowed}OTHER=${secret("another computer's version of an allowed file", "laptop", "bucket")}\n`);
-      expect((await s.dav.put(`${project}/from-phone.md`, text("a file from the phone", ...EVERYWHERE))).status).toBe(201);
-      expect((await s.dav.put(`${project}/.env.phone`, `KEY=${secret("a listed file that a file app sends")}`)).status, "the router refuses it").toBe(403);
+    const other = await Elsewhere.add(s, "other-computer");
+    await step("two computers change the allowed file while this one is away; the other one saves files too", "state.md §8, §10.3", async () => {
+      write(join(at, ".env.shared"), `${allowed}MINE=${allowedVersion("this laptop's version of an allowed file")}\n`);
+      await other.saves(`${project}/.env.shared`, `${allowed}OTHER=${allowedVersion("another computer's version of an allowed file")}\n`, { neverSyncOverride: true });
+      await other.saves(`${project}/from-elsewhere.md`, text("a file of another computer", ...EVERYWHERE));
+      await expect(other.saves(`${project}/.env.elsewhere`, `KEY=${secret("a listed file that another computer sends")}`, {}, true), "the router refuses it").rejects.toMatchObject({ status: 422, body: { code: "never_synced_path" } });
     });
 
     await step("the session comes back; the version of the allowed file that lost is a copy in the router too", "handoff.md §6; state.md §8, §10.3", async () => {
@@ -385,13 +384,13 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     await step("the credentials, and what a bug report holds", "auth.md §1; config.md §3; machine.md §1.8", async () => {
       await phone.stepUp();
       mark("the laptop's token", ["laptop"], true, laptop.deviceToken());
-      mark("the machine's token", ["machine"], true, machineToken());
-      mark("the token the machine started with", [], true, s.machine.token);
-      mark("another computer's token", [], true, other);
+      mark("the machine's token", ["machine"], true, runner.token());
+      if (runner.token() !== s.machine.token) mark("the token the machine started with", [], true, s.machine.token); // with a list it stays
+      mark("another computer's token", [], true, other.token);
       mark("the setup token", [], true, s.bootstrapToken);
       mark("an admin token", [], true, s.boot.admin.token);
       mark("a setup code", [], true, (await phone.web<{ code: string }>("POST", "/v1/setup-codes", {})).body.code);
-      mark("an enrollment code", [], true, (await phone.createEnrollmentCode(s.boot.admin.token, "build-box")).code);
+      mark("the recovery code", [], true, s.list!.code);
       mark("a file app's password", [], true, s.appPassword.password);
       mark("a file app's password as it sends it", [], true, Buffer.from(`lunafold:${s.appPassword.password}`).toString("base64"));
       mark("the phone's session", [], true, phone.sessionCookie as string);
@@ -419,7 +418,7 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
   function wrong(m: Mark): string[] {
     const known = KNOWN.find((k) => k.what === m.what)?.where ?? [];
     const places = found.get(m.value) ?? new Map<Place, string[]>();
-    const strays = [...places].filter(([p]) => !expected(m).includes(p) && (m.secret || LOGS.some((l) => l === p) || (m.ofAgent === true && p === "machine")));
+    const strays = [...places].filter(([p]) => !expected(m).includes(p) && !m.may?.includes(p) && (m.secret || LOGS.some((l) => l === p) || (m.ofAgent === true && p === "machine")));
     return [
       ...strays.map(([p, files]) => `NEW: ${m.what} is in the ${p}: ${files.join(", ")}`),
       ...m.where.filter((p) => !places.has(p)).map((p) => `${m.what} never reached the ${p}, so its search proves nothing`),
@@ -447,8 +446,9 @@ describe.skipIf(gate.binaries === null)("marked secrets, searched everywhere", (
     expect(lines.filter((l) => [...names, stack().runId].some((n) => l.includes(n)))).toEqual([]);
     const printed = roots.filter(([p]) => p === "diagnostics").flatMap(([, path]) => filesIn(path)).map((f) => readFileSync(f, "utf8"));
     expect(printed).toHaveLength(2);
-    // The status says which files do not sync, each in its place for that, and has no name anywhere else (config.md §3, D-680).
-    const says = new Set(["warnings", "guards", "problems", "lastError"]);
+    // The status says which files do not sync, which have a conflict copy and which values wait, each in its place for that, and has no name
+    // anywhere else (config.md §3, D-680, D-1500, D-1601, D-1744).
+    const says = new Set(["warnings", "guards", "problems", "stays", "lastError", "copies", "unsigned"]);
     const rest = printed.map((out) => JSON.stringify(JSON.parse(out), (key, value: unknown) => (says.has(key) ? undefined : value)));
     expect(rest.filter((out) => names.some((n) => out.includes(n)))).toEqual([]);
   });

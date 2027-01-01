@@ -178,7 +178,7 @@ describe("own Linux machine", () => {
     await w.init(BOX);
     const out = w.output();
     expect(out).not.toContain("Own machine installed");
-    expect(out).toContain("! The machine on me@box is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain("! The machine on me@box is not online after 2 minutes: your hub has not heard from it yet.");
     expect(out).toContain(
       "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) " +
         `and fix what its last lines say. Most often the server cannot reach ${w.hubUrl} over HTTPS (port 443 out).`,
@@ -195,33 +195,33 @@ describe("own Linux machine", () => {
     expect((w.state().own as Record<string, unknown>).onlineAt).toEqual(expect.any(Number));
   });
 
-  // values.md §3.3: .env values are sealed for a key that this computer read itself.
-  it("reads the key of a server over SSH once it is online, after an update too, and goes on without it", async () => {
+  // trust.md §17: a server is in the list only by a yes, and its keys stand in the list.
+  it("says once that the server gets files after a yes", async () => {
     const w = new World();
-    w.router.ownMachineState = "not_configured";
     await w.init(BOX);
-    expect(w.valuesTrusted).toEqual([]);
-    w.router.ownMachineState = "ready";
-    await w.init();
-    expect(w.valuesTrusted).toEqual(["me@box"]);
-    await w.init(); // up to date
-    expect(w.valuesTrusted).toEqual(["me@box"]);
-    expect(w.output()).not.toContain("could not read the key");
+    const says = "Own machine gets your files after your yes. Run `npx lunafold add me@box`.";
+    expect(w.output()).toContain(says);
+    const from = w.out.length;
     w.publish("1.2.4");
-    w.valuesTrust = false;
     await w.init();
-    expect(w.valuesTrusted).toEqual(["me@box", "me@box"]);
-    expect(w.output()).toContain(
-      "This computer could not read the key of box, which it seals your .env values for. To try again: `lunafold values trust --ssh me@box`.",
-    );
-    expect(w.status).toBe(0);
+    expect(w.out.slice(from).join("\n")).not.toContain(says);
+    expect([w.deployment()?.list?.size, w.status]).toEqual([1, 0]);
   });
 
-  it("reads no key where the owner ran the line himself", async () => {
+  // trust.md §10.2: a hub with a list gives no code that lets a machine in.
+  it("a recovery that gets no code for the server ends well, and names the way with a yes", async () => {
+    const w = new World();
+    await w.init(BOX);
+    w.router.noCodes = true;
+    await w.init(["--recover"]);
+    expect(w.status).toBe(0);
+    expect(w.output().split("Run `npx lunafold add me@box`.")).toHaveLength(3);
+  });
+
+  it("opens no way for big files where the owner ran the line himself", async () => {
     const w = new World();
     await w.init(LINE);
     expect(w.out).toContain("ok Own machine installed and online.");
-    expect(w.valuesTrusted).toEqual([]);
     expect(w.dataWays).toEqual([]);
   });
 
@@ -302,7 +302,7 @@ describe("own Linux machine", () => {
     await w.init(LINE);
     const out = w.output();
     expect(out).not.toContain("Own machine installed");
-    expect(out).toContain("! The machine is not online after 2 minutes: the router has not seen it enroll.");
+    expect(out).toContain("! The machine is not online after 2 minutes: your hub has not heard from it yet.");
     expect(out).toContain("The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;");
   });
 
@@ -319,7 +319,7 @@ describe("own Linux machine", () => {
     w.router.ownMachineState = "offline";
     await w.init();
     expect(w.output()).not.toContain("Own machine updated to " + w.digests.image.reference);
-    expect(w.output()).toContain("! The machine on me@box is not online after 2 minutes: the router shows it offline.");
+    expect(w.output()).toContain("! The machine on me@box is not online after 2 minutes: your hub shows it offline.");
     expect((w.state().own as Record<string, unknown>).onlineAt).toBeUndefined();
   });
 
@@ -370,11 +370,11 @@ describe("Claude's own sign-in on a server over SSH", () => {
   };
   const question = "build-box still uses the Claude token you pasted. Sign in to Claude there now, with your plan?";
 
-  it("Enter is the owner's Claude plan: no credential goes to the server, and the sign-in opens once the phone is connected", async () => {
+  it("Enter is the owner's Claude plan: no credential goes to the server, and the sign-in opens once the recovery code is saved", async () => {
     const w = new World();
-    let phone: unknown;
+    let code: unknown;
     w.agentLogin = () => {
-      phone = (w.state().done as Record<string, unknown>).passkey;
+      code = (w.state().done as Record<string, unknown>).trust;
       return true;
     };
     await w.init(OWN);
@@ -386,7 +386,7 @@ describe("Claude's own sign-in on a server over SSH", () => {
     expect(w.sshScripts[0]?.script.split("\n").at(-2)).toMatch(/^printf '%s\\n' 'LUNAFOLD_ROUTER_URL=\S+' 'LUNAFOLD_ENROLL_CODE=\S+' \| lunafold_install /);
     // He chose his plan just now, so a key that the server may still have does not count (no --if-needed).
     expect(w.agentLogins).toEqual(["me@build-box"]);
-    expect(phone).toEqual(expect.any(Number));
+    expect(code).toEqual(expect.any(Number));
     expect(signIn(w)).toBe("confirmed");
     expect(w.state().credential).toBeUndefined();
     expect(w.output()).not.toContain("Sign in later");
@@ -429,14 +429,10 @@ describe("Claude's own sign-in on a server over SSH", () => {
     expect(signIn(w)).toBe("confirmed");
   });
 
-  it("a server that came online while the phone was connected signs in at once", async () => {
+  it("a server that came online while the recovery code was shown signs in at once", async () => {
     const w = new World();
     w.router.ownMachineState = "offline";
-    const register = w.router.onSetupCode;
-    w.router.onSetupCode = (d, code) => {
-      w.router.ownMachineState = "ready";
-      register(d, code);
-    };
+    w.onCode = () => void (w.router.ownMachineState = "ready");
     await w.init(OWN);
     expect(w.agentLogins).toEqual(["me@build-box"]);
   });
@@ -597,7 +593,6 @@ describe("custom domain (D-47)", () => {
     expect((w.state().router as Record<string, unknown>).alwaysUseHttps).toBe("api");
     const cfg = JSON.parse(w.fs.text(`${HOME}/.lunafold/config.json`) ?? "");
     expect(cfg.routerUrl).toBe("https://files.example.com");
-    expect(w.dashboards).toEqual([expect.stringMatching(/^https:\/\/files\.example\.com\/setup#code=/)]);
     expect(w.output()).toContain("turns off Browser Integrity Check for URI paths starting with /dav/: https://developers.cloudflare.com/waf/tools/browser-integrity-check/");
   });
 

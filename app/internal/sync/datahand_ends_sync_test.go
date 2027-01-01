@@ -382,7 +382,12 @@ func TestHandDeletedForAllWhileItWasOff(t *testing.T) {
 // every step, transfers that hold the file and records that open late in between, and now and then a person there is at the file too.
 // Where nobody was, both have what the first one made of it, and no copy. LUNAFOLD_TEST_STORIES is how many orders there are,
 // LUNAFOLD_TEST_SEED the first one.
-func TestHandOrders(t *testing.T) {
+func TestHandOrders(t *testing.T) { orders(t, newTown) }
+
+// The same orders with the separate way for big files asleep, as Lunafold runs.
+func TestHandOrdersAsleep(t *testing.T) { orders(t, newOrdinaryTown) }
+
+func orders(t *testing.T, town func(testing.TB) *town) {
 	orders, seed := 80, rand.Uint64()>>1
 	if testing.Short() {
 		orders = 8
@@ -399,19 +404,18 @@ func TestHandOrders(t *testing.T) {
 			t.Parallel()
 			for i := worker; i < orders && !t.Failed(); i += workers {
 				at := seed + uint64(i)
-				t.Run(fmt.Sprint("seed ", at), func(t *testing.T) { hearsInPieces(t, at) })
+				t.Run(fmt.Sprint("seed ", at), func(t *testing.T) { hearsInPieces(t, town(t), at) })
 			}
 		})
 	}
 	// Orders that went wrong once: a look took a file that was let go of for a new one, and a look from before that brought a deleted file back.
 	for _, at := range []uint64{2319790824892822875, 700200219} {
-		t.Run(fmt.Sprint("once wrong, seed ", at), func(t *testing.T) { t.Parallel(); hearsInPieces(t, at) })
+		t.Run(fmt.Sprint("once wrong, seed ", at), func(t *testing.T) { t.Parallel(); hearsInPieces(t, town(t), at) })
 	}
 }
 
-func hearsInPieces(t *testing.T, seed uint64) {
+func hearsInPieces(t *testing.T, w *town, seed uint64) {
 	const p = "p/m.pt"
-	w := newTown(t)
 	s := &story{town: w, r: rand.New(rand.NewPCG(seed, 13)), alive: map[string]bool{}, last: map[string]map[*hand]string{}, loose: map[string]bool{}, fresh: map[*hand]bool{}, cut: map[string]bool{}}
 	defer func() {
 		if t.Failed() {
@@ -430,7 +434,9 @@ func hearsInPieces(t *testing.T, seed uint64) {
 	}
 	s.puts(lap, p, true)
 	w.settle()
-	w.isData(p)
+	if !w.sleeps {
+		w.isData(p)
+	}
 	w.reads, w.late = true, s.r.IntN(2) == 0
 	killIn := func(steps int) (left int) { // the program of the one that hears is killed in so many steps; 0: it is not
 		w.mu.Lock()

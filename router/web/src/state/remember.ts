@@ -94,6 +94,7 @@ export function lastLook(s: AppState, needs: number, seen: Readonly<Record<strin
       status: {
         routerVersion: status.routerVersion,
         mode: status.mode,
+        list: status.list,
         devices: status.devices.filter((d) => d.revokedAt === null).map((d) => ({ ...pick(d, DEVICE), ...reported(d), lone: d.fileSync && (d.fileSync.problemCount ?? 0) })),
         machine: keptMachine(status.machine),
         machines: status.machines?.map(keptMachine),
@@ -202,6 +203,7 @@ function readStatus(o: Raw, deploymentId: string, savedAt: number): DeploymentSt
     protocol: PROTOCOL_VERSION,
     serverTime: savedAt,
     mode,
+    list: amount(o.list),
     devices: items(o.devices).map(
       (d): Device => ({
         ...reported(d),

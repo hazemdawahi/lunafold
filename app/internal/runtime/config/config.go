@@ -29,6 +29,17 @@ var deviceNameRE = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,32}$`)
 var overridableKeys = []string{"fileSyncDebounceMs", "transcriptSyncDebounceMs", "fullRescanIntervalS", "uploadConcurrency",
 	"configDeleteWaitMs"}
 
+// damaged is a config.json that is no JSON, or none of ours: what the decoder says of it is no sentence for a person.
+type damaged struct {
+	path string
+	err  error
+}
+
+func (d *damaged) Error() string {
+	return "the settings in " + d.path + " are damaged, so Lunafold cannot read them"
+}
+func (d *damaged) Unwrap() error { return d.err }
+
 // Load reads and validates config.json. Warnings name ignored override keys.
 func Load(path string) (contract.LaptopConfig, []string, error) {
 	var cfg contract.LaptopConfig
@@ -40,7 +51,7 @@ func Load(path string) (contract.LaptopConfig, []string, error) {
 		return cfg, nil, fmt.Errorf("config: %w", err)
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, nil, fmt.Errorf("config: %s: %w", path, err)
+		return cfg, nil, &damaged{path, err}
 	}
 	warnings, err := overrideWarnings(data)
 	if err != nil {
