@@ -1,0 +1,333 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 760e93c1a..e6f5d8e4f 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -76,6 +76,8 @@ type signedItem struct {
+ 	// ofServer: a server wrote it. hidden: its writer may not have known what is here (step.Hidden).
+ 	keep, both, know, ofServer, hidden bool
+ 	was                                known
++	// from is checked.From, for as long as it waits. first is the seq of the first step of that way in the feed: a restart reads it from there.
++	from, first int64
+ 	// leaves: an object of git that is not needed stays on this disk all the same.
+ 	leaves bool
+ 	then   []applyItem // later changes of the path that did not see this one: each comes after the one before it
+@@ -254,8 +256,8 @@ func (e *engine) advanceApplied() {
+ 		held[p] = 0
+ 	}
+ 	for p, it := range e.deferred {
+-		if held[p] = it.seq; it.block {
+-			target = min(target, it.seq-1)
++		if held[p] = cmp.Or(it.first, it.seq); it.block {
++			target = min(target, held[p]-1)
+ 		}
+ 	}
+ 	if len(e.deferred) == 0 {
+diff --git a/app/internal/sync/engine.go b/app/internal/sync/engine.go
+index 117bd9c31..96a6adf4a 100644
+--- a/app/internal/sync/engine.go
++++ b/app/internal/sync/engine.go
+@@ -290,7 +290,7 @@ func newEngine(s *Syncer, ns, root string) *engine {
+ 	e.keeping, e.outside.private = newKeeping(contract.LocalSpace{SpaceID: ns, Path: root}), e.private
+ 	e.left, e.busy, e.wentUp = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
+ 	e.dataHand = newDataHand()
+-	e.stand = stillness{still: map[string]stillName{}, barred: map[string]bool{}, later: map[string]bool{}, wrote: map[string]string{}}
++	e.stand = stillness{still: map[string]stillName{}, barred: map[string]bool{}, later: map[string]bool{}, wrote: map[string]string{}, unread: map[string]bool{}}
+ 	e.ruleLooks, e.onWay = map[string]ruleLook{}, map[origin]map[string]ruleLook{}
+ 	e.signedIn = newSignedIn(s, ns, e.private)
+ 	return e
+@@ -434,6 +434,9 @@ func (e *engine) init() {
+ 		e.former[p] = formerRecord{record: r}
+ 	}
+ 	maps.Copy(e.refetch, meta.Refetch)
++	for p := range meta.Refetch {
++		e.stand.unread[p] = true
++	}
+ 	maps.Copy(e.frees, meta.Ended)
+ 	e.loadUsed()
+ 	e.restoreSkipped()
+@@ -676,6 +679,7 @@ func (e *engine) step(ctx context.Context, kind stepKind) error {
+ 			return err
+ 		}
+ 	}
++	clear(e.stand.unread)
+ 	e.pastPull()
+ 	if err := e.landResults(ctx); err != nil {
+ 		return err
+diff --git a/app/internal/sync/signed_ahead.go b/app/internal/sync/signed_ahead.go
+index 5b47c3723..83df7fc2a 100644
+--- a/app/internal/sync/signed_ahead.go
++++ b/app/internal/sync/signed_ahead.go
+@@ -1,6 +1,7 @@
+ package sync
+ 
+ import (
++	"cmp"
+ 	"context"
+ 	"maps"
+ 	"slices"
+@@ -22,6 +23,8 @@ type passedAhead struct {
+ 	Kind contract.MachineKind `json:"t"`
+ 	// Until is checked.Until: the person lost that machine.
+ 	Until int64 `json:"l,omitempty"`
++	// From is checked.From.
++	From int64 `json:"f,omitempty"`
+ }
+ 
+ // loadAhead is what counts so, by the sum.
+@@ -34,10 +37,43 @@ func (e *engine) loadAhead() map[string]passedAhead {
+ 		e.log.Warn("reading what came before a machine left", "err", err) // it is asked again
+ 		return map[string]passedAhead{}
+ 	}
+-	e.ahead = all
++	e.ahead, e.ways = all, nil
+ 	return all
+ }
+ 
++// shownFrom is where the way to a change begins that was shown here in an earlier pull, when it or the one in front of it waits here since then
++// (state.md §18.5). Each of them was checked when it came. 0: neither waits.
++func (e *engine) shownFrom(it applyItem, c checked, sum string, here known) int64 {
++	if it.from > 0 {
++		return it.from
++	}
++	next := func(k known) bool { return k.Sum == sum || k.Stamp == c.Signed.Before }
++	if old, waits := e.deferred[it.path]; waits && old.from > 0 && next(old.k) {
++		return old.from
++	}
++	if all := e.loadAhead(); e.ways == nil {
++		e.ways = map[string][]passedAhead{}
++		for _, p := range all {
++			if p.From > 0 {
++				e.ways[p.Path] = append(e.ways[p.Path], p)
++			}
++		}
++	}
++	begins := int64(0)
++	for _, p := range e.ways[it.path] {
++		if p.K.Stamp <= here.Stamp { // it has landed
++			continue
++		}
++		if p.K.Sum == sum {
++			return p.From
++		}
++		if next(p.K) {
++			begins = p.From
++		}
++	}
++	return begins
++}
++
+ // cameBefore reports whether in is a change that counts as taken and has not landed, or one that waits for the owner's review: it
+ // checked out when it was put there.
+ func (e *engine) cameBefore(in incoming) (passedAhead, bool) {
+@@ -46,6 +82,7 @@ func (e *engine) cameBefore(in incoming) (passedAhead, bool) {
+ 	}
+ 	sum := sumOf(e.ns, in.entry(), *in.Signed)
+ 	p, ok := e.loadAhead()[sum]
++	ok = ok && !(p.K.Gone && p.Kind == contract.KindServer) // the delete of a server counts for nothing once it left
+ 	if r, held := e.meta.Reviews[in.Path]; !ok && held && r.K.Sum == sum {
+ 		p, ok = passedAhead{Path: in.Path, K: r.K, Name: goneName, Kind: contract.KindServer}, true
+ 	}
+@@ -121,10 +158,8 @@ func (e *engine) signYes(writer string) error {
+ func (e *engine) countAhead(more []checked) error {
+ 	all := maps.Clone(e.loadAhead())
+ 	for _, c := range more {
+-		if c.Entry != nil || c.By.Kind != contract.KindServer { // the delete of a server counts for nothing once it left
+-			m, _ := e.lostOne(c.K.By)
+-			all[c.K.Sum] = passedAhead{c.Path, c.K, c.By.Name, c.By.Kind, m.Until}
+-		}
++		m, _ := e.lostOne(c.K.By)
++		all[c.K.Sum] = passedAhead{c.Path, c.K, c.By.Name, c.By.Kind, m.Until, cmp.Or(c.From, all[c.K.Sum].From)}
+ 	}
+ 	for sum, p := range all {
+ 		k, err := e.stamps.at(p.Path)
+@@ -141,7 +176,7 @@ func (e *engine) countAhead(more []checked) error {
+ 	if err := e.stamps.setWork(keyAhead, all); err != nil {
+ 		return err
+ 	}
+-	e.ahead = all
++	e.ahead, e.ways = all, nil
+ 	return e.saveStamps()
+ }
+ 
+@@ -192,7 +227,7 @@ func (e *engine) passedIn(it applyItem) (all []checked) {
+ 		if m, lost := e.lostOne(by.ID); lost {
+ 			by = m.Machine
+ 		}
+-		all = append(all, checked{incoming: w.incoming(), By: by, K: w.k})
++		all = append(all, checked{incoming: w.incoming(), By: by, K: w.k, From: w.from})
+ 	}
+ 	return all
+ }
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index 0acfc4232..7c8a6c223 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -1,6 +1,7 @@
+ package sync
+ 
+ import (
++	"cmp"
+ 	"context"
+ 	"errors"
+ 	"io"
+@@ -30,11 +31,12 @@ type signedIn struct {
+ 	askThen  map[string]bool // the hub is asked for these once what comes is here (recordEntry): it shows less than that, or nothing
+ 	// passed are the changes that checked out in the apply that runs, each with its K: a record of one takes it (setRec).
+ 	passed map[*contract.ChangeSigned]passing
+-	copyOf known                  // the version that setAside gives another name (copyFor)
+-	noted  map[string]bool        // the paths with a note; nil: not read yet
+-	listN  int64                  // the list that the notes were looked at with
+-	ahead  map[string]passedAhead // what counts as taken and has not landed (signed_ahead.go); nil: not read yet
+-	lost   []contract.LostMachine // the lost machines whose changes count until everything was looked at (signed_lost.go)
++	copyOf known                    // the version that setAside gives another name (copyFor)
++	noted  map[string]bool          // the paths with a note; nil: not read yet
++	listN  int64                    // the list that the notes were looked at with
++	ahead  map[string]passedAhead   // what counts as taken and has not landed (signed_ahead.go); nil: not read yet
++	ways   map[string][]passedAhead // those of ahead that know where their way begins, by path; nil: not looked for yet (shownFrom)
++	lost   []contract.LostMachine   // the lost machines whose changes count until everything was looked at (signed_lost.go)
+ 	// standsFor: this computer came in with the recovery code and has not signed again yet what they wrote (signLost). lostRest are the paths
+ 	// that it left out then; nil: every change of a lost machine counts.
+ 	standsFor bool
+@@ -121,7 +123,7 @@ func (e *engine) followed() error {
+ 	}
+ 	if dropped { // what is here meets the hub as if for the first time (state.md §18.10)
+ 		e.lookAnew()
+-		e.ahead = nil
++		e.ahead, e.ways = nil, nil
+ 		e.compareSoon()
+ 	}
+ 	if n := e.book.List().N; n != e.listN || dropped { // another list can have the same number
+@@ -321,6 +323,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	for i, c := range checks {
+ 		if c.Signed != nil {
+ 			sums[i] = sumOf(e.ns, c.entry(), *c.Signed)
++			checks[i].From = e.shownFrom(list[i], c, sums[i], k)
+ 		}
+ 	}
+ 	h, _ := e.hereAt(p, k, sums...) // what cannot be looked at now waits: what applies the change says why
+@@ -354,6 +357,10 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 			e.askFor(p) // what is there now?
+ 		}
+ 	}
++	if n := len(plan.Steps); n > 0 && plan.Steps[n-1].Hidden && last.now && last.refetch && !last.force && e.stand.unread[p] {
++		e.askFor(p) // the steps that are missing can still come with the pull of this round
++		return last, false, nil
++	}
+ 	plan.Not = slices.DeleteFunc(plan.Not, func(c checked) bool { // its database says it, or the folder says whose it is
+ 		return old[c.Signed] || c.Why == reasonNotAllowed && c.By.Kind == contract.KindComputer
+ 	})
+@@ -377,6 +384,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 		e.clearWarn(contract.WarnUnsafePath, p)
+ 	}
+ 	var steps []applyItem
++	next := 0 // the first change of list that belongs to no step so far
+ 	for _, s := range plan.Steps {
+ 		if r, en := e.recs[p], s.In.Entry; s.Do == deedKnow && h.Is == standsNone && en != nil && en.Kind == contract.EntryDir && r.remote() &&
+ 			r.Version != en.Version && s.In.K.Sum != h.Sent {
+@@ -400,10 +408,15 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 			i--
+ 		}
+ 		it := list[i]
++		for ; next <= i; next++ {
++			if step := list[next]; step.block && it.block {
++				it.first = min(cmp.Or(it.first, it.seq), cmp.Or(step.first, step.seq))
++			}
++		}
+ 		it.k, it.writer, it.ofServer = s.In.K, s.In.By.ID, s.OfServer
+ 		it.keep, it.know, it.both, it.was = s.Keep || s.Do == deedLand && e.keepRules(p, s.In.By), s.Do == deedKnow, s.Do == deedBoth, s.Was
+ 		it.force = it.force && !(it.now && e.reviewable(e.runCtx, p, it.writer, s.In.Entry)) // by the signature: fetchPaths has the hub's word for the writer
+-		it.hidden, it.now, it.end = s.Hidden, false, 0
++		it.hidden, it.from, it.now, it.end = s.Hidden, s.In.From, false, 0
+ 		if s.In.K.Stamp < k.Stamp || last.absent {
+ 			e.askThen[p] = true // it is sent on top of the delete that did not see it, or to the hub that lost it
+ 		}
+@@ -897,9 +910,11 @@ func (e *engine) askHalf(ctx context.Context, p string, db known) (half *applyIt
+ 	r := e.recs[p]
+ 	same := en != nil && r.remote() && !r.OfServer && r.ContentID == en.ContentID // a server that signs a computer's text did not write it
+ 	it.ofServer = c.By.Kind == contract.KindServer && !same
+-	it.hidden = k.is() && c.Signed.Before > k.Stamp
++	sum := sumOf(e.ns, c.entry(), *c.Signed)
++	c.From = e.shownFrom(it, c, sum, k)
++	it.hidden, it.from = k.is() && here{K: k}.hidden(c), c.From
+ 	it.k, it.writer, it.keep = c.K, c.By.ID, it.hidden || k.is() && it.ofServer && (r == nil || !r.OfServer)
+-	h, _ := e.hereAt(p, k, sumOf(e.ns, c.entry(), *c.Signed))
++	h, _ := e.hereAt(p, k, sum)
+ 	if _, part := dbOf(p); beside && !k.Gone || part == dbWal && judge(h, c) == deedBoth { // rows that the writer of c never saw stay too, as in usePath
+ 		if it.both = true; h.Is == standsTaken {
+ 			it.was = k
+diff --git a/app/internal/sync/signedrules.go b/app/internal/sync/signedrules.go
+index 04ae4995c..a7d9d0e0d 100644
+--- a/app/internal/sync/signedrules.go
++++ b/app/internal/sync/signedrules.go
+@@ -51,6 +51,9 @@ type checked struct {
+ 	// Saw is the stamp of the newest text there that its writer can have seen: Before, or less of a machine that was lost. Until, of such a one,
+ 	// is the time of the list that took it off; 0: it is of no such one (ofLost).
+ 	Saw, Until int64
++	// From is where the way to this change begins that was shown here: the `before` of its first step, when each one after that has the stamp
++	// of the one in front as its own, in this pull or while they wait here (shownFrom). 0: nobody knows of a step before it.
++	From int64
+ }
+ 
+ // ofLost is c as a change of a machine that the person lost: whoever has its keys now cannot know what was signed after until (state.md §18.8).
+@@ -267,8 +270,16 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
+ 		if do == deedLand && c.Entry == nil && next != nil && next.Do == deedBoth {
+ 			flush() // a delete makes no copy of what was here
+ 		}
++		if do == deedLand && next != nil && next.Do == deedKnow && h.Sent != "" && next.In.K.Sum == h.Sent {
++			flush() // this device's own change is recorded first: what comes on top of it finds nothing unsent here, and its way begins there
++		}
+ 		comes := next != nil && next.In.Entry != nil && (next.Do == deedLand || next.Do == deedBoth)
+-		hidden := c.Signed.Before > on.K.Stamp
++		hidden := on.hidden(c)
++		if c.From == 0 {
++			if c.From = c.Signed.Before; next != nil && c.From == next.In.K.Stamp {
++				c.From = next.In.From
++			}
++		}
+ 		keep := hidden || !comes && c.By.Kind == contract.KindServer && !on.OfServer
+ 		switch do {
+ 		case deedNone:
+@@ -280,9 +291,6 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
+ 				put(step{Do: do, In: c})
+ 			}
+ 		case deedLand:
+-			if next != nil && next.Do == deedKnow && h.Sent != "" && next.In.K.Sum == h.Sent {
+-				flush() // this device's own change is recorded first: what comes on top of it finds nothing unsent here
+-			}
+ 			s := step{Do: do, In: c, Keep: keep && on.Is == standsTaken, Hidden: hidden && on.Is == standsTaken}
+ 			if next != nil && (next.Do == deedLand || next.Do == deedBoth) {
+ 				s.Do, s.Keep, s.Hidden, s.Was = next.Do, s.Keep || next.Keep, s.Hidden || next.Hidden, next.Was
+@@ -323,6 +331,11 @@ func (r signedRules) plan(h here, items []checked, now bool) signedPlan {
+ 	return out
+ }
+ 
++// hidden reports whether a step between what is here and c was not shown here: nobody can tell then whether the writer of c knew what is here.
++func (h here) hidden(c checked) bool {
++	return c.Signed.Before > h.K.Stamp && (c.From == 0 || c.From != h.K.Stamp)
++}
++
+ // namedByContent reports an object of git, also of a submodule: its name says what is in it.
+ func namedByContent(p string) bool {
+ 	_, object := objectFile(p)
+diff --git a/app/internal/sync/standstill.go b/app/internal/sync/standstill.go
+index b4c3730d6..1d166bc90 100644
+--- a/app/internal/sync/standstill.go
++++ b/app/internal/sync/standstill.go
+@@ -31,6 +31,9 @@ type stillness struct {
+ 	laterAt time.Time
+ 	// wrote says who changed a name that is let in now. The index knows no writer of a delete (fetchPaths).
+ 	wrote map[string]string
++	// unread are names that are let in now, or that waited when this program started, until the feed was read once: it can still bring steps of
++	// them that were not shown here (usePath).
++	unread map[string]bool
+ 	// git are the roots in whose .git folders something waits (gitWaits). nil: work it out anew.
+ 	git map[string]bool
+ 	// door is the one path that is written all the same (giveFile).
+@@ -254,6 +257,7 @@ func (e *engine) letIn(now *standRoots) {
+ 		if s.writer != "" {
+ 			e.stand.wrote[p] = s.writer
+ 		}
++		e.stand.unread[p] = true
+ 		delete(e.stand.still, p)
+ 		n++
+ 	}
