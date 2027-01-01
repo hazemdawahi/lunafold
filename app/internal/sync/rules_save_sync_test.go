@@ -631,6 +631,7 @@ func TestOwnRulesAfterAKillAndASecondVersion(t *testing.T) {
 
 // Somebody holds a lock on the rule file, so the version that the laptop had before comes back. The owner's lines count.
 func TestOwnRulesThatALockKeepsBack(t *testing.T) {
+	withoutBook(t, "with one the owner's lines stay in their file (TestHubRefusesRulesThatHideAFile)")
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	l.write(".gitignore", "private/\n")

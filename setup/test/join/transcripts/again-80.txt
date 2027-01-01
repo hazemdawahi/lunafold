@@ -25,7 +25,7 @@ $ npx lunafold join
     Waiting for your hub to see this Mac
   ✓ This computer is in my-workspace already.
 
-  ○ ◕  Almost full: your hub does not see this Mac yet.
+  ○ ◕  Almost done: your hub does not see this Mac yet.
   Next: run `~/.lunafold/bin/lunafold doctor`. It says what is
   wrong.
 (0)
@@ -35,7 +35,7 @@ $ npx lunafold join
     Asking your hub
   ✓ This computer is in my-workspace already.
 
-  ○ ◕  Almost full: your hub rests: Cloudflare's limit for today
+  ○ ◕  Almost done: your hub rests: Cloudflare's limit for today
        is reached.
   Next: wait until 00:00 tomorrow. It goes on by itself then.
 (0)
@@ -49,7 +49,7 @@ $ npx lunafold join
     `mkdir ~/dev`
 (1)
 
-== it was signed out
+== it was removed on another computer
 $ npx lunafold join
     Asking your hub
     This computer was signed out of my-workspace. It joins again.
@@ -60,19 +60,10 @@ $ npx lunafold join
     Waiting for Allow in your browser. Page closed? Press Enter
     Looking at your account
     Looking for your hub
-  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12. This Mac
+    joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other computer or your
-    phone:
-
-      4 8 2
-
-    The page is https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ✓ You said yes on your phone or computer.
   ✓ This computer is MacBook-Air in my-workspace.
   ✓ Your folder is ~/dev. Your files and conversations download in
     the background.
@@ -83,6 +74,7 @@ $ npx lunafold join
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -95,19 +87,10 @@ $ npx lunafold join my-workspace
     Waiting for Allow in your browser. Page closed? Press Enter
     Looking at your account
     Looking for your hub
-  ✓ Found my-workspace, made on MacBook-Pro on Dec 12.
+  ✓ Found my-workspace, made on MacBook-Pro on Dec 12. This Mac
+    joins it.
     Looking for your hub
     Asking your hub
-    Asking your hub
-    Type this number in Lunafold on your other computer or your
-    phone:
-
-      4 8 2
-
-    The page is https://lunafold-k3x9a2.sam.workers.dev
-    Waiting for your yes
-    Checking the number
-  ✓ You said yes on your phone or computer.
   ✓ This computer is MacBook-Air in my-workspace.
   ✓ Your folder is ~/dev. Your files and conversations download in
     the background.
@@ -118,6 +101,7 @@ $ npx lunafold join my-workspace
   ○ ●  Full moon: this computer is in my-workspace.
   ~/dev is still downloading (1.3 GB). It goes on by itself.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
@@ -133,6 +117,7 @@ $ npx lunafold join my-workspace
 
   ○ ●  Full moon: this computer is in my-workspace.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: `cd ~/dev` and go on where you stopped.
 (0)
 
