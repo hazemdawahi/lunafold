@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd router/web   npm ci  /dev/null 2 1  npx playwright instal", "os": "ubuntu-24.04", "run": "set +e\n( set -e -o pipefail\ncd router/web && npm ci >/dev/null 2>&1; npx playwright install --with-deps webkit >/dev/null 2>&1; echo aW1wb3J0IHsgcmVhZEZpbGVTeW5jLCBta2RpclN5bmMsIGV4aXN0c1N5bmMsIHN0YXRTeW5jIH0gZnJvbSAibm9kZTpmcyI7IGltcG9ydCB7IGNyZWF0ZVJlcXVpcmUgfSBmcm9tICJub2RlOm1vZHVsZSI7CmNvbnN0IHsgd2Via2l0IH0gPSBjcmVhdGVSZXF1aXJlKHByb2Nlc3MuY3dkKCkgKyAiL3BhY2thZ2UuanNvbiIpKCJAcGxheXdyaWdodC90ZXN0Iik7IGNvbnN0IHJvb3QgPSAiLi4vLi4vc2l0ZSI7IG1rZGlyU3luYygiLi4vLi4vd2stcGljdHVyZXMiLCB7IHJlY3Vyc2l2ZTogdHJ1ZSB9KTsKY29uc3QgdHlwZXMgPSB7IGh0bWw6ICJ0ZXh0L2h0bWwiLCBjc3M6ICJ0ZXh0L2NzcyIsIGpzOiAidGV4dC9qYXZhc2NyaXB0Iiwgc3ZnOiAiaW1hZ2Uvc3ZnK3htbCIsIHdvZmYyOiAiZm9udC93b2ZmMiIsIGpzb246ICJhcHBsaWNhdGlvbi9qc29uIiwgcG5nOiAiaW1hZ2UvcG5nIiB9Owpjb25zdCBiID0gYXdhaXQgd2Via2l0LmxhdW5jaCgpOyBsZXQgYmFkID0gMDsKZm9yIChjb25zdCBbdywgaF0gb2YgW1szMjAsIDU2OF0sIFszOTAsIDg0NF0sIFs4MjAsIDExODBdLCBbMTI4MCwgODYwXSwgWzE0NDAsIDkwMF1dKSBmb3IgKGNvbnN0IG1vdGlvbiBvZiBbInJlZHVjZSIsICJuby1wcmVmZXJlbmNlIl0pIHsKICBjb25zdCBwID0gYXdhaXQgYi5uZXdQYWdlKHsgdmlld3BvcnQ6IHsgd2lkdGg6IHcsIGhlaWdodDogaCB9LCByZWR1Y2VkTW90aW9uOiBtb3Rpb24gfSk7IHAub24oInBhZ2VlcnJvciIsIChlKSA9PiB7IGJhZCsrOyBjb25zb2xlLmxvZygiZXJyb3IiLCBlLm1lc3NhZ2UpOyB9KTsKICBhd2FpdCBwLnJvdXRlKCIqKi8qIiwgKHIpID0+IHsgY29uc3QgYXQgPSBuZXcgVVJMKHIucmVxdWVzdCgpLnVybCgpKS5wYXRobmFtZTsgY29uc3QgZiA9IFtyb290ICsgKGF0ID09PSAiLyIgPyAiL2luZGV4Lmh0bWwiIDogYXQpLCByb290ICsgYXQgKyAiLmh0bWwiXS5maW5kKCh4KSA9PiBleGlzdHNTeW5jKHgpICYmIHN0YXRTeW5jKHgpLmlzRmlsZSgpKTsgcmV0dXJuIGYgPyByLmZ1bGZpbGwoeyBjb250ZW50VHlwZTogdHlwZXNbZi5zcGxpdCgiLiIpLnBvcCgpXSA/PyAidGV4dC9wbGFpbiIsIGJvZHk6IHJlYWRGaWxlU3luYyhmKSB9KSA6IHIuYWJvcnQoKTsgfSk7CiAgYXdhaXQgcC5nb3RvKCJodHRwOi8vc2l0ZS50ZXN0LyIpOyBhd2FpdCBwLmV2YWx1YXRlKCgpID0+IGRvY3VtZW50LmZvbnRzLnJlYWR5KTsKICBpZiAobW90aW9uID09PSAicmVkdWNlIikgeyBhd2FpdCBwLnNjcmVlbnNob3QoeyBwYXRoOiBgLi4vLi4vd2stcGljdHVyZXMvd2stJHt3fS5qcGdgLCB0eXBlOiAianBlZyIsIHF1YWxpdHk6IDgwLCBmdWxsUGFnZTogdHJ1ZSB9KTsgYXdhaXQgcC5sb2NhdG9yKCJsYWJlbFtmb3I9dGVybWluYWxdIikuY2xpY2soKTsgfQogIGVsc2UgeyBhd2FpdCBwLmV2YWx1YXRlKCgpID0+IGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IoIi5kZW1vIikuc2Nyb2xsSW50b1ZpZXcoKSk7IGF3YWl0IHAud2FpdEZvclRpbWVvdXQoMzc1MCk7IGlmICh3ID4gMzAwKSBhd2FpdCBwLnNjcmVlbnNob3QoeyBwYXRoOiBgLi4vLi4vd2stcGljdHVyZXMvd2stZmlsbS0ke3d9LmpwZ2AsIHR5cGU6ICJqcGVnIiwgcXVhbGl0eTogODAgfSk7IGF3YWl0IHAud2FpdEZvclRpbWVvdXQoMjAwMCk7IH0KICBjb25zdCBnb3QgPSBhd2FpdCBwLmV2YWx1YXRlKCgpID0+IHsgY29uc3QgdiA9IChxKSA9PiB7IGNvbnN0IHMgPSBnZXRDb21wdXRlZFN0eWxlKGRvY3VtZW50LnF1ZXJ5U2VsZWN0b3IocSkpOyByZXR1cm4gcy52aXNpYmlsaXR5ICsgIiAiICsgcy5vcGFjaXR5OyB9OyByZXR1cm4geyB3aWRlOiBkb2N1bWVudC5kb2N1bWVudEVsZW1lbnQuc2Nyb2xsV2lkdGgsIGFnZW50OiB2KCIuYnktYWdlbnQiKSwgdGVybWluYWw6IHYoIi5ieS10ZXJtaW5hbCIpLCBjbG9zZTogdigiLmNsb3NlIiksIHJlc3VsdDogdigiLndvcmtzIC5yZXN1bHQiKSwgbGlkOiB2KCIud29ya3MgLmxpZCIpLCBydW5uaW5nOiBkb2N1bWVudC5nZXRBbmltYXRpb25zKCkuZmlsdGVyKChhKSA9PiBhLnBsYXlTdGF0ZSAhPT0gImZpbmlzaGVkIiAmJiBhLmVmZmVjdC50YXJnZXQuY2xvc2VzdCgiLmRlbW8iKSkubGVuZ3RoIH07IH0pOwogIGNvbnN0IG9rID0gZ290LndpZGUgPT09IHcgJiYgZ290LmNsb3NlID09PSAidmlzaWJsZSAxIiAmJiBnb3QucmVzdWx0ID09PSAidmlzaWJsZSAxIiAmJiBnb3QubGlkLnN0YXJ0c1dpdGgoImhpZGRlbiIpICYmIGdvdC5ydW5uaW5nID09PSAwICYmIChtb3Rpb24gPT09ICJyZWR1Y2UiID8gZ290LnRlcm1pbmFsIDogZ290LmFnZW50KS5zdGFydHNXaXRoKCJ2aXNpYmxlIikgJiYgKG1vdGlvbiA9PT0gInJlZHVjZSIgPyBnb3QuYWdlbnQgOiBnb3QudGVybWluYWwpLnN0YXJ0c1dpdGgoImhpZGRlbiIpOyBpZiAoIW9rKSBiYWQrKzsgY29uc29sZS5sb2codywgbW90aW9uLCBvaywgSlNPTi5zdHJpbmdpZnkoZ290KSk7IGF3YWl0IHAuY2xvc2UoKTsgfQphd2FpdCBiLmNsb3NlKCk7IHByb2Nlc3MuZXhpdChiYWQgPyAxIDogMCk7Cg== | base64 -d > /tmp/wk.mjs && node /tmp/wk.mjs\n)\nLF_END=$?\ncd \"$GITHUB_WORKSPACE\"\npy=python3; command -v python3 > /dev/null || py=python\n$py - wk-pictures <<'LF_PACK'\nimport base64, hashlib, io, os, subprocess, sys, tarfile\nsys.stdout.reconfigure(encoding=\"utf-8\", newline=\"\\n\")\npaths = sys.argv[1].split(\",\"); git = lambda *a: [x for x in subprocess.run([\"git\", *a, \"--\", *paths], capture_output=True, encoding=\"utf-8\", check=True).stdout.split(\"\\0\") if x]\ngone = [x for x in git(\"ls-files\", \"-z\", \"-d\")]\nnames = sorted({x for x in git(\"ls-files\", \"-z\", \"-m\") + git(\"ls-files\", \"-z\", \"-o\", \"--exclude-standard\")} - set(gone))\nleft = [x for x in names if os.path.islink(x) or not os.path.isfile(x)]; names = [x for x in names if x not in left]\nb = io.BytesIO()\nwith tarfile.open(fileobj=b, mode=\"w:gz\") as t:\n    for x in names: t.add(x, recursive=False)\nd = b.getvalue()\nif len(d) > 12_000_000: print(f\"@@NOT BROUGHT: {len(names)} files, {len(d)} bytes: at most 12 MB@@\"); sys.exit(0)\nprint(f\"@@BRING {len(names)} {len(d)} {hashlib.sha256(d).hexdigest()}@@\")\nfor x in gone: print(\"@@GONE \" + x + \"@@\")\nfor x in left: print(\"@@LEFT \" + x + \"@@\")\ne = base64.b64encode(d).decode()\nfor i in range(0, len(e), 4000): print(e[i:i + 4000])\nprint(\"@@BROUGHT@@\")\nLF_PACK\nexit $LF_END", "shell": "bash"}, {"name": "linux 2: make docs-check", "os": "ubuntu-24.04", "run": "set +e\n( set -e -o pipefail\nmake docs-check\n)\nLF_END=$?\ncd \"$GITHUB_WORKSPACE\"\npy=python3; command -v python3 > /dev/null || py=python\n$py - wk-pictures <<'LF_PACK'\nimport base64, hashlib, io, os, subprocess, sys, tarfile\nsys.stdout.reconfigure(encoding=\"utf-8\", newline=\"\\n\")\npaths = sys.argv[1].split(\",\"); git = lambda *a: [x for x in subprocess.run([\"git\", *a, \"--\", *paths], capture_output=True, encoding=\"utf-8\", check=True).stdout.split(\"\\0\") if x]\ngone = [x for x in git(\"ls-files\", \"-z\", \"-d\")]\nnames = sorted({x for x in git(\"ls-files\", \"-z\", \"-m\") + git(\"ls-files\", \"-z\", \"-o\", \"--exclude-standard\")} - set(gone))\nleft = [x for x in names if os.path.islink(x) or not os.path.isfile(x)]; names = [x for x in names if x not in left]\nb = io.BytesIO()\nwith tarfile.open(fileobj=b, mode=\"w:gz\") as t:\n    for x in names: t.add(x, recursive=False)\nd = b.getvalue()\nif len(d) > 12_000_000: print(f\"@@NOT BROUGHT: {len(names)} files, {len(d)} bytes: at most 12 MB@@\"); sys.exit(0)\nprint(f\"@@BRING {len(names)} {len(d)} {hashlib.sha256(d).hexdigest()}@@\")\nfor x in gone: print(\"@@GONE \" + x + \"@@\")\nfor x in left: print(\"@@LEFT \" + x + \"@@\")\ne = base64.b64encode(d).decode()\nfor i in range(0, len(e), 4000): print(e[i:i + 4000])\nprint(\"@@BROUGHT@@\")\nLF_PACK\nexit $LF_END", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
