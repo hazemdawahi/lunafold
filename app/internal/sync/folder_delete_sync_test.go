@@ -72,6 +72,7 @@ func deletesSent(d *device) [][]string {
 // the folder and edits one in it between Beta's scan and Beta's commit: both stay, on the router and
 // on every device, the rest of the folder goes, and Beta's owner is told.
 func TestSyncFolderDeleteKeepsWhatItNeverSaw(t *testing.T) {
+	withoutBook(t, "with a Book no delete takes a folder with all that is in it: TestSignedFolderDeleteKeepsWhatItNeverSaw")
 	c, a, b := syncedPair(t, map[string]string{"d/a.txt": "a0", "d/b.txt": "b0", "d/sub/c.txt": "c0", "other.txt": "o"})
 	seen := b.s.AppliedSeq(testNS)
 	var once gosync.Once
@@ -129,6 +130,7 @@ func TestSyncFolderDeleteKeepsWhatItNeverSaw(t *testing.T) {
 // A held folder delete is applied to what its writer saw too (state.md §9): a file another device
 // writes into the folder while the delete waits for the owner stays when the owner confirms.
 func TestSyncConfirmedFolderDeleteKeepsWhatCameLater(t *testing.T) {
+	withoutBook(t, "with a Book no hub confirms deletes: TestSignedHeldFolderDeleteKeepsWhatCameLater")
 	c, a, b := syncedPair(t, bulkFiles("bulk", 60))
 	a.remove("bulk")
 	a.flush()
@@ -177,6 +179,10 @@ func TestSyncConfirmedFolderDeleteKeepsWhatCameLater(t *testing.T) {
 // separate deletes in one commit; the router takes the entries and answers dir_not_empty for the
 // folder, the rest of the commit goes up, and the owner is told why the folder is back.
 func TestSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T) {
+	asThePage(t, testSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync)
+}
+
+func testSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T, web string) {
 	c, a, b := syncedPair(t, map[string]string{"pkg/a.txt": "a", "pkg/dist/app.js": "built", "other.txt": "o"})
 	b.write(".gitignore", "dist/\n")
 	b.flush()
@@ -221,7 +227,7 @@ func TestSyncFolderDeleteLeavesWhatThisDeviceDoesNotSync(t *testing.T) {
 	}
 	// The owner deletes the folder on the web page, for the rule counts on Alpha too (D-708): once Beta has pulled that, the
 	// warning goes.
-	c.commitAs("wss_web", "Web", contract.Change{Op: contract.OpDelete, Path: "pkg", Recursive: new(true), Base: contract.BaseVersion(c.mustEntry("pkg").Version)})
+	c.commitAs(web, "Web", contract.Change{Op: contract.OpDelete, Path: "pkg", Recursive: new(true), Base: contract.BaseVersion(c.mustEntry("pkg").Version)})
 	c.noEntry("pkg")
 	b.apply()
 	if w, ok := keptWarn(b, "pkg"); ok {
@@ -483,6 +489,9 @@ func TestSyncFolderDeleteTakenBackKeepsTheLocalFiles(t *testing.T) {
 		return nil
 	}
 	b.flush()
+	if hasBook(t) { // the hub refused the folder's own delete, and the feed says what keeps it
+		b.flush()
+	}
 	if kept, ok := keptWarning(b, "d"); !ok || !slices.Equal(kept, []string{"d/new.txt"}) {
 		t.Fatalf("delete_kept warning for d: %v %v (warnings %+v)", kept, ok, b.report().Warnings)
 	}

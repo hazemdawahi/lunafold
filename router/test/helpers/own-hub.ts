@@ -154,7 +154,8 @@ export async function spend(percent: number, what: "used" | "requests" = "used")
     await restart();
   }
   const day = ownDay(what === "used" ? FREE_PLAN_DEFAULTS.doRowsWrittenPerDay : FREE_PLAN_DEFAULTS.doRequestsPerDay);
-  await withApp((app) => (app.quota.percent(hub.t), void Object.assign(app.quota, { [what]: (percent * day) / 100, woken: null })));
+  // Its first save comes at a random point (RowQuota.load). From here on a test can count each row.
+  await withApp((app) => (app.quota.percent(hub.t), void Object.assign(app.quota, { [what]: (percent * day) / 100, woken: null, unsaved: 0 })));
 }
 /** What the hub counted today. */
 export const used = () => withApp((app) => ({ ...(app.quota as unknown as { used: number; requests: number }) })).then((q) => ({ rows: q.used, requests: Math.round(q.requests) }));

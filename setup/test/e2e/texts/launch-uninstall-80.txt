@@ -1,0 +1,30 @@
+Remove Lunafold's program and what starts it? Your folder and your hub stay. y
+
+  Remove Lunafold from this Mac
+  ✓ Stopped Lunafold in the background, and removed what starts
+    it.
+  ✓ Removed Lunafold's program. The rest of ~/.lunafold stays, for
+    a setup that comes later: `npx lunafold uninstall --purge`
+    removes it too, but not the file in ~/.lunafold/kept/files.
+  ✓ Removed ~/.zprofile, which setup had created for its PATH
+    line.
+    This Mac's key stays in the Keychain. To delete it:
+      security delete-generic-password -s lunafold -a device-token
+    Your hub still lets this Mac in. To end that, run this on
+    another computer of yours:
+    `lunafold remove "Owners-MacBook-Pro"`
+    Until then the keys that stay in ~/.lunafold are enough to get
+    in. `npx lunafold uninstall --purge` removes them.
+    To delete your hub too, in your Cloudflare account Sam's
+    Account (this deletes your synced files, their older versions,
+    and any conversations of an earlier version there):
+    Cloudflare asks you to sign in again for it. It may warn of
+    containers: Lunafold made none.
+      CLOUDFLARE_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+        npx wrangler delete --name lunafold-5cjqx4
+    To set up in another Cloudflare account instead:
+    `npx lunafold init --new`. `npx lunafold` alone goes back into
+    this hub.
+      Cloudflare dashboard → R2 → lunafold-07elsz → empty it, then delete it
+    If you gave Claude Code Lunafold's tools, take them away:
+    `claude mcp remove --scope user lunafold`
