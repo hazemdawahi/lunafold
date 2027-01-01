@@ -6,6 +6,7 @@ import { holds } from "../../files/folder.ts";
 import { DOT } from "../../lib/format.ts";
 import { app } from "../../state/app.ts";
 import { useKept } from "../../state/kept.ts";
+import { useHasList } from "../../state/list.ts";
 import { useStore } from "../../state/store.ts";
 import { EMPTY } from "../../state/words.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
@@ -19,7 +20,7 @@ import { ItemRow, Items, QuietLine } from "./parts.tsx";
 import { cn } from "@/lib/utils";
 
 // Files in use (files-api.md §8.6): an app, a machine or an agent holds a file while it writes it. That is a line on the
-// file or the folder it holds, for as long as it holds. The owner may release any of them.
+// file or the folder it holds, for as long as it holds. The owner may release any of them; with a list of machines a lock only ends by itself (auth.md §13).
 
 /** Asks, then takes the lock away; true when it is gone. */
 export async function release(ns: string, l: Lock): Promise<boolean> {
@@ -40,14 +41,17 @@ export const useMe = (): string | null => useStore(app, (s) => s.me?.webSession.
 
 /** The line of one lock, on the file or, with `whole`, on the folder that it holds with everything in it. */
 export function LockLine({ ns, lock, now, whole = false, onReleased }: { ns: string; lock: Lock; now: number; whole?: boolean; onReleased: () => void }) {
+  const listed = useHasList();
   return (
     <QuietLine
       data-slot="lock-line"
       icon={LockIcon}
       action={
-        <ActionButton className={PLAIN_BUTTON} onClick={async () => (await release(ns, lock)) && onReleased()}>
-          Release
-        </ActionButton>
+        listed ? null : (
+          <ActionButton className={PLAIN_BUTTON} onClick={async () => (await release(ns, lock)) && onReleased()}>
+            Release
+          </ActionButton>
+        )
       }
     >
       <Sentence text={lockSentence(lock, whole)} /> It {lockEnds(lock, now)}.
@@ -61,6 +65,7 @@ const heldIn = (dir: string, l: Lock): string => (l.path === dir ? "This folder"
 /** Everything in use in a folder and below it, over the folder's rows: asked for from its menu or by its address. */
 export function InUse({ ns, dir, now, onClose, onReleased }: { ns: string; dir: string; now: number; onClose: () => void; onReleased: () => void }) {
   const me = useMe();
+  const listed = useHasList();
   const res = useKept(`locks:${ns}:${dir}`, () => filesApi.locks(ns, dir));
   const locks = (res.data?.locks ?? []).filter((l) => holds(l, now, me));
   return (
@@ -92,17 +97,19 @@ export function InUse({ ns, dir, now, onClose, onReleased }: { ns: string; dir: 
                   </>
                 }
               >
-                <ActionButton
-                  label={`Release: ${escapeRemote(heldIn(dir, l))}`}
-                  className={PLAIN_BUTTON}
-                  onClick={async () => {
-                    if (!(await release(ns, l))) return;
-                    res.reload();
-                    onReleased();
-                  }}
-                >
-                  Release
-                </ActionButton>
+                {listed ? null : (
+                  <ActionButton
+                    label={`Release: ${escapeRemote(heldIn(dir, l))}`}
+                    className={PLAIN_BUTTON}
+                    onClick={async () => {
+                      if (!(await release(ns, l))) return;
+                      res.reload();
+                      onReleased();
+                    }}
+                  >
+                    Release
+                  </ActionButton>
+                )}
               </ItemRow>
             ))}
           </Items>
