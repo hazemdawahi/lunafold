@@ -1,0 +1,34 @@
+{
+  "at": 1798600000000,
+  "before": "034e6bf24e9379a34fee0b69d52720130e29034f5c392e22161cb18cfb1f7b51",
+  "machines": [
+    {
+      "day": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+      "files": "all",
+      "id": "dev_01kdq0000000000000000000cc",
+      "kind": "server",
+      "name": "gpu-box",
+      "seal": "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+      "since": 1798600000000,
+      "values": {
+        "only": [
+          {
+            "root": "work/api",
+            "spaceId": "spc_01kdq0000000000000000000dd"
+          }
+        ]
+      }
+    }
+  ],
+  "n": 2,
+  "recovery": {
+    "seal": "BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk",
+    "sign": "jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg"
+  },
+  "spaces": [
+    {
+      "id": "spc_01kdq0000000000000000000dd",
+      "name": "dev"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "job": "job_01kdq0000000000000000000ff",
+  "to": "dev_01kdq0000000000000000000bb",
+  "spaceId": "spc_01kdq0000000000000000000cc",
+  "cwd": "work/search-model",
+  "command": "python train.py",
+  "seq": 4812,
+  "git": {
+    "name": "Ana",
+    "email": "ana@example.com"
+  },
+  "agent": "Claude Code",
+  "at": 1798600000000,
+  "until": 1798600300000,
+  "olderFiles": true
+}
