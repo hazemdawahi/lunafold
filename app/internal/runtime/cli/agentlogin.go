@@ -14,6 +14,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // runAgentLogin is `lunafold agent login claude` (agents.md §3.10, D-355). In a server's container it opens Claude's own
@@ -63,7 +64,7 @@ func runAgentLogout(ctx context.Context, e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := runner.AgentLogout(ctx, runner.Options{Env: env, Components: e.Components, BackgroundOnly: e.backgroundOnly()}, e.Stdin, e.Stdout, e.Stderr); err != nil {
+	if err := runner.AgentLogout(ctx, runner.Options{Env: env, Components: e.Components, BackgroundOnly: e.backgroundOnly(), Sleeping: e.sleeping()}, e.Stdin, e.Stdout, e.Stderr); err != nil {
 		return err
 	}
 	e.printf("Signed out of Claude on this server.\n")
@@ -80,7 +81,7 @@ func (e *Env) loginHere(ctx context.Context, as string, ifNeeded bool) error {
 	if name == "" {
 		name = "this server"
 	}
-	st, err := runner.AgentLogin(ctx, runner.Options{Env: env, Components: e.Components, PathRoot: e.machineRoot, BackgroundOnly: e.backgroundOnly()}, ifNeeded, e.Stdin, e.Stdout, e.Stderr,
+	st, err := runner.AgentLogin(ctx, runner.Options{Env: env, Components: e.Components, PathRoot: e.machineRoot, BackgroundOnly: e.backgroundOnly(), Sleeping: e.sleeping()}, ifNeeded, e.Stdin, e.Stdout, e.Stderr,
 		func() { e.printf("Getting Claude Code ready on %s (about a minute).\n", name) })
 	if errors.Is(err, runner.ErrKeyInUse) {
 		e.printf("Claude uses your API key on %s, so it needs no sign-in there.\n", name)
@@ -88,7 +89,7 @@ func (e *Env) loginHere(ctx context.Context, as string, ifNeeded bool) error {
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) && ce.Code == contract.CodeAgentAuthMissing {
-		return fmt.Errorf("Claude did not sign in on %s: %s", name, ce.Message)
+		return fmt.Errorf("Claude did not sign in on %s: %s", name, statustext.Safe(ce.Message))
 	}
 	if err != nil {
 		return err
