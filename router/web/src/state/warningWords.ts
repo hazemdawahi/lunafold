@@ -1,10 +1,13 @@
-import { D, type JsonObject, type Warning, type WarningCode } from "../contract.ts";
-import { formatDateTime, freeDayWords, relativeTime } from "../lib/format.ts";
+import { D, type JsonObject, type UnsafePathRule, type Warning, type WarningCode } from "../contract.ts";
+import { formatDateTime, formatStored, freeDayWords, relativeTime } from "../lib/format.ts";
 import { displayTokens } from "../render/tokens.ts";
 import { href } from "../ui/addresses.ts";
+import { app } from "./app.ts";
 import { agentName, FIRST_AGENT } from "./agents.ts";
 import { bucketRefuses } from "./hubRoom.ts";
+import { removeCommand } from "./listCommands.ts";
 import { withSessions } from "./side.ts";
+import { gitName, ONLY_HERE, tooBigHelp, tooFull } from "./syncWords.ts";
 import { diskFull, gitFolder, imageMismatch, spaceOf, str, type PlacedWarning, type SeenWarning } from "./warnings.ts";
 import { plural, refusedWords, signInWords } from "./words.ts";
 
@@ -36,17 +39,31 @@ function secretLinks(s: SeenWarning, open: boolean): WarningWords["links"] {
   const ns = spaceOf(s) ?? s.ctx.spaces[0]?.spaceId;
   const path = str(s.d.path);
   if (!ns) return [];
-  return [...(open && path ? [{ label: "Open the file", href: href(["file", ns], { path }) }] : []), { label: "Erase old versions", href: href(["deleted", ns]) }];
+  return [...(open && path ? [{ label: "Open the file", href: href(["file", ns], { path }) }] : []), ...(app.get().status?.awake?.includes("page_files") ? [{ label: "Erase old versions", href: href(["deleted", ns]) }] : [])];
 }
 
-const NOT_WRITTEN: Record<string, string> = {
+const NO_NAME = "Windows cannot hold this name";
+/** Why a file is not on a machine, for every rule of the contract that has no sentence of its own in `unsafe_path` below. */
+const NOT_WRITTEN: Record<Exclude<UnsafePathRule, "disk_full" | "refused_folder" | "half" | "not_syncable">, string> = {
   name_collision: "another file there has the same name",
   kept_local: "that machine has its own version of it",
-  disk_refused: "the disk refused it",
+  link: "a link there is in its way. Rename the link, and it comes",
+  file_in_the_way: "a file there has the name of its folder. Rename that file, and it comes",
+  disk_refused: "the disk there cannot hold this name",
   no_permission: "Lunafold may not write there",
   blob_missing: "its contents have not arrived",
+  git_locked: "Git is busy there",
   write_failed: "the disk refused it",
   big_files_closed: "big files do not work there now",
+  computers_only: "a file with such a name goes only to your computers",
+  only_git: "git tracks it, and Lunafold leaves it to git there. Run git restore there to get it",
+  newer_elsewhere: "the newest one is only on another machine, where Lunafold needs an update",
+  in_use: "another program has it open there. Close it, and it comes",
+  symlink_unsupported: "Windows does not let Lunafold make this link. Turn on Developer Mode there",
+  windows_char: NO_NAME,
+  windows_reserved: NO_NAME,
+  windows_trailing: NO_NAME,
+  windows_short_name: "Windows opens another file by this name",
 };
 
 /** The branch that a ref names, by its full name or its path: `shop/.git/refs/heads/fix/login` is fix/login. */
@@ -63,6 +80,24 @@ const KEPT: Record<string, string> = {
   newer: "Another machine had added or changed files in it.",
   not_synced: "Some files in it do not sync, so they were kept.",
   changed: "It was changed on another machine at the same time.",
+};
+
+const REST = "You need not do anything.";
+/**
+ * `change_not_used` by its reason (state.md §18.13), and what comes next, if anything. The machine's own line stands below, with the
+ * numbers and names; that of `deletes` says itself what to type.
+ */
+const NOT_USED: Record<string, (on: string, other: string) => [title: string, next?: string]> = {
+  format: (on) => [`Update Lunafold on ${on}`, "Type `npx lunafold` there, or for a server `npx lunafold add user@server` on a computer."],
+  unknown_writer: () => ["Some changes are from a machine that is not on your list", `They were not used. ${REST}`],
+  not_allowed: (_, other) => [`${other} changed files that it may not change`, `They were not used. ${REST}`],
+  list: () => ["Your hub holds back the list of your machines", "Turn your other computers on: one that has it sends it again."],
+  older: () => ["Your hub showed an older state of your files", `Yours stay as they are. ${REST}`],
+  opened: (on) => ["Your hub says that a private folder syncs again", `Its files on ${on} stay there. ${REST}`],
+  behind: (on, other) => [`${other} has newer files than your hub gave to ${on}`, `Nothing was changed. Compare the two before you go on with them on ${on}.`],
+  replaced: (on) => [`Files on ${on} made room for newer ones`],
+  not_compared: (on) => [`Nobody could check that the files on ${on} are the newest`, "It is done by itself once another computer is on."],
+  deletes: (on) => [`A big delete waits on ${on}`],
 };
 
 /** What changed on the account; "Recent changes" under Signed-in browsers lists them. */
@@ -86,6 +121,7 @@ const EVENTS: Record<string, string> = {
   device_token_rotated: "A machine renewed its key",
   enrollment_code_created: "A code for a new server was made",
   machine_enrolled: "A server was added",
+  whole_folder_yes: "A server gets all your projects now",
   settings_changed: "Settings were changed",
   push_address_added: "A browser gets notifications now",
   start_key_added: "A key that starts a server was added",
@@ -95,6 +131,7 @@ const EVENTS: Record<string, string> = {
   join_door_created: "A line for a new computer was made",
   join_wrong_number: "A wrong number was typed for a new computer",
   join_device_created: "A computer joined",
+  list_changed: "The list of your machines changed",
 };
 /** The same with the name in the sentence. */
 const NAMED: Record<string, (name: string) => string> = {
@@ -140,6 +177,13 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     const n = list(s.d.paths).length;
     return { title: `${n > 0 ? plural(n, "protected file") : "Protected files"} ${n === 1 ? "waits" : "wait"} for your OK on ${s.on}`, text: `On ${s.on}, run \`lunafold review\`.`, detail: some(s.d.paths) };
   },
+  change_not_used: ({ d, on, w }) => {
+    const [title, text] = NOT_USED[str(d.reason) ?? ""]?.(on, str(d.deviceName) ?? "Another machine") ?? [
+      "Your hub sent changes that no machine of yours signed",
+      "They were not used. If this comes again, change the password of your Cloudflare account.",
+    ];
+    return { title, text, detail: displayTokens(w.message) };
+  },
   auth_failures_high: ({ d }) => ({
     title: "Many sign-ins at your hub failed",
     text: `${num(d.failures) === null ? "" : `${num(d.failures)} tries failed in ${Math.round((num(d.windowMs) ?? 900_000) / 60_000)} minutes. `}If it was not you, look at who is signed in.`,
@@ -169,8 +213,12 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
     }
     // A database that a program has open waits whole, on whichever side it changed (state.md §8.3).
     if (s.d.rule === "in_use" && s.d.database === true) return { title: `${path} is in use on ${s.on}`, text: "It syncs when the program closes it." };
-    const why = NOT_WRITTEN[str(s.d.rule) ?? ""] ?? "its name or a link above it cannot be used there";
-    return { title: `${path} is not on ${s.on}: ${why}` };
+    // The hub has only one of its two files, or files of two versions (state.md §18.11).
+    if (s.d.rule === "half") return { title: `${path} waits on ${s.on}`, text: "Your hub does not have both files of this database in one version. It goes on by itself when it has. If it does not, change something in the database on the computer that used it last." };
+    // It is there, and has no version at the hub.
+    if (s.d.rule === "not_syncable") return { title: `${path} on ${s.on} does not sync`, text: "It is no ordinary file there, or a cloud such as OneDrive keeps it." };
+    const why = NOT_WRITTEN[s.d.rule as keyof typeof NOT_WRITTEN] ?? "its name or a link above it cannot be used there";
+    return { title: `${path} is not on ${s.on}: ${why}`, ...(s.d.rule === "newer_elsewhere" && { text: `If that machine is gone, save the file again on ${s.on}.` }) };
   },
   security_event: (s) => {
     if (imageMismatch(s)) return { title: "Your server runs other software than setup put there", text: "If you did not change it yourself, set the server up again." };
@@ -184,15 +232,31 @@ export const WARNING_WORDS: Record<WarningCode, Say> = {
 
   // A line on the machine.
   git_locked: ({ d }) => ({ title: `Git is busy in ${gitFolder(str(d.path)) ?? "a project"}, so its changes wait` }),
-  duplicate_instance: ({ on }) => ({ title: `Lunafold runs twice on ${on}`, text: "Stop one of the two." }),
+  // The hub says it of a computer whose key another one has too. `lunafold status` there has the same words (statustext.Copied).
+  duplicate_instance: ({ on, at }) => ({
+    title: `Another computer had the same key as ${on}`,
+    text: `It was stopped. Is it yours? Type there: \`npx lunafold\`. Not yours? Type on another computer: \`${removeCommand({ id: at?.id ?? "", name: on })}\`, then on ${on}: \`npx lunafold\`.`,
+  }),
   hooks_disabled: () => ({ title: "Claude Code's hooks are off here", text: "Sessions in its terminal do not show in Lunafold until they are on again." }),
   machine_setup_failed: ({ w }) => ({ title: "Your setup script failed here", detail: w.message }),
   machine_setup_slow: () => ({ title: "The server is still setting up", text: "Sessions start on it all the same." }),
-  // Three of its rules are not about the name, and another one would not help.
+  // Some of its rules are not about the name, and for them another one would not help.
   invalid_name: ({ d, on }) => {
     const path = str(d.path);
-    if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB.` };
+    const project = str(d.project);
+    if (d.rule === "no_room")
+      return {
+        title: `Your hub has no room for ${project !== null ? `the newest commits of ${project || "the folder"}` : path || "a folder"} from ${on}`,
+        text: `${num(d.bytes) === null ? "" : `It has ${formatStored(num(d.bytes)!)}. `}${num(d.limit) ? `The hub holds up to ${formatStored(num(d.limit)!)}. ` : ""}${tooFull(d) ? "Add a card" : "Make room, or add a card"} at Cloudflare for more. To leave it out, add a line to .lunafoldignore.`,
+      };
+    if (d.rule === "maxFileBytes") return { title: `${path ?? "A file"} is too big to sync`, text: `A file can have up to ${D.maxFileBytes / 1024 ** 3} GB. ${tooBigHelp(d)}`.trimEnd() };
+    const only = ONLY_HERE[str(d.rule) ?? ""];
+    if (only) return { title: `${gitName(path).replace(/^the/, "The")} is only on ${on}`, text: only[0]!.toUpperCase() + only.slice(1) };
     if (d.rule === "unreadable") return { title: `Lunafold may not read ${path ?? "a file"} on ${on}, so it does not sync` };
+    if (d.rule === "in_use") return { title: `${path ?? "A file"} is only on ${on}`, text: "Another program has it open there, so nobody can read it. Close it, then it goes." };
+    if (d.rule === "name_collision") return { title: `${path ?? "A file"} is only on ${on}`, text: `Your other machines take its name for that of ${str(d.existing) ?? "another file"}, and Lunafold may not rename it there. Rename one of them.` };
+    if (d.rule === "case_conflict") return { title: `${gitName(path).replace(/^the/, "The")} is only on ${on}`, text: `Your hub has ${gitName(str(d.existing))}, and only capital letters tell the two apart. Rename one of them.` };
+    if (d.rule === "commit_missing") return { title: `${gitName(path).replace(/^the/, "The")} is only on ${on}`, text: "The commit that it names is gone. Delete it, or bring the commit back." };
     if (d.rule === "invalid_json") return { title: `${path ?? "A Claude Code settings file"} is not valid JSON`, text: `The file does not sync until you repair it on ${on}.` };
     // Big files (contracts/data.md §3): what stays on this machine, and why.
     if (d.rule === "database") return { title: `The database in ${path ?? "a folder"} stays on ${on}`, text: "Copy a dump of it to have it on your other machines." };
