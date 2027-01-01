@@ -69,10 +69,11 @@ Windows PC keeps from being read is unsent too, and with it what waits for it (D
 that a program has open (state.md §8.3). With conflict copies, lock-blocked
 paths and what waits for room alone, `spaceComplete` is absent; so it is with a file of which another device's version
 could not be written here (rule `in_use`). When the file sync is busy for longer than `unsentNamesWaitMs`, the names that
-the watcher told and those that its last round left stand for the unsent paths; one that an ignore file leaves out can be
-among them. The new holder tells the agent about those paths (§11 rule 8) and treats them as possibly stale. Fencing
-covers session state only: space files are never epoch-fenced; a holder that lost its lease involuntarily turns later
-edits into conflict copies when another device had the session since (state.md §8.2).
+the watcher told, those that its last round left and the files that were other ones again after that round had sent them
+stand for the unsent paths. Among those of the watcher can be one that an ignore file leaves out. The new holder tells
+the agent about those paths (§11 rule 8) and treats them as possibly stale. Fencing covers session state only: space
+files are never epoch-fenced; a holder that lost its lease involuntarily turns later edits into conflict copies when
+another device had the session since (state.md §8.2).
 
 ### 2.2 Acquire (new holder N, grant with epoch E′, ResumeFrom R, Continuation C)
 

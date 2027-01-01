@@ -261,6 +261,9 @@ func TestWindowsDiskKeepsItsOwnRulesOfAHeldIgnoreFile(t *testing.T) {
 			if op == "deletes" {
 				change = contract.Delete(".gitignore", base, false)
 			}
+			r.c.mu.Lock()
+			r.c.kinds["dev_vm"] = contract.DeviceMachine
+			r.c.mu.Unlock()
 			seq := r.c.commitAs("dev_vm", "VM", change).Seq
 			r.d.apply()
 			r.d.mustRead(".gitignore", "keys.txt\n")
@@ -483,6 +486,41 @@ func TestWindowsDiskNamesAHeldFileAsUnsent(t *testing.T) {
 		r.settle()
 		check("at the end", nil, contract.SyncIdle, 0)
 		r.d.stop()
+	}
+}
+
+// A changed file, a new one and an ignore file that a program keeps to itself for longer than a save takes: each is named with its reason,
+// and none of them once the program let go (state.md §8.1).
+func TestWindowsDiskNamesWhatCannotGoUp(t *testing.T) {
+	h := holdEntries(t)
+	r := newRetryRig(t, contract.DeviceLaptop, onWindowsDisk(), withFiles(map[string]string{"report.docx": "one", "web/.gitignore": "x\n", "web/a.txt": "a"}))
+	named := func() (out []string) {
+		for _, w := range r.d.warnings(contract.WarnInvalidName) {
+			out = append(out, fmt.Sprintf("%s %s", w.Details["path"], w.Details["rule"]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	h.keep(1, always, "report.docx", "new.docx", "web/.gitignore")
+	r.edit("report.docx", "two, by an editor")
+	r.edit("new.docx", "by an editor, too")
+	r.edit("web/.gitignore", "x\ny\n")
+	r.edit("web/a.txt", "a, edited")
+	r.advance(5*time.Second, 500*time.Millisecond)
+	if got := named(); len(got) != 0 {
+		t.Fatalf("named at once, while a program may just be saving: %q", got)
+	}
+	r.advance(2*time.Minute, time.Second)
+	if got, want := named(), []string{"new.docx in_use", "report.docx in_use", "web/.gitignore in_use"}; !slices.Equal(got, want) {
+		t.Fatalf("named %q, want %q", got, want)
+	}
+	h.free()
+	r.until("all of them", time.Second, 10*time.Minute, func() bool {
+		return r.committed("new.docx") && r.c.remoteContent("report.docx") == "two, by an editor" && r.c.remoteContent("web/a.txt") == "a, edited"
+	})
+	r.settle()
+	if got := named(); len(got) != 0 {
+		t.Fatalf("still named: %q", got)
 	}
 }
 
