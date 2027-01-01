@@ -1,7 +1,8 @@
 // Big files that the hub has room for go through it to every machine, as any other file does; only what it cannot carry goes
 // straight from a computer to a server (contracts/data-moves.md §4.4, §5.2, files-api.md §5). With the real hub, daemons and
 // a runner: two computers without a server, a computer that joins while the first one is off, a server, a hub that is full
-// and gets room again, and one file that changed on two computers that were both offline.
+// and gets room again, and one file that changed on two computers that were both offline. With the separate way asleep, as
+// people get it, nothing goes straight: the cases of a full hub are about that way, and run only while it is awake.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,6 +11,8 @@ import { bigFiles, DataWay, lookNow, MIB, noise, waitForLine, writeOld } from ".
 import type { Laptop } from "../src/instances.ts";
 import { runs, takesJobs } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
+import type { Phone } from "../src/phone.ts";
+import { bigFilesOn } from "../src/position.ts";
 import { CONFLICT_COPY, sha256, step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -49,10 +52,15 @@ describe.skipIf(!on)("big files and the hub's room", () => {
       const p = join(root, path(name));
       return existsSync(p) && sha256(readFileSync(p)) === sha256(bytes) ? true : undefined;
     }, { timeoutMs, intervalMs: 500 });
+  /** The hub was told of no big file, and with the way asleep it says so to the page. */
+  const noBigFile = async (phone: Phone, spaceId: string) => {
+    if (bigFilesOn) expect(await bigFiles(phone, spaceId), "the hub was told of no big file").toEqual([]);
+    else await expect(bigFiles(phone, spaceId)).rejects.toThrow("not_supported");
+  };
   /** The hub hears of no big file, and no line of ssh carries one. */
   const nothingStraight = async () => {
     const { s, phone, spaceId } = parts();
-    expect(await bigFiles(phone, spaceId), "the hub was told of no big file").toEqual([]);
+    await noBigFile(phone, spaceId);
     expect(s.stubs!.calls().filter((c) => c.tool === "ssh"), "nothing went straight").toEqual([]);
   };
 
@@ -113,11 +121,11 @@ describe.skipIf(!on)("big files and the hub's room", () => {
     put(first, "more.safetensors", more);
     await arrives("the server", server, "more.safetensors", more);
     await arrives("the second computer", second.spacePath, "more.safetensors", more);
-    expect(await bigFiles(phone, spaceId)).toEqual([]);
+    await noBigFile(phone, spaceId);
     expect(s.stubs!.calls().filter((c) => c.tool === "ssh" && c.args.endsWith("/config data")), "and not a second time straight").toEqual([]);
   }, 3 * MOVE_MS);
 
-  it("a hub without room: the code goes on, the server gets the file straight, and the page says where it is", async () => {
+  it.runIf(bigFilesOn)("a hub without room: the code goes on, the server gets the file straight, and the page says where it is", async () => {
     const { first, phone, spaceId, machineId, server } = parts();
     const secondId = second.o.boot.laptop.device.deviceId;
     const firstId = first.o.boot.laptop.device.deviceId;
@@ -132,7 +140,7 @@ describe.skipIf(!on)("big files and the hub's room", () => {
     expect((await phone.tree(spaceId)).has(path("next.safetensors")), "the hub has no byte of it").toBe(false);
   }, 3 * MOVE_MS);
 
-  it("and what the server makes while the hub is full comes home straight, too", async () => {
+  it.runIf(bigFilesOn)("and what the server makes while the hub is full comes home straight, too", async () => {
     const { first, phone, spaceId, server } = parts();
     const made = noise("made there", 40 * MIB);
     writeOld(join(server, path("made.safetensors")), made);
@@ -140,7 +148,7 @@ describe.skipIf(!on)("big files and the hub's room", () => {
     expect((await phone.tree(spaceId)).has(path("made.safetensors")), "the hub has no byte of it").toBe(false);
   }, 3 * MOVE_MS);
 
-  it("the hub gets room: the file reaches the other computers by itself", async () => {
+  it.runIf(bigFilesOn)("the hub gets room: the file reaches the other computers by itself", async () => {
     const { first, phone, spaceId, server } = parts();
     await phone.stepUp();
     await phone.web("PATCH", "/v1/settings", { storageBudgetBytes: 2 * 1024 * MIB });
