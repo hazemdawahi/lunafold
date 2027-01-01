@@ -19,6 +19,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/routerapi"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/secrets"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 // The enrollment of enroll.go in the runner that is at work (auth.md §3.1, machine.md §1.4 and §6.5).
@@ -186,7 +187,7 @@ func TestATokenThatIsRefusedForGood(t *testing.T) {
 func ofTheOldHub(t *testing.T, state, deployment string) []string {
 	t.Helper()
 	for name, text := range map[string]string{"sync.db": "old", "sync.db-wal": "old", "agentstate/base/x": "old", "leases.json": "{}", "owner.json": "{}",
-		"agent-sign-in.json": "{}", "values/key": "mine", "claim": "damaged", "who": `{"state":"connected","device":"dev_old"}`} {
+		"agent-sign-in.json": "{}", "values/key": "mine", "kept/files/2026-12-30 114912/notes.md": "kept for a person", "claim": "damaged", "who": `{"state":"connected","device":"dev_old"}`} {
 		writeTestFile(t, filepath.Join(state, name), text)
 	}
 	if err := saveWelcome(filepath.Join(state, "welcome.json"), welcomeState{Spaces: []contract.Space{}, DeploymentID: deployment, DeviceID: "dev_old"}); err != nil {
@@ -248,7 +249,7 @@ func TestAnotherHubStartsWithAnEmptyState(t *testing.T) {
 				}
 				// The health loop of this test's fast runner can write its file once more.
 				got := slices.DeleteFunc(atExit.Load().([]string), func(n string) bool { return strings.Contains(n, "health.json") })
-				if !slices.Equal(got, []string{"claim", "device-token", "values", "who"}) {
+				if !slices.Equal(got, []string{"claim", "device-token", "kept", "values", "who"}) {
 					t.Fatalf("at the exit: %q", got)
 				}
 				return
@@ -261,7 +262,7 @@ func TestAnotherHubStartsWithAnEmptyState(t *testing.T) {
 			}
 			after := namesIn(t, state)
 			for _, n := range before {
-				keeps := !another || n == "claim" || n == "who" || n == "values" || n == "welcome.json"
+				keeps := !another || n == "claim" || n == "who" || n == "values" || n == "kept" || n == "welcome.json"
 				if n == "leases.json" || n == "owner.json" || n == "agentstate" {
 					continue // the runner may make its own again
 				}
@@ -271,6 +272,37 @@ func TestAnotherHubStartsWithAnEmptyState(t *testing.T) {
 			}
 			if key, _ := os.ReadFile(filepath.Join(state, "values", "key")); len(key) == 0 {
 				t.Error("the values are gone")
+			}
+		})
+	}
+}
+
+// The same for a server that its owner's list brings to another workspace: its keys and that list stay. The next start knows the
+// workspace by the list, whatever the hub calls itself.
+func TestAnotherWorkspaceStartsWithAnEmptyState(t *testing.T) {
+	for last, goes := range map[string]bool{"dep_old": true, signtest.Workspace: false, "": false} {
+		t.Run("from "+last, func(t *testing.T) {
+			g, _, book, _ := listed(t)
+			state := filepath.Join(g.data, "state")
+			ofTheOldHub(t, state, last)
+			g.router.Handle("POST /v1/trust/token", func(w http.ResponseWriter, _ *http.Request) {
+				hubJSON(w, 201, map[string]any{"token": machineToken})
+			})
+			cancel, done := g.run(t)
+			eventually(t, "ready", func() bool { return g.health(t).State == StateReady })
+			cancel()
+			<-done
+			after := namesIn(t, state)
+			if slices.Contains(after, "sync.db") == goes {
+				t.Errorf("the state of the workspace before is there: %v, want %v", !goes, goes)
+			}
+			for _, n := range []string{"trust", "values", "kept"} {
+				if !slices.Contains(after, n) {
+					t.Errorf("%s is gone", n)
+				}
+			}
+			if w, _, err := loadWelcome(filepath.Join(state, "welcome.json")); err != nil || w.DeploymentID != signtest.Workspace || book.Me() == "" {
+				t.Errorf("the state is now of %q, %v, and the server is %q on its list", w.DeploymentID, err, book.Me())
 			}
 		})
 	}
@@ -302,7 +334,7 @@ func TestACutWhileTheOldHubsStateGoes(t *testing.T) {
 	if err := forgetHub(state); err != nil {
 		t.Fatal(err)
 	}
-	if got := namesIn(t, state); !slices.Equal(got, []string{"claim", "values", "who"}) {
+	if got := namesIn(t, state); !slices.Equal(got, []string{"claim", "kept", "values", "who"}) {
 		t.Fatalf("left %q", got)
 	}
 }

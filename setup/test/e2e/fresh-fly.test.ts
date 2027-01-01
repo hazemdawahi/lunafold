@@ -49,6 +49,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
         LUNAFOLD_MACHINE_PROVIDER: "fly",
         LUNAFOLD_WORKSPACE: "notes",
         LUNAFOLD_MADE_ON: "Owners-MacBook-Pro",
+        LUNAFOLD_HUB_VERSION: "1.2.3",
         LUNAFOLD_INSTALL_SHA256: createHash("sha256").update(INSTALL_SH).digest("hex"),
         FLY_APP_NAME: appName,
         FLY_MACHINE_ID: machine?.id,
@@ -131,13 +132,12 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.hooksInstalled).toBe(1);
     const plist = w.fs.text(`${HOME}/Library/LaunchAgents/com.github.hazemdawahi.lunafold.plist`) ?? "";
     expect(plist).toContain("<string>/Users/owner/.lunafold/bin/lunafold</string><string>daemon</string>");
-    expect(plist).toContain("<key>KeepAlive</key><true/>");
+    expect(plist).toContain("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>");
     expect(plist).toContain("/Users/owner/.lunafold/logs/launchd.err.log");
     expect(w.loaded.has("com.github.hazemdawahi.lunafold")).toBe(true);
 
-    // The link as a code, and who used it. Nobody is asked.
-    expect(w.dashboards).toEqual([expect.stringMatching(new RegExp(`^${w.hubUrl.replaceAll(".", "\\.")}/setup#code=lfs_\\d+$`))]);
-    expect(w.out).toContain("ok Connected: MacBook Pro, just now.");
+    // The program alone shows the recovery code, and no link of the hub is opened. Nobody is asked here.
+    expect([w.codesShown, w.dashboards]).toEqual([1, []]);
     expect(w.prompt.asked.filter((q) => !/Fly|Anthropic/.test(q))).toEqual([]);
     expect(w.out).toContain("(full) setup is done.");
 
@@ -149,7 +149,7 @@ describe("fresh install with a Fly machine (Cloudflare Paid)", () => {
     expect(w.output()).not.toContain(API_KEY);
     expect(w.agentLogins).toEqual([]);
     const state = w.state();
-    expect(state.done).toMatchObject({ keychain: expect.any(Number), machineSecrets: expect.any(Number), passkey: expect.any(Number) });
+    expect(state.done).toMatchObject({ keychain: expect.any(Number), machineSecrets: expect.any(Number), trust: expect.any(Number) });
     // The hash on the Worker is the SHA-256 of the token bootstrap used, which existed only in memory ("lfb_" is on no disk).
     expect(dep?.usedHashes.has(worker.secrets.LUNAFOLD_BOOTSTRAP_SHA256 ?? "")).toBe(true);
   });
