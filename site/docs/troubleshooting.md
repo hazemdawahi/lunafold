@@ -1,60 +1,60 @@
 # Fix a problem
 
-Run `lunafold doctor` first: it checks your computer and prints a fix under each failed check. Shell can't find it?
-Open a new terminal, or use `~/.lunafold/bin/lunafold`. On a new computer, `lunafold back` names what waits, and its
-fix. No room? Finder also counts what macOS can delete.
+Two commands say what's wrong. The first one names what doesn't sync, and why. The second one checks this computer, with a fix
+under each failed check.
 
 ```sh
+lunafold status
 lunafold doctor
 ```
 
-## A session is paused
+Shell can't find `lunafold`? Open a new terminal, or use `~/.lunafold/bin/lunafold`, on Windows in PowerShell.
 
-The web app says why, with the names of your machine and your folder. Fix the cause. If you see **Retry**, tap it.
+## Something doesn't sync
 
-| The web app says | Do this |
+| `lunafold status` says | Do this |
 | --- | --- |
-| "MacBook Air is asleep. This session waits." | Wake it: the session goes on by itself. Or tap **Continue on** your server. A Windows PC that sleeps can show as offline |
-| "gpu-box is offline." | Check your server, as below |
-| "gpu-box is off. This session waits." | Tap **Start** on the server's page, or write a message and tap **Start and send** |
-| "Claude is not signed in on gpu-box." or "Claude's sign-in on gpu-box was refused." | For a server, run `lunafold agent login claude --on user@host` on your computer. On a computer, run `claude` there. Other agents: **Sign in** under **Agents** |
-| "Anthropic refused the API key on gpu-box." | Run `lunafold agent auth set --ssh user@host --now` on your computer, and paste a new key |
-| "Today's limit on servers is used up." | Wait until midnight UTC, or raise **API spend** on **Machines**, under **Daily limits** |
-| "The folder is too big for gpu-box's disk." | Free up disk space on the server: your folder may use at most 40% of what's free |
-| "Trust what is new in my-app?", with your folder's name | Read what it lists, then trust it with your face, fingerprint or screen lock |
-| "First time on gpu-box" | Confirm, and your project gets its packages and `.env` values there. The other button starts without the values: the server's page can give them later |
+| Not connected | Check your internet. Lunafold tries again by itself, and your changes wait here |
+| Your hub rests: Cloudflare's limit for today is reached | Wait until the time it names. Nothing is lost, and nothing is billed |
+| Your hub is full | Don't delete files: that frees no room for 30 days. [Get more room](https://lunafold-snowy.vercel.app/docs/costs.md#when-something-doesnt-fit) |
+| The disk is full | Free some space on this machine. The files come by themselves |
+| The folder ~/dev is missing | Connect its disk, or put the folder back. Don't run `lunafold sync rescan` before: the missing files can then count as deleted |
+| A big delete waits | Read first which command keeps the files: [many files vanished](https://lunafold-snowy.vercel.app/docs/recovery.md#many-files-vanished-at-once) |
+| A file has two versions | Compare both, keep one, and [delete the other](https://lunafold-snowy.vercel.app/docs/recovery.md#two-machines-changed-the-same-file) |
+| Your hub sent changes that no machine of yours signed | They weren't used. Somebody may be in your Cloudflare account: change its password, and sign everybody else out there |
 
-No SSH to your server? Sign Claude in on the server itself: `docker exec -it lunafold-machine lunafold agent login claude`.
+Do the same when your hub holds back the list of your machines, or a machine has newer files than your hub gave.
+A file that isn't named there is probably left out on purpose, and exists only on its machine: [what syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md).
 
-To check your server, run `lunafold machine` on your computer. Offline? Look on the server, with `sudo` if needed:
+## A command doesn't start
+
+`lunafold jobs` says what a command waits for. Common reasons:
+
+- **The machine is off or asleep.** Did Lunafold say that nothing was started? Wake it, and run the command again.
+- **The files aren't there yet.** Keep this computer on until `lunafold jobs` says that you can close it.
+- **A file is too big for your hub.** The answer names it. Leave it out with a line in `.lunafoldignore`.
+- **Another command there keeps older files.** Stop it, or [start yours with `--older-files`](https://lunafold-snowy.vercel.app/docs/jobs.md#details).
+- **A server waits for your yes to the folder.** Run `npx lunafold add user@server` again, and agree.
+- **A server waits for your yes to `.env` values.** Click Lunafold's icon, or run `lunafold yes`.
+- **A tool or a package is missing there.** Install it [in front of your command](https://lunafold-snowy.vercel.app/docs/jobs.md#start-it).
+
+## A server doesn't answer
+
+Look on the server itself, with `sudo` if needed:
 
 ```sh
 docker ps --filter name=lunafold-machine
 docker logs --tail 100 lunafold-machine
-docker exec lunafold-machine lunafold runner health
 ```
 
-## Nothing syncs
-
-Run `lunafold status`. It says what waits, and why:
-
-- "your hub does not answer": wait, as Lunafold tries again. "Today's free limit" of Cloudflare ends at midnight UTC.
-- "your hub is full": your newest work goes first. [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md) says where the rest can go.
-- "The folder ~/dev is missing.": put it back before you run `lunafold sync rescan`, which would delete its files.
-- "75 deletions wait for your answer.": answer in the web app.
-- "Sync is paused": it goes on at the time it says, or now with `lunafold sync resume`.
-- On a company network that inspects connections, run `lunafold daemon stop`, then `lunafold daemon start`.
-
-## You can't sign in
-
-On a phone that's signed in, choose **Get a setup link** in the web app's settings, and open the link on the other
-one. Can't sign in anywhere? [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md) has the way in.
+If the container is gone, run `npx lunafold add user@server` again on your computer.
 
 ## Report a bug
 
-Your computer's log is `~/.lunafold/logs/daemon.log`. It holds no prompts or tokens, but read it before you share it.
+Write [on GitHub](https://github.com/hazemdawahi/lunafold/issues). The log is `~/.lunafold/logs/daemon.log`. It has no keys in
+it, but it can have names of files: read it before you share it.
 
 ## Next
 
-- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): a machine is gone, or a file is wrong.
+- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): a file is wrong, deleted, or there twice.
 - [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): what each command does.
