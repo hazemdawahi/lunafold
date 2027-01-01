@@ -515,7 +515,7 @@ describe("the first day", () => {
   it("says what to do with an empty folder, and names it", async () => {
     hub({}, []);
     await show();
-    expect(texts("no-project")).toEqual(["Put a project into dev.Open with any tool."]);
+    expect(texts("no-project")).toEqual(["What you put into dev syncs by itself. A git repository in it shows here as a project.Open with any tool."]);
     // The same words stand there once.
     expect(root!.textContent!.match(/Open with any tool/g)).toHaveLength(1);
     expect(texts("workspace-state")).toEqual(["Everything is up to date."]);
@@ -569,7 +569,7 @@ describe("the machines", () => {
     expect(slot("machine-empty")).toEqual([]);
     hub({}, [project("demo", { servers: [] } as Partial<Project>)]);
     await settle();
-    expect(texts("machine-empty")).toEqual(["No projects yet. One comes with its first job."]);
+    expect(texts("machine-empty")).toEqual(["No projects yet."]);
     expect(texts("project-place")).toEqual(["All computers"]);
   });
 });
@@ -593,6 +593,21 @@ describe("what needs a yes", () => {
     hub({ warnings: [warning("multiple_credentials"), warning("settings_contains_secret")] });
     await settle();
     expect(all("h2")[0]!.textContent).toBe("Needs you · 1");
+  });
+
+  it("has both answers to a big delete that waits on a computer, to copy, and only the words when a server made it", async () => {
+    await import("../src/ui/machines/JoinCard.tsx");
+    const waits = (deviceId: string): Warning => ({ code: "change_not_used", message: "", deviceId, details: { reason: "deletes", line: "You deleted 812 files." } }) as Warning;
+    hub({ warnings: [waits(PC)] });
+    await show();
+    expect(all('[data-slot="held-answers"] [data-slot="copy-line"]').map((l) => l.textContent!.replace(/\s+/g, " "))).toEqual([
+      expect.stringMatching(/^Put the files back: on My PC.*lunafold sync reject$/),
+      expect.stringMatching(/^Delete everywhere: on My PC.*lunafold sync confirm$/),
+    ]);
+    hub({ warnings: [waits(SERVER)] });
+    await settle();
+    expect(slot("held-answers")).toEqual([]);
+    expect(root!.textContent).toContain("A big delete waits on gpu-box");
   });
 
   it("has the hub's question about storage beside the rest", async () => {
@@ -642,7 +657,7 @@ describe("the jobs", () => {
     /** Presses it, and says whether the browser would go to its address. */
     const goes = () => {
       const a = slot("job-line")[0]!.querySelector<HTMLAnchorElement>('[data-slot="job-now"] a')!;
-      expect([a.textContent, a.getAttribute("href")]).toEqual(["needs your yes", `#/machines/${SERVER}`]);
+      expect([a.textContent, a.getAttribute("href")]).toEqual(["waits for its values", `#/machines/${SERVER}`]);
       let went = false;
       const seen = (e: Event) => {
         went = !e.defaultPrevented;

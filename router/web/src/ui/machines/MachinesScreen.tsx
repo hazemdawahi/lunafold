@@ -4,6 +4,7 @@ import type { DeploymentStatus, ServerAdd, SessionSummary } from "../../contract
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { addOf, getsReady, useAdds } from "../../state/adds.ts";
 import { app, askStored } from "../../state/app.ts";
+import { useHasList } from "../../state/list.ts";
 import { useMachines, type Machine } from "../../state/machines.ts";
 import { useProjects } from "../../state/projects.ts";
 import { sortedSessions } from "../../state/sessions.ts";
@@ -23,6 +24,7 @@ import { Notices } from "../shared/Notices.tsx";
 import { Page } from "../shared/Page.tsx";
 import { QUIET_TEXT, Rack, RackRow, SkeletonRack, UnderRows, WordButton } from "../shared/Rack.tsx";
 import { SkeletonValue } from "../shared/Skeletons.tsx";
+import { ConnectByCommand } from "./ConnectByCommand.tsx";
 import { ConnectSheet } from "./ConnectSheet.tsx";
 import { CONNECT_HREF, connectWords, offersLine, useConnects } from "./connects.ts";
 import { storedWords } from "./hub.ts";
@@ -201,6 +203,7 @@ export function MachinesScreen({ ours }: { ours?: ListParts }) {
   const there = useMachinesThere();
   const machines = useMachines();
   const connects = useConnects();
+  const listed = useHasList();
   const adds = useAdds();
   const { query } = useRoute();
   const [limits, setLimits] = useState(false);
@@ -223,7 +226,7 @@ export function MachinesScreen({ ours }: { ours?: ListParts }) {
       </Loaded>
       <SlowLine active={!there || stale} className={SLOW} />
       {ours && status && (limits || query.has("limits")) ? <ours.LimitsSheet onClose={leave} /> : null}
-      {connecting.current ? <ConnectSheet kinds={connects} line={offersLine(status)} machines={machines} onClose={leave} /> : null}
+      {connecting.current && listed ? <ConnectByCommand machines={machines} onClose={leave} /> : connecting.current ? <ConnectSheet kinds={connects} line={offersLine(status)} machines={machines} onClose={leave} /> : null}
     </Page>
   );
 }
