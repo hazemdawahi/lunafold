@@ -86,6 +86,7 @@ func (e *engine) noteLanding(items []applyItem) {
 	for _, it := range items {
 		var r record
 		r.setRemote(it.entry)
+		r.K, r.OfServer = it.k, it.ofServer
 		e.meta.Landing[it.path] = r
 	}
 	e.persist()
@@ -95,7 +96,7 @@ func (e *engine) noteLanding(items []applyItem) {
 // that was noted has it. All else is what it was without the note. It asks the hub for nothing.
 func (e *engine) settleLanding() {
 	for p, was := range e.meta.Landing {
-		if have := e.recs[p]; have.observed() && have.Version >= was.Version {
+		if have := e.recs[p]; have.observed() && have.Version >= was.Version && !e.signs() {
 			continue
 		}
 		if e.outside.at(p, was.Kind == contract.EntryDir) != placeHere {
@@ -123,6 +124,8 @@ func (e *engine) settleLanding() {
 		}
 		if same, _ := e.localMatches(name, cur, en); same {
 			e.recordEntry(p, en, cur, name)
+			e.recs[p].OfServer = was.OfServer
+			e.took(applyItem{path: p, signedItem: signedItem{k: was.K}})
 			e.clearWarn(contract.WarnUnsafePath, p)
 		}
 	}

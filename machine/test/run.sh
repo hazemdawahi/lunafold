@@ -12,14 +12,17 @@
 #   sh machine/test/run.sh --all-arch   also build linux/amd64 and linux/arm64 together (build check, nothing loaded)
 #   sh machine/test/run.sh --own-server build the same, then run only the own-server tests (TestAddServer,
 #                                       TestOwnServerLatePaths and TestOwnServer): setup's own code installs the
-#                                       machine over SSH on a local Linux server in Docker (machine/test/serverbox).
+#                                       machine over SSH on a local Linux server in Docker (machine/test/serverbox),
+#                                       and this computer's lunafold asks the owner for his yes.
 #                                       The other two forms skip them unless LUNAFOLD_TEST_OWN_SERVER=1 is set; then
 #                                       they run with the rest.
 #                                       They need ssh, ssh-keygen and either Docker Desktop or the Docker engine of
 #                                       this Linux computer with the containerd image store; with another Docker
 #                                       they skip themselves and say why. LUNAFOLD_TEST_OWN_SERVER=late-paths runs
 #                                       TestOwnServerLatePaths alone, and =add TestAddServer: `npx lunafold add` and
-#                                       the line from the phone, on a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
+#                                       the line from the phone. Each has a hub of its own at LUNAFOLD_TEST_ROUTER_PORT + 2.
+#                                       =untouched runs TestServerStaysAsItWas, which this form leaves out else: a picture of
+#                                       the whole server before the add and after all that a person does with it.
 #   sh machine/test/run.sh --projects   build the same, then run only TestProjectsAreReady, which the other forms skip: a
 #                                       server makes four real projects ready; and TestAComputerStartsACommandOnAServer
 #                                       with its packages, which the other forms run without. Both fetch from the public
@@ -30,7 +33,8 @@
 #
 # All of it is Lunafold as people get it. LUNAFOLD_TEST_SESSIONS=on runs the same tests with sessions that Lunafold starts
 # itself (contracts/config.md §3), and those that are only about them: an agent's software, sign-in and added agents. --projects
-# and --gpu are always about these.
+# and --gpu are always about these. LUNAFOLD_TEST_BIG_FILES=on wakes the separate way for very large files, which is asleep in
+# what people get, and runs the test about it, TestOwnServerBigFiles.
 set -eu
 case ${1:-} in
   '' | --all-arch | --own-server | --projects | --gpu) ;;
@@ -93,6 +97,7 @@ if [ "${1:-}" = "--own-server" ]; then
   case ${LUNAFOLD_TEST_OWN_SERVER:-} in
     late-paths) own=late-paths tests='^TestOwnServerLatePaths$' ;;
     add) own=add tests='^TestAddServer$' ;;
+    untouched) own=untouched tests='^TestServerStaysAsItWas$' ;;
   esac
   LUNAFOLD_TEST_OWN_SERVER=$own LUNAFOLD_TEST_IMAGE=$image LUNAFOLD_TEST_TOOLS="$here/.tools/linux-$arch" \
     go test -race -count=1 -timeout 30m -v -run "$tests" ./imagetest/

@@ -21,6 +21,8 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/signedtest"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 )
 
@@ -31,7 +33,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case filepath.Base(os.Args[0]) == contract.JobShellName:
 		os.Exit(keeper.Main(os.Args[1:]))
-	case device():
+	case device(), keepsDevice():
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -62,7 +64,8 @@ type world struct {
 	loaded  int64
 	big     int64
 	missing func() (contract.DataMissing, error)
-	devices func() ([]contract.Device, error)
+	newer   func() error // what asking the router for newer lists says
+	books   *signedtest.World
 	flush   func() (int64, error)
 	fresh   func() ([]contract.FreshFile, error)
 	pending []string
@@ -72,7 +75,10 @@ type world struct {
 	unsure  bool // Unsent did not look at everything
 	values  Step
 	setup   Step
-	list    []contract.Job // of memory
+	list    []contract.Job                                                              // of memory
+	check   func(project, path string, dir bool) (contract.ResultRefusal, error)        // nil: each path is a result
+	send    func(paths []string, end contract.ResultsEnd) (contract.SentResults, error) // nil: they are not there
+	coming  contract.MissingResults                                                     // what ResultsIn says
 
 	first *string // what the output of the command begins with, in memory
 
@@ -99,7 +105,8 @@ func worldIn(t testing.TB, root string) *world {
 	must(t, os.MkdirAll(filepath.Join(w.space, "search-model", "src"), 0o755))
 	must(t, os.MkdirAll(w.jobs, 0o700))
 	w.missing = func() (contract.DataMissing, error) { return contract.DataMissing{}, nil }
-	w.devices = func() ([]contract.Device, error) { return w.both(), nil }
+	w.newer = func() error { return nil }
+	w.books = signedtest.New(signedtest.Server(here, "gpu-box"), signedtest.Computer(laptop, "MacBook Air"), signedtest.Computer(desktop, "My PC"))
 	w.flush = func() (int64, error) { return 9, nil }
 	w.fresh = func() ([]contract.FreshFile, error) { return nil, nil }
 	w.placing = func() ([]contract.UnsentFile, bool) { return nil, false }
@@ -107,7 +114,7 @@ func worldIn(t testing.TB, root string) *world {
 	w.values, w.setup = ready, ready
 	self, err := os.Executable()
 	must(t, err)
-	w.o = Options{Notes: w.notes, DeviceID: func() string { return here }, BootID: "boot-1", Sync: w, Hub: hub{w}, Moved: func(string, string) int64 { return get(w, &w.big) },
+	w.o = Options{Notes: w.notes, BootID: "boot-1", Sync: w, Hub: hub{w}, Book: book{w.books.Book(here), w}, Refusals: &signed.Refusals{}, Moved: func(string, string) int64 { return get(w, &w.big) },
 		InUse: func(context.Context, string, string) ([]contract.UnsentFile, bool) { return get(w, &w.placing)() },
 		Spaces: func() []contract.LocalSpace {
 			return []contract.LocalSpace{{SpaceID: space, Path: w.space, Name: "dev"}}
@@ -144,7 +151,7 @@ func memory(t testing.TB) *world {
 		if b, err := io.ReadAll(in); w.first != nil {
 			var begin keeper.Begin
 			must(t, errors.Join(err, json.Unmarshal(b, &begin)))
-			*w.first = begin.First
+			set(w, w.first, begin.First) // two commands can begin at once
 		}
 		return beginsAt(ctx, w.log)
 	}
@@ -177,8 +184,17 @@ func set[T any](w *world, v *T, to T) {
 	*v = to
 }
 
-func (w *world) both() []contract.Device {
-	return []contract.Device{{DeviceID: here, Name: "gpu-box"}, {DeviceID: laptop, Name: "MacBook Air"}, {DeviceID: desktop, Name: "My PC"}}
+// book is that of this device, with a router that answers as the test says.
+type book struct {
+	*signedtest.Book
+	w *world
+}
+
+func (b book) Fresh(ctx context.Context) error {
+	if err := get(b.w, &b.w.newer)(); err != nil {
+		return err
+	}
+	return b.Book.Fresh(ctx)
 }
 
 func (w *world) AppliedIn(_, folder string) (int64, string) {
@@ -208,6 +224,20 @@ func (w *world) Flush(ctx context.Context, _ string, _ ...string) (int64, error)
 	return get(w, &w.flush)()
 }
 
+func (w *world) CheckResult(_ context.Context, _, project, path string, dir bool) (contract.ResultRefusal, error) {
+	if f := get(w, &w.check); f != nil {
+		return f(project, path, dir)
+	}
+	return "", nil
+}
+func (w *world) SendResults(_ context.Context, _ string, paths []string, end contract.ResultsEnd) (contract.SentResults, error) {
+	if f := get(w, &w.send); f != nil {
+		return f(paths, end)
+	}
+	return contract.SentResults{Named: paths}, nil
+}
+func (w *world) ResultsIn(string, []string, bool) contract.MissingResults { return get(w, &w.coming) }
+
 type hub struct{ w *world }
 
 func (h hub) DataMissing(ctx context.Context, _, _, on string) (contract.DataMissing, error) {
@@ -217,7 +247,6 @@ func (h hub) DataMissing(ctx context.Context, _, _, on string) (contract.DataMis
 	h.w.asked.Add(1)
 	return get(h.w, &h.w.missing)()
 }
-func (h hub) Devices(context.Context) ([]contract.Device, error) { return get(h.w, &h.w.devices)() }
 
 type memStore struct {
 	contract.JobStore
@@ -229,6 +258,31 @@ func (m memStore) List(context.Context) ([]contract.Job, error) {
 }
 func (m memStore) Watch(ctx context.Context, _ func()) error { <-ctx.Done(); return ctx.Err() }
 
+// noLockStore is one whose first looks at a job fall into the moment in which its command has just deleted the keeper's lock.
+type noLockStore struct {
+	contract.JobStore
+	dir   string
+	looks int                    // how many of them are left
+	then  func(dir string) error // what the command does next, after the last of them
+}
+
+func (s *noLockStore) List(ctx context.Context) ([]contract.Job, error) {
+	for s.looks > 0 {
+		_ = os.Remove(filepath.Join(s.dir, "alive"))
+		l, err := s.JobStore.List(ctx)
+		if err != nil || len(l) == 0 {
+			return l, err
+		}
+		if l[0].State == contract.JobLost { // else its keeper was faster, and put it back
+			if s.looks--; s.looks > 0 {
+				return l, nil
+			}
+			return l, s.then(s.dir)
+		}
+	}
+	return s.JobStore.List(ctx)
+}
+
 // begin starts the program of the device, and end is its end.
 func (w *world) begin() {
 	w.t.Helper()
@@ -236,6 +290,7 @@ func (w *world) begin() {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.s = s // the file sync asks it from the first round on
 	ctx, cancel := context.WithCancel(context.Background())
 	over := make(chan struct{})
 	go func() { defer close(over); _ = s.Run(ctx) }()
@@ -244,7 +299,7 @@ func (w *world) begin() {
 		ran = s.run != nil
 		s.mu.Unlock()
 	}
-	w.s, w.stop = s, func() { cancel(); <-over }
+	w.stop = func() { cancel(); <-over }
 }
 
 func (w *world) end() {
@@ -263,9 +318,45 @@ func (w *world) msg() *contract.JobStartMsg {
 	return m
 }
 
+// sign is a start as the computer in its From sends it, good from now on.
+func (w *world) sign(m *contract.JobStartMsg) *contract.JobStartMsg {
+	w.t.Helper()
+	now := time.Now
+	if w.o.Clock != nil { // the computer has the same clock
+		now = w.o.Clock.Now
+	}
+	at := now().UnixMilli()
+	return w.signText(contract.StartText{Job: m.JobID, To: here, SpaceID: m.SpaceID, Cwd: m.Cwd, Command: m.Command, Seq: m.Seq,
+		WithoutEnv: m.WithoutEnv, Live: m.Live, OlderFiles: m.OlderFiles, Results: m.Results, Stays: m.Stays, Git: m.Git, Agent: m.From.Agent, At: at, Until: at + contract.OrderValidMs}, m.From.DeviceID)
+}
+
+func (w *world) signText(t contract.StartText, by string) *contract.JobStartMsg {
+	w.t.Helper()
+	s, err := signed.Sign(w.books.Book(by), contract.PurposeStart, t)
+	must(w.t, err)
+	return &contract.JobStartMsg{JobID: t.Job, Signed: &s, Ask: signed.NewAsk()}
+}
+
+// handle signs a start, gives it to the device, and reads its answer as the computer does.
+func (w *world) handle(m *contract.JobStartMsg) (contract.JobStartResult, error) {
+	return w.deliver(w.sign(m))
+}
+
+// deliver is what a hub does with something that is signed.
+func (w *world) deliver(m *contract.JobStartMsg) (r contract.JobStartResult, err error) {
+	w.t.Helper()
+	a, err := w.s.Handle(context.Background(), m)
+	if err != nil {
+		return r, err
+	}
+	q := signed.Question{Machine: here, AnswerText: contract.AnswerText{Ask: m.Ask, Of: contract.OfStart, Job: m.JobID}}
+	_, err = q.Read(context.Background(), w.books.Book(laptop), a.Answer, &r)
+	return r, err
+}
+
 func (w *world) ask(m *contract.JobStartMsg) contract.JobStartResult {
 	w.t.Helper()
-	r, err := w.s.Handle(context.Background(), m)
+	r, err := w.handle(m)
 	if err != nil {
 		w.t.Fatal(err)
 	}
