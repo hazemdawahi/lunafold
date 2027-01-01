@@ -1,0 +1,41 @@
+{
+  "jobId": "job_01m9z998r0ffa39t9h8rma8j9r",
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "search-model",
+  "startedAt": 1797420000000,
+  "endedAt": 1797431340000,
+  "name": "python train.py",
+  "from": {
+    "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+    "agent": "claude-code"
+  },
+  "endSeq": 4182,
+  "results": {
+    "named": [
+      "search-model/outputs/",
+      "search-model/model.pt",
+      "search-model/last.pt"
+    ],
+    "files": 3,
+    "bytes": 432013312,
+    "stays": {
+      "count": 3,
+      "files": [
+        {
+          "path": "search-model/outputs/study.db",
+          "size": 40960,
+          "why": "database"
+        },
+        {
+          "path": "search-model/outputs/last/",
+          "why": "taken"
+        },
+        {
+          "path": "search-model/last.pt",
+          "why": "missing"
+        }
+      ]
+    }
+  },
+  "failed": true
+}
