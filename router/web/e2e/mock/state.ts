@@ -20,6 +20,7 @@ import lockExample from "../../../../contracts/examples/state/Lock.listed-for-ot
 import type { OwnerKey } from "../../../../contracts/ts/src/values.ts";
 import {
   D,
+  SLEEPING,
   type AppPassword,
   type CanonicalEvent,
   type DeploymentStatus,
@@ -357,6 +358,8 @@ function notes(): Namespace {
 export function createState(opts: { fresh?: boolean; ourSessions?: boolean } = {}): State {
   const status = clone(statusExample) as unknown as DeploymentStatus;
   if (!opts.ourSessions) delete status.agentSessions;
+  // All that sleeps as people get Lunafold is awake here; a test of that hub says `mock.status({ awake: null })` (asleep.spec.ts).
+  status.awake = SLEEPING.filter((feature) => feature !== "sessions");
   // The machine runs (the cloud session is waiting on it), and is a server of the owner's own that the hub can start and
   // stop; the guard is still open whatever today's date is.
   status.machine = { ...(clone(machineExample) as unknown as DeploymentStatus["machine"]), provider: "own", size: null, region: null, image: null };
