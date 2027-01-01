@@ -35,7 +35,8 @@ func (d *Daemon) newJobs(clock contract.Clock) *jobhost.Host {
 			return secrets, spaces
 		}}),
 		Send: func() { d.Node.Engine.RefreshStatus() },
-		Tell: func(ctx context.Context, m *contract.JobEndedMsg) error {
+		Book: d.book, Refusals: &d.unsigned,
+		Tell: func(ctx context.Context, m *contract.JobEndedSignedMsg) error {
 			_, err := d.Node.WS.Call(ctx, m)
 			return err
 		}})

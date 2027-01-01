@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1443,15 +1442,19 @@ func TestGitTagsAndStash(t *testing.T) {
 			r := newRepo(t, "Mac", "Mac", "Server")
 			mac, server := r.devs[0], r.devs[1]
 			want := map[string]string{}
+			told := []string{"refs/tags/v1"}
 			for _, d := range []*device{mac, server} {
 				d.git("tag", "-a", "v1", "-m", d.name)
 				d.write("base.txt", d.name)
 				d.git("stash", "-q")
 				if d == server {
-					want["refs/stash-1"] = d.git("rev-parse", "refs/stash")
+					want["refs/tags/v1"] = d.git("rev-parse", "refs/tags/v1")
+					first := d.git("rev-parse", "refs/stash")
 					d.write("base.txt", "once more")
 					d.git("stash", "-q")
-					want["refs/tags/v1"], want["refs/stash"] = d.git("rev-parse", "refs/tags/v1"), d.git("rev-parse", "refs/stash")
+					for _, id := range []string{first, d.git("rev-parse", "refs/stash")} {
+						want["refs/stash-"+id[:8]], told = id, append(told, "refs/stash-"+id[:8])
+					}
 				}
 			}
 			for _, i := range order {
@@ -1472,7 +1475,7 @@ func TestGitTagsAndStash(t *testing.T) {
 					}
 				}
 			}
-			r.told("refs/tags/v1", "refs/stash", "refs/stash-1")
+			r.told(told...)
 		})
 	}
 }
@@ -1616,6 +1619,7 @@ func TestGitComputerFromABackup(t *testing.T) {
 // A router from before this rule names no authority: the authority overwrites as before, any other
 // device keeps its commit on a branch.
 func TestGitOlderRouter(t *testing.T) {
+	withoutBook(t, "a hub that takes signatures names the authority, and one that does not is asked for none: TestHubNamesNoAuthorityForGit")
 	t.Parallel()
 	for name, order := range orders {
 		t.Run(name, func(t *testing.T) {
@@ -1748,6 +1752,50 @@ func TestGitSameNewBranch(t *testing.T) {
 	}
 }
 
+// stillClock is a clock that shows one time while at is set. What waits goes on.
+type stillClock struct {
+	contract.Clock
+	at atomic.Int64
+}
+
+func (c *stillClock) Now() time.Time {
+	if at := c.at.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return c.Clock.Now()
+}
+
+// `git pack-refs` writes packed-refs, gives its lock back, and takes the files of the branches away after that. Another device's
+// packed-refs that comes in between waits, so that each branch stands in the one or in the other (D-1201).
+func TestGitPacksWhileAnotherPackedRefsComes(t *testing.T) {
+	clock := &stillClock{Clock: contract.SystemClock}
+	r := newRepoWith(t, "Mac", []deviceOption{withClock(clock)}, "Mac", "Second")
+	mac, second := r.devs[0], r.devs[1]
+	second.git("switch", "-q", "-c", "work")
+	id := second.commit("mine")
+	second.git("switch", "-q", "main")
+	r.settle()
+	mac.git("branch", "other")
+	mac.git("pack-refs", "--all")
+	mac.git("branch", "-D", "work") // git takes it out of packed-refs again
+	mac.git("branch", "work", id)
+	mac.flush()
+	second.git("pack-refs", "--all", "--no-prune") // git's first step
+	clock.at.Store(time.Now().UnixNano())
+	second.flush()
+	second.apply()
+	if second.s.Status()[0].PendingDownloads == 0 {
+		t.Fatal("the Mac's packed-refs does not wait")
+	}
+	for _, b := range []string{"main", "work"} { // and its second one
+		second.remove(".git/refs/heads/" + b)
+	}
+	clock.at.Store(0)
+	r.settle()
+	r.want(map[string]string{"main": r.base, "work": id, "other": r.base})
+	r.told()
+}
+
 // A record written before record.Refs learns the refs at the first scan that finds packed-refs as it
 // was synced, and until then no old branch counts as moved.
 func TestGitRecordFromBeforeRefs(t *testing.T) {
@@ -1802,6 +1850,9 @@ func TestGitKeptNames(t *testing.T) {
 	if got := keptRef("refs/tags/v1", device, id, keptDigits, at); got != "refs/lunafold/conflicts/Adas-Mac-Book/20260304T040607Z/refs/tags/v1" {
 		t.Errorf("a tag is kept as %s", got)
 	}
+	if got := keptRef("refs/stash", device, id, keptDigits, at); got != "refs/lunafold/conflicts/Adas-Mac-Book/20260304T040607Z/refs/stash-"+id[:8] {
+		t.Errorf("an entry of the stash is kept as %s", got)
+	}
 }
 
 // Another commit already has the short name: the whole id makes the name, on either side.
@@ -1831,6 +1882,7 @@ type gitWorld struct {
 	mu            gosync.Mutex // an act may run inside a device's sync
 	rnd           *rand.Rand
 	made, dropped map[string]string
+	before        map[string]string // of a commit: the one before it (commitOn)
 	log           []string
 	anew          bool // somebody also begins the repository anew (state.md §12.2)
 }
@@ -1897,6 +1949,14 @@ func (w *gitWorld) act(d *device) {
 	for id := range before {
 		if !after[id] {
 			w.dropped[id] = d.name
+		}
+	}
+	if slices.Contains(cmd, "--amend") { // a sync can have moved HEAD since before: what git amended stands first in its line of the log
+		log, _ := d.read(".git/logs/HEAD")
+		for line := range strings.Lines(log) {
+			if id, _, _ := strings.Cut(line, " "); strings.HasSuffix(strings.TrimSpace(line), "(amend): "+n) && !after[id] {
+				w.dropped[id] = d.name
+			}
 		}
 	}
 	head, _ := d.tryGit("", "rev-parse", "--short=8", "HEAD")
