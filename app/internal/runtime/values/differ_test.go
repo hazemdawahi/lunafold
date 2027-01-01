@@ -297,7 +297,7 @@ func TestTheLaterEditTakesNothingAway(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o := newHome(t)
 			a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
-			o.computerOf("dev_mini").Yes = nil // it sends, and nothing comes to it
+			o.none["dev_mini"] = true // it sends, and nothing comes to it
 			if c.before != "" {
 				b.edited(t, 48*time.Hour, c.before)
 				b.welcome(t)
@@ -445,6 +445,39 @@ func TestOnlyWhatIsLackingComes(t *testing.T) {
 	young.ticks(t, 4)
 	rounds(t, 2, a, young)
 	young.has(t, "with what only the older file has", "shop/.env", "KEY=s3cret-key\nNEW=s3cret-new\n# From MacBook-Pro (Lunafold)\nOLD=s3cret-old\n")
+}
+
+// A computer that was removed joins anew, with its files. What the owner took out of one meanwhile comes once more: the name comes
+// a second time rather than being gone here, and on no other computer it goes.
+func TestAComputerThatJoinsAnewLacksNoName(t *testing.T) {
+	const all = "KEY=s3cret-key\nOUT=s3cret-out\nOLD=s3cret-old\n"
+	o := newHome(t)
+	a, b := o.add(t, "dev_pro", "MacBook-Pro"), o.add(t, "dev_mini", "Mac-mini")
+	a.settled(t, "shop/.env", all)
+	a.welcome(t)
+	b.welcome(t)
+	b.has(t, "it came", "shop/.env", all)
+	o.removes("dev_mini")
+	anew := o.add(t, "dev_mini2", "Mac-mini")
+	if err := os.CopyFS(filepath.Join(anew.Dir, "kept"), os.DirFS(filepath.Join(b.Dir, "state"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"values.json", "values-here.json"} {
+		if err := os.Rename(filepath.Join(anew.Dir, "kept", f), filepath.Join(anew.Dir, "state", f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	told := func(d *desk) bool {
+		return slices.ContainsFunc(d.readSeen().Files, func(f seenFile) bool { return f.Told != "" })
+	}
+	if !told(b) || told(anew) {
+		t.Fatal("the hub heard the names of the computer that was removed, and none of the one that joined anew")
+	}
+	anew.settled(t, "shop/.env", "KEY=s3cret-mine\nOLD=s3cret-old\n")
+	anew.welcome(t)
+	rounds(t, 3, a, anew)
+	anew.has(t, "after it joined anew", "shop/.env", "KEY=s3cret-mine\nOLD=s3cret-old\n# From MacBook-Pro (Lunafold)\nOUT=s3cret-out\n")
+	a.has(t, "where nobody changed it", "shop/.env", all)
 }
 
 // Any computers with any texts of one file, edited at any time, and looking in any order. No value that the owner wrote is
