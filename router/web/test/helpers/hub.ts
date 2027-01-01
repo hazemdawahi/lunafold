@@ -2,7 +2,7 @@ import devicesExample from "../../../../contracts/examples/files-api/DevicesResp
 import statusExample from "../../../../contracts/examples/files-api/DeploymentStatus.json";
 import machineExample from "../../../../contracts/examples/files-api/MachineStatus.json";
 import runningExample from "../../../../contracts/examples/stream/SessionDetail.json";
-import type { DeploymentStatus, Device, MachineStatus, SessionDetail, SessionSummary } from "../../src/contract.ts";
+import { SLEEPING, type DeploymentStatus, type Device, type MachineStatus, type SessionDetail, type SessionSummary } from "../../src/contract.ts";
 
 // A hub's answers for the data layer's tests, from the contract's examples: a computer and a server, one linked folder.
 
@@ -16,8 +16,11 @@ export const device = (patch: Partial<Device> = {}): Device => ({ ...laptop, ...
 export const serverDevice = (patch: Partial<Device> = {}): Device => ({ ...server, name: "build-box", ...patch });
 export const power = (patch: Partial<MachineStatus> = {}): MachineStatus => ({ ...(machineExample as unknown as MachineStatus), ...patch });
 
+/** All that sleeps as people get Lunafold is awake here (contracts/launch.md); e2e/asleep.spec.ts has the hub as they get it. */
+export const awake = SLEEPING.filter((feature) => feature !== "sessions");
+
 export function status(patch: Partial<DeploymentStatus> = {}): DeploymentStatus {
-  return { ...(statusExample as unknown as DeploymentStatus), devices: [device(), serverDevice()], machine: power(), warnings: [], guards: [], ...patch };
+  return { ...(statusExample as unknown as DeploymentStatus), awake, devices: [device(), serverDevice()], machine: power(), warnings: [], guards: [], ...patch };
 }
 
 /** An idle session of the server, with nothing open. */
