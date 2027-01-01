@@ -27,6 +27,10 @@ type JobStart struct {
 	EndSeq int64
 	// Databases are JobRef.Databases.
 	Databases *JobDatabases
+	// Results are JobRef.Results.
+	Results *JobResults
+	// Behind are JobRef.Behind.
+	Behind *JobResultStays
 }
 
 // JobFrom is the computer that asked for a job, and its agent when it said its name.

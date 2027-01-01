@@ -98,7 +98,9 @@ func TestGitWalkFindsWhatGitFinds(t *testing.T) {
 			d.gitIn(dir, "gc", "-q")
 			same("packed")
 			d.write(dir+"/c1.txt", "put away\n")
-			d.gitIn(dir, "stash", "-q")
+			if out, err := d.tryGit(dir, "stash", "-q"); err != nil && format == "sha1" { // git 2.43 cannot do it with sha256
+				t.Fatal(out)
+			}
 			d.gitIn(dir, "worktree", "add", "-q", "--detach", "../../tree-"+dir, "side")
 			if out, err := d.tryGit("../tree-"+dir, "commit", "-q", "--allow-empty", "-m", "without a branch"); err != nil {
 				t.Fatal(out)
@@ -115,6 +117,123 @@ func TestGitWalkFindsWhatGitFinds(t *testing.T) {
 			same("shallow")
 		}
 	}
+}
+
+// git packs the refs while somebody looks: the file of a tag goes, and packed-refs has a line for it. The walk finds the tag in one of the two,
+// whenever that happens. Nothing else names its commit, a log neither.
+func TestGitWalkWhileGitPacksTheRefs(t *testing.T) {
+	needsGit(t)
+	t.Parallel()
+	d := newCluster(t).device("Mac", contract.DeviceLaptop)
+	d.mkdir("proj")
+	d.gitIn("proj", "init", "-q", "-b", "main")
+	d.commitIn("proj", "one")
+	for at, last := 0, false; !last; at++ {
+		tag := fmt.Sprint("v", at)
+		id := d.gitIn("proj", "commit-tree", "-p", "main", "-m", tag, "main^{tree}")
+		d.gitIn("proj", "tag", tag, id)
+		reads := 0
+		d.onEngine(func(ctx context.Context, e *engine) error {
+			w, err := e.walkGit("proj/.git", nil)
+			defer w.close()
+			if err != nil {
+				return err
+			}
+			if err = w.sources(true, func(name string) error {
+				data, err := w.read(name)
+				w.names(name, data)
+				if reads++; reads == at {
+					d.gitIn("proj", "pack-refs", "--all")
+				}
+				return err
+			}); err == nil {
+				err = w.run(ctx)
+			}
+			if !w.loose[unhex(id)] {
+				t.Errorf("git packed the refs after %d of the files that name commits were read, and the walk does not find what %s names", at, tag)
+			}
+			return err
+		})
+		last = at > reads
+	}
+}
+
+// Somebody commits, and git packs the refs, in the middle of the look at what another device's deletes would take: it looks again, and what it did
+// not see the first time stays. While git never rests, the deletes wait.
+func TestGitLooksAgainWhenARefMovedUnderIt(t *testing.T) {
+	needsGit(t)
+	t.Parallel()
+	d := newCluster(t).device("Mac", contract.DeviceLaptop)
+	d.mkdir("proj")
+	d.gitIn("proj", "init", "-q", "-b", "main")
+	d.commitIn("proj", "one")
+	id := d.gitIn("proj", "commit-tree", "-p", "main", "-m", "lost and found", "main^{tree}")
+	file := "proj/" + objectPath(id)
+	n := 0
+	names := func() { // what git does under the look
+		n++
+		d.gitIn("proj", "tag", fmt.Sprint("t", n), id)
+	}
+	for _, moves := range []int{0, 1, 3, 1000} {
+		looks := 0
+		d.onEngine(func(ctx context.Context, e *engine) error {
+			clear(e.gitLooks)
+			led, err := e.whatStays("proj/.git", ledTo{goes: map[string]bool{file: true}}, func() (map[string]bool, error) {
+				files, err := e.lookWhatLeads(ctx, "proj/.git", ledTo{goes: map[string]bool{file: true}})
+				if looks++; looks <= moves {
+					names()
+				}
+				return files, err
+			})
+			switch {
+			case err != nil:
+				return err
+			case looks != min(moves, maxGitLooks-1)+1:
+				t.Errorf("a ref moved under %d looks: it looked %d times", moves, looks)
+			case led.waits != (moves > maxGitLooks):
+				t.Errorf("a ref moved under %d looks: the deletes wait %v", moves, led.waits)
+			case !led.waits && led.stays(file) != (n > 0):
+				t.Errorf("a ref moved under %d looks: the commit stays %v", moves, led.stays(file))
+			}
+			return nil
+		})
+	}
+}
+
+// A commit in the middle of a branch is not here just now, as while git moves it into a pack. Nobody knows what lies behind it, so all that another
+// device deletes stays. In a partial clone something is always missing, and a log names commits that git took away long ago.
+func TestGitKeepsWhatMayLieBehindAMissingObject(t *testing.T) {
+	needsGit(t)
+	t.Parallel()
+	d := newCluster(t).device("Mac", contract.DeviceLaptop)
+	d.mkdir("proj")
+	d.gitIn("proj", "init", "-q", "-b", "main")
+	d.gitIn("proj", "config", "core.logAllRefUpdates", "false") // a log would name the first commit too
+	for _, name := range []string{"one", "two", "three"} {
+		d.commitIn("proj", name)
+	}
+	first, middle := "proj/"+objectPath(d.gitIn("proj", "rev-parse", "main~2")), "proj/"+objectPath(d.gitIn("proj", "rev-parse", "main~1"))
+	look := func(when string, stays, unknown bool) {
+		t.Helper()
+		d.onEngine(func(ctx context.Context, e *engine) error {
+			clear(e.gitLooks)
+			led := ledTo{goes: map[string]bool{first: true}}
+			got, err := e.whatStays("proj/.git", led, func() (map[string]bool, error) { return e.lookWhatLeads(ctx, "proj/.git", led) })
+			if (err != nil) != unknown || got.stays(first) != stays || got.waits {
+				t.Errorf("%s: the first commit stays %v, it waits %v, error %v", when, got.stays(first), got.waits, err)
+			}
+			return nil
+		})
+	}
+	look("all is here", true, false)
+	d.mv(middle, "aside")
+	look("the second commit is missing", false, true)
+	d.write("proj/.git/logs/HEAD", strings.Repeat("0", 40)+" "+strings.Repeat("a", 40)+" A <a@b.c> 1 +0000\tgone\n")
+	d.mv("aside", middle)
+	look("a log names what is nowhere", true, false)
+	d.mv(middle, "aside")
+	d.gitIn("proj", "config", "remote.origin.promisor", "true")
+	look("a partial clone", false, false)
 }
 
 // What a pack says of itself can be wrong: the walk says so, and ends.

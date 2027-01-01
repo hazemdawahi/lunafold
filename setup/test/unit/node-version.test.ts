@@ -79,8 +79,9 @@ describe("dist/cli.js", () => {
   it("asks for the version that package.json names, and ends with setup's own status", () => {
     expect(pkg.engines.node).toBe(">=22.19.0");
     expect(runAs(null, cli, "--version")).toEqual({ status: 0, stdout: `${pkg.version}\n`, stderr: "" });
-    const wrong = runAs(null, cli, "deploy");
+    // No word: that would go to the program of whoever runs the tests (src/hand-over.ts).
+    const wrong = runAs(null, cli, "--deploy");
     expect(wrong.status).toBe(2);
-    expect(wrong.stderr).toContain("Unknown command: deploy");
+    expect(wrong.stderr).toContain("Unknown option '--deploy'");
   });
 });

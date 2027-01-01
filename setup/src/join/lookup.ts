@@ -4,7 +4,7 @@ import type { Ctx } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { uploadEnded } from "../state.ts";
 import { guarded } from "../steps/cloudflare.ts";
-import { beingFilled, described, type Hub, joinWord, lookForHubs, nameOf, OUR_NAME, told } from "../steps/router-host.ts";
+import { beingFilled, described, type Hub, isOlder, joinWord, lookForHubs, nameOf, olderHub, OUR_NAME, told } from "../steps/router-host.ts";
 import { oneLine } from "../ui/look.ts";
 
 export const hostOf = (hub: Hub): string => hub.origin.replace(/^https:\/\//, "").toLowerCase();
@@ -27,7 +27,8 @@ function entry(ctx: Ctx, hub: Hub, all: Hub[]): string {
 
 /** The hub to join. `word`: what was typed. */
 export async function findHub(ctx: Ctx, word: string | undefined): Promise<Hub> {
-  const { hubs, silent, filling } = await guarded(ctx, () => lookForHubs(ctx), "Looking for your hub");
+  const { hubs: all, silent, filling } = await guarded(ctx, () => lookForHubs(ctx), "Looking for your hub");
+  const hubs = all.filter((h) => !isOlder(h));
   const fits = word === undefined ? hubs : meant(hubs, word);
   const [hub] = fits;
   if (hub !== undefined && fits.length === 1) {
@@ -46,6 +47,8 @@ export async function findHub(ctx: Ctx, word: string | undefined): Promise<Hub> 
   const [empty] = filling;
   if (hub === undefined && empty !== undefined) throw beingFilled(empty);
   const [first] = hubs;
+  const [older] = [...(word === undefined ? [] : meant(all, word)), ...(first === undefined ? all : [])];
+  if (hub === undefined && older !== undefined) throw olderHub(ctx, older, first);
   if (first === undefined) {
     throw new SetupError(
       "hub_not_found",
