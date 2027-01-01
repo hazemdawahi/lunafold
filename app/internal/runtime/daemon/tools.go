@@ -88,6 +88,9 @@ func (t *tools) off() bool {
 	if contract.HostOS() == contract.OSWindows { // localtools does not install there yet
 		return true
 	}
+	if !t.d.opts.Sleeping.Awake(contract.FeatureAgentState) { // the lists came with the agent's settings
+		return true
+	}
 	var c contract.LaptopConfig
 	data, err := os.ReadFile(t.d.opts.Paths.ConfigFile)
 	return err != nil || json.Unmarshal(data, &c) != nil || c.NpmTools != nil && !*c.NpmTools

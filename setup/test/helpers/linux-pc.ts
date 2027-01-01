@@ -92,6 +92,8 @@ export class LinuxPc {
         return { code: this.runs ? 0 : 1 };
       case `loginctl show-user 501 --property=Linger`:
         return { stdout: `${this.linger}\n` };
+      case `chmod go-rwx ${HOME}/.lunafold/secrets/device-token`:
+        return {};
       default:
         throw new Error(`the test knows no ${command}`);
     }
