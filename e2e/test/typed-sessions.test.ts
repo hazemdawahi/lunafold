@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startProxy, type FaultProxy } from "../chaos/lib/proxy.ts";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv, port } from "../src/paths.ts";
-import { step } from "../src/scenario.ts";
+import { sha256, step } from "../src/scenario.ts";
 import { LAPTOP_NAME, startStack } from "../src/stack.ts";
 import { codexHome, conversations, heard, hubConversations, hubFiles, open, sessionFiles, TypedClaude, TypedCodex, type Conversation, type Kind, type Typed } from "../src/typed.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
@@ -308,7 +308,7 @@ describe.skipIf(gate.binaries === null)("a session that somebody types goes on a
     }, 400_000);
 
     it("takes no value of an environment file along, also not one of a project that was cloned a moment ago", async () => {
-      const value = `lf-test-${"4f9a1c7be2d8".repeat(3)}`;
+      const value = `lf-test-${kind}-${"4f9a1c7be2d8".repeat(3)}`;
       const project = join(a.spacePath, `new-${kind}`);
       execFileSync("git", ["init", "--quiet", project], { env: { PATH: "/usr/bin:/bin", HOME: own } });
       writeFileSync(join(project, ".env"), `SERVICE_TOKEN=${value}\n`);
@@ -317,8 +317,15 @@ describe.skipIf(gate.binaries === null)("a session that somebody types goes on a
       await t.exit();
       await waitFor("the session is on the other computer", () => (sessionFiles(kind, b).has(t.sid) ? true : undefined), { timeoutMs: SYNC_MS });
       expect(readFileSync(sessionFiles(kind, b).get(t.sid)!, "utf8")).toContain("keys a1 ");
-      for (const c of conversations(kind, b)) expect(c.raw, "a session on the other computer").not.toContain(value);
-      for (const f of await hubFiles(stack().phone, a, kind, "")) expect(f.text.includes(value), f.path).toBe(false);
+      const there = await hubFiles(stack().phone, a, kind, "");
+      for (const f of there) expect(f.text.includes(value), f.path).toBe(false);
+      const mark = `keys a1 @@LF_SECRET:${sha256(Buffer.from(value)).slice(0, 8)}@@`;
+      expect(there.some((f) => f.text.includes(mark)), "the hub has a mark in its place").toBe(true);
+      // The other computer puts it back only once it has the value itself, from the environment file that came sealed (state.md §15.1).
+      if (conversations(kind, b).some((c) => c.raw.includes(value))) {
+        const env = join(b.spacePath, `new-${kind}`, ".env");
+        await waitFor("the other computer has the value itself", () => (existsSync(env) && readFileSync(env, "utf8").includes(value) ? true : undefined), { timeoutMs: SYNC_MS });
+      }
     }, 300_000);
   });
 
