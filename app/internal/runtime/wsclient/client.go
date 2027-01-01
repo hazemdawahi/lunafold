@@ -38,8 +38,12 @@ type Config struct {
 	// OnReplaced runs when the socket is closed with 4409: another process connected as this
 	// device, and its hello ended the leases of this one (modes.md §2 Instances, CR-4).
 	OnReplaced func()
+	// OnSilent runs when nothing came from the router for OfflineAfter: the line is dead, and the socket closes.
+	OnSilent func()
 	// Outgoing is what goes out for a message that Call was given: itself, or a changed copy. nil: itself.
 	Outgoing func(msg contract.Message) contract.Message
+	// Sleeping: no message of a feature that sleeps comes in or goes out (launch.md §3). The zero value: none sleeps.
+	Sleeping contract.Sleeping
 	Clock    contract.Clock
 	// Rand returns a number in [0, n); defaults to math/rand/v2.
 	Rand       func(n int64) int64
@@ -114,8 +118,10 @@ type Client struct {
 	nextL     int
 	status    Status
 	offline   bool
-	wake      chan struct{} // signalled by SetOnline(true) and Reconnect
-	sem       chan struct{}
+	// nobodySince is when Cloudflare first answered in the place of the hub, and nothing else since; only Run's goroutine has it.
+	nobodySince time.Time
+	wake        chan struct{} // signalled by SetOnline(true) and Reconnect
+	sem         chan struct{}
 }
 
 var (
@@ -252,6 +258,9 @@ func (c *Client) kick() {
 // ack within AckTimeout the socket is closed with 4000 and the call returns unavailable; the
 // caller re-sends after the reconnect with a new id (stream.md §4.1).
 func (c *Client) Call(ctx context.Context, msg contract.Message) (json.RawMessage, error) {
+	if e := c.cfg.Sleeping.Refuses(msg.MsgType()); e != nil {
+		return nil, e
+	}
 	if c.cfg.Outgoing != nil {
 		msg = c.cfg.Outgoing(msg)
 	}
@@ -286,6 +295,9 @@ func (c *Client) Announce(ctx context.Context, msg contract.Message) (func() (js
 
 // Send sends a message without id; unavailable while offline.
 func (c *Client) Send(msg contract.Message) error {
+	if e := c.cfg.Sleeping.Refuses(msg.MsgType()); e != nil {
+		return e
+	}
 	c.mu.Lock()
 	cur := c.cur
 	ready := c.state == contract.ConnReady
@@ -334,6 +346,9 @@ func (c *Client) Run(ctx context.Context) error {
 		default:
 		}
 		res := c.connectOnce(ctx)
+		if !res.nobody { // also when there was no network: the time begins again
+			c.nobodySince = time.Time{}
+		}
 		c.mu.Lock()
 		c.cur, c.welcome = nil, nil
 		c.mu.Unlock()
