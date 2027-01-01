@@ -1,0 +1,9 @@
+
+  ☾ Lunafold 0.4.0
+
+  × The key of this Mac for your hub cannot be read.
+    Why: the Keychain is locked.
+    Fix: open Keychain Access and unlock the keychain `login`. Did
+    you get a new password for your Mac? Unlock it with the old
+    one. Then run the same command again.
+  Nothing was changed.

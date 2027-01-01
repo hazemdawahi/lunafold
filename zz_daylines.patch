@@ -1,0 +1,182 @@
+diff --git a/app/internal/sync/signed_kept.go b/app/internal/sync/signed_kept.go
+index ade5d72..5a09f70 100644
+--- a/app/internal/sync/signed_kept.go
++++ b/app/internal/sync/signed_kept.go
+@@ -9,6 +9,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"slices"
++	"strings"
+ 	"time"
+ 
+ 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+@@ -276,8 +277,9 @@ func (e *engine) linesSeen(now time.Time) (last int64, before time.Time, err err
+ 			before = time.UnixMilli(m)
+ 		}
+ 	}
+-	if w.Last > now.UnixMilli() { // the clock was ahead: a line that came since was not seen
+-		w.Last = 0
++	if ms := now.UnixMilli(); w.Last > ms { // the clock was ahead: a line that comes from now on was not seen, also when the clock is there again
++		w.Last = ms - 1
++		err = errors.Join(err, e.stamps.setWork(keySeen, w))
+ 	}
+ 	return w.Last, before, err
+ }
+@@ -404,7 +406,11 @@ func (w replacedWork) with(now, seen int64, paths ...string) replacedWork {
+ 	if w.over(seen) {
+ 		w = replacedWork{}
+ 	}
+-	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(w.Paths, p) }) // one file counts once
++	known := slices.Concat(w.Paths, paths)
++	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { // one file counts once, and a database with its -wal is one
++		db, wal := strings.CutSuffix(p, dbSuffixes[dbWal])
++		return slices.Contains(w.Paths, p) || wal && slices.Contains(known, db)
++	})
+ 	w.At, w.Count = now, w.Count+int64(len(paths))
+ 	w.Paths = append(w.Paths, paths[:min(len(paths), reportPaths-len(w.Paths))]...)
+ 	return w
+diff --git a/app/internal/sync/signed_lines.go b/app/internal/sync/signed_lines.go
+index 4199dc9..de082d3 100644
+--- a/app/internal/sync/signed_lines.go
++++ b/app/internal/sync/signed_lines.go
+@@ -101,8 +101,8 @@ func (c signedCount) line() string {
+ 				is("It is", "They are"), c.Place, is("stays", "stay"), contract.SetupKeptDays)
+ 			break
+ 		}
+-		s = fmt.Sprintf("%s here %s now. The older %s in %s for %d days.", n("file", "files"), is("has a newer version", "have newer versions"),
+-			is("one stays", "ones stay"), c.Place, contract.SetupKeptDays)
++		s = fmt.Sprintf("%s of %s %s in %s for %d days.", is("An earlier version", "Earlier versions"), n("file", "files"), is("stays", "stay"), c.Place,
++			contract.SetupKeptDays) // the file itself can be another one now, or gone
+ 	case reasonBehind:
+ 		s = fmt.Sprintf("%s has %s of %s than your hub gave to this computer.", c.Machine, is("a newer version", "newer versions"), n("file", "files"))
+ 	case reasonNotCompared:
+diff --git a/app/internal/runtime/cli/status.go b/app/internal/runtime/cli/status.go
+index 9f6b535..5d8b087 100644
+--- a/app/internal/runtime/cli/status.go
++++ b/app/internal/runtime/cli/status.go
+@@ -18,6 +18,10 @@ import (
+ // requestTimeout bounds one control-socket request of an interactive command.
+ const requestTimeout = 30 * time.Second
+ 
++// lookTime is how old a status may be when the person is said to have read it: what came since is on no screen (state.md §18.5). A test
++// waits less.
++var lookTime = contract.ValuesLookIntervalMs * time.Millisecond
++
+ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 	f, pos, err := flags(args)
+ 	if err != nil {
+@@ -36,10 +40,12 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 	last := ""
+ 	servers := sync.OnceValue(func() serverLines { return e.serversSay(ctx, nil) }) // once: --watch prints often
+ 	var standstills []string
+-	var asked time.Time // --watch prints often, and what waits comes and goes
+-	show := func(st contract.DaemonStatus) error {
++	var asked time.Time                                             // --watch prints often, and what waits comes and goes
++	person := !asJSON && e.Interactive && e.Live                    // else an agent or a script reads it
++	seen := func() { _ = e.client().SyncControl(ctx, "seen", nil) } // an older daemon does not know the question
++	show := func(st contract.DaemonStatus) (printed bool, err error) {
+ 		if asJSON {
+-			return e.printJSON(st)
++			return true, e.printJSON(st)
+ 		}
+ 		var b strings.Builder
+ 		text := *e
+@@ -73,19 +79,17 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 			}
+ 		}
+ 		if b.String() == last { // a status can change in what these lines do not say
+-			return nil
++			return false, nil
+ 		}
+ 		if last != "" {
+ 			e.printf("\n")
+ 		}
+ 		last = b.String()
+ 		e.printf("%s", last)
+-		if e.Interactive && e.Live { // else an agent or a script read it. An older daemon does not know the question
+-			_ = e.client().SyncControl(ctx, "seen", nil)
+-		}
+-		return nil
++		return true, nil
+ 	}
+ 	if _, watch := f["watch"]; watch {
++		var read *time.Timer // it runs while the same text stands on the screen
+ 		return e.client().Stream(ctx, "/v1/events", func(event string, data []byte) error {
+ 			if event != "status" {
+ 				return nil
+@@ -94,9 +98,15 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 			if err := decodeJSON(data, &st); err != nil {
+ 				return err
+ 			}
+-			return show(st)
++			waits := read != nil && read.Stop() // what this one says is on no screen yet
++			printed, err := show(st)
++			if person && (printed || waits) {
++				read = time.AfterFunc(lookTime, seen)
++			}
++			return err
+ 		})
+ 	}
++	from := time.Now()
+ 	rctx, cancel := context.WithTimeout(ctx, requestTimeout)
+ 	defer cancel()
+ 	st, err := e.client().Status(rctx)
+@@ -109,7 +119,13 @@ func runStatus(ctx context.Context, e *Env, args []string) error {
+ 			st.Unsigned = append(st.Unsigned, copied)
+ 		}
+ 	}
+-	return show(st)
++	if _, err := show(st); err != nil {
++		return err
++	}
++	if person && time.Since(from) < lookTime { // the hub can take longer to answer
++		seen()
++	}
++	return nil
+ }
+ 
+ // hubSays asks the hub how full it is, nil without an answer within ackTimeoutMs, and whether it stopped a copy of this computer,
+@@ -229,7 +245,7 @@ func filesUp(spaces []contract.DaemonSpaceStatus) (n int64) {
+ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string, holds map[string]bool) (level string, lines []string) {
+ 	w = w.Under(st)
+ 	files := map[string][]string{}
+-	var secrets []string
++	var secrets, kept []string
+ 	var going []statustext.KeyThatGoes
+ 	held := map[string]bool{}
+ 	name := func(s contract.DaemonSpaceStatus) func(string) string {
+@@ -266,6 +282,10 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string, hold
+ 			continue
+ 		}
+ 		if line, waits := statustext.Warning(warn, name(st.Spaces[i])); line != "" {
++			if warn.Code == contract.WarnChangeNotUsed && warn.Details["reason"] == "replaced" { // it goes once it was read, so it is never one of "3 more"
++				kept = append(kept, line)
++				continue
++			}
+ 			files[id], held[id] = append(files[id], line), held[id] || waits
+ 		}
+ 	}
+@@ -385,6 +405,7 @@ func folderLines(st contract.DaemonStatus, w statustext.Words, goos string, hold
+ 	if more > 0 {
+ 		lines = append(lines, "And "+statustext.Number(more)+" more.")
+ 	}
++	lines = append(lines, kept...)
+ 	lines = append(lines, statustext.Keys(secrets)...)
+ 	if line := statustext.KeysGo(going); line != "" {
+ 		lines = append(lines, line)
+diff --git a/app/internal/jobs/tools/results.go b/app/internal/jobs/tools/results.go
+index 39d6c54..c78d72e 100644
+--- a/app/internal/jobs/tools/results.go
++++ b/app/internal/jobs/tools/results.go
+@@ -344,7 +344,10 @@ func staysThere(s *contract.JobResultStays, m Machine, cwd string) (text string)
+ 		case contract.JobResultRule:
+ 			text = line(text, what+stay+"a rule there keeps "+many(n, "it", "them")+" out of the sync.")
+ 		default:
+-			text = line(text, what+many(n, " stays on ", " stay on ")+T+". If "+many(n, "it waits", "they wait")+" for your yes, lunafold status says so. Else "+
++			if m.Kind != contract.DeviceLaptop { // nothing of a computer waits for the yes at the hub
++				stay = many(n, " stays on ", " stay on ") + T + ". If " + many(n, "it waits", "they wait") + " for your yes, lunafold status says so. Else "
++			}
++			text = line(text, what+stay+
+ 				many(n, "it cannot be read there, its name does not sync, or a program still writes it.", "they cannot be read there, their names do not sync, or a program still writes them."))
+ 		}
+ 	}
