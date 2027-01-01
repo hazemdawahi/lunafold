@@ -1,0 +1,14 @@
+
+  ☾ Lunafold 0.5.0
+
+  × The hub in your Cloudflare account is from
+    an older Lunafold and cannot be taken over.
+    Your files stay where they are.
+    Fix: set up a new one:
+    `npx lunafold uninstall` on each computer,
+    then `npx lunafold init --new` on the first
+    one and `npx lunafold` on the others. The
+    old hub keeps older versions and deleted
+    files for 30 days, as before, until you
+    delete it.
+  Nothing was changed.

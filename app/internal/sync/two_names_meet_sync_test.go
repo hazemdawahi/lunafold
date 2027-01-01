@@ -1,0 +1,141 @@
+package sync
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// The same as TestANewSpellingComesAndTheDeleteOfTheOldOneDoesNot (D-1766) for more than one file: a folder in which another one gets other capitals too, a
+// whole repository, and one branch of many. The hub's list has pages of four names, so the old names and the new ones stand far from each other.
+func TestANewSpellingOfAWholeProjectBeforeTheOldOneGoes(t *testing.T) {
+	onOnePlace(t)
+	const pages, feed, index = "honest, renamed between two pages", "the delete is hidden in the feed", "the delete is hidden in the list"
+	for _, what := range []string{"a folder in a folder", "a repository", "a branch"} {
+		for _, hub := range []string{pages, feed, index} {
+			t.Run(what+"/"+hub, func(t *testing.T) {
+				old, now := "work/Notes", "work/notes" // "N" stands before "a" in a list, and "n" after it
+				files := map[string]string{}
+				for i := range 40 {
+					files[fmt.Sprintf("work/a%02d.txt", i)] = "beside"
+				}
+				want := map[string]string{}
+				files[old+"/one.txt"], files[old+"/Deep/two.txt"] = "one", "two"
+				want[now+"/one.txt"], want[now+"/Deep/two.txt"] = "one", "two"
+				c, a, b := two(t, files)
+				tip := ""
+				if what != "a folder in a folder" {
+					needsGit(t)
+					c.gitAuth = a.st.id
+					a.gitIn(old, "init", "-q", "-b", "main")
+					tip = a.commitIn(old, "base")
+					if what == "a branch" {
+						now = old // the folder keeps its name
+						want = map[string]string{old + "/one.txt": "one"}
+						a.gitIn(old, "branch", "Fix")
+						for i := range 40 {
+							a.gitIn(old, "branch", fmt.Sprintf("a%02d", i))
+						}
+					}
+					(&repo{t: t, c: c, devs: []*device{a, b}}).settle()
+				}
+				before := c.remotePaths("")
+				give := func() {
+					switch what {
+					case "a branch":
+						a.gitIn(old, "branch", "-M", "Fix", "fix")
+					case "a folder in a folder":
+						a.rename("work/Notes/Deep", "work/Notes/deep")
+						a.rename(old, now)
+						delete(want, now+"/Deep/two.txt")
+						want[now+"/deep/two.txt"] = "two"
+					default:
+						a.rename(old, now)
+					}
+					a.flush()
+				}
+				goes := func(p string) bool { // it has another name afterwards
+					return what == "a branch" && strings.HasSuffix(p, "/Fix") || what != "a branch" && isUnder(p, old)
+				}
+				if hub == pages {
+					last := 0
+					for i, p := range before {
+						if goes(p) {
+							last = i
+						}
+					}
+					start, done := b.st.indexCalls(), false
+					b.hook(func(st *testStorage) {
+						st.pages = 4
+						st.onAsk = func() error {
+							if !done && b.st.indexCalls()-start == last/4+2 { // the page after the one with the last old name
+								done = true
+								give()
+							}
+							return nil
+						}
+					})
+					b.relists()
+					b.hook(func(st *testStorage) { st.pages, st.onAsk = 0, nil })
+					if !done {
+						t.Fatalf("the list had only %d pages", b.st.indexCalls()-start)
+					}
+				} else {
+					was := map[string]shown{}
+					for _, p := range before {
+						if goes(p) {
+							was[p] = c.nowAt(p)
+						}
+					}
+					give()
+					b.lie(func(l *lies) { maps.Copy(l.instead, was) })
+					if b.apply(); hub == index {
+						b.relists()
+					}
+					b.flush()
+					b.rescan()
+					b.flush()
+					b.truth()
+					b.relists()
+				}
+				if waits, err := untilCalm(t, b, a); len(waits) > 0 || err != nil {
+					t.Errorf("something waits at rest: %q, %v", waits, err)
+				}
+				for _, d := range []*device{a, b} {
+					for p, text := range want {
+						if got, _ := d.read(p); got != text {
+							t.Errorf("%s has %q at %s, want %q; kept away: %v", d.name, got, p, text, d.keptTexts())
+						}
+						if got := d.spelled(p); got != p {
+							t.Errorf("%s calls it %q, want %q", d.name, got, p)
+						}
+					}
+					if tip != "" {
+						branch := "refs/heads/main"
+						if what == "a branch" {
+							branch = "refs/heads/fix"
+							if names := d.names(old + "/.git/refs/heads"); slices.Contains(names, "Fix") {
+								t.Errorf("%s has the branches %q", d.name, names)
+							}
+						}
+						if got, err := d.tryGit(now, "rev-parse", branch); err != nil || got != tip {
+							t.Errorf("%s: %s is %q (%v), want %s", d.name, branch, got, err, tip)
+						}
+						d.gitIn(now, "fsck", "--strict")
+					}
+					if w := d.warnings(contract.WarnUnsafePath); len(w) > 0 {
+						t.Errorf("%s still names %+v", d.name, w)
+					}
+				}
+				same(t, "", a, b)
+				if del := b.askedDeletes(); len(del) > 0 {
+					t.Errorf("Beta deleted %q", del)
+				}
+			})
+		}
+	}
+}
