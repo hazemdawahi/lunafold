@@ -65,7 +65,7 @@ async function inItsPlace(ctx: Ctx, silent?: () => void): Promise<void> {
         files[name] = bytes;
       }
       await place(ctx, files);
-      state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "dev", installedAt: io.clock.now() };
+      state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "dev", arch: laptopArch(ctx), installedAt: io.clock.now() };
     });
     await persist(ctx);
     io.out.success(`Installed ${paths.bin} (dev build).`);
@@ -81,14 +81,15 @@ async function inItsPlace(ctx: Ctx, silent?: () => void): Promise<void> {
     );
   }
   const current = await io.fs.readBytes(paths.bin);
+  const arch = laptopArch(ctx);
   const all = (await Promise.all(programs.map((name) => io.fs.stat(join(paths.binDir, name))))).every((file) => file !== null);
   const b = state.binary;
-  if (current !== null && all && b !== undefined && b.source === "release" && b.version === pkg.version && sha256Hex(current) === b.sha256) {
+  if (current !== null && all && b !== undefined && b.source === "release" && b.version === pkg.version && (b.arch ?? arch) === arch && sha256Hex(current) === b.sha256) {
     io.out.info(`Laptop binary ${pkg.version} is installed.`);
     return;
   }
 
-  const name = platformOf(io).archive(pkg.version, laptopArch(ctx));
+  const name = platformOf(io).archive(pkg.version, arch);
   const expected = digests.archives[name];
   if (expected === undefined && platformOf(io).os === "windows") {
     const { what, fix } = noRelease(current !== null);
@@ -133,7 +134,7 @@ async function inItsPlace(ctx: Ctx, silent?: () => void): Promise<void> {
   });
   const files = extractFiles(archive, programs, DEFAULTS.setupArchiveMaxBytes);
   await place(ctx, files);
-  state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "release", installedAt: io.clock.now() };
+  state.binary = { version: pkg.version, sha256: sha256Hex(files[command] as Uint8Array), source: "release", arch, installedAt: io.clock.now() };
   await persist(ctx);
   io.out.success(`Installed ${paths.bin} (${pkg.version}).`);
 }
