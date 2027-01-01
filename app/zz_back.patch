@@ -1,0 +1,804 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 61844240d..70a2fd39d 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -965,10 +965,10 @@ func (e *engine) landed(it applyItem) {
+ // index.lock waits (state.md §12.2).
+ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) error {
+ 	e.applying = true
+-	defer func() { e.applying = false }()
++	defer func() { e.applying, e.listed, e.becomes = false, nil, nil }()
+ 	locked := map[string]bool{}
+ 	e.gitStays, e.gitLed = map[string]bool{}, map[string]ledTo{}
+-	e.listed = folderNames{}
++	e.listed, e.becomes = map[string]folderNames{}, map[string]applyItem{}
+ 	var deletes, gitDeletes, dirs, files []applyItem
+ 	for _, it := range list {
+ 		if e.lossAt(it.path) {
+@@ -1026,6 +1026,9 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
+ 		for _, it := range slices.Concat(dirs, files) {
+ 			gets[ignoreKey(it.path, f)] = true
+ 		}
++		for _, it := range files {
++			e.becomes[ignoreKey(it.path, f)] = it
++		}
+ 		var rest []applyItem
+ 		for _, it := range gitDeletes {
+ 			if gets[ignoreKey(it.path, f)] {
+@@ -1086,7 +1089,8 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
+ 			return waits
+ 		})
+ 	}
+-	if err := e.landPages(ctx, jobs, unread); err != nil {
++	jobs, twins := e.twinsLast(jobs)
++	if err := e.landPages(ctx, jobs, append(unread, twins...)); err != nil {
+ 		return err
+ 	}
+ 	for repo, had := range e.gitEnds {
+@@ -1098,7 +1102,7 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
+ 			}
+ 		}
+ 	}
+-	e.listed = folderNames{} // there is more in it by now
++	e.listed = map[string]folderNames{} // there is more in them by now
+ 	for _, it := range gitDeletes {
+ 		if err := e.applyDelete(ctx, it, false); err != nil {
+ 			return err
+@@ -1111,6 +1115,33 @@ func (e *engine) applyPhase(ctx context.Context, phase int, list []applyItem) er
+ 	return nil
+ }
+ 
++// twinsLast takes those out of jobs whose place on this disk, or that of a folder above, another one before them has under another name ("lib/a.md" after
++// "Lib/a.md"). Both found it empty. Written at once, the one would lie in the folder of the other and count as this path's. So the second is decided again
++// once the first is here (finishJobs, heldByAnother).
++func (e *engine) twinsLast(jobs []*dlJob) (first, twins []*dlJob) {
++	f := e.diskFold()
++	if f == contract.FoldNone {
++		return jobs, nil
++	}
++	names, known := map[string]bool{}, map[string]bool{} // the paths and their folders by the disk's key, and as they are
++	for _, j := range jobs {
++		twin := false
++		for p := j.it.path; p != "" && !known[p] && !twin; p = parentOf(p) {
++			twin = names[ignoreKey(p, f)]
++		}
++		if twin {
++			j.err = errLocalChanged
++			twins = append(twins, j)
++			continue
++		}
++		for p := j.it.path; p != "" && !known[p]; p = parentOf(p) {
++			names[ignoreKey(p, f)], known[p] = true, true
++		}
++		first = append(first, j)
++	}
++	return first, twins
++}
++
+ // precheck handles what needs no local write: already applied, excluded by the local rules
+ // (recorded, not materialized), or held for `lunafold review` (protected paths a machine changed
+ // on a laptop, state.md §10.4).
+@@ -1537,7 +1568,14 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem, many bool) error
+ 		e.delRec(it.path)
+ 		return nil
+ 	}
+-	if other := e.otherName(it.path); other != "" {
++	other, err := e.otherName(it.path)
++	if err != nil { // whose place this is cannot be known now
++		if !e.unsafePath(it.path, err) && !e.waitsShut(it.path, err) {
++			e.deferItem(it)
++		}
++		return nil
++	}
++	if other != "" {
+ 		// Another path has this place on the disk by now: what was deleted is not here any more (D-1565).
+ 		if e.delRec(it.path); !e.recs[other].observed() {
+ 			e.markDirty(other)
+@@ -1586,8 +1624,8 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem, many bool) error
+ 		return nil
+ 	}
+ 	// Another folder is here by now: it is not the one that was deleted.
+-	other := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
+-	if !e.asSynced(it.path, cur, r) && !e.writtenAnew(it.path, cur, r) || other {
++	another := r.Kind == contract.EntryDir && !inGit(it.path) && cur.Ino != r.Local.Ino
++	if !e.asSynced(it.path, cur, r) && !e.writtenAnew(it.path, cur, r) || another {
+ 		if gitMeta(it.path) && !it.force && !e.otherRepository(it.path) {
+ 			return nil
+ 		}
+@@ -1680,6 +1718,9 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem, many bool) error
+ 				return nil
+ 			}
+ 		}
++		if to, ok := e.becomes[ignoreKey(it.path, e.diskFold())]; ok && inGit(it.path) {
++			return e.becomesOther(it, to, r, cur)
++		}
+ 		if err := e.fs.removeOld(name, cur, many); err != nil {
+ 			e.notRemoved(it, err)
+ 			return nil
+@@ -1694,6 +1735,28 @@ func (e *engine) applyDelete(ctx context.Context, it applyItem, many bool) error
+ 	return nil
+ }
+ 
++// becomesOther gives the file of a .git that the delete it takes away the name of the one that gets its place on this disk. So a branch whose
++// capitals changed is here at each moment, also when the hub goes away before its new file is here (state.md §5.3).
++func (e *engine) becomesOther(it, to applyItem, r *record, cur localStat) error {
++	name := e.localPath(to.path)
++	st, err := e.fs.renameOld(e.localPath(it.path), name, cur)
++	if err != nil {
++		e.notRemoved(it, err)
++		return nil
++	}
++	delete(e.listed, parentOf(it.path))
++	e.delRec(it.path)
++	e.paid(it.path)
++	if same, _ := e.localMatches(name, st, to.entry); same {
++		e.recordEntry(to.path, to.entry, st, name)
++		return nil
++	}
++	n := *r
++	n.Local, n.LocalName = st, ""
++	e.setRec(to.path, &n)
++	return nil
++}
++
+ // writtenAnew reports whether git wrote the file at p with the bytes that this device synced last, as git gc does with a log. That
+ // is no change: a delete of it that did not count would never come again, and the file would be on this device alone.
+ func (e *engine) writtenAnew(p string, cur localStat, r *record) bool {
+@@ -1831,25 +1894,13 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
+ 		e.deferItem(it)
+ 		return nil
+ 	}
+-	if e.heldByAnother(it, cur) { // before what is here counts as this path's
+-		return nil
+-	}
+-	if it.know && cur.Kind != kindDir {
+-		e.recordKnown(ctx, it, cur, name)
+-		return nil
+-	}
+-	if cur.Kind == kindNone && e.noFolders[it.path] {
+-		n := &record{}
+-		n.setRemote(it.entry)
+-		e.setRec(it.path, n)
+-		return nil
+-	}
+ 	if cur.Kind == kindDir && e.diskFold() != contract.FoldNone {
+ 		// Another device changed the case of its name alone, and what never syncs keeps the folder here: with the old
+-		// name on this disk the next scan would undo that change on every device. So it would with the name of a folder
+-		// that a program made beside the projects of a list, before this one came (server-projects.md, section 3).
++		// name on this disk the next scan would undo that change on every device. So it would with a name that only this disk
++		// knows: of a folder that got other capitals here as well, or that was made here before this one came (state.md §5.3). But a folder of refs
++		// keeps its name, since no branch is renamed.
+ 		old, local, kind, _, err := e.diskName(it.path)
+-		beside := e.mine() != nil && kind == kindDir && e.recs[old] == nil
++		beside := kind == kindDir && e.recs[old] == nil && (e.mine() != nil || !inGit(it.path))
+ 		if err != nil || old != it.path && (beside || e.recs[old].left()) {
+ 			if err == nil {
+ 				err = e.fs.rename(local, name)
+@@ -1858,7 +1909,7 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
+ 				e.deferItem(it)
+ 				return nil
+ 			}
+-			e.listed = folderNames{}
++			e.listed = map[string]folderNames{}
+ 			for q, r := range e.recs {
+ 				if q == old || isUnder(q, old) && r.left() { // it was left there for what is in it, which has the new name now
+ 					e.delRec(q)
+@@ -1866,6 +1917,19 @@ func (e *engine) applyDir(ctx context.Context, it applyItem) error {
+ 			}
+ 		}
+ 	}
++	if e.heldByAnother(it, cur) { // before what is here counts as this path's
++		return nil
++	}
++	if it.know && cur.Kind != kindDir {
++		e.recordKnown(ctx, it, cur, name)
++		return nil
++	}
++	if cur.Kind == kindNone && e.noFolders[it.path] {
++		n := &record{}
++		n.setRemote(it.entry)
++		e.setRec(it.path, n)
++		return nil
++	}
+ 	// The folder that was here went from this disk, and another device wrote its entry since: another one is there now.
+ 	another := cur.Kind != kindDir && r.observed() && r.Kind == contract.EntryDir && it.writer != e.deviceID()
+ 	if cur.Kind != kindDir {
+@@ -2053,6 +2117,12 @@ func (e *engine) prepare(ctx context.Context, it applyItem) (*dlJob, error) {
+ 		return nil, nil
+ 	}
+ 	if inGit(p) {
++		if err := e.keepTwin(ctx, it); endsRound(err) {
++			return nil, err
++		} else if err != nil {
++			e.tryAgain(it, err)
++			return nil, nil
++		}
+ 		again, err := e.movedSince(ctx, it)
+ 		if err != nil {
+ 			e.deferItem(it)
+diff --git a/app/internal/sync/capitals_sync_test.go b/app/internal/sync/capitals_sync_test.go
+index 3b5d98155..2abe64c7f 100644
+--- a/app/internal/sync/capitals_sync_test.go
++++ b/app/internal/sync/capitals_sync_test.go
+@@ -2,6 +2,7 @@ package sync
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"os"
+ 	"path/filepath"
+ 	"slices"
+@@ -189,10 +190,46 @@ func TestOtherName(t *testing.T) {
+ 			if !folds {
+ 				want = ""
+ 			}
+-			if got := e.otherName(p); got != want {
+-				t.Errorf("otherName(%q) = %q, want %q", p, got, want)
++			if got, err := e.otherName(p); err != nil || got != want {
++				t.Errorf("otherName(%q) = %q (%v), want %q", p, got, err, want)
+ 			}
+ 		}
+ 		return nil
+ 	})
+ }
++
++// The file of a branch gets the capitals that come only as it was when the sync looked, and not while git has its lock: a commit that git makes in
++// that moment would count as the one that was synced.
++func TestTheNewCapitalsOfABranchWaitForGit(t *testing.T) {
++	fs, _ := openTestRoot(t)
++	const from, to = "proj/.git/refs/heads/fix", "proj/.git/refs/heads/Fix"
++	write := func(rel, text string) localStat {
++		p := filepath.Join(fs.root, filepath.FromSlash(rel))
++		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), 0o644)); err != nil {
++			t.Fatal(err)
++		}
++		st, err := fs.lstat(rel)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return st
++	}
++	old := write(from, "one")
++	now := write(from, "a newer one")
++	if _, err := fs.renameOld(from, to, old); !errors.Is(err, errLocalChanged) {
++		t.Errorf("a file that changed: %v", err)
++	}
++	write(from+".lock", "")
++	if _, err := fs.renameOld(from, to, now); lockHeld(err) != from+".lock" {
++		t.Errorf("git has its lock: %v", err)
++	}
++	if err := os.Remove(filepath.Join(fs.root, filepath.FromSlash(from+".lock"))); err != nil {
++		t.Fatal(err)
++	}
++	if st, err := fs.renameOld(from, to, now); err != nil || st.Size != now.Size {
++		t.Errorf("it is free: %+v, %v", st, err)
++	}
++	if got, err := os.ReadDir(filepath.Join(fs.root, "proj", ".git", "refs", "heads")); err != nil || len(got) != 1 || got[0].Name() != "Fix" {
++		t.Errorf("the folder holds %v, %v", got, err)
++	}
++}
+diff --git a/app/internal/sync/conflict.go b/app/internal/sync/conflict.go
+index 6ca73b9f4..da83f32fa 100644
+--- a/app/internal/sync/conflict.go
++++ b/app/internal/sync/conflict.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"io"
++	"io/fs"
+ 	"path/filepath"
+ 	"slices"
+ 	"strings"
+@@ -142,6 +143,30 @@ func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, er
+ 	return cp, nil
+ }
+ 
++// errNameTaken ends a round of uploads: a folder has the capitals of the hub now, so the disk is looked at again.
++var errNameTaken = errors.New("sync: a folder has the name of the hub now")
++
++// takesName gives the folder here at p, or above it, the capitals of existing, which the hub has in its place. This disk takes the two for one, so they
++// are one folder, in which another device had something new when this one renamed it (state.md §5.3). Not a folder of refs: no branch is renamed. And
++// not by the hub's word alone (§18.5).
++func (e *engine) takesName(p, existing string) bool {
++	a, b := strings.Split(p, "/"), strings.Split(existing, "/")
++	n := 0
++	for n < len(a) && n < len(b) && a[n] == b[n] {
++		n++
++	}
++	if n == len(a) || n == len(b) {
++		return false
++	}
++	p, existing = strings.Join(a[:n+1], "/"), strings.Join(b[:n+1], "/")
++	st, err := e.lstatPath(p)
++	at, err2 := e.lstatPath(existing)
++	if err != nil || err2 != nil || inGit(p) || st.Kind != kindDir || at.Kind != kindDir || st.Ino != at.Ino || e.signs() && e.recs[existing] == nil {
++		return false
++	}
++	return !e.itself(existing) && e.fs.rename(e.localPath(p), e.localPath(existing)) == nil && e.itself(existing)
++}
++
+ // keepLocalError: conflictCopyLocal left the local entry at path as it is (keepRule).
+ type keepLocalError struct{ path, rule string }
+ 
+@@ -194,54 +219,76 @@ func (e *engine) diskName(p string) (space, local string, kind fileKind, collisi
+ }
+ 
+ // diskPath is the space spelling of the names the disk holds for p, past the names it holds under
+-// another spelling ("ios/Runner" for "ioſ/Runner" on APFS); ok is false when p is not on the disk.
+-func (e *engine) diskPath(p string) (string, bool) {
++// another spelling ("ios/Runner" for "ioſ/Runner" on APFS), and an error when p is not on the disk.
++func (e *engine) diskPath(p string) (string, error) {
+ 	if p == "" {
+-		return "", true
++		return "", nil
+ 	}
+ 	space, _, kind, _, err := e.walkDisk(p, true)
+-	return space, err == nil && kind != kindNone
++	if err == nil && kind == kindNone {
++		err = fs.ErrNotExist
++	}
++	return space, err
+ }
+ 
+-// folderNames are the names in the folder dir, which this disk calls held. They are kept while one phase is applied: the deletes of a
+-// folder come one after the other, and on a PC each would read all of it.
++// folderNames is what this disk calls a folder (held), and the names in it. Each folder is read once while one phase is applied: on a PC every
++// delete would read all of it, and with many folders beside each other each of them would read the list of all.
+ type folderNames struct {
+-	dir, held string
+-	names     map[string]bool
++	held  string
++	names map[string]bool
+ }
+ 
+ // otherName is what this disk calls the entry that it opens at p, when that is not p: one that knows no capitals opens "Work/x" at
+-// "work/x", and that is another path of the space (state.md §5.3). "": it is p, or nothing is there.
+-func (e *engine) otherName(p string) string {
++// "work/x", and that is another path of the space (state.md §5.3). "": it is p, or nothing is there. err: the disk does not say it now.
++func (e *engine) otherName(p string) (string, error) {
+ 	if e.diskFold() == contract.FoldNone {
+-		return ""
++		return "", nil
+ 	}
+ 	name := e.localPath(p)
+ 	cur, err := e.lstatPath(p)
+ 	if err != nil || cur.Kind == kindNone || !e.foldWide && !cur.Mounted && cur.Kind == kindFile && e.fs.spelledSo(name) {
+-		return ""
++		return "", err
+ 	}
+-	if dir := parentOf(p); e.listed.names == nil || e.listed.dir != dir {
+-		held, ok := e.diskPath(dir)
+-		if !ok {
+-			return ""
+-		}
+-		e.listed = folderNames{dir, held, map[string]bool{}}
+-		for _, n := range e.dirNames(dir) {
+-			e.listed.names[n] = true
+-		}
++	in, err := e.listOf(parentOf(p))
++	if err != nil {
++		return "", err
+ 	}
+-	other := joinPath(e.listed.held, baseOf(p))
+-	if !e.listed.names[baseOf(name)] {
+-		var ok bool
+-		if other, ok = e.diskPath(p); !ok {
+-			return ""
++	other := joinPath(in.held, baseOf(p))
++	if !in.names[baseOf(name)] {
++		if other, err = e.diskPath(p); err != nil {
++			return "", err
+ 		}
+ 	}
+ 	if other == p {
+-		return ""
++		return "", nil
++	}
++	return other, nil
++}
++
++// listOf are the names in the folder dir. They are kept as long as listed is there.
++func (e *engine) listOf(dir string) (folderNames, error) {
++	if in, ok := e.listed[dir]; ok {
++		return in, nil
++	}
++	in := folderNames{names: map[string]bool{}}
++	if dir != "" {
++		up, err := e.listOf(parentOf(dir))
++		if err != nil {
++			return in, err
++		}
++		if in.held = joinPath(up.held, baseOf(dir)); !up.names[baseOf(e.localPath(dir))] {
++			if in.held, err = e.diskPath(dir); err != nil {
++				return in, err
++			}
++		}
++	}
++	for _, n := range e.dirNames(dir) {
++		in.names[n] = true
++	}
++	if e.listed != nil {
++		e.listed[dir] = in
+ 	}
+-	return other
++	return in, nil
+ }
+ 
+ // walkDisk is diskName; through goes on past a collision with the name the disk holds.
+diff --git a/app/internal/sync/engine.go b/app/internal/sync/engine.go
+index d280833bd..157d9c147 100644
+--- a/app/internal/sync/engine.go
++++ b/app/internal/sync/engine.go
+@@ -84,8 +84,10 @@ type engine struct {
+ 	gitKept           map[string]bool // the objects that are in kept/files by now (keepObjects)
+ 	// linkless are the submodules and worktrees that stay, or come back, for what somebody did in them (noteLinks).
+ 	linkless map[string]bool
+-	// listed is what one folder of this disk holds (otherName).
+-	listed folderNames
++	// listed is what the folders of this disk hold, by path, while one phase is applied or one list of changes is looked at (otherName); nil: nothing is kept.
++	listed map[string]folderNames
++	// becomes are the files of the phase that runs which get the place of one that goes, by their key on this disk (applyPhase).
++	becomes map[string]applyItem
+ 	// gitLed is what stays in the phase that runs of the objects that another device deleted, by repository, and gitLooks what the last
+ 	// look said where the disk did not let some of them go (objectsLedTo).
+ 	gitLed, gitLooks map[string]ledTo
+diff --git a/app/internal/sync/git.go b/app/internal/sync/git.go
+index c7de775b1..180d4dc7e 100644
+--- a/app/internal/sync/git.go
++++ b/app/internal/sync/git.go
+@@ -658,7 +658,9 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
+ 	if !e.s.id.known() {
+ 		return kept // nothing is sent yet, and who this device is not known
+ 	}
+-	packs, nameless, far, short := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
++	packs, nameless, far, short, here := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
++	e.listed = map[string]folderNames{}
++	defer func() { e.listed = nil }()
+ 	note := func(g, p string, goes bool) {
+ 		if missed[g] == nil {
+ 			missed[g] = map[string]bool{}
+@@ -696,8 +698,11 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
+ 		if !pack && (own || !far[g]) && slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
+ 			continue
+ 		}
+-		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
+-			continue // the whole repository is gone
++		if head := joinPath(g, "HEAD"); !here[g] {
++			if st, err := e.lstatPath(head); err != nil || st.Kind != kindFile || !e.itself(head) {
++				continue // the whole repository is gone, or its folder has other capitals now (state.md §5.3)
++			}
++			here[g] = true
+ 		}
+ 		note(g, p, false)
+ 	}
+diff --git a/app/internal/sync/gitkeep.go b/app/internal/sync/gitkeep.go
+index 9a58d7a32..e9c551e16 100644
+--- a/app/internal/sync/gitkeep.go
++++ b/app/internal/sync/gitkeep.go
+@@ -271,6 +271,9 @@ func (e *engine) packedAlone(g string, f packedFile, goes map[string]string) (al
+ 		if err != nil || st.Kind == kindNone {
+ 			return true, false
+ 		}
++		if other, err := e.otherName(p); err == nil && other != "" {
++			continue // that file is another ref's (state.md §5.3)
++		}
+ 		if now, err := e.commitOf(g, ref); err != nil || now == id {
+ 			waits = true
+ 		}
+@@ -608,6 +611,50 @@ func (e *engine) keepOwn(p string) error {
+ 	return e.keepCommit(p, id, e.deviceName(), time.Unix(0, st.MtimeNs))
+ }
+ 
++// keepRefused gives the commit of the ref at p, which the router refuses for another name in other capitals, a ref of its own, unless one has it
++// already. Only where the disk takes the two names for one: no git there can have both, so none packs them for the others (state.md §12.3, D-1567).
++func (e *engine) keepRefused(p string) error {
++	g, inner := e.repoPath(p)
++	if e.diskFold() == contract.FoldNone || !keepsCommit(inner) {
++		return nil
++	}
++	if id, err := e.commitOf(g, inner); err != nil || id == "" || e.onRef(g, id) {
++		return err
++	}
++	return e.keepOwn(p)
++}
++
++// keepTwin gives the commit that the change it brings for a ref a ref of its own here, when this disk has the place of that one for a ref in other
++// capitals, which does not come from that commit (state.md §12.3, D-1567).
++func (e *engine) keepTwin(ctx context.Context, it applyItem) error {
++	p, en := it.path, it.entry
++	g, inner := e.repoPath(p)
++	if !strings.HasPrefix(inner, "refs/") || !keepsCommit(inner) || en.Kind != contract.EntryFile || en.Size > maxRefBytes {
++		return nil
++	}
++	other, err := e.otherName(p)
++	if err != nil || other == "" {
++		return err
++	}
++	var buf bytes.Buffer
++	if err := e.writeChunks(ctx, &buf, en.Chunks); err != nil {
++		return err
++	}
++	_, here := e.repoPath(other)
++	now, err := e.commitOf(g, here)
++	if err != nil {
++		return err
++	}
++	id := strings.TrimSpace(buf.String())
++	if _, cid := refFile(now); !isObjectID(id) || id == now || now != "" && e.wentOn(g, here, en.ContentID, cid, false) {
++		return nil
++	}
++	if !e.gitHasObjects(g, []string{id}) {
++		return errLocalChanged // it comes
++	}
++	return e.keepCommit(p, id, en.DeviceName, time.UnixMilli(en.MtimeMs))
++}
++
+ // nameHeld keeps what this computer committed itself in a submodule while a server's change of the branch, or of the HEAD, at p waits for
+ // the owner's yes (state.md §10.4): p does not go up before that, and the commit would stay on this computer alone.
+ func (e *engine) nameHeld(p string) {
+@@ -920,7 +967,7 @@ func (e *engine) goWhole() {
+ 		if b := baseOf(p); b != "HEAD" && b != "config" || !slices.Contains(e.gitParts(p), part) {
+ 			continue
+ 		}
+-		if e.otherName(part) != "" {
++		if other, err := e.otherName(part); err != nil || other != "" {
+ 			continue // the repository that has this place now is not the one that was deleted (D-1565)
+ 		}
+ 		if e.deleteHeld(joinPath(part, "HEAD")) {
+diff --git a/app/internal/sync/gone.go b/app/internal/sync/gone.go
+index b78b379b8..90fe76862 100644
+--- a/app/internal/sync/gone.go
++++ b/app/internal/sync/gone.go
+@@ -16,7 +16,8 @@ const goneLooks = 10
+ // take the old file away and then give the new one its name, and a look in between finds nothing there. So a file that the look out did not find is looked
+ // for once more before its delete goes, and one that went less than goneLookMs ago gets that long to come back (state.md §4.1). A program that writes in
+ // place, such as Notepad, empties the file first: one that had a text here and was emptied less than goneLookMs ago gets the same time (D-1611). One wait
+-// is for all of them, and it ends when all are back.
++// is for all of them, and it ends when all are back. A program that keeps its document as a folder (.rtfd, a Keynote package) takes all of that away: then
++// the first folder above that is still here says when, and the delete of the folder goes with that of its files, or not.
+ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change) (stay, back []change, err error) {
+ 	var left []int
+ 	lately, folders := map[int]bool{}, map[string]bool{} // folders: whether something in it changed less than goneLookMs ago
+@@ -27,17 +28,18 @@ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change)
+ 			lately[i] = young(c.st)
+ 			continue
+ 		}
+-		if c.op != contract.OpDelete || c.kind == contract.EntryDir || c.phase != phaseMain || inGit(c.path) || out.items[c.path] != nil ||
+-			!e.recs[c.path].observed() {
++		if out.items[c.path] != nil || !e.looksAgain(c) {
+ 			continue
+ 		}
+-		if _, _, ok := e.seenOf(c); ok {
+-			continue // a database goes with its -wal, or not at all
+-		}
+ 		dir := parentOf(c.path)
+ 		if _, known := folders[dir]; !known {
+-			st, err := e.lstatPath(dir)
+-			folders[dir] = err == nil && st.Kind == kindDir && young(st)
++			at := dir
++			st, err := e.lstatPath(at)
++			for err == nil && st.Kind != kindDir && at != "" && !e.wentLately(at) {
++				at = parentOf(at)
++				st, err = e.lstatPath(at)
++			}
++			folders[dir] = err == nil && (st.Kind != kindDir || young(st))
+ 		}
+ 		left = append(left, i)
+ 		lately[i] = folders[dir] || e.wentLately(c.path)
+@@ -45,7 +47,7 @@ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change)
+ 	here := map[int]bool{}
+ 	for end := time.Now().Add(e.s.opts.GoneLook); len(left) > 0; {
+ 		over := !time.Now().Before(end)
+-		e.listed = folderNames{}
++		e.listed = map[string]folderNames{}
+ 		left = slices.DeleteFunc(left, func(i int) bool {
+ 			st, err := e.lstatPath(changes[i].path)
+ 			emptied := changes[i].op == contract.OpPut
+@@ -53,12 +55,12 @@ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change)
+ 			switch last := over || !lately[i]; {
+ 			case !last && (err != nil || !found):
+ 				return false
+-			case err != nil, found && (emptied || e.otherName(changes[i].path) == ""):
++			case err != nil, found && (emptied || e.itself(changes[i].path)):
+ 				here[i] = true // a disk that does not answer tells of no delete
+ 			}
+ 			return true // back, or gone for good. What has the name in other capitals now is another path's (state.md §5.3)
+ 		})
+-		e.listed = folderNames{}
++		e.listed = nil
+ 		if len(left) == 0 {
+ 			break
+ 		}
+@@ -71,8 +73,14 @@ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change)
+ 	if len(here) == 0 {
+ 		return changes, nil, nil
+ 	}
++	holds := map[string]bool{} // the folders of what is back
++	for i := range here {
++		for d := parentOf(changes[i].path); d != "" && !holds[d]; d = parentOf(d) {
++			holds[d] = true
++		}
++	}
+ 	for i, c := range changes {
+-		if !here[i] {
++		if !here[i] && !(c.op == contract.OpDelete && holds[c.path]) {
+ 			stay = append(stay, c)
+ 			continue
+ 		}
+@@ -83,6 +91,27 @@ func (e *engine) stillGone(ctx context.Context, out *scanOut, changes []change)
+ 	return stay, back, nil
+ }
+ 
++// looksAgain reports whether c deletes a file that is looked for once more before it goes. A database goes with its -wal, or not at all.
++func (e *engine) looksAgain(c change) bool {
++	_, _, db := e.seenOf(c)
++	return c.op == contract.OpDelete && c.kind != contract.EntryDir && c.phase == phaseMain && !inGit(c.path) && e.recs[c.path].observed() && !db
++}
++
++// itself reports whether what this disk opens at p has that name, and no other one in other capitals. What it does not say counts as that.
++func (e *engine) itself(p string) bool {
++	other, err := e.otherName(p)
++	return err != nil || other == ""
++}
++
++// backAgain reports whether the file that c deletes is here again by now: a round may send for hours (state.md §4.1).
++func (e *engine) backAgain(c change) bool {
++	if !e.looksAgain(c) {
++		return false
++	}
++	st, err := e.lstatPath(c.path)
++	return err != nil || st.Kind != kindNone && e.itself(c.path)
++}
++
+ // lostItsText reports a file that has nothing in it now and had a text when this device saw it last. A database is taken as its program has it (state.md §8.3).
+ func (e *engine) lostItsText(c change) bool {
+ 	r := e.recs[c.path]
+diff --git a/app/internal/sync/localfs.go b/app/internal/sync/localfs.go
+index 32c2286bb..f50eda4af 100644
+--- a/app/internal/sync/localfs.go
++++ b/app/internal/sync/localfs.go
+@@ -581,6 +581,27 @@ func (l *localFS) removeOld(rel string, old localStat, many bool) error {
+ 	return l.remove(rel, false)
+ }
+ 
++// renameOld is rename for a file that is as it was (old), else errLocalChanged, under git's lock for it. It gives what is at to then.
++func (l *localFS) renameOld(from, to string, old localStat) (localStat, error) {
++	pfd, err := l.openDir(parentOf(from), false)
++	if err != nil {
++		return localStat{}, err
++	}
++	defer closeDir(pfd)
++	unlock, err := gitLock(pfd, from)
++	if err != nil {
++		return localStat{}, err
++	}
++	defer unlock()
++	if cur, err := statAt(pfd, baseOf(from)); err != nil || !unchanged(cur, old) {
++		return localStat{}, errLocalChanged
++	}
++	if err := l.rename(from, to); err != nil {
++		return localStat{}, err
++	}
++	return l.lstat(to)
++}
++
+ // rename moves from to to without replacing an existing target.
+ func (l *localFS) rename(from, to string) error {
+ 	for _, rel := range []string{from, to} {
+diff --git a/app/internal/sync/root.go b/app/internal/sync/root.go
+index 15664a540..0574c1657 100644
+--- a/app/internal/sync/root.go
++++ b/app/internal/sync/root.go
+@@ -795,7 +795,7 @@ func (e *engine) ownRule(p string) (ownRule, bool) {
+ 	if !same {
+ 		return ownRule{}, false
+ 	}
+-	if dir, ok := e.diskPath(parentOf(p)); ok {
++	if dir, err := e.diskPath(parentOf(p)); err == nil {
+ 		p = joinPath(dir, baseOf(p))
+ 	}
+ 	return e.ownCopy(p)
+diff --git a/app/internal/sync/upload.go b/app/internal/sync/upload.go
+index 38c265935..6f9e6b661 100644
+--- a/app/internal/sync/upload.go
++++ b/app/internal/sync/upload.go
+@@ -87,7 +87,9 @@ func (e *engine) scanAndUpload(ctx context.Context, full bool, dirty []string, k
+ 	e.cameBack(cameBack, kind)
+ 	e.syncOwnerLocks(ctx, out)
+ 	back := e.takeBack(ctx, out)
+-	if err = e.upload(ctx, e.takeFirst(out, changes), kind); err == nil {
++	if err = e.upload(ctx, e.takeFirst(out, changes), kind); errors.Is(err, errNameTaken) {
++		return e.scanAndUpload(ctx, true, nil, kind)
++	} else if err == nil {
+ 		e.adoptLate(out)
+ 		err = cmp.Or(back, unsaid)
+ 	}
+@@ -263,6 +265,12 @@ func (e *engine) freePlace(p string) {
+ func (e *engine) refuseIt(c change, rf refusal) {
+ 	e.hold(c.path)
+ 	e.paid(c.path)
++	if rf.by != "" && c.op == contract.OpPut {
++		if err := e.keepRefused(c.path); err != nil {
++			e.log.Warn("naming the commit of a ref whose name another one has", "path", c.path, "err", err)
++			e.retryLater(c.path)
++		}
++	}
+ 	p, details := c.path, map[string]any{"rule": rf.rule}
+ 	if rf.by != "" {
+ 		if _, inner := e.repoPath(strings.Replace(rf.by, "/logs/refs/", "/refs/", 1)); strings.HasPrefix(inner, "refs/") {
+@@ -843,9 +851,11 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
+ // the owner may have saved a rule file since its scan, or its scan may not have seen that one changed
+ // (state.md §10.1). What waits for a file that another program holds is left out too, on a Windows PC: while
+ // an object of a repository cannot go up, only its other objects do, as a branch must not name what the other
+-// devices lack, and git may have packed into it what it deleted (D-424).
++// devices lack, and git may have packed into it what it deleted (D-424). The delete of a file that is back by now is left out as well.
+ func (e *engine) stillIncluded(batch []change) []change {
+ 	e.upRules.reset()
++	e.listed = map[string]folderNames{}
++	defer func() { e.listed = nil }()
+ 	batch = e.withoutAlone(e.leaveKept(e.withoutStill(batch)))
+ 	waits := map[string]bool{}
+ 	for p := range e.inUse {
+@@ -860,6 +870,11 @@ func (e *engine) stillIncluded(batch []change) []change {
+ 			}
+ 			return true
+ 		}
++		if e.backAgain(c) {
++			e.movedOn(c)
++			e.markDirty(c.path)
++			return true
++		}
+ 		if c.op == contract.OpDelete && !e.fs.windows {
+ 			return false
+ 		}
+@@ -1283,6 +1298,9 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
+ 		e.holdGuard(conf, batch)
+ 		return nil, nil
+ 	case contract.CodeCaseConflict:
++		if e.takesName(p, detailString(d, "existingPath")) {
++			return batch, errNameTaken
++		}
+ 		if inGit(p) {
+ 			// Under another name git would not find it. It stays as it is, and goes up once the other one is gone (delRec). A name of a kept commit
+ 			// has the id of that commit in it: the other one keeps the same.
+@@ -1319,8 +1337,9 @@ func (e *engine) commitFailed(ctx context.Context, batch []change, err error, ki
+ 			lost = dir
+ 			e.askFor(dir)
+ 		}
++		full := contract.IsCode(err, contract.CodeDirNotEmpty) // and so is each folder above it
+ 		hit := func(c change) bool {
+-			return c.path == p || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
++			return c.path == p || full && c.op == contract.OpDelete && isUnder(p, c.path) || (blocking != "" && isUnder(c.path, blocking)) || lost != "" && c.op != contract.OpDelete && isUnder(c.path, lost)
+ 		}
+ 		rest := without(hit)
+ 		if len(rest) == len(batch) {
+@@ -1663,7 +1682,7 @@ func (e *engine) warnKept(p string, newer []string, nNewer int64, unsynced []str
+ 	var msg string
+ 	switch {
+ 	case nNewer+nUnsynced == 0:
+-		msg = fmt.Sprintf("Deleting %s did not remove the folder: another device put something in it that this device had not received yet. The folder is back here.", p)
++		msg = fmt.Sprintf("Deleting %s did not remove the folder: something new is in it, from another device or saved here since. The folder is back here.", p)
+ 	case nUnsynced == 0:
+ 		msg = fmt.Sprintf("Deleting %s left %s in place that another device wrote and this device had not received when it deleted the folder: %s. The folder is back here with them; delete it again to remove them.",
+ 			p, entriesText(nNewer), namesText(newer, nNewer))
+diff --git a/app/internal/sync/used.go b/app/internal/sync/used.go
+index d2157a732..c1a37b15b 100644
+--- a/app/internal/sync/used.go
++++ b/app/internal/sync/used.go
+@@ -1011,11 +1011,12 @@ func (e *engine) fillAgain() error {
+ 	return nil
+ }
+ 
+-// hadFiles reports whether an empty linked folder is no ordinary one: files were in it that nobody deleted. A server with a list asks its
+-// records of now. A computer can take its last project away, and its first one comes long before the next look at the whole folder.
++// hadFiles reports whether an empty linked folder is no ordinary one: files were in it that nobody deleted, neither here nor on another device,
++// which takes them from the records. A server with a list can take its last project away, and its first one comes long before the next look at
++// the whole folder: it asks only its records.
+ func (e *engine) hadFiles() bool {
+-	if e.mine() == nil {
+-		return e.meta.HadFiles
++	if e.mine() == nil && !e.meta.HadFiles {
++		return false
+ 	}
+ 	for _, r := range e.recs {
+ 		if r.observed() && r.remote() && r.Kind != contract.EntryDir {
