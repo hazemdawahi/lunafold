@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cat   app/internal/sync/proof_a_test.go  E package sync impo", "os": "ubuntu-24.04", "run": "cat > app/internal/sync/proof_a_test.go <<'E'\npackage sync\n\nimport (\n\t\"errors\"\n\t\"os\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"github.com/hazemdawahi/lunafold/app/internal/contract\"\n)\n\nfunc TestProofYesWhileMoreIsDeleted(t *testing.T) {\n\tc := newCluster(t)\n\ta := c.device(\"Alpha\", contract.DeviceLaptop)\n\tbulk(a, \"work/shop\", 60)\n\tbulk(a, \"work/more\", 60)\n\ta.flush()\n\tb := c.device(\"Beta\", contract.DeviceLaptop)\n\tb.apply()\n\tfor _, dir := range []string{\"work/shop\", \"work/more\"} {\n\t\tif dir == \"work/more\" && len(a.heldDeletes()) != 1 {\n\t\t\tt.Fatal(\"nothing waits\")\n\t\t}\n\t\tasked := a.heldDeletes()\n\t\tif err := os.RemoveAll(a.abs(dir)); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t\ta.rescan()\n\t\ta.flush()\n\t\tif len(asked) == 0 {\n\t\t\tcontinue\n\t\t}\n\t\terr := a.s.ConfirmDeletes(testCtx(t), testNS, a.signsYes(asked[0].Text))\n\t\tif err == nil {\n\t\t\tt.Fatal(\"the yes counted for more than he saw\")\n\t\t}\n\t\tvar e *contract.Error\n\t\tif !errors.As(err, &e) || e.Code == contract.CodeInternal || !strings.Contains(e.Message, \"lunafold yes\") {\n\t\t\tt.Fatalf(\"RED: he said yes and reads, without a way on: %v\", err)\n\t\t}\n\t}\n}\nE\ncat > app/internal/runtime/joining/proof_b_test.go <<'E'\npackage joining\n\nimport (\n\t\"strings\"\n\t\"testing\"\n\n\t\"github.com/hazemdawahi/lunafold/app/internal/contract\"\n\t\"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext\"\n\t\"github.com/hazemdawahi/lunafold/app/internal/runtime/yes\"\n)\n\nfunc TestProofCommandAsItStands(t *testing.T) {\n\tc, _, _, _ := here(t, contract.KindComputer, contract.KindServer)\n\tl := c.Disk.List()\n\tbefore := l\n\tbefore.Machines = l.Machines[:1]\n\tnews := yes.News(before, l, l.Machines[0].ID)\n\tif len(news) != 1 {\n\t\tt.Fatalf(\"news %q\", news)\n\t}\n\tline := statustext.WaitLine(contract.WaitingYes{Kind: contract.WaitsNews, Text: news[0]})\n\t_, name, _ := strings.Cut(line, \"Type: lunafold remove \")\n\tname, _, _ = strings.Cut(name, \" Seen it?\")\n\tname = strings.ReplaceAll(name, `\"`, \"\") // as a shell reads it\n\tif err := c.Remove(t.Context(), name, Removal{}); err != nil {\n\t\tt.Fatalf(\"RED: status says %q, and remove %q answers: %v\", line, name, err)\n\t}\n}\nE\nrun() { (cd app && go test -count=1 -run '^TestProof|^TestManyDeletesWaitForTheYes$|^TestRemovedAndBack$|^TestRemoveOnceMore$' ./internal/sync ./internal/runtime/joining) 2>&1 | tail -40; return ${PIPESTATUS[0]}; }\necho \"== before\"; run; was=$?\npython3 - <<'E'\ndef sub(p, a, b):\n    s = open(p).read(); assert s.count(a) == 1, (p, a); open(p, \"w\").write(s.replace(a, b))\nsub(\"app/internal/sync/signed_deletes.go\", 'errors.New(\"the deletes that wait are others than those of the yes\")', 'contract.NewError(contract.CodeConflict, \"More was deleted while you looked, so nothing is deleted on your other machines yet. Type lunafold yes, and look again\")')\nsub(\"app/internal/runtime/joining/remove.go\", '\t_ = c.Disk.Fresh(ctx) // without', '\tname = strings.TrimSuffix(name, \".\") // the command stood at the end of a sentence, and no name has one\\n\t_ = c.Disk.Fresh(ctx) // without')\nE\nsed -i '/^\\t\"errors\"$/d' app/internal/sync/signed_deletes.go\ngofmt -l app/internal/sync app/internal/runtime/joining\necho \"== after\"; run; now=$?\necho \"before $was after $now\"; [ $was -ne 0 ] && [ $now -eq 0 ]", "shell": "bash"}, {"name": "linux 2: cd router/web   npm ci  /dev/null 2 1 cat   test/proof.test.", "os": "ubuntu-24.04", "run": "cd router/web && npm ci >/dev/null 2>&1\ncat > test/proof.test.ts <<'E'\nimport { expect, it } from \"vitest\";\nimport type { Warning } from \"../src/contract.ts\";\nimport { machinesOf } from \"../src/state/machines.ts\";\nimport { placeWarnings } from \"../src/state/warnings.ts\";\nimport { warningLine, warningWords } from \"../src/state/warningWords.ts\";\nimport { LAPTOP, NS, status } from \"./helpers/hub.ts\";\n\nconst say = (code: string, message: string, details: object): string => {\n  const w = { code, message, details, deviceId: LAPTOP } as unknown as Warning;\n  const s = status({ warnings: [w], spaces: [{ ...status().spaces[0]!, spaceId: NS }] });\n  return warningLine(warningWords(placeWarnings(s, { machines: machinesOf(s, {}), sessions: {}, now: 1_797_431_405_000 })[0]!));\n};\nit(\"a copied key: says that another computer had it, and not to stop this one\", () => {\n  const line = say(\"duplicate_instance\", \"two computers use the identity of Studio MacBook; the second one stopped\", { deviceId: LAPTOP });\n  expect(line).toMatch(/another computer/i);\n  expect(line).not.toMatch(/stop one/i);\n});\nit(\"a file that is only there is not said to be missing there\", () => expect(say(\"unsafe_path\", \"\", { path: \"notes.txt\", rule: \"not_syncable\" })).not.toMatch(/is not on/));\nit(\"a file that a program has open\", () => expect(say(\"unsafe_path\", \"\", { path: \"plan.xlsx\", rule: \"in_use\" })).toMatch(/open/));\nit(\"a busy git\", () => expect(say(\"unsafe_path\", \"\", { path: \"shop/.git/HEAD\", rule: \"git_locked\" })).toMatch(/Git is busy/));\nE\nrun() { npx vitest run test/proof.test.ts test/warnings.test.ts test/upToDate.test.ts 2>&1 | grep -v '^$' | grep -E 'FAIL|✗|×|Assertion|Expected|Received|expected|Tests|passed|failed' | cut -c1-260 | head -40; return ${PIPESTATUS[0]}; }\nsize() { npm run build 2>&1 | grep -E 'check-build|error|problem' | head -8; }\necho \"== before\"; run; was=$?; size\npython3 - <<'E'\np = \"src/state/warningWords.ts\"\ns = open(p).read()\ndef sub(a, b):\n    global s\n    assert s.count(a) == 1, a\n    s = s.replace(a, b)\nsub('  write_failed: \"the disk refused it\",\\n', '  write_failed: \"the disk refused it\",\\n  in_use: \"another program has it open there. Close it, and it comes\",\\n  git_locked: \"Git is busy there\",\\n')\nsub('    const why = NOT_WRITTEN[', '    if (s.d.rule === \"not_syncable\") return { title: `${path} on ${s.on} does not sync`, text: \"It is no ordinary file there, or it lies at another place, such as OneDrive.\" };\\n    const why = NOT_WRITTEN[')\nsub('title: `Lunafold runs twice on ${on}`, text: \"Stop one of the two.\" }', 'title: `Another computer had the same key as ${on}`, text: `Type \\\\`lunafold status\\\\` on ${on}: it says what to do.` }')\nopen(p, \"w\").write(s)\nE\necho \"== after\"; run; now=$?; size; npx tsc -p tsconfig.json --noEmit | head\necho \"before $was after $now\"; [ $was -ne 0 ] && [ $now -eq 0 ]", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
