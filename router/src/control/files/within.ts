@@ -4,6 +4,12 @@ import { FilesError, foldPath, validatePath } from "../../../../contracts/ts/src
 import { isRecord } from "../../lib/json.ts";
 import { nameOf, parentOf } from "./tree.ts";
 
+/** What a caller does not see of a space (keep-here.md §5): of the `closed` folders a server knows the names, and nothing at or below one. */
+export interface Sight {
+  hides: (path: string) => boolean;
+  closed: string[];
+}
+
 /** Whether a path is an entry of the list, at or below one, and whether a folder is above one; the linked folder always is. */
 function placed(list: readonly string[], key: (p: string) => string) {
   const at = new Set(list.map(key));
