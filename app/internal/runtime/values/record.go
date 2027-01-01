@@ -14,9 +14,14 @@ import (
 // record is what a machine keeps of one environment file, in a folder that only root reads (values.md §6.2).
 type record struct {
 	contract.ValuesFileRef
-	// Taken is the highest version taken, by the device id that this machine had then: the router counts for each device.
+	// Taken is the highest version taken, by the device id that this machine had then.
 	// It stays when the values are out, so that an old copy never comes back as a new one (values.md §6.4).
 	Taken map[string]int64 `json:"taken"`
+	// By is the computer that signed the version taken last, and Edited when its text was written, by its word but not after it came.
+	By     string `json:"by,omitempty"`
+	Edited int64  `json:"edited,omitempty"`
+	// Far is that version when it was ahead of the clock here: it counts only while By is on the list.
+	Far int64 `json:"far,omitempty"`
 	// Given are the texts that may stand in the file: the one given last, and one whose write was cut.
 	Given [][]byte `json:"given"`
 	// Next is a newer text that is not known to stand there; nil: none.
@@ -25,12 +30,17 @@ type record struct {
 	Seen []byte `json:"seen"`
 	// Folder is the space's folder that the file was written to; "" before the first time.
 	Folder string `json:"folder"`
-	// Ended: the owner took the yes back, and the values are not out of the file yet.
+	// Old are the folders that the space had before, where the given text stands too until a signed list takes it back: which
+	// folder a space has here only the router says (values.md §12.5).
+	Old []place `json:"old,omitempty"`
+	// Ended: the signed list does not give this server the project any more, and the values are not out of the file yet.
 	Ended bool `json:"ended,omitempty"`
-	// Again is the last time for which the owner asked for the computer's values here (values.md §6.6), and Anew that the
-	// machine's own ones are still to leave the file.
-	Again int64 `json:"again,omitempty"`
-	Anew  bool  `json:"anew,omitempty"`
+}
+
+// place is a folder that a file was written to, with the texts that may stand in it.
+type place struct {
+	Folder string   `json:"folder"`
+	Given  [][]byte `json:"given"`
 }
 
 // path is the file's place in its space.
@@ -48,15 +58,22 @@ func (r *record) texts() [][]byte { return append(r.Given[:len(r.Given):len(r.Gi
 func (r *record) holds() bool { return len(r.Given) > 0 || r.Next != nil }
 
 // fresh reports whether a version is new to this machine as this device: above the highest one taken, or that same one
-// again after its values went out, since the owner said yes again. Never an older one.
-func (r *record) fresh(deviceID string, version int64) bool {
-	taken := r.Taken[deviceID]
+// again after its values went out, since the list gives it again. Never an older one.
+func (r *record) fresh(b Book, deviceID string, version int64) bool {
+	taken := counts(b, r.Taken[deviceID], r.Far, r.By)
 	return version > taken || version == taken && !r.holds()
 }
 
-// empty takes everything but the versions, and what the owner asked for already, out of the record.
+// older reports whether a text of another computer is from before the one that is here, which its computer could not know: a router
+// can hide the newer one from it (values.md §12.2).
+func (r *record) older(b Book, t contract.ValuesText, by string) bool {
+	_, ok := onList(b, r.By)
+	return ok && by != r.By && r.holds() && (t.Edited < r.Edited || t.Found && t.Edited > max(r.Taken[b.Me()], r.Far))
+}
+
+// empty takes everything but the versions out of the record.
 func (r *record) empty() {
-	*r = record{ValuesFileRef: r.ValuesFileRef, Taken: r.Taken, Again: r.Again}
+	*r = record{ValuesFileRef: r.ValuesFileRef, Taken: r.Taken, By: r.By, Far: r.Far}
 }
 
 // records are a deployment's records, one file each.
@@ -106,7 +123,7 @@ func (s records) read(p string) (*record, error) {
 		return nil, err
 	}
 	var r record
-	if json.Unmarshal(data, &r) != nil || p != s.file(r.ValuesFileRef) || !r.holds() && len(r.Taken) == 0 {
+	if json.Unmarshal(data, &r) != nil || p != s.file(r.ValuesFileRef) || !r.holds() && len(r.Taken) == 0 && r.Far == 0 {
 		return nil, os.Remove(p)
 	}
 	return &r, nil
