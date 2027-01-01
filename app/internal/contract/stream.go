@@ -632,6 +632,8 @@ type NamespaceSyncStatus struct {
 	LastSyncAt *int64    `json:"lastSyncAt,omitempty"`
 	// Projects is a server's list (server-projects.md §1), sorted: nil says that it has everything, empty that it has none.
 	Projects []string `json:"projects,omitzero"`
+	// Counting is DaemonSpaceStatus.Counting: for the computer itself, and never in a message.
+	Counting bool `json:"-"`
 	SyncDetails
 }
 
@@ -648,7 +650,8 @@ type DeviceRuntimeStatus struct {
 	Agents        []AgentAuthStatus `json:"agents"`
 	DiskFreeBytes *int64            `json:"diskFreeBytes"`
 	UptimeS       int64             `json:"uptimeS"`
-	Jobs          []JobRef          `json:"jobs,omitzero"` // at most JobsReportMax (jobs.md §10); nil until they were read once, empty with none
+	Jobs          []JobRef          `json:"jobs,omitzero"`    // at most JobsReportMax (jobs.md §10); nil until they were read once, empty with none
+	Report        *Signed           `json:"report,omitempty"` // a ReportText, in the place of Jobs (jobs.md §15.6)
 	Warnings      []Warning         `json:"warnings"`
 	Hardware      *Hardware         `json:"hardware,omitempty"`
 	GPU           *GPUReport        `json:"gpu,omitempty"` // of a server with a GPU; nil while nobody knows
