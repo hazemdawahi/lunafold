@@ -1,0 +1,194 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 4b31c8d32..6cd59a31f 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -871,8 +871,9 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 				// it is not fetched again (D-320). Read from the feed, the waiting copy holds the
+ 				// applied position from now on, and the pull is done: failing it would read the same
+ 				// page again after every backoff while the copy waits.
+-				if it.block && !old.block {
+-					old.block = true
++				if it.block && !old.block || len(it.then) > 0 {
++					old.block = old.block || it.block
++					old.then = it.then // what came after it meanwhile, such as its delete
+ 					e.deferred[it.path] = old
+ 				}
+ 				full = full || (e.noSpace[it.path] && !old.block)
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index cba1a79f0..7bdd79c7d 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -625,6 +625,15 @@ func (e *engine) resultChange(l *resultLook, f resultFile) (c change, ok bool, e
+ 		it.digest = &d
+ 		e.unsentResults[f.path] = localItem{st: it.st, digest: &d}
+ 	}
++	if _, part := dbOf(f.path); part == dbMain && f.st.Kind == kindFile { // a program can have opened it since the look: what was read is whole only when nothing lies beside it now
++		if now, err := e.fs.lstat(f.name); err != nil || !now.sameFile(it.st) {
++			l.moves(f)
++			return c, false, nil
++		} else if e.notClosed(f.path) {
++			l.stays(f.path, f.st, contract.JobResultDatabase)
++			return c, false, nil
++		}
++	}
+ 	if f.st.Kind == kindFile && !slices.Contains(l.names, f.path) && !copyOfAny(f.path, l.names) { // only the folder around it was named
+ 		key, err := e.looksLikeKey(f.path, f.name)
+ 		if err != nil {
+@@ -760,11 +769,14 @@ func (e *engine) takeCurrent(ctx context.Context, err error, batch []change) (bo
+ 		r := e.recs[ci.Path]
+ 		if e.signs() && !(ci.Current != nil && ci.Current.Kind != contract.EntryDir && e.isKnown(ci.Current) && (r == nil || !r.had())) {
+ 			i := slices.IndexFunc(batch, func(c change) bool { return c.path == ci.Path })
+-			if i < 0 { // a folder above them: nothing of the hub's word counts before the door saw it
++			sent := change{path: ci.Path, name: e.localPath(ci.Path), op: contract.OpMkdir, kind: contract.EntryDir} // a folder above them
++			if i >= 0 {
++				sent = batch[i]
++			} else if ci.Current == nil || ci.Current.Kind != contract.EntryDir { // nothing of the hub's word counts before the door saw it
+ 				e.askFor(ci.Path)
+ 				continue
+ 			}
+-			c, do, _, err := e.signedConflict(ctx, batch[i], &ci)
++			c, do, _, err := e.signedConflict(ctx, sent, &ci)
+ 			if err != nil {
+ 				return false, err
+ 			}
+@@ -820,6 +832,7 @@ func (e *engine) landResults(ctx context.Context) error {
+ 	if len(e.toLand) == 0 || e.clock().Now().Before(e.landAt) {
+ 		return nil
+ 	}
++	e.startDBs() // before a result takes the place of a database that a kill left without what lay beside it
+ 	e.resultRules.reset()
+ 	e.downRules.reset()
+ 	// What is missing in a folder that will be kept on this computer still comes (keep-here.md section 4.1).
+@@ -1009,6 +1022,9 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 		return e.landRule(p, err)
+ 	}
+ 	aside := joinPath(parentOf(name), baseOf(cp))
++	if beside {
++		e.noteRest(p, cp)
++	}
+ 	var moved []string
+ 	for _, end := range dbSuffixes {
+ 		if was, lerr := e.fs.lstat(name + end); end != "" && !beside || lerr == nil && was.Kind == kindNone {
+@@ -1023,14 +1039,16 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 		err = e.fs.rename(job.name, name)
+ 	}
+ 	if err != nil {
++		_ = e.fs.remove(job.name, false)
+ 		for _, end := range moved { // a database first, and what lies beside it only with it
+ 			if e.fs.rename(aside+end, name+end) != nil {
+-				break
++				return e.landRule(p, err) // the next start does the rest
+ 			}
+ 		}
+-		_ = e.fs.remove(job.name, false)
++		e.forgetRest(cp)
+ 		return e.landRule(p, err)
+ 	}
++	e.forgetRest(cp)
+ 	if now, err := e.fs.lstat(name); err == nil && mark(now) == mark(st) {
+ 		st = now // the new name is a change of it
+ 	}
+@@ -1041,6 +1059,28 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 	return "", nil
+ }
+ 
++// noteRest saves that what lies beside the database p gets the name of its copy cp: killed between the names, the next start does the rest
++// (startDBs). forgetRest: it is done.
++func (e *engine) noteRest(p, cp string) {
++	if e.meta.ConflictOf == nil {
++		e.meta.ConflictOf = map[string]contract.ConflictOf{}
++	}
++	for _, part := range []dbPart{dbWal, dbJournal} {
++		e.meta.ConflictOf[cp+dbSuffixes[part]] = contract.ConflictOf{Path: p + dbSuffixes[part]}
++	}
++	e.metaDirty = true
++	e.persist()
++}
++
++func (e *engine) forgetRest(cp string) {
++	for _, part := range []dbPart{dbWal, dbJournal} {
++		if _, noted := e.meta.ConflictOf[cp+dbSuffixes[part]]; noted {
++			delete(e.meta.ConflictOf, cp+dbSuffixes[part])
++			e.metaDirty = true
++		}
++	}
++}
++
+ // landRule is the rule of the warning about a result that could not land. An error is one of the router, or of a stop.
+ func (e *engine) landRule(p string, err error) (string, error) {
+ 	var up *unsafePathError
+@@ -1099,7 +1139,7 @@ func (s *Syncer) ResultsIn(ns string, paths []string, again bool) (m contract.Mi
+ 	e.recMu.RLock()
+ 	for p, r := range e.recs {
+ 		switch {
+-		case !r.remote() || r.Kind == contract.EntryDir || !underAny(p, paths) && !copyOfAny(p, paths):
++		case !r.remote() && !r.had() || r.Kind == contract.EntryDir || !underAny(p, paths) && !copyOfAny(p, paths):
+ 		case r.observed():
+ 			m.Here++
+ 		case r.had():
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index aa724127f..a1b4bb72b 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -366,6 +366,9 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	if plan.Send && h.Is == standsTaken && !e.private(p) && !e.isResult(p) && !e.fromWhoLeft(k, checks) {
+ 		e.sendAgain(p, checks, plan.Base)
+ 	}
++	if plan.Send {
++		e.lostResult(p, h, last.absent)
++	}
+ 	if plan.Send && h.Is == standsNone && k.Gone && len(plan.Steps) == 0 && last.entry != nil && !e.private(p) {
+ 		e.deleteAgain(p, k, last.entry)
+ 	}
+@@ -421,6 +424,21 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	return it, true, nil
+ }
+ 
++// lostResult notes that the hub does not have the result p any more that is here, or shows an older one; or, when it is gone there, the folder
++// around results. No scan sends them: the next SendResults does, and until then nobody counts them as there.
++func (e *engine) lostResult(p string, h here, gone bool) {
++	r := e.recs[p]
++	around := gone && r.remote() && !r.observed() && r.Kind == contract.EntryDir && h.Content.Kind == contract.EntryDir && e.upRules.decide(p, true).excluded
++	if result := r.remote() && h.Is == standsTaken && e.isResult(p) && r.had(); !result && !around {
++		return
++	}
++	n := *r
++	if n.Version = 0; n.Got != nil {
++		n.Got = &gotResult{St: n.Got.St}
++	}
++	e.setRec(p, &n)
++}
++
+ // fromWhoLeft reports whether the last of checks is of a machine that left the list and whose files are not all signed again yet. Its text
+ // may be nowhere else: signAgain keeps it, and then this device's own goes over it (state.md §18.8). That is over when k, which stands for the
+ // path here, was made by one who had seen it. A server never signs again, and its own text can be the older one: it sends nothing over such
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index 5a13a5e9c..a741a9dbc 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -186,7 +186,11 @@ func (e *engine) onePathEach(batch []change) []change {
+ 				if err != nil || st.Kind != kindDir {
+ 					break // it went meanwhile: the hub says so
+ 				}
+-				if d, ok := e.createChange(&localItem{path: p, name: name, st: st}, contract.BaseAbsent()); ok {
++				base := contract.BaseAbsent()
++				if there, again := e.onTop[p]; again && (there.kind == "" || there.kind == contract.EntryDir) { // the hub has one that nobody here knows, such as that of a server which left (takeCurrent)
++					base = there.base
++				}
++				if d, ok := e.createChange(&localItem{path: p, name: name, st: st}, base); ok {
+ 					d.phase, d.turn = c.phase, c.turn
+ 					if comes {
+ 						d.keeps = c.keeps
+diff --git a/app/internal/sync/sqlite.go b/app/internal/sync/sqlite.go
+index a5182fc2a..5ac1a184e 100644
+--- a/app/internal/sync/sqlite.go
++++ b/app/internal/sync/sqlite.go
+@@ -346,7 +346,7 @@ func (e *engine) startDBs() {
+ 	there := func(p string) bool { st, err := e.lstatPath(p); return err != nil || st.Kind != kindNone }
+ 	for cp, of := range e.meta.ConflictOf {
+ 		copied, part := dbOf(cp)
+-		if db, _ := dbOf(of.Path); part != dbWal || db == of.Path {
++		if db, _ := dbOf(of.Path); part != dbWal && part != dbJournal || db == of.Path {
+ 			continue
+ 		} else if there(copied) && !there(cp) && !there(db) && there(of.Path) {
+ 			if err := e.fs.rename(e.localPath(of.Path), e.localPath(cp)); err != nil {
