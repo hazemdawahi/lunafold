@@ -7,7 +7,9 @@ import { StepUpCancelled, withStepUp } from "../../auth/stepUp.ts";
 import { serverClock } from "../../lib/clock.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { useHasList } from "../../state/list.ts";
 import { Button, buttonClass, Field, Input, Notice, Spinner } from "../kit.tsx";
+import { JoinAsks } from "../more/CopyLine.tsx";
 import { useAsync } from "../useAsync.ts";
 import { AuthHeader, AuthLayout, AuthPanel } from "./AuthLayout.tsx";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,14 +28,18 @@ export interface ApproveDetails {
   expiresAt: number;
 }
 
-/** The web read of the request (files-api.md §15, SHOULD); null when the router does not offer it (403/404). */
-export async function loadApproveDetails(id: string): Promise<ApproveDetails | null> {
+/**
+ * The web read of the request (files-api.md §15, SHOULD); null when the router does not offer it (403/404), and "list" from one with
+ * a list of machines, where a computer needs no approval of the page any more.
+ */
+export async function loadApproveDetails(id: string): Promise<ApproveDetails | "list" | null> {
   let purpose: string;
   let deviceId: string;
   let expiresAt: number;
   try {
     ({ purpose, deviceId, expiresAt } = await authApi.adminTokenRequest(id));
   } catch (e) {
+    if (isApiError(e, "forbidden") && e.details.reason === "list") return "list";
     if (isApiError(e, "not_found", "forbidden")) return null;
     throw e;
   }
@@ -82,10 +88,26 @@ function RequestDetails({ d }: { d: ApproveDetails }) {
   );
 }
 
+/** A link of an earlier version, at a hub with a list of machines (auth.md §13.2): nothing is approved here any more. */
+function OnAComputer() {
+  return (
+    <AuthLayout tall>
+      <AuthHeader title="Nothing to approve here">Your computers give the yes now.</AuthHeader>
+      <AuthPanel>
+        <JoinAsks />
+        <a className={buttonClass({ variant: "outline" })} href="/#/">
+          Open Lunafold
+        </a>
+      </AuthPanel>
+    </AuthLayout>
+  );
+}
+
 export function ApproveScreen() {
   const id = parseApproveId(location.hash);
   // Without the details (an older router, or the read failed) the screen still works with the code alone.
   const details = useAsync(() => (id ? loadApproveDetails(id).catch(() => null) : Promise.resolve(null)), [id]);
+  const listed = useHasList();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -130,6 +152,7 @@ export function ApproveScreen() {
     }
   };
 
+  if (listed || details.data === "list") return <OnAComputer />;
   return (
     <AuthLayout tall>
       <AuthHeader title="Approve this command">

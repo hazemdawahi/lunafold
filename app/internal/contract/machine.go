@@ -125,4 +125,5 @@ type RunnerSync struct {
 	Guards     []LocalGuard          `json:"guards"`
 	Warnings   []Warning             `json:"warnings"`
 	AgentFiles []NamespaceSyncStatus `json:"agentFiles"`
+	Unsigned   []string              `json:"unsigned,omitzero"`
 }

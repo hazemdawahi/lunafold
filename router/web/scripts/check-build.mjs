@@ -38,10 +38,11 @@ const HEADERS = [
  * Home ("ours"), and the chat and the sidebar, its heaviest ordinary first screen. That came to 246.3 KB as one start-up,
  * and to 263.7 KB as two: more and smaller files compress less, and the start-up holds the
  * first screen that this side does not show. Nobody gets this side now, so its number follows the words that the first
- * one gains: 267.1 KB with the projects that stay on one computer.
+ * one gains: 267.1 KB with the projects that stay on one computer, and a little over 268 KB with the results that wait
+ * and the two reasons for a file that another program has open or whose name is taken.
  */
 const START_BUDGET_GZ = 170 * 1024;
-const OURS_BUDGET_GZ = 268 * 1024;
+const OURS_BUDGET_GZ = 270 * 1024;
 /** The download of the side with sessions (src/ui/shell/parts/ours.ts), and what its first screen loads beside it. */
 const OURS = "ours";
 const FIRST_SCREEN_PARTS = [OURS, "chat", "sidebar"];
@@ -61,10 +62,9 @@ for (const h of HEADERS) if (!headers.includes(`  ${h}\n`)) problems.push(`_head
 
 if (!existsSync(join(dist, "sw.js"))) problems.push("dist/sw.js is missing");
 const manifest = JSON.parse(read("manifest.webmanifest"));
-const st = manifest.share_target;
-if (!st || st.action !== "/share-target" || st.method !== "POST" || st.enctype !== "multipart/form-data" || st.params?.files?.[0]?.name !== "file") {
-  problems.push("manifest share_target differs from files-api.md §11.4");
-}
+// The page takes no file in this version (contracts/launch.md, `page_files`): an installed app is in no share sheet. Awake, it is
+// the `share_target` of files-api.md §11.4.
+if (manifest.share_target) problems.push("the manifest offers a share target, and what it leads to sleeps");
 
 const files = [];
 const walk = (dir) => {
