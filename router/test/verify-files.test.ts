@@ -246,6 +246,9 @@ describe("restore, recently deleted and history (files-api.md §8.3–§8.5)", (
     ]);
     expect(all.items[0]).toMatchObject({ deviceName: "Test MacBook", lastEntry: { path: "gone/f2.txt", kind: "file" } });
     expect(all.items[0].lastEntry.chunks).toBeUndefined();
+    const f2 = (await ok(call("GET", `/v1/ns/${ns}/entry?path=gone/f2.txt&chunks=1&atSeq=${second.seq - 1}`, laptop))) as Json;
+    expect(f2.chunks).toHaveLength(1);
+    expect((await list("&chunks=1")).items[0].lastEntry).toEqual(f2); // what a computer needs to bring it back (§8.10)
     const p1 = await list("&limit=2");
     expect(p1.items.length).toBe(2);
     const p2 = await list(`&limit=2&cursor=${encodeURIComponent(p1.nextCursor)}`);

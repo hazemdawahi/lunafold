@@ -107,6 +107,9 @@ type localFS struct {
 	// runs reports whether a command of the owner's other computers runs in the project of the file rel (contract.SyncDataRuns);
 	// nil: nobody asks.
 	runs func(rel string) bool
+	// still reports whether the entry rel is in a project that stands still for a command (state.md §8.4), or, with moves, a folder above
+	// one: then every writer here answers errInUse. nil: nobody asks.
+	still func(rel string, moves bool) bool
 	// swaps: a new version and the one that it replaces change places in one step, and what came out is looked at again
 	// (aside.go). Only the folder of a space, where a scan settles what is left.
 	swaps bool
@@ -386,10 +389,22 @@ func (l *localFS) readlink(rel string) (string, error) {
 // errLocalChanged: the target changed between the check and the replacement (state.md §8.1).
 var errLocalChanged = errors.New("local path changed during the apply")
 
+// free is errInUse for an entry that nobody may write now (still). Whoever asks for such a write should have known: this is only the net.
+func (l *localFS) free(rel string, moves bool) error {
+	if l.still != nil && l.still(rel, moves) {
+		return &os.PathError{Op: "write", Path: rel, Err: errInUse}
+	}
+	return nil
+}
+
 // replace renames tmp, a new entry of rel's directory pfd, over rel once check has seen what stands
 // there; when it cannot, cleanup removes tmp.
 func (l *localFS) replace(pfd dirHandle, tmp, rel string, check func(localStat) error, cleanup func()) (localStat, error) {
 	name := baseOf(rel)
+	if err := l.free(rel, false); err != nil {
+		cleanup()
+		return localStat{}, err
+	}
 	if check != nil {
 		unlock, err := gitLock(pfd, rel)
 		if err != nil {
@@ -479,6 +494,9 @@ func (l *localFS) madeDir(st localStat) bool {
 
 // mkdir creates directory rel and its missing parents.
 func (l *localFS) mkdir(rel string) (localStat, error) {
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
+	}
 	fd, err := l.openDir(rel, true)
 	if err != nil {
 		return localStat{}, err
@@ -491,6 +509,9 @@ func (l *localFS) mkdir(rel string) (localStat, error) {
 func (l *localFS) remove(rel string, dir bool) error {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return &unsafePathError{path: rel}
+	}
+	if err := l.free(rel, true); err != nil {
+		return err
 	}
 	pfd, err := l.openDir(parentOf(rel), false)
 	if err != nil {
@@ -532,7 +553,14 @@ func lockHeld(err error) string {
 }
 
 // removeSame removes the file or symlink rel unless it changed since it was old (errLocalChanged).
-func (l *localFS) removeSame(rel string, old localStat) error {
+func (l *localFS) removeSame(rel string, old localStat) error { return l.removeOld(rel, old, false) }
+
+// removeOld is removeSame. many: it goes with others, and whoever asks leftAside for each of them afterwards hears what was saved in
+// that moment.
+func (l *localFS) removeOld(rel string, old localStat, many bool) error {
+	if err := l.free(rel, true); err != nil {
+		return err
+	}
 	pfd, err := l.openDir(parentOf(rel), false)
 	if err != nil {
 		return err
@@ -548,7 +576,7 @@ func (l *localFS) removeSame(rel string, old localStat) error {
 		return errLocalChanged
 	}
 	if l.swapsAt(rel, cur.Dev) {
-		return l.takeOut(pfd, rel, cur)
+		return l.takeOut(pfd, rel, cur, many)
 	}
 	return l.remove(rel, false)
 }
@@ -558,6 +586,9 @@ func (l *localFS) rename(from, to string) error {
 	for _, rel := range []string{from, to} {
 		if err := l.valid(rel); err != nil || rel == "" {
 			return &unsafePathError{path: rel}
+		}
+		if err := l.free(rel, rel == from); err != nil {
+			return err
 		}
 	}
 	ffd, err := l.openDir(parentOf(from), false)
