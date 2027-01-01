@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  o pipefail  sudo apt-get update -qq  /dev/null  sudo", "os": "ubuntu-24.04", "run": "set +e +o pipefail; sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq zsh fish >/dev/null 2>&1; cd app; go test -count=1 ./internal/runtime/statustext ./internal/jobs/store ./internal/jobs/tools ./internal/jobs/signed ./internal/runtime/jobhost ./internal/runtime/starts ./internal/runtime/cli ./internal/runtime/joining ./internal/contract > /tmp/o 2>&1; c=$?; grep -E '^(ok|FAIL|---)|_test.go:|panic' /tmp/o | tail -120; mut() { cp \"$2\" /tmp/keep; sed -i \"$3\" \"$2\"; if cmp -s \"$2\" /tmp/keep; then echo \"CHECK $1: NOTHING CHANGED\"; else if go test -count=1 \"$4\" -run \"$5\" >/tmp/m 2>&1; then echo \"CHECK $1: STILL GREEN\"; else echo \"CHECK $1: red, $(grep -cE -- \"--- FAIL\" /tmp/m) $(grep -E \"\\[build failed\\]\" /tmp/m | head -1)\"; fi; fi; cp /tmp/keep \"$2\"; };  mut C5 internal/runtime/starts/prepare.go 's/return notes, s.known(ctx, st, say)/return notes, nil/' ./internal/runtime/starts TestACallerThatIsRemovedWhileTheFilesAreKept;\nmut C6 internal/runtime/starts/launch.go '/record.Masked = /d' ./internal/runtime/starts TestAnOutputStaysMaskedAfterANewPassword;\nmut C2 internal/jobs/signed/signed.go 's/ \\&\\& purpose != contract.PurposeStop//' ./internal/jobs/tools TestStopOfACommandOnThisComputer;\nmut C9a internal/sync/keep.go 's/contract.ResultBusy, \"in_use\", \"disk_full\"}, rule)/contract.ResultBusy}, rule) \\&\\& false/' ./internal/sync TestAPrivateFolderWaitsForItsResults;\nmut C9b internal/sync/results.go 's/e.resultRules.down = true/e.resultRules.down = false/' ./internal/sync TestAPrivateFolderWaitsForItsResults;\nmut C7 internal/jobs/tools/there.go 's/return here \\&\\& j.EndedAt != nil/return false \\&\\& here/' ./internal/jobs/tools 'TestTheLid|TestNobodyCloses';\nmut C4 internal/runtime/jobhost/host.go 's/case r.From != nil \\&\\& r.EndSeq == nil/case false/' ./internal/runtime/jobhost TestAJobWhoseResultsWait;\nmut T internal/runtime/cli/yes.go 's/last = ..string{said}/_ = said/' ./internal/runtime/cli TestAClickSaysWhyItFailed;\nmut Q internal/sync/signed_deletes.go 's/more was deleted while you looked/it is no more/' ./internal/sync TestALateYesSaysHowItGoesOn;\nmut C3 internal/runtime/joining/remove.go '/name = strings.TrimSuffix(name, \".\")/d' ./internal/runtime/joining TestRemoveAsStatusSaysIt;\nmut C1 internal/runtime/statustext/statustext.go 's/case !pc:/case !pc \\&\\& s == \"\":/' ./internal/runtime/statustext TestNoShellRunsAName;\nmut C1b internal/runtime/statustext/statustext.go 's/“”„%\"): /“”„\"): /' ./internal/runtime/statustext TestShellWord;\nmut P internal/sync/apply.go 's/\"git_locked\": /\"git_shut\": /' ./internal/sync TestEveryRuleIsInTheContract; echo tests $c; exit $c", "shell": "bash"}, {"name": "linux 2: set  e  o pipefail  cd router/web  npm ci  /dev/null 2 1  np", "os": "ubuntu-24.04", "run": "set +e +o pipefail; cd router/web; npm ci >/dev/null 2>&1; npm run typecheck > /tmp/b 2>&1; b=$?; tail -20 /tmp/b; npx vitest run > /tmp/c 2>&1; c=$?; tail -40 /tmp/c; npm run build > /tmp/d 2>&1; d=$?; grep check-build /tmp/d; npx playwright install --with-deps chromium >/dev/null 2>&1; npx playwright test e2e/warnings.spec.ts e2e/machines.spec.ts e2e/machines.laptop.spec.ts e2e/jobs.spec.ts e2e/jobs.laptop.spec.ts --project=chromium-phone --project=chromium-laptop > /tmp/e 2>&1; e=$?; tail -60 /tmp/e; echo types $b tests $c build $d screens $e; exit $((b+c+d+e))", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
