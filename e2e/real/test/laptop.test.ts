@@ -3,34 +3,35 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { runs, takesJobs } from "../../src/job.ts";
+import { runs } from "../../src/job.ts";
 import { harnessEnv } from "../../src/paths.ts";
-import { startStack } from "../../src/stack.ts";
+import { serverIsUp } from "../../src/server-holds.ts";
+import { MACHINE_NAME, startStack } from "../../src/stack.ts";
 import { scenarioGate, useStack } from "../../src/use-stack.ts";
 import { sleep, waitFor } from "../../src/wait.ts";
 import { Script } from "./script.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
-const stack = useStack(() => startStack({ env, binaries: gate.binaries }));
+const stack = useStack(() => startStack({ env, binaries: gate.binaries, ownServer: { provider: "aws" } }));
 let script: Script | null = null;
 
 /**
- * Starts a script on the stack's laptop: with its home, its app password, and its programs, so that no `lunafold` of the
+ * Starts a script on the stack's laptop: with its home and its programs, so that no `lunafold` of the
  * person at this computer ever runs. Programs in `bin` come first.
  */
 function onLaptop(name: string, args: string[], ...bin: string[]): Script {
-  const { laptop, appPassword, certs } = stack();
+  const { laptop, certs } = stack();
   const own = laptop!.env();
-  return (script = new Script(name, args, { ...own, PATH: [...bin, own.PATH].join(delimiter), LUNAFOLD_E2E_STATE_DIR: join(laptop!.o.dir, "state"), LUNAFOLD_APP_PASSWORD: appPassword.password, NODE_EXTRA_CA_CERTS: certs.caCertPath }));
+  return (script = new Script(name, args, { ...own, PATH: [...bin, own.PATH].join(delimiter), LUNAFOLD_E2E_STATE_DIR: join(laptop!.o.dir, "state"), NODE_EXTRA_CA_CERTS: certs.caCertPath }));
 }
 
 beforeAll(async () => {
-  const { laptop, phone } = stack();
+  const { laptop } = stack();
   const program = join(laptop!.home, ".lunafold", "bin", "lunafold");
   mkdirSync(dirname(program), { recursive: true });
   symlinkSync(gate.binaries!.lunafold, program);
-  await phone.machineAction("start", {}, [200, 202, 409]);
+  await serverIsUp(stack());
 });
 afterEach(() => void script?.process.kill("SIGKILL"));
 
@@ -50,11 +51,13 @@ describe.skipIf(gate.binaries === null)("a laptop that sleeps", () => {
     s.answer("");
   };
   // As patient as the script is by itself: a busy Mac can tell a program about a changed file more than a minute late.
-  const args = ["--yes", "--short", "2", "--long", "0", "--wait", "180"];
+  const args = ["--yes", "--server", MACHINE_NAME, "--short", "2", "--long", "0", "--wait", "180"];
   const folder = (): string => join(stack().laptop!.spacePath, "lunafold-sleep-test");
-  /** The removed folder is gone in the hub too, and did not come back. */
+  /** The same folder on the server. */
+  const there = (): string => join(stack().runner!.spaceRoot(stack().space.davName), "lunafold-sleep-test");
+  /** The removed folder is gone on the server too, and did not come back. */
   const gone = async (): Promise<void> => {
-    await waitFor("the folder is gone in the hub", async () => ((await stack().dav.get("lunafold-sleep-test/last.txt")).status === 404 ? true : undefined), { timeoutMs: 180_000 });
+    await waitFor("the folder is gone on the server", () => (existsSync(there()) ? undefined : true), { timeoutMs: 180_000 });
     expect(existsSync(folder())).toBe(false);
   };
 
@@ -120,13 +123,13 @@ describe.skipIf(gate.binaries === null)("a laptop that sleeps", () => {
 
   it("is broken when a file is gone after a wake", async () => {
     const s = onLaptop("sleep.ts", [...args.slice(0, -1), "60"]);
-    const { dav } = stack();
     await s.says("Close the lid now", 1, 240_000);
-    // The laptop's last change is in the hub before another machine deletes the file: else the change would win.
-    await waitFor("the last change is in the hub", async () => ((await dav.get("lunafold-sleep-test/changed.txt")).body.toString() === "changed in round 1\n" ? true : undefined), { timeoutMs: 180_000 });
-    await lid(s, 1, () => dav.delete("lunafold-sleep-test/changed.txt"));
+    // The laptop's last change is on the server before somebody deletes the file there: else the change would win.
+    const changed = join(there(), "changed.txt");
+    await waitFor("the last change is on the server", () => (existsSync(changed) && readFileSync(changed, "utf8") === "changed in round 1\n" ? true : undefined), { timeoutMs: 180_000 });
+    await lid(s, 1, async () => rmSync(changed));
     expect(await s.end(240_000)).toBe(1);
-    expect(s.out).toMatch(/BROKEN: round 1: changed\.txt is missing (on this computer|in the hub)/);
+    expect(s.out).toMatch(/BROKEN: round 1: changed\.txt is missing on (this computer|the server)/);
   });
 
   it("stops beside another run's folder", async () => {
@@ -141,7 +144,6 @@ describe.skipIf(gate.binaries === null)("a laptop that sleeps", () => {
 
 it.skipIf(gate.binaries === null)("a training on the server comes home whole", async () => {
   const { laptop } = stack();
-  await takesJobs(stack());
   // A person's own file with a likely name stays as it is.
   const own = join(laptop!.spacePath, "training.sh");
   writeFileSync(own, "their own training\n");
