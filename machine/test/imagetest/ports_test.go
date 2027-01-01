@@ -56,6 +56,7 @@ print("no helper came")`
 // is root without CAP_SYS_PTRACE, so the names come from a helper that runs as luna, whose environment is empty: the
 // runner's holds the agent's credential.
 func TestListeningPorts(t *testing.T) {
+	needAwake(t)
 	name := startRunner(t, runOpts{router: true})
 	r := testRouter(t)
 	waitLog(t, name, logReady, 90*time.Second)
