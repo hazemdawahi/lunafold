@@ -179,7 +179,8 @@ describe.skipIf(gate.binaries === null)("an app of the server at localhost on th
         };
         void read().catch(() => {}).then(() => (ended = true));
         await waitFor("the download runs", () => (bytes > 0 ? true : undefined), { timeoutMs: 15_000 });
-        await phone.removeDevice(s.boot.laptop.device.deviceId);
+        await s.device("Mac-mini"); // the last computer of a list stays on it
+        await s.list!.remove(s.boot.laptop.device.deviceId);
         await waitFor("the download ends", () => (ended ? true : undefined), { timeoutMs: 10_000 });
         await waitFor("the port is closed", async () => ((await listens(at)) ? undefined : true), { timeoutMs: 10_000 });
       });
