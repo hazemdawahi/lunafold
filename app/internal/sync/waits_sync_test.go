@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -131,6 +132,61 @@ func TestSyncFullDiskAsksTheRouterOnceUntilSpaceIsFreed(t *testing.T) {
 	}
 	if n := len(r.d.warnings(contract.WarnUnsafePath)); n != 0 {
 		t.Fatalf("%d warnings left: %+v", n, r.d.report().Warnings)
+	}
+}
+
+// A file that found no room waits. Once it is deleted elsewhere, or a person put it here by hand, nothing waits any more: the
+// device says nothing of a full disk, also when the disk is still full and no other file comes.
+func TestNothingSaysFullOnceTheWaitingFileIsGone(t *testing.T) {
+	for _, way := range []struct {
+		name string
+		then func(a, b *device)
+	}{
+		{"deleted elsewhere", func(a, _ *device) { a.remove("in/big.bin") }},
+		{"its folder deleted elsewhere", func(a, _ *device) { a.remove("in") }},
+		{"put here by hand", func(_, b *device) { b.write("in/big.bin", "a big file") }},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCluster(t)
+			a := c.device("Alpha", contract.DeviceLaptop)
+			r := newRetryRigIn(t, c, "Beta", contract.DeviceMachine)
+			b := r.d
+			a.write("keep.txt", "here")
+			a.flush()
+			b.apply()
+			b.hook(func(st *testStorage) { st.onGetBlob = func(string) error { return syscall.ENOSPC } })
+			a.write("in/big.bin", "a big file")
+			a.flush()
+			if _, err := b.s.Apply(r.ctx, testNS); !contract.IsCode(err, contract.CodeInsufficientStorage) {
+				t.Fatalf("Apply on the full disk: %v", err)
+			}
+			says := func() (out []string) {
+				if st := b.s.Status()[0]; st.LastError != nil || st.PendingDownloads != 0 {
+					out = append(out, fmt.Sprintf("%+v, %d to come", st.LastError, st.PendingDownloads))
+				}
+				for _, w := range b.warnings(contract.WarnUnsafePath) {
+					out = append(out, fmt.Sprintf("%s %v", w.Message, w.Details))
+				}
+				return out
+			}
+			r.settle()
+			if len(says()) == 0 {
+				t.Fatal("nobody says that the disk is full")
+			}
+
+			way.then(a, b)
+			a.flush()
+			r.e.notify([]string{"in/big.bin"}, false) // as the watcher does
+			r.d.s.OnHead(testNS, c.base.Head(testNS))
+			r.until("the status without a word of a full disk", time.Second, 2*time.Minute, func() bool { return len(says()) == 0 })
+			if _, err := b.s.Apply(r.ctx, testNS); err != nil {
+				t.Errorf("Apply with nothing to come: %v; the status says %q", err, says())
+			}
+			if err := b.s.WaitApplied(r.ctx, testNS, c.base.Head(testNS)); err != nil {
+				t.Errorf("WaitApplied: %v", err)
+			}
+		})
 	}
 }
 

@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -145,9 +146,11 @@ func (h *keepHome) start() (*Node, *parts, *keephere.Store, func() error) {
 	handle("GET /v1/data", func(string, []byte) (int, any) { return 200, contract.DataView{} })
 	handle("GET /v1/devices", func(string, []byte) (int, any) {
 		server := contract.Device{DeviceID: "dev_server", Name: "gpu-box", Kind: contract.DeviceMachine}
+		h.mu.Lock()
 		if seen := int64(1); !h.adding {
 			server.LastSeenAt = &seen
 		}
+		h.mu.Unlock()
 		return 200, map[string]any{"devices": []contract.Device{server}}
 	})
 	handle("PUT /v1/ns/spc_1/keep/{id}", func(id string, body []byte) (int, any) {
@@ -480,6 +483,36 @@ func TestTheRoutersList(t *testing.T) {
 	if h.marked("ml") || !slices.Contains(p.syncer.KeepCalls(), "lift ml") {
 		t.Errorf("not lifted: %q", p.syncer.KeepCalls())
 	}
+	if l := lastLift(t, p.syncer); l.Opened != "ml" || time.Since(time.UnixMilli(l.Theirs)).Abs() > time.Hour {
+		t.Errorf("the hub alone opens it: %+v", l) // keep-here.md §10
+	}
+}
+
+// The hub's storage went back to an older one, and its numbers with it. The list of the next welcome counts, and those after it: without
+// them a server would refuse every page that names a folder which its list does not have.
+func TestTheListOfAHubThatWentBack(t *testing.T) {
+	h := newKeepHome(t, "ml", "shop")
+	h.list = contract.KeptList{Rev: 5, Folders: []contract.KeptFolder{row("kep_a", "ml", "dev_other", "MacBook Air")}}
+	n, p, st, _ := h.start()
+	waitWelcomed(t, n)
+	both := "ml kept closed ml by MacBook Air, shop kept closed shop by MacBook Air"
+	h.set(func() {
+		h.list = contract.KeptList{Rev: 2, Folders: []contract.KeptFolder{row("kep_a", "ml", "dev_other", "MacBook Air"), row("kep_b", "shop", "dev_other", "MacBook Air")}}
+	})
+	p.router.Drop(websocket.StatusGoingAway)
+	eventually(t, "the older list", func() bool { return state(st) == both })
+	push := func(rev int64) {
+		t.Helper()
+		if err := p.router.Push(&contract.FolderKeptMsg{KeptList: contract.KeptList{Rev: rev, Folders: []contract.KeptFolder{row("kep_b", "shop", "dev_other", "MacBook Air")}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push(1) // older than that one
+	if time.Sleep(300 * time.Millisecond); state(st) != both {
+		t.Fatalf("list %q", state(st))
+	}
+	push(3)
+	eventually(t, "the next one", func() bool { return state(st) == "shop kept closed shop by MacBook Air" })
 }
 
 // An entry that was clicked here ends only here: when its row is gone, the project is open for all and stays private.
@@ -528,6 +561,14 @@ func TestSyncAgain(t *testing.T) {
 	if !slices.Contains(p.syncer.KeepCalls(), "lift ml") || !slices.Contains(p.syncer.KeepCalls(), "lift theirs") {
 		t.Errorf("the file sync was asked %q", p.syncer.KeepCalls())
 	}
+	for _, l := range p.syncer.Lifts() {
+		if l.Opened != l.Path || l.Path == "ml" && l.Theirs != 0 {
+			t.Errorf("this click does not sign that it syncs again: %+v", l)
+		}
+	}
+	if l := lastLift(t, p.syncer); l.Path != "theirs" || l.Theirs != 0 {
+		t.Errorf("the owner said it here: %+v", l)
+	}
 	if err := n.Keeps().SyncAgain(t.Context(), "spc_1", "ml"); !contract.IsCode(err, contract.CodeNotFound) {
 		t.Errorf("a project that syncs: %v", err)
 	}
@@ -560,6 +601,38 @@ func TestSyncAgainWhileAListComes(t *testing.T) {
 		if len(st.List()) != 0 || h.marked("ml") {
 			t.Fatalf("round %d: %q, marked %v", i, state(st), h.marked("ml"))
 		}
+	}
+}
+
+// A try found the signature that opens a folder of another computer, and stopped. The next one hears that it did, also after a restart.
+func TestSyncAgainRemembersTheSignature(t *testing.T) {
+	h := newKeepHome(t, "ml")
+	h.list = contract.KeptList{Rev: 1, Folders: []contract.KeptFolder{row("kep_a", "ml", "dev_other", "MacBook Air")}}
+	stops := func(p *parts) {
+		p.syncer.Folders.Lifting = func(_ context.Context, l contract.Lift) error {
+			return cmp.Or(l.Accept(), error(contract.NewError(contract.CodeUnavailable, "the line is cut")))
+		}
+	}
+	h.setup = stops
+	n, p, st, stop := h.start()
+	waitWelcomed(t, n)
+	eventually(t, "the entry", func() bool { return state(st) == "ml kept closed ml by MacBook Air" })
+	h.set(func() { h.list = contract.KeptList{Rev: 2} })
+	if err := p.router.Push(&contract.FolderKeptMsg{KeptList: contract.KeptList{Rev: 2, Folders: []contract.KeptFolder{}}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the next try", func() bool { return len(p.syncer.Lifts()) > 1 })
+	if l := p.syncer.Lifts(); l[0].Accepted || !l[1].Accepted {
+		t.Errorf("the first try %v, the next one %v", l[0].Accepted, l[1].Accepted)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	h.setup = nil
+	_, p, st, _ = h.start()
+	eventually(t, "the folder syncs", func() bool { return len(st.List()) == 0 })
+	if !lastLift(t, p.syncer).Accepted {
+		t.Error("the restart forgot it")
 	}
 }
 

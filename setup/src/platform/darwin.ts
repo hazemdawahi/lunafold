@@ -1,10 +1,11 @@
 // macOS: launchd runs the background program, and the Keychain holds this computer's key.
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { LAUNCHD_LABEL } from "../constants.ts";
 import { KEYCHAIN } from "../constants-keychain.ts";
 import { agentDirs, buildPlist } from "../lib/launchd-plist.ts";
 import { archiveName } from "../lib/release.ts";
 import type { Platform } from "./index.ts";
+import { quit } from "./linux.ts";
 
 export const darwin: Platform = {
   os: "darwin",
@@ -35,8 +36,14 @@ export const darwin: Platform = {
 
   startsIt: (_, paths) => paths.plist,
 
-  async service({ io, paths }) {
-    const running = () => io.launchd.isLoaded(LAUNCHD_LABEL);
+  async service(ctx) {
+    const { io, paths } = ctx;
+    const running = () => io.launchd.runs(LAUNCHD_LABEL);
+    // `lunafold daemon start` starts it without launchd where launchd does not take the order, and launchd does not end that one (D-1582).
+    const stop = async (): Promise<void> => {
+      await io.launchd.bootout(LAUNCHD_LABEL);
+      if ((await io.fs.lstat(join(paths.dir, "run", "daemon.sock"))) !== null) await quit(ctx);
+    };
     return {
       async install(path) {
         const plist = buildPlist({
@@ -56,12 +63,12 @@ export const darwin: Platform = {
         if (!(await running())) await io.launchd.bootstrap(paths.plist);
       },
       async restart() {
-        await io.launchd.bootout(LAUNCHD_LABEL);
+        await stop();
         await io.launchd.bootstrap(paths.plist);
       },
-      stop: () => io.launchd.bootout(LAUNCHD_LABEL),
+      stop,
       async remove() {
-        await io.launchd.bootout(LAUNCHD_LABEL);
+        await stop();
         await io.fs.remove(paths.plist);
       },
       running,
@@ -73,10 +80,10 @@ export const darwin: Platform = {
     // launchd keeps it running.
   },
 
-  keyStays: () => [
+  keyStays: (_, agents) => [
     "This Mac's key stays in the Keychain. To delete it:",
     `  security delete-generic-password -s ${KEYCHAIN.service} -a ${KEYCHAIN.deviceTokenAccount}`,
-    `Any key that you gave an agent is there too: in Keychain Access, delete the other entries named ${KEYCHAIN.service}.`,
+    ...(agents ? [`Any key that you gave an agent is there too: in Keychain Access, delete the other entries named ${KEYCHAIN.service}.`] : []),
   ],
 
   async watches() {

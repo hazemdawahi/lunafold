@@ -15,16 +15,18 @@ failed. The causes, fixes and tests are in REPORT.md "First GitHub CI run". Each
 an Ubuntu 24.04 copy of the runner (user `runner`, uid 1001, passwordless sudo, dash as `/bin/sh`, Go 1.27.5, Node
 22.22.1; linux/arm64 under Docker Desktop, where GitHub's runner is x86_64), so the next GitHub run is the real check.
 
-## The two positions
+## The positions
 
-A push tests Lunafold as people get it: without sessions of its own (contracts/config.md §3). All that needs
-`LUNAFOLD_SESSIONS=on` waits for the night ([nightly.md](nightly.md)), so `ci.yml` never names that switch. A fault that
-shows only with these sessions is found the night after.
+A push tests Lunafold as people get it: without sessions of its own (contracts/config.md §3), and without what else sleeps
+in this version (contracts/launch.md). All that needs `LUNAFOLD_SESSIONS=on` or is only about what sleeps waits for the
+night ([nightly.md](nightly.md)), so `ci.yml` never names that switch. A fault that shows only there is found the night
+after. A file that uses a sleeping feature as a tool wakes it by its line in `WAKES` (`e2e/src/position.ts`) and stays.
+The same holds for `LUNAFOLD_BIG_FILES=on`, the separate way for very large files.
 
 | Job | On every push | At night, with these sessions |
 |---|---|---|
-| `e2e` | six rows | three lanes. One more on a Mac, as people get it: the two cases of `new-computer-ready` that only a Mac has |
-| `chaos` | seven rows: files, a computer's links, the steps of a server's stop and start, the rest of its power, typed conversations in two, and their storm | ten lanes on Linux, three on a Mac. One Mac runs the suite as people get it |
+| `e2e` | thirteen rows, three of them share what no other one names | three lanes, and four for what sleeps. One more on a Mac: the two cases of `new-computer-ready` that only a Mac has |
+| `chaos` | eight rows: files, commands in three, a computer's links, the storm, and a project kept on one computer in two | ten lanes on Linux, three on a Mac. Four on Linux and one on a Mac for what sleeps: a server's stop and start, and typed conversations. One lane plays more rounds of the storm, as people get it. One Mac runs the suite as people get it |
 | `machine` | the image, the own servers, `lunafold add` | the same four with `LUNAFOLD_TEST_SESSIONS=on` |
 | `windows.yml`, `day` | the day of a PC, a typed reply cut by its sleep | the day, with a reply that the phone asked for |
 
@@ -35,8 +37,8 @@ is stopped after 25 (`e2e`) or 30 (`chaos`).
 `e2e/test/unit/position.test.ts` holds the way from a row to its tests. It reads the rows of the workflows, and make tells
 it what a row of the night would run (`make -n`, which starts nothing). It is red when
 
-- a case runs nowhere in a position that it has: as people get it on a push, with these sessions at night, and for the
-  chaos suite both of them on a Mac too;
+- a case runs nowhere in a position that it has: as people get it on a push, with these sessions or with what sleeps
+  awake at night, and for the chaos suite all three on a Mac too;
 - a row names a file that is not there or a word that finds no case, also in `proof.yml`;
 - `ci.yml` turns these sessions on, or the Makefile does not hand on what a row says.
 
@@ -44,7 +46,7 @@ So a renamed case turns that test red, and not a row that runs nothing and is gr
 nothing.
 
 Locally: `LUNAFOLD_E2E_SESSIONS=on npm test -- test/live-session.test.ts` in `e2e/`, `make e2e-part` for a part that
-`E2E_TESTS` names, `make chaos`, both with `SESSIONS=on` for these sessions, and
+`E2E_TESTS` names, `make chaos`, both with `SESSIONS=on` for these sessions or `SESSIONS=awake` for what sleeps, and
 `LUNAFOLD_TEST_SESSIONS=on sh machine/test/run.sh`. Without the word each of them runs as people get it.
 
 ## Plan
@@ -110,14 +112,17 @@ app/go.mod) is ignored.
   `permissions: contents: read` for the whole workflow; no secrets; checkout with `persist-credentials: false`.
   Concurrency group `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` with
   `cancel-in-progress: true`. Every job has `timeout-minutes`.
-- Jobs (each runs its Makefile target): `contracts`, `app-linux` on two machines (`make app
-  binaries` for all but the file sync, `make app-test` for that), `app-macos` on five
+- Jobs (each runs its Makefile target): `contracts`, `app-linux` on four machines (`make app
+  binaries` for all but the file sync, `make app-test` for that on three), `app-macos` on seven
   `macos-26-intel` machines (`make app-test` with `APP_PART`, and on one of them `app-fmt app-vet app-build
   binaries-darwin`: FSEvents, IOKit and tray cgo code, darwin vet with the tray tag, darwin/amd64 cgo cross build;
   `app-vet-windows` says the same on every host, so only Linux runs it), `router`, `web`, `providers`, `machine`
   (`make machine image`), `setup`, `e2e` (with
   `LUNAFOLD_E2E_REQUIRE_SCENARIOS=1`, so the demo loop scenarios fail instead of skipping when the binaries miss a
   need; e2e/src/paths.ts reads it).
+- The file sync's tests share their machines evenly: with `LUNAFOLD_TEST_SHARE=2/5` the test program of `sync` runs every
+  fifth test, from the second on (`app/internal/sync/share_test.go`). `make app-test APP_PART=files-2 APP_SHARES=5` says
+  the same. A new test needs no place in a list: it is in one share by itself.
 - Caches: setup-go `cache` (default true) on `app/go.sum`; setup-node `cache: npm` on each job's lockfiles; Playwright
   browsers in `~/.cache/ms-playwright` via actions/cache keyed on runner OS/arch and router/web/package-lock.json, then
   `playwright install --with-deps chromium webkit` for the system packages.
@@ -155,12 +160,12 @@ app/go.mod) is ignored.
 
 ## Windows (.github/workflows/windows.yml)
 
-- Triggers, permissions and concurrency as in ci.yml; 60 minutes at most; no secrets. It stays a workflow of its own, so
+- Triggers, permissions and concurrency as in ci.yml; 80 minutes at most; no secrets. It stays a workflow of its own, so
   that a red Windows test does not hide in a long run, and it needs no branch rule.
 - Two kinds of machines: `windows-latest` (Windows Server 2025 on x64, with `-race`) and `windows-11-arm` (Windows 11 on
   Arm64, for which Go has no race detector). The first step writes down the build number, the disks, Defender, Developer
   Mode, the sleep states and `%TEMP%`.
-- `tests`: the Go packages. Those of `sync` take as long as all others together and have a machine of their own
+- `tests`: the Go packages. Those of `sync` take far longer than all others together: twelve machines share them
   (`LUNAFOLD_TEST_PART`). `tools/windows/tests.ps1` builds one test program for each package, runs them as the machine's
   administrator, then switches Developer Mode off, makes an ordinary user and runs the same programs as that user
   (DECISIONS.md D-430). A second account is there for the tests that need a stranger at the daemon's socket. Each round
@@ -175,6 +180,21 @@ app/go.mod) is ignored.
   `LUNAFOLD_E2E_SESSIONS=on`, and no other job of the file. `on-linux` then opens the PC's repository on Linux.
 - What it does not show is in D-430. The tests with the build tag `!windows` are not in the lists.
 - The checkout turns `core.autocrlf` off for itself. The tests run with Git for Windows as it comes.
+
+## The launch on Windows (.github/workflows/launch-windows.yml)
+
+- By hand (`gh workflow run launch-windows.yml`, with `-f seed=<n>` for the numbers of an earlier run) or with a push to
+  a branch `test/launch-windows*`. No secrets, and no job runs for longer than 45 minutes (DECISIONS.md D-1435).
+- `package` and `server` make the packed release and the server's image on Linux. `three` puts both on one Windows
+  machine, x64 only: a computer with that release, a Linux server from that image in WSL2, and the hub. One machine runs
+  `e2e/windows/launch.test.ts`, three run `e2e/windows/stories.test.ts` with other seeds. The end of the stories says how
+  many texts were only an older version at the hub, after two saves within two seconds: look at each of them.
+- One machine of `three` sets up the first computer from the package, as a new user and without the server
+  (`tests.ps1 first`, D-1564). A Mac does the same in `proof.yml`, job `whole-setup`.
+- `sync` runs the random Go tests of the file sync with new numbers for 15 minutes, on x64 and on Arm64. A red run prints
+  its number.
+- On 2027-01-01 it ran there: the launch with its 16 tests and a file of 1 GB, the first computer, and one of the three
+  machines with stories. The other two and `sync` have not run there yet.
 
 ## Results
 

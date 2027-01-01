@@ -1,7 +1,9 @@
 import { PROJECT_URL } from "./contract.ts";
 
 export const REPO = "hazemdawahi/lunafold";
-export const RELEASE_DOWNLOAD_BASE = `${PROJECT_URL}/releases/download`;
+/** Every release, the versions for testers too. */
+export const RELEASES = `${PROJECT_URL}/releases`;
+export const RELEASE_DOWNLOAD_BASE = `${RELEASES}/download`;
 export const PROJECT_URL_ISSUES = `${PROJECT_URL}/issues`;
 
 /** The systems that setup sets up, by `process.platform`. */
