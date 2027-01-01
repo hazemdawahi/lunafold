@@ -1,6 +1,6 @@
 // Folders that are kept on one computer (keep-here.md §5, §6): a row for each one that this router has closed, the no to every
 // change at or below one, and the list that each device gets.
-import { DEFAULTS, type KeepAnswer, type KeepReason, type KeptFolder, type KeptList, type Lock } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type KeepAnswer, type KeepReason, type KeptFolder, type KeptList, type Lock, type Space } from "../../../contracts/ts/src/index.ts";
 import { FilesError, foldPath } from "../../../contracts/ts/src/files-service.ts";
 import { DAY_MS } from "../lib/clock.ts";
 import type { App } from "./app.ts";
@@ -8,6 +8,7 @@ import { ENDS } from "./data/messages.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { LockTarget } from "./files/locks.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+import type { Sight } from "./files/within.ts";
 import { homeOf } from "./sessions/model.ts";
 
 /** The device takes the list, and a computer the question of a page (stream.md §5). */
@@ -32,6 +33,8 @@ export class Keep {
   private cache: KeptFolder[] | null = null;
   private readonly spaces = new Map<string, Closed>();
   private readonly begun = new Map<string, Begun>();
+  /** The bytes in a row's folder, by its id: nothing in there changes while it is closed. */
+  private readonly sizes = new Map<string, number>();
 
   constructor(private readonly app: App) {}
 
@@ -77,6 +80,33 @@ export class Keep {
 
   closed(ns: string, path: string): boolean {
     return this.around(ns, path) !== undefined;
+  }
+
+  /**
+   * THE ONE QUESTION of every door that gives out a path, a version or a text (keep-here.md §5): for a server there is nothing at
+   * or below a closed folder, as if it had never been. Undefined: this caller sees everything. `FilesEngine.access` asks it.
+   */
+  sight(p: { kind: string; deviceKind?: string } | null, ns: string): Sight | undefined {
+    if (p?.kind !== "device" || p.deviceKind !== "machine") return undefined;
+    const { rows } = this.of(ns);
+    return rows.size === 0 ? undefined : { hides: (path) => this.closed(ns, path), closed: [...rows.values()].map((k) => k.path) };
+  }
+
+  /** What a new machine gets of a space: what a closed folder still has here goes to none (whole-folder.md §3). */
+  bytesFor(space: Space | null): number {
+    if (space === null) return 0;
+    const n = this.app.files.nsRow(space.spaceId)!;
+    let bytes = space.totalBytes;
+    for (const k of this.all()) {
+      if (k.spaceId !== space.spaceId || this.closed(k.spaceId, parentOf(k.path))) continue;
+      let size = this.sizes.get(k.id);
+      if (size === undefined) {
+        size = this.app.files.subtree(n, k.path, Infinity, () => undefined as never).reduce((sum, e) => sum + (e.kind === "dir" ? 0 : e.size), 0);
+        this.sizes.set(k.id, size);
+      }
+      bytes -= size;
+    }
+    return bytes;
   }
 
   /** state.md §11.3 (D-1039): `423 locked` for a change at or below a closed folder, or of one around it. Nothing opens it. */
