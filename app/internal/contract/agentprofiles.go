@@ -72,6 +72,7 @@ type AgentProfile struct {
 	ACP          ProfileACP          `json:"acp"`
 	Install      ProfileInstall      `json:"install"`
 	SignIn       ProfileSignIn       `json:"signIn"`
+	ToolServer   *ProfileToolServer  `json:"toolServer,omitempty"`
 	Home         ProfileHome         `json:"home"`
 	Settings     *ProfileSettings    `json:"settings,omitempty"`
 	Modes        []ProfileMode       `json:"modes"`
@@ -190,6 +191,13 @@ var keyForm = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+$`)
 func (w ProfileSignInWay) Takes(key string) bool {
 	return w.Way == "api_key" && keyForm.MatchString(key) && strings.HasPrefix(key, w.Prefix) &&
 		!slices.ContainsFunc(w.Refuse, func(start string) bool { return strings.HasPrefix(key, start) })
+}
+
+// ProfileToolServer is how the agent's own command takes a tool server and gives it back: the words before the server's name
+// (config.md §7).
+type ProfileToolServer struct {
+	Add    []string `json:"add"`
+	Remove []string `json:"remove"`
 }
 
 // ProfileHome is the agent's own folder and the files with its credentials (a path, or a pattern with *).

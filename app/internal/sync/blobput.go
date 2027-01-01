@@ -41,11 +41,18 @@ func (e *engine) uploadBlobs(ctx context.Context, batch []change) ([]change, err
 		checked := e.clock().Now().Round(0) // wall time: Round drops the reading that stands still in a suspend
 		list, err := e.askMissing(ctx, hashes)
 		if err == nil && len(list) > 0 {
+			batch = e.putAside(batch, list, false)
 			missing := make(map[string]bool, len(list))
 			for _, h := range list {
 				missing[h] = true
 			}
 			batch, err = e.send(withRetryLimit(ctx, opTimeout), batch, missing)
+			if contract.IsRouterFull(err) && !e.handing {
+				if list, err = e.askMissing(ctx, hashesOf(batch)); err == nil {
+					batch = e.putAside(batch, list, true) // nothing is missing of what is left
+					continue
+				}
+			}
 		}
 		if err != nil || e.clock().Now().Round(0).Sub(checked) < contract.BlobRecheckAfterMs*time.Millisecond {
 			return batch, err
