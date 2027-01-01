@@ -4,6 +4,7 @@
 // once there is room everything goes up by itself. test/no-card.test.ts has the step before: first copies wait, and live
 // work still goes on.
 import { describe, expect, it } from "vitest";
+import { Elsewhere } from "../src/elsewhere.ts";
 import type { Laptop } from "../src/instances.ts";
 import { startStack } from "../src/stack.ts";
 import { comesTo, knownAt, sessionAt, talks, withReplies } from "../src/talk.ts";
@@ -16,7 +17,7 @@ import { laneGate } from "./lib/lane.ts";
 const MB = 1_000_000;
 const { env, binaries } = await laneGate();
 /**
- * 16 MB go up as a first copy, then 5 MB as a change to that project: past the budget and its last part. Their names are
+ * 16 MB go up as a first copy, then 5 MB come from a third computer: past the budget and its last part. Their names are
  * none of weights: such a file would go the way of big files here (contracts/data.md §2.1).
  */
 const NUMBERS = { storageBudgetBytes: 20 * MB, doRoomReserveBytes: MB };
@@ -26,6 +27,7 @@ describe("a full router", () => {
   const stack = useStack(() => startStack({ env, binaries, routerNumbers: NUMBERS }));
   let w: World;
   let sid: string;
+  let elsewhere: Elsewhere;
   const said: string[] = [];
 
   /** Somebody goes on in the conversation on `l`. */
@@ -41,14 +43,16 @@ describe("a full router", () => {
 
   it("the laptop fills the router, and the status says so", async () => {
     w = await sides(stack());
+    elsewhere = await Elsewhere.add(w.s, "Study");
     writeAt(w.laptopRoot, "proj/notes.md", "the first text\n");
     writeAt(w.laptopRoot, "proj/big.dat", bytesOf("big", 16 * MB));
     await converged(w, "the project is on every side", (t) => t.size === 2, undefined, "proj");
     await typed(w.laptop, "said while there is room");
     await comesTo(w.phone, "claude", sid, w.laptop, second());
     expect(await full()).toBe(false);
-    writeAt(w.laptopRoot, "proj/more.dat", bytesOf("more", 5 * MB));
-    await converged(w, "the last file that fits is on every side", (t) => t.size === 3, undefined, "proj");
+    // A computer keeps a file that does not fit (state.md §2.5), but the router takes what another one sent at the same moment.
+    await elsewhere.saves("proj/more.dat", bytesOf("more", 5 * MB));
+    await converged(w, "the file that goes past the budget is on every side", (t) => t.size === 3, undefined, "proj");
     await waitFor("the phone says that the router is full", async () => ((await full()) ? true : undefined), { timeoutMs: 30_000 });
     expect((await warnings(w)).some((x) => x.code === "storage_over_budget"), "the warning").toBe(true);
   });
@@ -60,7 +64,7 @@ describe("a full router", () => {
       seen.value = s;
       return s.state === "error" && s.pendingUploads > 0 ? true : undefined;
     }, { timeoutMs: 60_000 });
-    expect((await w.s.dav.put("from-phone.md", "x")).status, "a file app is told that there is no room").toBe(507);
+    await expect(elsewhere.saves("from-elsewhere.md", "x"), "another computer is told that there is no room").rejects.toMatchObject({ status: 507 });
     await typed(w.laptop, "said on a full router");
     for (const [root, path] of [[w.laptopRoot, FROM.laptop], [w.other.root, FROM.other]] as const) {
       expect(await entryAt(w, path), `${path} is not in the router`).toBeNull();
