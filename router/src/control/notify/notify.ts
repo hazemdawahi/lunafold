@@ -2,6 +2,7 @@
 // the object's one alarm wakes it (D-364): nothing here sets a timer. The sessions, the sockets and the routes say what
 // happened; nothing here changes what a session does.
 import { DEFAULTS, type CanonicalEvent, type PausedReason, type PushAddress, type PushLast, type PushStatus, type Settings, type UpdatePushRequest } from "../../../../contracts/ts/src/index.ts";
+import type { Awake } from "../../../../contracts/ts/src/launch.ts";
 import { DAY_MS, now } from "../../lib/clock.ts";
 import { pooled } from "../../worker/blobs.ts";
 import type { Db } from "../db.ts";
@@ -25,6 +26,7 @@ export interface NotifyHost {
   readonly files: FilesEngine;
   readonly projects: Projects;
   readonly sessionsOn: boolean;
+  readonly awake: Awake;
   settings(): Settings;
   run<T>(fn: () => T): T;
   afterEntry(at: number): Promise<void>;
@@ -145,6 +147,7 @@ export class Notify {
 
   /** A key that is open stays as it is: one ring per question. Without sessions of our own no reply rings (push.md §1). */
   private open(key: string, at: number, r: Omit<Ring, "came" | "due" | "until"> & Partial<Pick<Ring, "due" | "until">>): void {
+    if (!this.host.awake("push")) return;
     if (!this.host.sessionsOn && r.kind !== "job_ended" && r.kind !== "device") return;
     if (!this.rings().has(key)) this.save(key, { came: at, due: at + DEFAULTS.notifyDelayMs, until: at + DEFAULTS.pushTtlS * 1000, ...r });
   }

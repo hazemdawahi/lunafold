@@ -16,6 +16,8 @@ export interface AuthInput {
   origin: string | null;
   /** `Lunafold-Request` header. */
   csrf: string | null;
+  /** `Lunafold-Claim`: the secret of a computer that asks to join (trust.md §15.2). */
+  joinClaim?: string;
   /** `CF-Connecting-IP`. */
   ip: string | null;
   /** The network's operator and the country (`networkOf`); absent where the platform names none. */
@@ -44,7 +46,7 @@ export interface ApiCall extends FromWorker {
   contentLength?: number | null;
   /** The request says that its upload can wait (UPLOAD_HEADER, files-api.md §5). */
   canWait?: true;
-  /** Request headers byte routes need (Range, If-None-Match, If-Match, If-Range). */
+  /** Request headers that a route needs: If-None-Match (the list of jobs, jobs.md §12). */
   headers?: Record<string, string>;
 }
 
