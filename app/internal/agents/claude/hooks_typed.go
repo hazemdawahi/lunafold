@@ -73,6 +73,7 @@ type typedSession struct {
 	resting   bool                     // the end of its reply is on its way (typedRests)
 	watched   bool                     // watchTyped runs
 	asking    bool                     // askTyped runs
+	again     *int64                   // the terminal of a prompt or a tool that came meanwhile: it asks after it
 }
 
 // typedTerminal is one terminal of a session.
@@ -428,8 +429,8 @@ func (h *HookHandler) typedTool(ctx context.Context, in *hookInput) contract.Hoo
 	}
 	pid := h.typedPID(ctx, sid)
 	h.mu.Lock()
-	ts, t := h.typedLocked(in, pid)
-	asks := !t.own && !t.refused && !ts.asking
+	_, t := h.typedLocked(in, pid)
+	asks := !t.own && !t.refused
 	t.prompt = t.prompt && t.runs
 	t.runs, t.began = true, time.Now()
 	h.mu.Unlock()
@@ -440,12 +441,14 @@ func (h *HookHandler) typedTool(ctx context.Context, in *hookInput) contract.Hoo
 }
 
 // askTyped asks in the background for the lease of the reply that runs in terminal pid, until there is an answer. One that
-// this device had before has to be over first: it may only wait for the connection.
+// this device had before has to be over first: it may only wait for the connection. Who comes while it asks has a question of
+// its own after it: the one that is on its way can just be failing, and this may be the last tool of the reply.
 func (h *HookHandler) askTyped(in *hookInput, pid int64) {
 	sid := in.SessionID
 	h.mu.Lock()
 	ts, t := h.typedLocked(in, pid)
 	if ts.asking {
+		ts.again = &pid
 		h.mu.Unlock()
 		return
 	}
@@ -455,8 +458,13 @@ func (h *HookHandler) askTyped(in *hookInput, pid int64) {
 	h.background(func(context.Context) {
 		defer func() {
 			h.mu.Lock()
-			ts.asking = false
+			again := ts.again
+			ts.asking, ts.again = false, nil
+			open := again != nil && ts.terminals[*again] != nil
 			h.mu.Unlock()
+			if open {
+				h.askTyped(&at, *again)
+			}
 		}()
 		ctx, cancel := context.WithTimeout(h.exits, contract.LeaseTtlMs*time.Millisecond)
 		defer cancel()
