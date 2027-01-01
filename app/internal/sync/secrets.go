@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
@@ -58,6 +60,8 @@ func secretEntry(name, value string) bool {
 	return (value != "" && secretNameRe.MatchString(name)) || secretValue(value)
 }
 
+var plainName = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
 func jsonPointer(parent, key string) string {
 	key = strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 	return parent + "/" + key
@@ -98,6 +102,9 @@ func jsonSecretKeys(data []byte) []string {
 	}
 	return jsonSecrets(data, func(ptr string, v json.Token) bool {
 		s, ok := v.(string)
+		if variableNames.MatchString(ptr) {
+			return secretValue(s)
+		}
 		return ok && secretEntry(ptr[strings.LastIndexByte(ptr, '/')+1:], s)
 	})
 }
@@ -125,7 +132,9 @@ func jsonSecrets(data []byte, secret func(ptr string, v json.Token) bool) []stri
 			key := strconv.Itoa(i)
 			if open == '{' {
 				k, _ := d.Token()
-				key, _ = k.(string)
+				if key, _ = k.(string); secretValue(key) {
+					key = "address" // no key path has it
+				}
 			}
 			walk(jsonPointer(ptr, key))
 		}
@@ -158,6 +167,10 @@ func gitConfigSecretKeys(data []byte) []string {
 				sec = strings.ToLower(sec)
 			}
 			section = sec
+			if secretValue(sec) { // [url "https://name:password@host/"]: the address is the name of the section, and stays out of the key path
+				section, _, _ = strings.Cut(sec, ".")
+				out = append(out, section+".url")
+			}
 			continue
 		}
 		key, value, _ := strings.Cut(line, "=")
@@ -166,6 +179,9 @@ func gitConfigSecretKeys(data []byte) []string {
 			(key == "extraheader" && value != "") ||
 			strings.Contains(strings.ToLower(value), "authorization:")
 		if hit {
+			if !plainName.MatchString(key) { // a line of a list: what stands before the "=" is no name
+				key = "line"
+			}
 			out = append(out, section+"."+key)
 		}
 	}
@@ -179,12 +195,34 @@ func isClaudeSettings(p string) bool {
 	return strings.Contains(b, "settings") && strings.Contains(b, ".json") && strings.HasPrefix(baseOf(parentOf(p)), ".claude")
 }
 
-// references are the places where an agent puts in a variable or a file: the settings hold its name, not the secret.
-var references = regexp.MustCompile(`(?i:bearer +)?(?:\{(?:env|file):[^}"]*\}|\$\{[^}"]*\}|\$[A-Z_][A-Z0-9_]*)`)
+// references are the places where an agent puts in a variable or a file: the settings hold its name, not the secret. A value that
+// stands in for a variable that is not set, as in ${NAME:-value}, is part of the file.
+var references = regexp.MustCompile(`(?i:bearer +)?(?:\{(?:env|file):[^}"]*\}|\$\{(?:env:)?[^}":]*(?::-)?\}|\$[A-Z_][A-Z0-9_]*)`)
 
-// agentSecretKeys is jsonSecretKeys for the project settings of agents that read comments and references in them.
+// agentSecretKeys is jsonSecretKeys for the project settings of agents, which put in what a reference names; some have comments.
 func agentSecretKeys(data []byte) []string {
 	return jsonSecretKeys(references.ReplaceAll(contract.PlainJSON(data), nil))
+}
+
+// variableNames are the places of Codex's settings that hold the name of a variable, whatever that is called.
+var variableNames = regexp.MustCompile(`_env_var$|/env_http_headers/[^/]*$`)
+
+// tomlSecretKeys is agentSecretKeys for .codex/config.toml. What does not parse is read by its lines.
+func tomlSecretKeys(data []byte) (keys []string) {
+	defer func() {
+		if recover() != nil { // of the parser, over a file that anybody wrote
+			keys = gitConfigSecretKeys(data)
+		}
+	}()
+	var all map[string]any
+	if _, err := toml.Decode(string(withoutBOM(data)), &all); err != nil {
+		return gitConfigSecretKeys(data)
+	}
+	text, err := json.Marshal(all)
+	if err != nil {
+		return gitConfigSecretKeys(data)
+	}
+	return agentSecretKeys(text)
 }
 
 // agentSettings are the settings files in a project that the agents' profiles name, each with the scanner of its form. Claude's
@@ -202,8 +240,8 @@ var agentSettings = func() map[string]func([]byte) []string {
 			}
 		}
 		for _, name := range p.ProjectFiles.ForceInclude {
-			if strings.HasSuffix(name, ".toml") { // lines of names and values below sections, as git's
-				out[name] = gitConfigSecretKeys
+			if strings.HasSuffix(name, ".toml") {
+				out[name] = tomlSecretKeys
 			}
 		}
 	}
@@ -213,7 +251,7 @@ var agentSettings = func() map[string]func([]byte) []string {
 // projectSecretScanner returns the scanner for files scanned for project_file_contains_secret: the agents' settings, and a
 // git configuration, also a submodule's in .git/modules and a worktree's own.
 func projectSecretScanner(p string) func([]byte) []string {
-	b := baseOf(p)
+	b := conflictEnding.ReplaceAllString(baseOf(p), "")
 	for _, name := range []string{b, baseOf(parentOf(p)) + "/" + b} {
 		if scan := agentSettings[name]; scan != nil {
 			return scan
@@ -222,7 +260,7 @@ func projectSecretScanner(p string) func([]byte) []string {
 	_, inner, _ := gitDirOf(p)
 	switch {
 	case b == ".mcp.json":
-		return jsonSecretKeys
+		return agentSecretKeys
 	case inner != "" && (b == "config" || b == "config.worktree") && !strings.Contains("/"+inner, "/refs/"):
 		return gitConfigSecretKeys
 	}
