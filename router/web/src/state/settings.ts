@@ -1,5 +1,7 @@
 import { D, type PathMode, type Settings, type SettingsPatch, type StorageStatus } from "../contract.ts";
+import { app } from "./app.ts";
 import { keepsAll } from "./hubRoom.ts";
+import { hasList } from "./list.ts";
 import { onFirstScreen, withSessions } from "./side.ts";
 
 // The settings of the hub that its owner edits (config.md §6, files-api.md §14). `mode` has its own route, and
@@ -64,9 +66,12 @@ export const ADVANCED_FIELDS: NumberField[] = [
   { key: "webdavLockTimeoutDefaultS", label: "File app lock", unit: "seconds", scale: 1, min: 1, max: D.webdavLockTimeoutMaxS, hint: "How long a file app keeps a file to itself when it does not say." },
 ];
 
-/** What works by itself, as the page shows it: an owner who changed one can see it, and set it back. */
+/**
+ * What works by itself, as the page shows it: an owner who changed one can see it, and set it back. With a list of machines a
+ * device holds a big delete by its own numbers, and the hub's can only make them stricter: a field here would promise more.
+ */
 export const advancedFields = (): NumberField[] =>
-  ADVANCED_FIELDS.filter((f) => withSessions() || !REPLY_FIELDS.includes(f)).map((f) => (f.key === "massDeleteMinFiles" ? bigDeletes(onFirstScreen()) : f));
+  ADVANCED_FIELDS.filter((f) => (withSessions() || !REPLY_FIELDS.includes(f)) && !(f.key.startsWith("massDelete") && hasList(app.get().status))).map((f) => (f.key === "massDeleteMinFiles" ? bigDeletes(onFirstScreen()) : f));
 
 export const NUMBER_FIELDS: NumberField[] = [...KEEP_FIELDS, ...LIMIT_FIELDS, ...ADVANCED_FIELDS];
 
