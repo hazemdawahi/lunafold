@@ -48,14 +48,14 @@ describe("several servers", () => {
     expect(w.record.own).toMatchObject({ host: CELLAR, deviceId: "dev_3" });
     expect(w.record.machine).toEqual({ provider: "own", name: "cellar" });
     expect(w.record.servers).toEqual([{ host: "sam@build-box", deviceId: "dev_1" }, { host: ATTIC, deviceId: "dev_2" }, { host: CELLAR, deviceId: "dev_3" }]);
-    expect(w.dataWays.map((way) => way.split(" ").slice(0, 2).join(" "))).toEqual(["sam@build-box dev_1", "sam@attic dev_2", "sam@cellar dev_3"]);
+    expect(w.hub.asks.map(({ name }) => name)).toEqual(["build-box", "attic", "cellar"]);
   });
 
   it("finds the first one again at its address, and changes nothing on any", async () => {
     const w = await added("sam@build-box", ATTIC);
     await add(w);
     expect(w.lines().at(-1)).toBe("build-box is connected, and nothing is missing.");
-    expect([w.hub.codes.length, [...w.servers.values()].map((s) => s.started)]).toEqual([2, [1, 1]]);
+    expect([w.hub.yeses, [...w.servers.values()].map((s) => s.started)]).toEqual([2, [1, 1]]);
     expect(w.record.own).toMatchObject({ host: "sam@build-box", deviceId: "dev_1" });
     expect(w.record.servers).toContainEqual({ host: ATTIC, deviceId: "dev_2" });
   });
@@ -88,7 +88,7 @@ describe("several servers", () => {
     w.another(ATTIC);
     // It comes in while this one waits for its own.
     w.before = (what) => {
-      if (what === "code") w.hub.servers.push({ deviceId: "dev_9", name: "elsewhere", state: "ready" });
+      if (what === "yes") w.hub.servers.push({ deviceId: "dev_9", name: "elsewhere", state: "ready" });
     };
     await add(w, ATTIC);
     expect(w.record.own?.deviceId).not.toBe("dev_9");
@@ -98,16 +98,16 @@ describe("several servers", () => {
   it("never ends as one that came in meanwhile, also where its own runner says nothing", async () => {
     const w = await added("sam@build-box");
     w.another(ATTIC).mute = true;
-    // It never gets in: somebody else ended its code. The server of another computer does.
-    w.hub.ends = 1;
+    // It never gets in: the owner says no. The server of another computer does.
+    w.yes = false;
     w.before = (what) => {
-      if (what === "code" && w.hub.codes.length === 1) w.hub.servers.push({ deviceId: "dev_9", name: "elsewhere", state: "ready" });
+      if (what === "yes") w.hub.servers.push({ deviceId: "dev_9", name: "elsewhere", state: "ready" });
     };
     w.answers = ["", "", ""];
     expect(await w.add({ address: ATTIC }), w.drawn(80)).toBe(1);
     expect(w.text()).not.toContain("elsewhere");
     expect(w.record.own?.deviceId).toBeUndefined();
-    expect([w.record.servers, w.trusted, w.dataWays.length]).toEqual([[{ host: "sam@build-box", deviceId: "dev_1" }], ["sam@build-box"], 1]);
+    expect([w.record.servers, w.hub.list.size]).toEqual([[{ host: "sam@build-box", deviceId: "dev_1" }], 1]);
   });
 
   it("adds one that was removed again on its old disk, as a new one", async () => {
@@ -119,13 +119,25 @@ describe("several servers", () => {
     expect(w.record.own?.deviceId).not.toBe("dev_1");
   });
 
+  it.each([
+    ["build-box 2", '"build-box 2"'],
+    ["box;id", '"box;id"'],
+    ["$(id)", "<machine>"],
+  ])("the command for one with the name %s runs nothing of the name", async (name, inCommand) => {
+    const w = await added("sam@build-box", ATTIC);
+    wipe(w, "sam@build-box");
+    Object.assign(w.hub.servers[0]!, { state: "offline", name });
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe(`Your hub knows ${name}, but this server lost its key. Remove it with \`lunafold remove ${inCommand}\`, then add it again.`);
+  });
+
   it("stops at one that was made new and not removed: this computer knows whose address it is", async () => {
     const w = await added("sam@build-box", ATTIC);
     wipe(w, "sam@build-box");
     w.hub.servers[0]!.state = "offline";
     expect(await w.add()).toBe(1);
-    expect(w.lines().at(-1)).toContain("Remove build-box on your dashboard");
-    expect([w.hub.codes.length, names(w).length]).toEqual([2, 2]);
+    expect(w.lines().at(-1)).toContain("lunafold remove build-box");
+    expect([w.hub.yeses, names(w).length]).toEqual([2, 2]);
     // As it says: removed, then added.
     remove(w, "dev_1");
     await add(w);
@@ -153,7 +165,7 @@ describe("several servers", () => {
       expect(w.record.servers).toEqual([{ host: "sam@build-box", deviceId: "dev_2" }]);
       expect([w.server.started, w.server.facts.who]).toEqual([1, "connected"]);
       await add(w);
-      expect([names(w).length, w.hub.codes.length, w.record.own?.deviceId]).toEqual([2, 2, "dev_2"]);
+      expect([names(w).length, w.hub.yeses, w.record.own?.deviceId]).toEqual([2, 2, "dev_2"]);
     });
 
     it("comes in too while that one starts again", async () => {
@@ -170,8 +182,8 @@ describe("several servers", () => {
       let sleeps = 0;
       w.before = (what) => void (what === "sleep" && ++sleeps === 3 && (w.hub.servers[0]!.state = "offline"));
       expect(await w.add(), w.drawn(80)).toBe(1);
-      expect(w.lines().at(-1)).toBe("Your hub knows build-box, but this server lost its key. Remove build-box on your dashboard, then add it again.");
-      expect(w.hub.codes).toHaveLength(1);
+      expect(w.lines().at(-1)).toBe("Your hub knows build-box, but this server lost its key. Remove it with `lunafold remove build-box`, then add it again.");
+      expect(w.hub.yeses).toBe(1);
     });
   });
 
@@ -180,11 +192,10 @@ describe("several servers", () => {
     w.hub.servers = Array.from({ length: 16 }, (_, i) => ({ deviceId: `dev_${40 + i}`, name: `box-${i}`, state: "offline" as const }));
     expect(await w.add(), w.drawn(80)).toBe(1);
     expect(w.lines().at(-1)).toBe("Your hub did not take this server: it has 16 servers. Remove one first.");
-    expect([w.trace.includes("ask"), w.server.dockerInstalls, w.server.started, w.hub.stopped]).toEqual([false, 0, 0, []]);
-    // The hub decides: one that never came in leaves its place to the same address.
-    w.before = (what) => void (what === "code" && w.hub.servers.pop());
+    expect([w.trace.includes("ask"), w.server.dockerInstalls, w.server.started, w.hub.asks]).toEqual([false, 0, 0, []]);
+    // One is removed, as it says.
+    w.hub.servers.pop();
     await add(w);
-    expect(w.trace.indexOf("code")).toBeLessThan(w.trace.indexOf("ask"));
     expect([w.hub.servers.length, w.record.own?.deviceId]).toEqual([16, "dev_1"]);
   });
 
@@ -217,16 +228,24 @@ describe("several servers", () => {
       Object.assign(w.hub.servers.find((s) => s.deviceId === id)!, { state: "offline" });
     }
     for (const address of ["sam@build-box", ATTIC, CELLAR]) {
-      const codes = w.hub.codes.length;
+      const yeses = w.hub.yeses;
       const before = names(w).length;
       expect(await w.add({ address })).toBe(1);
-      expect(w.hub.codes.length).toBe(codes);
+      expect(w.hub.yeses).toBe(yeses);
       remove(w, w.record.own?.host === address ? w.record.own!.deviceId! : w.record.servers!.find((s) => s.host === address)!.deviceId);
       await add(w, address);
       expect(names(w)).toHaveLength(before);
     }
     expect(names(w).map(([, name]) => name)).toEqual(["build-box", "attic", "cellar"]);
     expect(w.hub.servers.map((s) => s.state)).toEqual(["ready", "ready", "ready"]);
+  });
+
+  it.each(["line_over", "refused", "expired"])("a command for this computer is not sent to the server: %s", async (outcome) => {
+    const w = await added("sam@build-box");
+    Object.assign(w.server.facts, { container: "older" });
+    w.server.ends = { at: "start", outcome };
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("npx lunafold add user@server");
   });
 
   it("a job on the server stays, and nothing is written down", async () => {

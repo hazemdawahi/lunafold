@@ -230,7 +230,7 @@ export const linux: Platform = {
   // Its browser and its projects can lie on the Windows side, which nobody has tried.
   setsUp: (sys) =>
     inWindows(sys)
-      ? { what: "Lunafold does not set up Linux inside Windows.", fix: "run the same command in PowerShell on this PC, with `npx.cmd` in place of `npx`." }
+      ? { what: "Lunafold does not set up Linux inside Windows.", fix: "move your projects to a folder on this PC's own drive, such as C:\\Users\\you\\dev. Then run the same command in PowerShell, with `npx.cmd` in place of `npx`." }
       : null,
 
   archive: (version, arch) => archiveName(version, "linux", arch),
@@ -259,20 +259,27 @@ export const linux: Platform = {
     return manager === null ? tellStartLine(ctx) : tellLinger(ctx.io, manager);
   },
 
-  keyStays: (purged) =>
+  keyStays: (purged, agents) =>
     purged
       ? []
-      : ["This computer's key stays in ~/.lunafold/secrets, with any that you gave an agent. `npx lunafold uninstall --purge` removes them with the rest of ~/.lunafold."],
+      : [
+          agents
+            ? "This computer's key stays in ~/.lunafold/secrets, with any that you gave an agent. `npx lunafold uninstall --purge` removes them with the rest of ~/.lunafold."
+            : "This computer's key stays in ~/.lunafold/secrets. `npx lunafold uninstall --purge` removes it with the rest of ~/.lunafold.",
+        ],
 
-  async watches(io, folder, folders) {
+  async watches(io, folder, folders, how = "has") {
     const limit = Number.parseInt((await io.fs.readText("/proc/sys/fs/inotify/max_user_watches").catch(() => null)) ?? "", 10);
     if (!(folders > limit)) return;
     const n = (count: number) => count.toLocaleString("en-US");
+    const it = tilde(io.sys.home, folder);
     io.out.warn(
-      `This computer watches ${n(limit)} folders at most, and ${tilde(io.sys.home, folder)} has ${n(folders)}. Changes in the others show up late.`,
+      how === "has"
+        ? `This computer watches ${n(limit)} folders at most, and ${it} has ${n(folders)}. Changes in the others show up late.`
+        : `This computer watches ${n(limit)} folders at most, and ${it} gets ${n(folders)} files. If they lie in more folders than that, some changes show up late.`,
     );
     io.out.info("Fix: run this once, it asks for your password:");
-    const needs = Math.max(DEFAULTS.setupInotifyWatches, 2 ** Math.ceil(Math.log2(folders + 1)));
+    const needs = how === "gets" ? DEFAULTS.setupInotifyWatches : Math.max(DEFAULTS.setupInotifyWatches, 2 ** Math.ceil(Math.log2(folders + 1)));
     io.out.block(`    echo fs.inotify.max_user_watches=${needs} | sudo tee /etc/sysctl.d/60-lunafold.conf && sudo sysctl --system`);
   },
 };
