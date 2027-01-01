@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app  for i in 1 2 3 4 5 6  do go mod download   b", "os": "ubuntu-24.04", "run": "set +e; cd app; for i in 1 2 3 4 5 6; do go mod download && break; sleep 15; done\nT=internal/jobs/tools\necho \"=== NEW\"; REVIEW49_OUT=/tmp/new.txt go test -count=1 -v -run \"TestReview49\" ./$T > /tmp/new.log 2>&1; c=$?\ngrep -vE \"^=== |TestReview49Transcripts|seed \" /tmp/new.log | head -150\ncp $T/testdata/review49/there.go.old $T/there.go; cp $T/testdata/review49/words.go.old $T/words.go\necho \"=== OLD\"; REVIEW49_OUT=/tmp/old.txt go test -count=1 -v -run \"TestReview49\" ./$T > /tmp/old.log 2>&1\ngrep -vE \"^=== |TestReview49Transcripts|seed \" /tmp/old.log | head -150\necho \"=== AGENT: lines old, new, and what differs\"; grep -c \"^agent\" /tmp/old.txt; grep -c \"^agent\" /tmp/new.txt\ndiff <(grep \"^agent\" /tmp/old.txt) <(grep \"^agent\" /tmp/new.txt) | head -40; echo \"agent diff ends\"\necho \"=== PERSON, seeds that break the rule: new, old\"; grep -cE \"seed [0-9]+:\" /tmp/new.log; grep -cE \"seed [0-9]+:\" /tmp/old.log\necho \"=== PERSON, sum of questions: old, new\"; for f in old new; do grep \"^person\" /tmp/$f.txt | grep -oE \"output:[0-9]+\" | cut -d: -f2 | paste -sd+ | bc; done\necho \"=== NEW, the first broken seeds\"; grep -A9 -E \"seed [0-9]+:\" /tmp/new.log | head -120\necho \"=== NEW, persons of the first seeds\"; grep -E \"^person ([0-9]|1[0-9]|2[0-9]):\" /tmp/new.txt | cut -c1-330\necho \"RESULT $c\"; exit $c", "shell": "bash"}, {"name": "linux 2: set  e  cd app  for i in 1 2 3 4 5 6  do go mod download   b", "os": "ubuntu-24.04", "run": "set +e; cd app; for i in 1 2 3 4 5 6; do go mod download && break; sleep 15; done\ngo test -count=1 -skip \"TestReview49\" ./internal/jobs/tools ./internal/runtime/cli > /tmp/all.log 2>&1; c=$?\ngrep -vE \"^(=== |\\s*--- PASS|PASS)\" /tmp/all.log | tail -120; echo \"RESULT $c\"; exit $c", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
