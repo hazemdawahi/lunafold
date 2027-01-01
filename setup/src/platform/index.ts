@@ -35,8 +35,11 @@ export interface Platform {
   lastWords(ctx: Ctx): Promise<void>;
   /** What uninstall says of this computer's key, which it leaves; `purged`: ~/.lunafold is gone. */
   keyStays(purged: boolean): string[];
-  /** Warns when `folder` holds more folders than this computer may watch, with the one command that helps. */
-  watches(io: Io, folder: string, folders: number): Promise<void>;
+  /**
+   * Warns when `folder` holds more folders than this computer may watch, with the one command that helps. `gets`: they are
+   * still to come, and `n` is how many files there will be.
+   */
+  watches(io: Io, folder: string, n: number, how?: "has" | "gets"): Promise<void>;
 }
 
 /** Any other system is refused before something is asked of it (`checkPlatform`). */
