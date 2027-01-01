@@ -542,3 +542,33 @@ func TestWindowsTakesALinkOfAnotherDevice(t *testing.T) {
 		t.Fatalf("commits %+v", got)
 	}
 }
+
+// A program on the PC has a file of the project open when a command starts. The start hears its name instead of running with the old text,
+// and it does not hear it any more once the program let go.
+func TestWindowsAStartHearsOfAHeldFile(t *testing.T) {
+	r := newRetryRig(t, contract.DeviceLaptop, withFiles(map[string]string{"shop/config.yaml": "one", "blog/a.txt": "a"}))
+	holder := holdOpen(t, r.d.abs("shop/config.yaml"), windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
+	defer holder.Close()
+	seq := r.c.commitAs("dev_mac", "Mac", r.c.fileChange("shop/config.yaml", "two", contract.BaseVersion(r.c.mustEntry("shop/config.yaml").Version))).Seq
+	r.d.apply()
+	r.advance(time.Minute, time.Second)
+	hears := func(folder, path, rule string) {
+		t.Helper()
+		if p, why := r.d.s.RefusedIn(testNS, folder); p != path || why != rule {
+			t.Errorf("a start in %q hears %q, %q, want %q, %q", folder, p, why, path, rule)
+		}
+	}
+	if applied, holds := r.d.s.AppliedIn(testNS, "shop"); applied < seq || holds != "" {
+		t.Fatalf("applied %d of %d, held by %q: a start waits for ever", applied, seq, holds)
+	}
+	hears("shop", "shop/config.yaml", "in_use")
+	hears("blog", "", "")
+	r.d.lacks("shop") // it is on one of the two lists, not on both
+	r.d.mustRead("shop/config.yaml", "one")
+
+	holder.Close()
+	r.d.flush() // a start asks for one before it gives up
+	r.advance(5*time.Second, time.Second)
+	hears("shop", "", "")
+	r.d.mustRead("shop/config.yaml", "two")
+}
