@@ -14,6 +14,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/forwards"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/portprobe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
 
 // runPorts is `lunafold ports [--json]`, `lunafold ports open <port>` and `lunafold ports close <port>` (files-api.md
@@ -52,7 +53,7 @@ func runPorts(ctx context.Context, e *Env, args []string) error {
 func portsError(err error) error {
 	var ce *contract.Error
 	if errors.As(err, &ce) && ce.Code == contract.CodeNotSupported {
-		return errors.New(ce.Message)
+		return errors.New(statustext.Safe(ce.Message))
 	}
 	return err
 }
