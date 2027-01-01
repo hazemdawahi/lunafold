@@ -82,7 +82,8 @@ func TestAComputerStartsACommandOnAServer(t *testing.T) {
 	r := testRouter(t)
 	withPackages := os.Getenv("LUNAFOLD_TEST_READY_PROJECTS") == "1" // Python and the package come from the public registries
 	s := asComputer(t, r)
-	// What git ignores in results goes from device to device. Another file of that size is an ordinary one, which the hub carries (data.md §2.1).
+	// What git ignores in results stays there, and with LUNAFOLD_TEST_BIG_FILES=on it goes from device to device. Another file of that size
+	// is an ordinary one, which the hub carries (data.md §2.1).
 	files := map[string]string{"started/check.sh": startedScript, "started/.gitignore": "results/\n"}
 	if withPackages {
 		files["started/pyproject.toml"], files["started/uv.lock"] = startedProject, startedLock
@@ -206,7 +207,14 @@ func (s *startServer) once(t *testing.T, job string) {
 		}
 		busy := s.busy(t)
 		last = fmt.Sprintf("status %d, programs %+v, data %q, busy %q", jobs, m.Power.Programs, data, busy)
-		return jobs == 1 && len(m.Power.Programs) == 1 && slices.Equal(data, []string{"started/results/big.bin " + s.id}) && slices.Equal(busy, []string{"started"}), nil
+		programs := 0
+		if allAwake { // the card names what a stop would end, and no version that people get stops a server (contracts/launch.md §1, power)
+			programs = 1
+		}
+		if !bigFilesOn { // what git ignores stays here, and nobody hears of it
+			return jobs == 1 && len(m.Power.Programs) == programs && len(data) == 0 && len(busy) == 0, nil
+		}
+		return jobs == 1 && len(m.Power.Programs) == programs && slices.Equal(data, []string{"started/results/big.bin " + s.id}) && slices.Equal(busy, []string{"started"}), nil
 	})
 }
 
@@ -294,6 +302,18 @@ func startClient(t *testing.T, r *routerfixture.Router) *http.Client {
 // ask sends a request with the computer's token.
 func (s *startServer) ask(t *testing.T, method, path string, body, result any) {
 	t.Helper()
+	status, got := s.answer(t, method, path, body)
+	if status != http.StatusOK {
+		t.Fatalf("%s %s: %d\n%s", method, path, status, got)
+	}
+	if err := json.Unmarshal(got, result); err != nil {
+		t.Fatalf("%s %s: %v\n%s", method, path, err, got)
+	}
+}
+
+// answer is what the hub says to such a request, whatever it is.
+func (s *startServer) answer(t *testing.T, method, path string, body any) (int, []byte) {
+	t.Helper()
 	b, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -313,12 +333,10 @@ func (s *startServer) ask(t *testing.T, method, path string, body, result any) {
 	}
 	defer res.Body.Close()
 	got, err := io.ReadAll(res.Body)
-	if err != nil || res.StatusCode != http.StatusOK {
-		t.Fatalf("%s %s: %s %v\n%s", method, path, res.Status, err, got)
+	if err != nil {
+		t.Fatalf("%s %s: %s %v", method, path, res.Status, err)
 	}
-	if err := json.Unmarshal(got, result); err != nil {
-		t.Fatalf("%s %s: %v\n%s", method, path, err, got)
-	}
+	return res.StatusCode, got
 }
 
 type startAnswer struct {

@@ -103,8 +103,8 @@ func TestAPlaceThatIsUsedAgain(t *testing.T) {
 	}
 }
 
-// The hub can count the copies of a place from one again, as after a project was gone for a day and forgotten. What this
-// computer took there before keeps nothing out.
+// The hub knows nothing of a place any more, as after a project was gone for a day and forgotten. What this computer took there
+// before keeps nothing out: versions are like stamps, so the next one is higher.
 func TestAPlaceThatTheHubForgot(t *testing.T) {
 	o := newHome(t)
 	old := o.add(t, "dev_pro", "MacBook-Pro")
@@ -120,7 +120,7 @@ func TestAPlaceThatTheHubForgot(t *testing.T) {
 	third.settled(t, "shop/.env", "B=s3cret-2\n")
 	young.write(t, "shop/.git/HEAD", "x")
 	third.welcome(t)
-	if c := o.file("shop", ".env").Copies; len(c) != 2 || slices.ContainsFunc(c, func(c contract.ValuesCopy) bool { return c.Version != 1 }) {
+	if c := o.file("shop", ".env").Copies; len(c) != 3 || slices.ContainsFunc(c, func(c contract.ValuesCopy) bool { return c.Version < third.clock.Now().UnixMilli() }) {
 		t.Fatalf("the hub has %+v", c)
 	}
 	young.welcome(t)

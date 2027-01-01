@@ -86,6 +86,24 @@ export async function filesOfTheProject(page: Page, mock: MockClient): Promise<v
   await expect(files(page)).toHaveCount(0);
 }
 
+/** A server that has nothing of the folder says why, with what to do (contracts/whole-folder.md §2, §3). */
+export async function serverWithoutTheFolder(page: Page, mock: MockClient): Promise<void> {
+  await mock.home("busy");
+  await mock.patchDevice("machine", { ...says({}), waitsForYes: { address: "sam@gpu-box" } });
+  await openSignedIn(page, mock, `/#/machines/${SERVER}`);
+  await expect(line(page)).toHaveText("It waits for your yes. To give it, type on your computer: npx lunafold add sam@gpu-box");
+  await noSidewaysScroll(page);
+  await readable(page, page.getByRole("main"), "a server that waits for the yes");
+  await page.goto("/#/machines");
+  await expect(machineRow(page, "build-box")).toContainText("Waits for your yes");
+
+  await mock.patchDevice("machine", { waitsForYes: null, ...says({ state: "paused", pausedReason: "space_too_large", spaceId: NS, noRoom: { spaceBytes: 2_100_000_000, freeBytes: 3_000_000_000 } }) });
+  await expect(machineRow(page, "build-box")).toContainText("Too big for its disk");
+  await page.goto(`/#/machines/${SERVER}`);
+  await expect(line(page)).toHaveText("It has too little room: your projects are 2.1 GB, and it has 3 GB free, of which Lunafold fills at most 40 %.");
+  await noSidewaysScroll(page);
+}
+
 /** The list of machines and Home say only what does not pass by itself: a pause that the owner feels, a folder that is gone. */
 export async function onlyWhatDoesNotPass(page: Page, mock: MockClient): Promise<void> {
   await mock.home("quiet");
