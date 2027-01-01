@@ -20,6 +20,8 @@ import (
 type Words struct {
 	Now  time.Time // in the person's zone
 	Home string
+	// NoWay is why nothing goes up now, "" where something can (Under).
+	NoWay string
 }
 
 // Folder is the path as a person writes it: ~/dev.
@@ -116,6 +118,9 @@ func Stopped(s contract.DaemonSpaceStatus, warnings []contract.Warning, in func(
 	if s.State != contract.SyncError || e == nil || DiskFull(warnings, s.SpaceID) {
 		return ""
 	}
+	if e.RouterFull() && s.Waiting != nil {
+		return "" // what waits has lines of its own, and everything else goes on
+	}
 	why := Reason(e.Code)
 	if p, _ := e.Details["path"].(string); p != "" && e.Code == contract.CodeInternal {
 		return in(p) + " cannot be read"
@@ -124,6 +129,31 @@ func Stopped(s contract.DaemonSpaceStatus, warnings []contract.Warning, in func(
 		return ""
 	}
 	return why
+}
+
+// NoRight is who keeps the folder of a last error from Lunafold (contract.NoRightSystem, NoRightUser); "" when the folder is
+// missing, or it is another error.
+func NoRight(e *contract.ErrorBody) string {
+	if e == nil {
+		return ""
+	}
+	who, _ := e.Details["noRight"].(string)
+	return who
+}
+
+// NoFolder says that a linked folder is gone, or that Lunafold may not read it: that is another thing to do, and no file of it
+// counts as deleted (state.md §9).
+func (w Words) NoFolder(s contract.DaemonSpaceStatus) string {
+	f := w.Folder(s.Path)
+	switch NoRight(s.LastError) {
+	case "":
+		return "The folder " + f + " is missing. Connect its disk, or put the folder back, and it goes on by itself."
+	case contract.NoRightSystem:
+		if contract.HostOS() == contract.OSDarwin {
+			return "macOS does not let Lunafold read " + f + ". Allow it: System Settings, Privacy & Security, Files and Folders."
+		}
+	}
+	return "Lunafold may not read the folder " + f + ". Give your user the right to read and change it, and it goes on by itself."
 }
 
 // DiskFull reports whether this device's own disk has no room for what comes to the folder; the warning says for how many.
@@ -153,6 +183,8 @@ func (w Words) Pause(what string, s contract.DaemonSpaceStatus) string {
 const (
 	tooBig    = "too big to sync"
 	otherName = "its name cannot sync. Give it another name."
+	leaveOut  = "To leave it out, add a line to .lunafoldignore"
+	noHistory = "To leave them out, add its .git folder to .lunafoldignore"
 )
 
 // Problem is a refused upload in one line; name is the file as Folder or Safe gives it.
@@ -164,7 +196,10 @@ func (w Words) Problem(name string, p contract.SyncProblem) string {
 	case contract.CodeInvalidPath, contract.CodeCaseConflict, contract.ErrorCode(contract.WarnInvalidName):
 		return name + otherName
 	case contract.CodeLocked:
-		return name + "another program has it locked."
+		return name + "another program has it locked. Close that program, then it goes."
+	}
+	if w.NoWay != "" {
+		return name + w.NoWay + "."
 	}
 	again := "It tries again"
 	if p.RetryAt != nil && *p.RetryAt > w.Now.UnixMilli() {
@@ -177,22 +212,33 @@ func (w Words) Problem(name string, p contract.SyncProblem) string {
 	return name + Reason(p.Code) + ". " + again + "."
 }
 
-// notHere is why a file of another machine is not on this disk, by the rule of unsafe_path; the page has the same words.
+// notHere is why a file of another machine is not on this disk now, by the rule of unsafe_path, and what helps; never has the rules that stay.
 var notHere = map[string]string{
-	"name_collision":   "another file here has the same name",
-	"kept_local":       "this machine has its own version of it",
-	"disk_refused":     "the disk refused it",
-	"no_permission":    "Lunafold may not write there",
-	"blob_missing":     "its contents have not arrived",
-	"write_failed":     "the disk refused it",
-	"in_use":           "another program is using it",
-	"git_locked":       "Git is busy there",
-	"big_files_closed": "big files do not work there now",
+	"kept_local":       "this machine has its own version of it, which does not sync. Move that one away, then the other comes",
+	"no_permission":    "Lunafold may not write there. Give your user the right to change that folder, then it comes",
+	"blob_missing":     "its contents have not arrived. Save it once more on a machine that has it",
+	"write_failed":     "the disk refused it. It tries again. Run `lunafold doctor` if it stays so",
+	"in_use":           "another program is using it. Close it there, then it comes",
+	"git_locked":       "Git is busy there. " + leftLock,
+	"big_files_closed": "big files do not work there now. Run `lunafold doctor` there",
 }
 
-// Secret reports a warning of a file that waits because a password is in it. Such files are only counted. A project's own file
+// leftLock is for a Git that was killed: its lock stays, and nothing but the person can take it away.
+const leftLock = "If no Git runs there, delete index.lock in its .git folder"
+
+// Secret reports a warning of a file that waits because a password is in it (Keys). A project's own file
 // with a password does not wait (files-api.md §3.2).
 func Secret(w contract.Warning) bool { return w.Code == contract.WarnSettingsContainsSecret }
+
+// gitName is the branch or the tag at path p inside a .git, as git calls it with its project, or the path as in gives it.
+func gitName(p string, in func(string) string) string {
+	for kind, dir := range map[string]string{"the branch ": "/.git/refs/heads/", "the tag ": "/.git/refs/tags/"} {
+		if project, name, ok := strings.Cut("/"+p, dir); ok {
+			return kind + Safe(name) + " of " + in(strings.TrimPrefix(project, "/"))
+		}
+	}
+	return in(p)
+}
 
 // Warning is a warning of the file sync in one line, and whether what it names is not level; "" for any other warning, which
 // `lunafold doctor` or the page tells. in puts a path of the folder as the person knows it.
@@ -206,35 +252,114 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	name := in(p)
 	switch w.Code {
 	case contract.WarnInvalidName:
+		only := name + " is only here"
+		if project, git := w.Details["project"].(string); git {
+			only = "The newest commits of " + in(project) + " are only here"
+		} else if ref := gitName(p, in); ref != name {
+			only = strings.Replace(ref, "the", "The", 1) + " is only here"
+		}
+		bytes, limit := number(w.Details["bytes"]), number(w.Details["limit"])
 		switch rule {
 		case "maxFileBytes":
-			if b := number(w.Details["bytes"]); b > 0 {
-				return name + " is only here: " + tooBig + " (" + Size(b) + ").", true
+			if w.Details["project"] != nil {
+				only += ", since " + name + " is"
+			} else {
+				only += ":"
 			}
-			return name + " is only here: " + tooBig + ".", true
+			if only += " " + tooBig; bytes > 0 {
+				only += " (" + Size(bytes) + ")"
+			}
+			if only += "."; limit > 0 {
+				only += " One file can have up to " + Size(limit) + "."
+				project, git := w.Details["project"].(string)
+				switch {
+				case git && strings.HasSuffix(p, ".pack"): // -k: also the commits that no branch has any more
+					only += " Run `git repack -adk --max-pack-size=4g` in " + in(project) + ", then its commits go. " + noHistory + "."
+				case git:
+					only += " " + noHistory + "."
+				case strings.Contains("/"+p, "/.git/"): // of git-lfs
+					only += " The commits go on without it."
+				default:
+					only += " " + leaveOut + "."
+				}
+			}
+			return only, true
+		case "no_room":
+			only += ": your hub has no room for " + Size(bytes)
+			if limit > 0 {
+				only += ". It holds up to " + Size(limit)
+			}
+			room := "Make room, or add a card"
+			if limit > 0 && bytes > limit {
+				room = "Add a card"
+			}
+			return only + ". " + room + " at Cloudflare for more. " + leaveOut + ".", true
+		case "not_whole":
+			return only + ": it changes each time that it is about to go up. Close the program that writes it, then it goes.", true
+		case "commits_left_out":
+			return only + ": a line in .lunafoldignore leaves its commits out. Take that line away, or leave out the whole .git folder.", true
 		case "invalid_json":
-			return name + " is only here: it is not valid JSON.", true
+			return name + " is only here: it is not valid JSON. Repair it, then it goes.", true
 		case "unreadable":
-			return "Lunafold may not read " + name + " here, so it does not sync.", true
+			if of, is := rulesOf(p); is { // what stays here is not known then
+				return "Lunafold may not read " + name + " here, so what changes in " + in(of) + " does not go up. Give your user the right to read it, then it goes.", true
+			}
+			return "Lunafold may not read " + name + " here, so it does not sync. Give your user the right to read it, then it goes.", true
+		case "in_use":
+			if of, is := rulesOf(p); is {
+				return "Another program has " + name + " open, so what changes in " + in(of) + " does not go up. Close it there, then it goes.", true
+			}
+			return only + ": another program has it open, so nobody can read it. Close it there, then it goes.", true
+		case "name_collision":
+			existing, _ := w.Details["existing"].(string)
+			return only + ": your other machines take its name for that of " + in(existing) + ", and Lunafold may not rename it here. Rename one of them.", true
+		case "case_conflict":
+			existing, _ := w.Details["existing"].(string)
+			return only + ": your hub has " + gitName(existing, in) + ", and only capital letters tell the two apart. Rename one of them.", true
+		case "commit_missing":
+			return only + ": the commit that it names is gone. Delete it, or bring the commit back.", true
 		}
 		return name + " is only here: " + otherName, true
 	case contract.WarnUnsafePath:
 		switch {
 		case rule == "disk_full":
-			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room.", true
+			which := "" // the first one, by name
+			if p != "" {
+				which = map[bool]string{true: ", such as ", false: ": "}[count > 1] + name
+			}
+			return "The disk is full: " + Count(max(count, 1), "file waits", "files wait") + " for room" + which + ". Make room, then the rest comes.", true
 		case rule == "refused_folder":
 			return "A linked folder does not sync here. `lunafold doctor` says why.", true
 		case p == "":
 			return "The linked folder, or one above it, is a link. Nothing in it syncs.", true
+		case rule == "newer_elsewhere":
+			on, _ := w.Details["device"].(string)
+			return cmp.Or(Safe(on), "Another machine") + " has a newer " + name + ". Update Lunafold there: `npx lunafold`. If that machine is gone, save the file again here.", true
+		case rule == "not_syncable": // it stands here and never goes up: a junction, a link to a drive, a file in the cloud
+			return name + " stays only here: it is no ordinary file, or it lies at another place, such as another disk or OneDrive. Put the file itself there, then it syncs.", true
 		case rule == "in_use" && w.Details["database"] == true:
 			return name + " is in use. It syncs when the program closes it.", true
+		case rule == "half" && w.Details["database"] == true: // the Syncer says which half, and what to do
+			return name + ": " + Safe(w.Message), true
 		}
-		return name + " is not here as on your other machines: " + cmp.Or(notHere[rule], "its name or a link above it cannot be used here") + ".", true
+		if why := notHere[rule]; why != "" {
+			return name + " is not here as on your other machines: " + why + ".", true
+		}
+		return NotHere([]string{name}, "here", rule, ""), true
+	case contract.WarnChangeNotUsed: // the Syncer's own line: it knows the machine, the number and the names
+		why, _ := w.Details["reason"].(string)
+		return Safe(w.Message), why != "replaced" && why != "not_compared"
 	case contract.WarnGitLocked:
-		return "Git is busy in " + in(gitFolder(p)) + ", so its changes wait.", true
+		return "Git is busy in " + in(gitFolder(p)) + ", so its changes wait. " + leftLock + ".", true
 	case contract.WarnGitdirOutsideSpace:
-		return "Git does not work in " + in(gitFolder(p)) + " on your other machines: its repository is outside the linked folder.", true
+		return "Git does not work in " + in(gitFolder(p)) + " on your other machines: its repository is outside the linked folder. Move the repository into the folder too.", true
 	case contract.WarnDeleteKept:
+		if w.Details["reason"] == "changed" { // of files: the folders have no such reason
+			if more := count - 1; more > 0 {
+				return name + " and " + Number(more) + " more are back: they were deleted here, and changed on another machine at the same time.", false
+			}
+			return name + " is back: it was deleted here, and changed on another machine at the same time.", false
+		}
 		return name + " is back: it had files that were changed on another machine, or that do not sync.", false
 	case contract.WarnConflictBranch:
 		ref, _ := w.Details["conflictRef"].(string)
@@ -247,11 +372,24 @@ func Warning(w contract.Warning, in func(string) string) (line string, held bool
 	case contract.WarnLeaseLostEdits:
 		return Count(max(length(w.Details["paths"]), 1), "file", "files") + " changed here after the session had moved. Each is kept as a copy beside the original.", false
 	case contract.WarnProjectFileSecret:
-		return "", false // the file syncs, and the page asks about the password
+		return "", false // the file syncs, and KeysGo says it
 	case contract.WarnProtectedChangePending:
-		return Count(max(length(w.Details["paths"]), 1), "protected file waits", "protected files wait") + " for your OK: run `lunafold review`.", true
+		n, which := max(length(w.Details["paths"]), 1), ""
+		if first := firstOf(w.Details["paths"]); first != "" {
+			which = map[bool]string{true: ", such as ", false: ": "}[n > 1] + in(first)
+		}
+		return Count(n, "protected file waits", "protected files wait") + " for your OK" + which + ". Run `lunafold review`.", true
 	}
 	return Safe(w.Message), false
+}
+
+// rulesOf is the folder for which the file at p says what stays on this computer; false for any other file.
+func rulesOf(p string) (folder string, is bool) {
+	if at, ok := strings.CutSuffix("/"+p, "/.git/info/exclude"); ok {
+		return strings.TrimPrefix(at, "/"), true
+	}
+	dir, name := path.Split(p)
+	return strings.TrimSuffix(dir, "/"), name == ".gitignore" || name == ".lunafoldignore"
 }
 
 // gitFolder is the project of a path in its .git.
@@ -286,4 +424,19 @@ func length(v any) int64 {
 		return int64(len(l))
 	}
 	return 0
+}
+
+func firstOf(v any) string {
+	switch l := v.(type) {
+	case []string:
+		if len(l) > 0 {
+			return l[0]
+		}
+	case []any:
+		if len(l) > 0 {
+			s, _ := l[0].(string)
+			return s
+		}
+	}
+	return ""
 }
