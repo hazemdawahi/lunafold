@@ -3,6 +3,7 @@ package imagetest
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 // the start of its SIGTERM drain.
 const (
 	logStarting = "runner starting"
+	logWaits    = "this server waits for its owner: add it on a computer with npx lunafold add"
 	logReady    = "runner ready"
 	logIdleExit = "idle exit acknowledged"
 	logStopping = "runner stopping"
@@ -69,7 +71,11 @@ kill $d`)
 	if want := "/work/" + r.DavName; rep.Cwd != want || rep.Home != "/home/luna" {
 		t.Errorf("agent cwd %q home %q, want %q and /home/luna (rewrite mode)", rep.Cwd, rep.Home, want)
 	}
-	if !strings.HasPrefix(rep.Path, "/opt/lunafold/venv/bin:") || !strings.HasSuffix(rep.Path, ":/data/npm-global/bin") {
+	path := "/opt/lunafold/venv/bin:"
+	if !allAwake {
+		path = "/home/luna/.local/bin:" + path // what a command installed for its user is there for the next one (contracts/launch.md)
+	}
+	if !strings.HasPrefix(rep.Path, path) || !strings.HasSuffix(rep.Path, ":/data/npm-global/bin") {
 		t.Errorf("agent PATH %q", rep.Path)
 	}
 	for _, n := range rep.EnvNames {
@@ -181,6 +187,12 @@ func TestMaterializedFilesBelongToLuna(t *testing.T) {
 	waitLog(t, first, logReady, 90*time.Second)
 	firstSession := writes(t, r, "materialized/first.md", "written on the first machine")
 	mustDocker(t, "stop", "-t", "30", first)
+	var oldest struct {
+		DeviceID string `json:"deviceId"`
+	}
+	if err := r.Call("machine", nil, &oldest); err != nil {
+		t.Fatal(err)
+	}
 
 	second := startRunner(t, runOpts{router: true})
 	waitLog(t, second, logReady, 90*time.Second)
@@ -199,6 +211,11 @@ func TestMaterializedFilesBelongToLuna(t *testing.T) {
 		_, err := docker("exec", second, "test", "-f", last)
 		return err == nil, nil
 	})
+	if sessionsOn { // those run on the oldest server of a hub alone (modes.md §2)
+		if err := r.Call("removeDevice", map[string]any{"deviceId": oldest.DeviceID}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writes(t, r, "materialized/second.md", "written on the second machine")
 	got := strings.TrimSpace(mustDocker(t, append([]string{"exec", second, "stat", "-c", "%n %U"}, paths...)...))
 	want := strings.Join(paths, " luna\n") + " luna"
@@ -527,7 +544,8 @@ func TestTreesFallBackWithoutMountRights(t *testing.T) {
 	writes(t, r, "fallback/notes.md", "written on the root filesystem")
 }
 
-// The runner refuses to start without the settings it needs or with invalid ones (machine.md §1.4).
+// The runner refuses to start without the settings it needs or with invalid ones (machine.md §1.4). One that only has no token
+// and no code waits for its owner instead (TestAServerWaitsForItsOwner).
 func TestRunnerNeedsItsEnvironment(t *testing.T) {
 	for _, c := range []struct {
 		what string
@@ -536,7 +554,6 @@ func TestRunnerNeedsItsEnvironment(t *testing.T) {
 		{"no router URL", map[string]string{"LUNAFOLD_ROUTER_URL": ""}},
 		{"no provider", map[string]string{"LUNAFOLD_PROVIDER": ""}},
 		{"no idle exit", map[string]string{"LUNAFOLD_IDLE_EXIT": ""}},
-		{"no device token or enrollment code", map[string]string{"LUNAFOLD_MACHINE_TOKEN": ""}},
 		{"a machine token that is no device token", map[string]string{"LUNAFOLD_MACHINE_TOKEN": "not-a-device-token"}},
 		{"a plain http router", map[string]string{"LUNAFOLD_ROUTER_URL": "http://router.invalid"}},
 	} {
@@ -545,5 +562,47 @@ func TestRunnerNeedsItsEnvironment(t *testing.T) {
 			logs, _ := docker("logs", name)
 			t.Errorf("%s: exit %d, want 1\n%s", c.what, code, logs)
 		}
+	}
+}
+
+// A server that nobody let in yet, as an install leaves it (trust.md §17): it stays up, says once what its owner has to do, is
+// well for Docker, and calls nobody, not even its hub. The add asks it for its keys then. TestAddServer lets such a server in.
+func TestAServerWaitsForItsOwner(t *testing.T) {
+	hub := `node -e 'require("net").createServer(s => { console.log("somebody called"); s.destroy() }).listen(8443, "127.0.0.1", () => console.log("listening"))' & ` +
+		`exec /usr/bin/tini -s -g -- lunafold runner`
+	start := func(token string) string {
+		name := startRunner(t, runOpts{script: hub, env: map[string]string{"LUNAFOLD_ROUTER_URL": "https://127.0.0.1:8443", "LUNAFOLD_MACHINE_TOKEN": token}})
+		poll(t, "the stand-in for the hub", 30*time.Second, func() (bool, error) {
+			return strings.Contains(mustDocker(t, "logs", name), "listening\n"), nil
+		})
+		return name
+	}
+	known := start(fakeMachineToken)
+	poll(t, "a server with a token to call its hub", 60*time.Second, func() (bool, error) {
+		return strings.Contains(mustDocker(t, "logs", known), "somebody called"), nil
+	})
+
+	name := start("")
+	waitLog(t, name, logWaits, 60*time.Second)
+	time.Sleep(15 * time.Second) // longer than runnerHealthIntervalMs
+	logs := mustDocker(t, "logs", name)
+	if strings.Contains(logs, "somebody called") || strings.Count(logs, logWaits) != 1 {
+		t.Errorf("a server that waits called its hub, or said more than once that it waits:\n%s", logs)
+	}
+	if got := inspect(t, name, "{{.State.Running}} {{.RestartCount}}"); got != "true 0" {
+		t.Errorf("the container (running, starts again): %s, want true 0", got)
+	}
+	mustDocker(t, "exec", name, "lunafold", "runner", "health")
+	if who := mustDocker(t, "exec", name, "lunafold", "runner", "who"); !strings.HasPrefix(who, "state=waits\n") {
+		t.Errorf("the server says %q of itself, want state=waits", who)
+	}
+	if keys := mustDocker(t, "exec", name, "lunafold", "runner", "keys"); !regexp.MustCompile(`^\{"v":1,"day":"[^"]+","seal":"[^"]+","hostname":"[^"]+"\}\n$`).MatchString(keys) {
+		t.Errorf("the server's keys, which an add asks for: %q, want both, a name, and no workspace", keys)
+	}
+	if out, err := docker("exec", "-u", "1000:1000", name, "sh", "-c", "ls /data/state"); err == nil {
+		t.Errorf("luna sees the folder with the server's keys: %s", out)
+	}
+	if out, err := docker("exec", name, "test", "-e", "/data/state/device-token"); err == nil {
+		t.Errorf("a server that waits has a token %s", out)
 	}
 }

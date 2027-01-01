@@ -9,7 +9,6 @@ import { harnessEnv } from "../src/paths.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { continueOnMachine } from "../src/scenario.ts";
 import { MACHINE_NAME } from "../src/stack.ts";
-import { SERVER_BIN_ENV, SERVER_DATA_ENV } from "../src/stubs.ts";
 import { scenarioGate } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { machineOnline, world } from "./lib/files-world.ts";
@@ -122,19 +121,16 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     expect(last, "the server's last write, before the laptop was granted the session").toBeLessThan(await grantedAt(sid));
   });
 
-  it("S1e: a copy of the server starts while the first one runs a reply: the first keeps it, the copy joins as a server of its own", async () => {
+  it("S1e: a copy of the server starts while the first one runs a reply: the first keeps it, the copy stops until the owner adds it", async () => {
     const { s, laptop, runner, machineId, machineRoot } = parts();
-    // The first server has a project's .env after the owner's yes, and a value of its own in it (values.md §5, §6.2).
+    // The first server has a project's .env after the owner's yes, and a value of its own in it (values.md §12.5, §6.2).
     await openLaptop();
     await machineOnline(world(s));
     const project = join(laptop.spacePath, "s1e-env");
     mkdirSync(project);
     for (const [name, text] of [["README.md", "s1e-env\n"], [".env", "API_KEY=chaos-canary\n"]] as const) writeFileSync(join(project, name), text, { mode: 0o600 });
-    const lunafold = gate.binaries!.lunafold;
-    for (const args of [["trust", "--ssh", "owner@box"], ["send"]]) {
-      await promisify(execFile)(lunafold, ["values", ...args], { cwd: project, env: { ...laptop.env(), [SERVER_BIN_ENV]: lunafold, [SERVER_DATA_ENV]: runner.data }, timeout: 60_000 });
-    }
-    await s.phone.allowValues({ spaceId: s.space.spaceId, root: "s1e-env" }, machineId);
+    await promisify(execFile)(gate.binaries!.lunafold, ["values", "send"], { cwd: project, env: laptop.env(), timeout: 60_000 });
+    await laptop.yesTo(/Everything that runs on \S+ can read them\./, "values", "allow", MACHINE_NAME, "s1e-env");
     const envFile = join(machineRoot, "s1e-env", ".env");
     await waitFor("the values on the first server", () => (existsSync(envFile) ? true : undefined), { timeoutMs: 60_000 });
     writeFileSync(envFile, "API_KEY=chaos-canary\nOWN=1\n");
@@ -163,20 +159,17 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     const agents = () => agentsOf(copy).filter((p) => p.command.includes("acp-agent")).length;
     let mostAgents = 0;
     try {
-      await waitFor("the copy joins", async (seen) => {
+      // A server's own list says who it is, and only a computer of the owner makes a new one (trust.md §3.5, machine.md §1.4).
+      await waitFor("the copy stops", () => {
         mostAgents = Math.max(mostAgents, agents());
-        const ds = await s.phone.devices();
-        seen.value = ds.map((d) => `${d.name}:${d.presence}`);
-        return ds.find((d) => d.name === `${MACHINE_NAME} 2` && d.presence === "online");
+        return copy.exit ?? undefined;
       }, { timeoutMs: 90_000, intervalMs: 250 });
       const end = await waitSession(s.phone, sid, "the first server's reply ends", (x) => x.state === "idle" && x.queueLength === 0, 90_000);
       mostAgents = Math.max(mostAgents, agents());
       expect([end.lastHolderDeviceId, end.epoch, beats(join(machineRoot, "s1e")).length, mostAgents]).toEqual([machineId, epoch, 45, 0]);
-      expect(readFileSync(logFile, "utf8")).toContain("joins as a server of its own");
-      // What the owner allowed was for the first server: the copy has a key of its own, and only what was made there.
-      const keys = (await s.phone.devices()).filter((d) => d.kind === "machine").map((d) => d.sealKey);
-      expect([keys.length, new Set(keys).size, keys.includes(undefined)]).toEqual([2, 2, false]);
-      expect([readFileSync(join(data, relative(runner.data, envFile)), "utf8"), readFileSync(envFile, "utf8")]).toEqual(["OWN=1\n", "API_KEY=chaos-canary\nOWN=1\n"]);
+      expect(readFileSync(logFile, "utf8")).toContain("Add this one anew on a computer with npx lunafold add");
+      expect((await s.phone.devices()).filter((d) => d.kind === "machine").map((d) => [d.deviceId, d.presence])).toEqual([[machineId, "online"]]);
+      expect([join(data, relative(runner.data, envFile)), envFile].map((p) => readFileSync(p, "utf8")), "no value was taken away").toEqual(Array(2).fill("API_KEY=chaos-canary\nOWN=1\n"));
     } finally {
       await copy.stop({ graceMs: 20_000 });
     }
@@ -218,8 +211,8 @@ describe.skipIf(gate.binaries === null)("chaos: one machine at a time", () => {
     await s.phone.prompt(sid, beating("s1f", 90));
     await works(join(laptop.spacePath, "s1f"));
     laptopProxy.partition();
-    await s.phone.stepUp();
-    await s.phone.web("DELETE", `/v1/devices/${laptopId}`);
+    await s.device("Mac-mini"); // the last computer of a list stays on it
+    await s.list!.remove(laptopId);
     expect((await s.phone.runOn(sid, machineId, "now")).status).toBe(202);
     await waitSession(s.phone, sid, "the server went on and ended", (x) => x.state === "idle" && x.lastHolderDeviceId === machineId, 180_000);
     expect(beats(join(laptop.spacePath, "s1f")).at(-1), "the removed laptop's last write, before the server was granted the session").toBeLessThan(await grantedAt(sid));
