@@ -93,3 +93,33 @@ test("a discarded share is gone", async ({ page, mock }) => {
   await page.goto(url);
   await expect(page.getByText("This share has expired. Share the files again.")).toBeVisible();
 });
+
+// A phone keeps the old manifest of an installed app for a while, so files can still come while this sleeps (contracts/launch.md).
+test("a share to an app from before is told that nothing is taken, and its files stay until that is closed", async ({ page, mock }) => {
+  const held = () =>
+    page.evaluate(
+      () =>
+        new Promise<number>((resolve, reject) => {
+          const open = indexedDB.open("lunafold");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const all = open.result.transaction("shares").objectStore("shares").count();
+            all.onsuccess = () => {
+              open.result.close();
+              resolve(all.result);
+            };
+          };
+        }),
+    );
+  await mock.status({ awake: null });
+  await openSignedIn(page, mock);
+  await share(page, [{ name: "shared note.txt", text: "from the share sheet\n" }]);
+  await expect(page.getByText("They are still in the app that they came from.")).toBeVisible();
+  expect(await held()).toBe(1);
+  await page.reload();
+  await expect(page.getByText("They are still in the app that they came from.")).toBeVisible();
+  expect(await held()).toBe(1);
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
+  expect(await held()).toBe(0);
+});
