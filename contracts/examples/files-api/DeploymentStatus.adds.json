@@ -4,6 +4,10 @@
   "protocol": 1,
   "serverTime": 1797431465000,
   "mode": "laptop",
+  "folder": {
+    "projects": 31,
+    "bytes": 2100000000
+  },
   "settings": {
     "mode": "laptop",
     "pathMode": "mirror",

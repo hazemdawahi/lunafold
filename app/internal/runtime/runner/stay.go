@@ -16,6 +16,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/joining"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/stay"
 )
 
@@ -58,8 +59,10 @@ func Stay(ctx context.Context, o StayOptions) (status int, err error) {
 			return stopJobs(ctx, o.Executable, jobs, luna, contract.JobStopperMachine)
 		},
 		Keeper:  isKeeper,
+		Told:    func() string { return joining.Told(filepath.Join(o.Env.Data, "state")) },
 		Refused: StatusGone, Delays: delays, Calm: contract.RunnerCalmMs * time.Millisecond, Leave: contract.RunnerLeaveMs * time.Millisecond,
-		StopLimit: contract.JobsStopMaxMs * time.Millisecond, AskLimit: contract.RunnerAskMs * time.Millisecond, Log: log})
+		StopLimit: contract.JobsStopMaxMs * time.Millisecond, AskLimit: contract.RunnerAskMs * time.Millisecond,
+		Look: contract.RunnerToldMs * time.Millisecond, Log: log})
 }
 
 // jobsDir is the folder of a server's jobs (jobs.md §2.1), the local runner's too.
