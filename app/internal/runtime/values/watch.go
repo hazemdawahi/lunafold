@@ -3,13 +3,16 @@ package values
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -49,12 +53,23 @@ type Watch struct {
 	// folders are those where a new environment file or a new repository is seen: the ones that hold an environment file,
 	// the projects' own and those around them.
 	folders map[string]*folder
-	pins    stamp
+	// reports are what the last look found, and searched is when the projects were searched last (differs). index are the indexes of git in
+	// the projects where git tracks such a file.
+	reports  []Report
+	searched time.Time
+	index    map[contract.ValuesProject]*watched
 	// take: the router may have something for this computer. apart: the last hello said that nothing may come.
 	take  bool
-	apart atomic.Bool
-	// said is what a log line told of already: machines, and files by their place.
-	said map[any]bool
+	apart atomic.Pointer[contract.ValuesApart]
+	// stays are the lines about the files that the last look left here (Lines), and around where it looked (Waits). Moved runs on Run's
+	// goroutine when other files wait than at the tick before, which waited has; set it before Run.
+	stays  atomic.Pointer[[]string]
+	around atomic.Pointer[looked]
+	texts  texts
+	Moved  func()
+	waited []contract.ValuesFileRef
+	// said are the files, by their place, that a log line told of already.
+	said map[contract.ValuesFileRef]bool
 	// failed looks came one after the other; the next one waits for rest more ticks.
 	failed, rest int
 }
@@ -62,13 +77,17 @@ type Watch struct {
 // NewWatch is a Watch for c, whose fields may still be set until Run.
 func NewWatch(c *Computer, spaces func() []contract.LocalSpace, clock contract.Clock, log *slog.Logger) *Watch {
 	w := &Watch{Computer: c, Spaces: spaces, Clock: clock, Logger: log, looks: make(chan struct{}, 1), wake: make(chan struct{}, 1), do: make(chan func(context.Context)),
-		wait: lookInterval, said: map[any]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
+		wait: lookInterval, said: map[contract.ValuesFileRef]bool{}, files: map[string]*watched{}, roots: map[string]*watched{}, folders: map[string]*folder{}}
 	c.ready = w.ready
 	c.readHere()
+	c.notUsed()
 	return w
 }
 
-const lookInterval = time.Duration(contract.ValuesLookIntervalMs) * time.Millisecond
+const (
+	lookInterval   = time.Duration(contract.ValuesLookIntervalMs) * time.Millisecond
+	searchInterval = time.Duration(contract.ValuesSearchIntervalMs) * time.Millisecond
+)
 
 // Changed asks for a look at everything: after a welcome and after values.changed. Many calls make one look.
 func (w *Watch) Changed() {
@@ -84,10 +103,10 @@ func (w *Watch) Flush(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(contract.ValuesReadyWaitMs)*time.Millisecond)
 	defer cancel()
 	_ = w.now(ctx, func(ctx context.Context) {
+		defer func() { w.wait = lookInterval }()
 		if w.wait = 0; w.changed() || w.rest > 0 {
 			w.look(ctx)
 		}
-		w.wait = lookInterval
 	})
 }
 
@@ -95,7 +114,7 @@ func (w *Watch) Flush(ctx context.Context) {
 // as they were. A value that comes this way is known before a session can read it (values.md §6.7).
 func (w *Watch) Bring(ctx context.Context) ([]Came, error) {
 	var came []Came
-	var failed error
+	failed := errFault // until the look is over
 	if err := w.now(ctx, func(ctx context.Context) {
 		w.changed() // the owner's word is a file too
 		w.take = true
@@ -110,7 +129,7 @@ func (w *Watch) Bring(ctx context.Context) ([]Came, error) {
 func (w *Watch) now(ctx context.Context, f func(ctx context.Context)) error {
 	done := make(chan struct{})
 	select {
-	case w.do <- func(ctx context.Context) { f(ctx); close(done) }:
+	case w.do <- func(ctx context.Context) { defer close(done); f(ctx) }:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -128,36 +147,155 @@ func (w *Watch) Apart(ctx context.Context) (why contract.ValuesApart) {
 	if w.System != nil && !w.Computer.Wanted() {
 		why = w.System(ctx)
 	}
-	w.apart.Store(why != "")
+	w.apart.Store(&why)
 	return why
+}
+
+func (w *Watch) isApart() contract.ValuesApart {
+	if why := w.apart.Load(); why != nil {
+		return *why
+	}
+	return ""
+}
+
+// OnThis is a view of the router with what this computer knows of itself: whether values may come here (values.md §12.4).
+func (w *Watch) OnThis(view contract.ValuesView) contract.ValuesView {
+	view.Computers = slices.Clone(view.Computers)
+	for i := range view.Computers {
+		if view.Computers[i].DeviceID == w.Computer.DeviceID {
+			view.Computers[i].Apart = w.isApart()
+		}
+	}
+	return view
+}
+
+// Lines are what `lunafold status` says about values that did not come (values.md §12.2, §12.4).
+func (w *Watch) Lines() (lines []string) {
+	if line := w.Computer.Unused(); line != "" {
+		lines = append(lines, line)
+	}
+	spaces := w.Spaces()
+	lines = append(lines, w.Computer.heldLines(spaces)...)
+	lines = append(lines, w.Computer.besideLines(spaces)...)
+	for _, line := range []string{w.Computer.keptLine(spaces), w.Computer.laterLine(spaces)} {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if wait := w.Waits(); len(wait) > 0 {
+		lines = append(lines, "The values of "+shown(wait[0])+more(len(wait))+" wait to go up.")
+	}
+	if stays := w.stays.Load(); stays != nil {
+		lines = append(lines, *stays...)
+	}
+	const bring = " so no .env values come here. To bring them all the same: lunafold values bring"
+	switch w.isApart() {
+	case contract.ValuesManaged:
+		lines = append(lines, "This computer is managed by a company,"+bring)
+	case contract.ValuesShared:
+		lines = append(lines, "Another person has admin rights on this computer,"+bring)
+	default:
+		if me, ok := onList(w.Computer.Book, w.Computer.DeviceID); ok && !me.Values.All {
+			lines = append(lines, "Your list of machines gives this computer no .env values. To bring them: lunafold values bring")
+		}
+	}
+	return lines
+}
+
+// stayWords say why the values of an environment file stay on this computer, and what helps (values.md §4.1).
+var stayWords = map[string]string{
+	envfile.WhyTracked:    "since Git tracks the file. Take it out of Git with `git rm --cached`, then they go encrypted.",
+	envfile.WhyTooLarge:   fmt.Sprintf("since the file is larger than %d KiB. Make it smaller, then they go.", contract.ValueFileMaxBytes>>10),
+	envfile.WhyNotText:    "since the file is no plain text. Save it as text in UTF-8, then they go.",
+	envfile.WhyLink:       "since the file is a link. Put the file itself there, then they go.",
+	envfile.WhyUnreadable: "since Lunafold cannot read the file. Give your user the right to read it, or close the program that has it open, then they go.",
+	envfile.WhyTooMany:    fmt.Sprintf("since a project can have %d such files. Put the values into fewer files, then they go.", contract.ValueFilesPerProjectMax),
+}
+
+// stayLines name the files whose values go to no other machine: the first flushPendingMax, and how many more there are.
+func stayLines(reports []Report) (lines []string) {
+	more := 0
+	for _, r := range reports {
+		for _, l := range r.Left {
+			switch why := stayWords[l.Why]; {
+			case why == "": // it is another project's, says nothing, or is being written
+			case len(lines) == contract.FlushPendingMax:
+				more++
+			default:
+				lines = append(lines, "The values of "+shown(contract.ValuesFileRef{ValuesProject: r.Project, Name: l.Name})+" stay on this computer, "+why)
+			}
+		}
+	}
+	if more > 0 {
+		lines = append(lines, "The values of "+statustext.Count(int64(more), "more file", "more files")+" stay here too. More: lunafold values send")
+	}
+	return lines
 }
 
 // Run looks until ctx ends. One look runs at a time, and what changes meanwhile goes out with the next one.
 func (w *Watch) Run(ctx context.Context) {
 	t := w.Clock.NewTicker(lookInterval)
 	defer t.Stop()
-	w.pins = stampOf(filepath.Join(w.Computer.Dir, pinsFile))
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.wake:
 			w.failed, w.rest, w.take = 0, 0, true
-			w.look(ctx)
+			w.guard(func() { w.look(ctx) })
 		case f := <-w.do:
-			f(ctx)
+			w.guard(func() { f(ctx) })
 		case <-t.C():
-			w.tick(ctx)
+			w.guard(func() { w.tick(ctx) })
 		}
 	}
 }
+
+// errFault is a panic of a look.
+var errFault = errors.New("a fault in Lunafold ended the look at the environment files")
+
+// guard runs one step of Run. A fault in it, as over a file of a form that nobody thought of, ends this step and nothing else of the daemon.
+// `lunafold status` says so until a look comes to its end, and the next one begins after a pause as after any that failed.
+func (w *Watch) guard(step func()) {
+	defer func() {
+		if recover() == nil {
+			return
+		}
+		w.failed++
+		w.rest = 1 << min(w.failed-1, 30)
+		w.files, w.roots, w.folders, w.reports = map[string]*watched{}, map[string]*watched{}, map[string]*folder{}, nil // the next look makes them anew
+		w.stays.Store(&[]string{faultLine})
+		// Without the fault's own words: they can have a text in them.
+		w.Logger.Error("a look at the environment files broke off; trying again later", "where", faultAt())
+	}()
+	step()
+}
+
+// faultAt are the functions that the fault came through.
+func faultAt() string {
+	var at []string
+	pc := make([]uintptr, 24)
+	for frames := runtime.CallersFrames(pc[:runtime.Callers(3, pc)]); ; {
+		f, more := frames.Next()
+		if at = append(at, fmt.Sprintf("%s:%d", path.Base(f.Function), f.Line)); !more {
+			return strings.Join(at, " < ")
+		}
+	}
+}
+
+const faultLine = "Lunafold could not look at the environment files because of a fault of its own, so new values can be missing on your other machines. It tries again by itself."
 
 // tick is the look at the disk, and one at everything when that found a reason, or an earlier one failed or is due again.
 func (w *Watch) tick(ctx context.Context) {
 	due := w.rest == 1 || w.rest == 0 && w.Computer.due != 0 && w.Clock.Now().UnixMilli() >= w.Computer.due
 	w.rest = max(0, w.rest-1)
-	if w.changed() || due {
+	if w.changed() || due || w.differs(ctx) {
 		w.look(ctx)
+	}
+	if now := w.Waits(); !slices.Equal(now, w.waited) {
+		if w.waited = now; w.Moved != nil {
+			w.Moved()
+		}
 	}
 }
 
@@ -187,7 +325,7 @@ func (w *Watch) look(ctx context.Context) (came []Came, failed error) {
 	case again:
 		w.rest = 1 << min(w.failed-1, 30)
 		w.Logger.Info("values of other computers did not all come; trying again later", "err", err)
-	case errors.Is(err, ErrOldHub), contract.IsCode(err, contract.CodeNotFound):
+	case errors.Is(err, ErrOldHub), errors.Is(err, ErrNoList), contract.IsCode(err, contract.CodeNotFound): // a new list calls Changed
 		w.Logger.Debug("environment files were not sent", "err", err)
 	case passing(err):
 		w.rest = 1 << min(w.failed-1, 30)
@@ -204,8 +342,11 @@ func (w *Watch) bring(ctx context.Context, projects []contract.Project) ([]Came,
 	if !w.take {
 		return nil, nil
 	}
-	came, err := w.Computer.take(ctx, projects, w.Spaces(), w.apart.Load())
+	came, err := w.Computer.take(ctx, projects, w.Spaces(), w.isApart() != "")
 	w.take = err != nil && (w.Computer.again || passing(err))
+	w.Computer.notUsed().tell(func(ref contract.ValuesFileRef) {
+		w.Logger.Warn("the hub gave values for an environment file that no computer of the list signed like that; they are not used", "spaceId", ref.SpaceID, "path", path.Join(ref.Root, ref.Name))
+	})
 	for _, f := range came {
 		w.Logger.Info("an environment file came from another computer", "spaceId", f.SpaceID, "path", path.Join(f.Root, f.Name), "left", f.Why)
 	}
@@ -213,56 +354,59 @@ func (w *Watch) bring(ctx context.Context, projects []contract.Project) ([]Came,
 }
 
 func (w *Watch) send(ctx context.Context, projects []contract.Project) error {
-	start, spaces := w.Clock.Now(), w.Spaces()
-	w.pins = stampOf(filepath.Join(w.Computer.Dir, pinsFile))
+	spaces := w.Spaces()
+	had := map[string]*folder{} // the folders as they are right before the look: follow goes on from there
 	// A repository that was just cloned is a project before the router lists it, and its folder is looked at already.
 	near := around(projects, spaces)
 	for dir, space := range near {
-		_, repos, _ := entries(dir)
-		for name := range repos {
+		had[dir] = folderNow(dir)
+		for name := range had[dir].repos {
 			root, err := filepath.Rel(space.Path, filepath.Join(dir, name))
 			if p := (contract.Project{SpaceID: space.SpaceID, Root: norm.NFC.String(filepath.ToSlash(root)), Kind: contract.ProjectRepository, State: contract.ProjectPresent}); err == nil &&
 				!slices.ContainsFunc(projects, func(o contract.Project) bool { return o.SpaceID == p.SpaceID && o.Root == p.Root }) {
 				projects = append(projects, p)
+				in := filepath.Join(space.Path, p.Root)
+				had[in] = folderNow(in)
 			}
 		}
 	}
-	reports, err := w.Computer.SendAll(ctx, projects, spaces)
-	once := func(about any) bool {
-		said := w.said[about]
-		w.said[about] = true
-		return !said
-	}
-	for _, m := range w.Computer.refused {
-		switch {
-		case !once(m):
-		case m.Key == KeyChanged:
-			w.Logger.Warn("a server has another key than the one this computer read from it, so no environment values are sealed for it: "+
-				"if it was set up again, run `lunafold values trust --ssh [user@]host`", "deviceId", m.DeviceID, "name", m.Name)
-		default:
-			w.Logger.Warn("the hub lists a server again that it called removed, so no environment values are sealed for it: "+
-				"remove it and connect it again", "deviceId", m.DeviceID, "name", m.Name)
+	for dir := range w.folders {
+		if had[dir] == nil {
+			had[dir] = folderNow(dir)
 		}
 	}
+	reports, err := w.Computer.SendAll(ctx, projects, spaces)
 	for _, r := range reports {
 		if r.Err != nil {
 			w.Logger.Info("a project's environment files were not looked at", "spaceId", r.Project.SpaceID, "path", r.Project.Root, "err", r.Err)
 		}
 		for _, l := range r.Left {
-			if ref := (contract.ValuesFileRef{ValuesProject: r.Project, Name: l.Name}); l.Why == WhyInner && once(ref) {
+			if ref := (contract.ValuesFileRef{ValuesProject: r.Project, Name: l.Name}); l.Why == WhyInner && !w.said[ref] {
+				w.said[ref] = true
 				w.Logger.Info("an environment file was sent for a project inside this one before, so it is not sent for this one: "+
 					"if you made one project of the two, run `lunafold values forget` for the inner folder", "spaceId", ref.SpaceID, "path", path.Join(ref.Root, ref.Name))
 			}
 		}
 	}
 	if reports != nil || err == nil {
-		w.follow(start, spaces, near, reports)
+		stays := stayLines(reports)
+		w.stays.Store(&stays)
+		w.follow(spaces, near, had, reports)
 	}
 	if err == nil && slices.ContainsFunc(reports, unread) {
 		return errUnread
 	}
+	if err == nil && slices.ContainsFunc(reports, refused) {
+		return errRefused
+	}
 	return err
 }
+
+// errRefused has the watch look again later: another computer was quicker, its clock is ahead of this one's, or the router does
+// not have the list of machines that this computer has. Each of these passes.
+var errRefused = errors.New("the hub did not take a copy just now")
+
+func refused(r Report) bool { return slices.ContainsFunc(r.Files, FileReport.refused) }
 
 // errUnread has the watch look again later: another program can keep a file to itself for a while (DECISIONS.md D-424), and
 // nothing on the disk says when it lets go.
@@ -414,63 +558,131 @@ func (c *Computer) list(dir string) listing {
 	return l
 }
 
-// follow says what the next looks at the disk are about, after one at everything that began at start.
-func (w *Watch) follow(start time.Time, spaces []contract.LocalSpace, near map[string]contract.LocalSpace, reports []Report) {
-	files, roots, folders := map[string]*watched{}, map[string]*watched{}, map[string]*folder{}
+// follow says what the next looks at the disk are about, after one at everything. had are the folders that were known before that one,
+// as they were then: what came into one since, or is another file by now, is a reason for the next look, whatever time it has itself
+// (D-1765, D-1767). A file that was moved here keeps its old one.
+func (w *Watch) follow(spaces []contract.LocalSpace, near map[string]contract.LocalSpace, had map[string]*folder, reports []Report) {
+	files, roots, folders, at := map[string]*watched{}, map[string]*watched{}, map[string]*folder{}, looked{map[string]bool{}, map[string]bool{}}
 	now := w.Clock.Now()
-	add := func(p string, fresh bool) *watched {
-		f := &watched{}
-		if f.look(p, now); !fresh {
-			f.taken = f.at
-		}
+	add := func(p string) *watched {
+		f := &watched{taken: had[filepath.Dir(p)].stampOf(filepath.Base(p))}
+		f.look(p, now)
 		return f
 	}
+	index, unread := map[contract.ValuesProject]*watched{}, map[string]bool{} // unread: nobody knows what stays there
 	for dir := range near {
 		folders[dir] = &folder{around: true}
 	}
 	for _, r := range reports {
 		i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == r.Project.SpaceID })
 		root := filepath.Join(spaces[i].Path, r.Project.Root)
-		roots[root] = add(root, false)
+		f := &watched{}
+		f.look(root, now)
+		f.taken, roots[root], unread[root] = f.at, f, r.Err != nil
 		if folders[root] == nil {
 			folders[root] = &folder{around: true}
 		}
+		at.dirs[root] = true
 		in := func(name string) string { // which can be in a folder further down
-			p := filepath.Join(root, name)
-			if dir := filepath.Dir(p); folders[dir] == nil {
+			p := onDisk(spaces[i], contract.ValuesFileRef{ValuesProject: r.Project, Name: name})
+			dir := filepath.Dir(p)
+			if at.dirs[dir] = true; folders[dir] == nil {
 				folders[dir] = &folder{}
 			}
 			return p
 		}
 		for _, l := range r.Left {
 			p := in(l.Name)
-			files[p] = add(p, false)
+			files[p] = add(p)
+			if l.Why == envfile.WhyTracked {
+				index[r.Project] = &watched{}
+			}
+			at.left[p] = at.left[p] || l.Why != WhyWriting && l.Why != WhyEmpty && l.Why != WhyInner // the last goes with the other project
 		}
 		for _, name := range r.Names { // which ready saw
 			p := in(name)
-			files[p] = w.files[p]
-		}
-	}
-	for dir, d := range folders {
-		d.at = stampOf(dir)
-		d.young = d.at.young()
-		env, repos, _ := entries(dir)
-		d.repos = repos
-		for _, name := range env {
-			p := filepath.Join(dir, name)
-			if files[p] == nil { // left out by a rule file, or it came when the look had gone by
-				files[p] = add(p, true)
-				if files[p].since.Before(start) {
-					files[p].taken = files[p].at
-				}
+			if files[p] = w.files[p]; files[p] == nil { // but for one without a value
+				files[p] = add(p)
 			}
 		}
 	}
-	w.files, w.roots, w.folders = files, roots, folders
+	for dir, d := range folders {
+		was := had[dir]
+		if was == nil {
+			was = folderNow(dir)
+		}
+		d.at, d.young, d.repos, d.rules = was.at, was.young, was.repos, was.rules
+		for name := range was.env {
+			p := filepath.Join(dir, name)
+			if files[p] != nil {
+				continue
+			}
+			// It lay there before the look, which did not name it: a rule file leaves it out, or it is in no project. In a folder that only
+			// this look found nobody can tell. The next one does, and until then no line says that the file waits.
+			files[p], at.left[p] = add(p), !unread[dir]
+		}
+	}
+	w.files, w.roots, w.folders, w.index, w.reports, w.searched = files, roots, folders, index, reports, now
+	w.around.Store(&at)
+	w.texts.Lock()
+	w.texts.of = nil // the look read every file anew, also one that a program gave another text and its old time
+	w.texts.Unlock()
+}
+
+// differs searches the projects every valuesSearchIntervalMs, and says whether that finds other environment files than the last look, or
+// leaves one out for another reason (values.md §4.5). No time on the disk that changed asks for tells of the first file in a folder further
+// down, of a rule that was edited there, or that git let go of a file. Where git tracks one, its index has a time that does.
+func (w *Watch) differs(ctx context.Context) bool {
+	now, spaces := w.Clock.Now(), w.Spaces()
+	all := now.Sub(w.searched) >= searchInterval
+	if all {
+		w.searched = now
+	}
+	for _, r := range w.reports {
+		f := w.index[r.Project]
+		if !all && f == nil {
+			continue
+		}
+		i := slices.IndexFunc(spaces, func(s contract.LocalSpace) bool { return s.SpaceID == r.Project.SpaceID })
+		if i < 0 {
+			continue
+		}
+		if f != nil {
+			f.look(filepath.Join(spaces[i].Path, r.Project.Root, ".git", "index"), now)
+		}
+		if !all && !f.fresh(now, lookInterval) {
+			continue
+		}
+		p, err := w.Computer.find(ctx, spaces[i], r.Project.Root, true)
+		if (err != nil) != (r.Err != nil) || !maps.Equal(p.holds(), r.holds()) {
+			return true
+		}
+		if f != nil {
+			f.taken = f.at
+		}
+	}
+	return false
+}
+
+// holds are the files of a project, each with why it is left out, and the repositories inside it.
+func (r Report) holds() map[string]string {
+	all := map[string]string{}
+	for _, root := range r.inner {
+		all["/"+root] = ""
+	}
+	for _, name := range r.Names {
+		all[name] = ""
+	}
+	for _, l := range r.Left {
+		if l.Why != WhyWriting && l.Why != WhyInner { // which only a whole look says
+			all[l.Name] = l.Why
+		}
+	}
+	return all
 }
 
 // changed looks at the disk, and says whether there is something to send: a file that changed or went and stands still since,
-// a repository that is new here, a project whose folder went, or a key that was read over SSH.
+// a repository that is new here, or a project whose folder went.
 func (w *Watch) changed() (reason bool) {
 	now := w.Clock.Now()
 	for dir, d := range w.folders {
@@ -489,6 +701,9 @@ func (w *Watch) changed() (reason bool) {
 			reason = reason || d.around && !d.repos[name]
 		}
 		d.repos = repos
+		if rules := rulesNow(dir); rules != d.rules && !d.young { // other files may go by now. Git takes one away for a moment when it writes it
+			d.rules, w.searched = rules, time.Time{}
+		}
 	}
 	for p, f := range w.files {
 		if f.look(p, now) { // from now on, also while it is being written
@@ -510,12 +725,9 @@ func (w *Watch) changed() (reason bool) {
 	if w.Computer.arrived() {
 		w.take, reason = true, true
 	}
-	if w.apart.Load() && w.Reconnect != nil && w.Computer.Wanted() { // `lunafold values bring` ran
-		w.apart.Store(false)
+	if w.isApart() != "" && w.Reconnect != nil && w.Computer.Wanted() { // `lunafold values bring` ran
+		w.apart.Store(nil)
 		w.Reconnect()
-	}
-	if at := stampOf(filepath.Join(w.Computer.Dir, pinsFile)); at != w.pins {
-		w.pins, reason = at, true
 	}
 	return reason
 }
@@ -604,6 +816,38 @@ type folder struct {
 	young  bool // it changed right before the look: something newer can have the same time (16 ms on Windows)
 	around bool // a new repository in it is a project
 	repos  map[string]bool
+	env    map[string]stamp // its environment files at that time
+	rules  [2]stamp         // rulesNow
+}
+
+// rulesNow is how the rule files of a folder are.
+func rulesNow(dir string) [2]stamp {
+	return [2]stamp{stampOf(filepath.Join(dir, ".gitignore")), stampOf(filepath.Join(dir, ".lunafoldignore"))}
+}
+
+// stampOf is how the environment file of this name was, in whatever form of Unicode the disk has it; zero: there was none, or nobody listed
+// the folder.
+func (f *folder) stampOf(name string) stamp {
+	if f != nil {
+		for is, at := range f.env {
+			if norm.NFC.String(is) == norm.NFC.String(name) {
+				return at
+			}
+		}
+	}
+	return stamp{}
+}
+
+// folderNow reads the folder's time first: what comes while its names are read makes another one.
+func folderNow(dir string) *folder {
+	f := &folder{at: stampOf(dir), env: map[string]stamp{}, rules: rulesNow(dir)}
+	f.young = f.at.young()
+	env, repos, _ := entries(dir)
+	f.repos = repos
+	for _, name := range env {
+		f.env[name] = stampOf(filepath.Join(dir, name))
+	}
+	return f
 }
 
 // builtIn are the folders that never sync, such as node_modules.

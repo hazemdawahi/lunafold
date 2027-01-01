@@ -68,7 +68,7 @@ func TestALinkCountsOnlyForWhatStaysOut(t *testing.T) {
 			}
 			d.ticks(t, 4) // it stands still
 			d.welcome(t)
-			d.asked(t, "what goes to a server", "projects", "values", "devices", "put shop/.env")
+			d.asked(t, "what goes to a server", "projects", "values", "put shop/.env")
 
 			if len(opened) > 0 {
 				t.Error("the pipe was opened")

@@ -36,11 +36,18 @@ type cluster struct {
 	// hostile maps stored paths to the spelling every device reads in index pages and change
 	// records: a broken or hostile router sending paths the fake refuses to store.
 	hostile map[string]string
-	hub     *fullHub // a router whose room and day end (firstcopy_room_sync_test.go); nil: one without an end
+	hub     *fullHub  // a router whose room and day end (firstcopy_room_sync_test.go); nil: one without an end
+	shut    []string  // the folders that the hub closed (keep_server_sync_test.go)
+	signs   *machines // the keys and the list of the devices (signed_world_test.go); nil: a test without a Book
 }
 
 func newCluster(t testing.TB) *cluster {
-	return &cluster{t: t, base: fakes.NewStorage("dev_seed", "Seed", nil), kinds: map[string]contract.DeviceKind{}}
+	c := &cluster{t: t, base: fakes.NewStorage("dev_seed", "Seed", nil), kinds: map[string]contract.DeviceKind{}}
+	if hasBook(t) {
+		c.signs = newMachines(t, sharedWorld(), false)
+		c.base.SetSigned(c.signs.hub(c.isServer))
+	}
+	return c
 }
 
 // served is the path a device reads for stored path p.
@@ -121,11 +128,13 @@ func (c *cluster) fileChange(p, content string, base *contract.Base) contract.Ch
 func (c *cluster) commitAs(id, name string, changes ...contract.Change) contract.CommitResult {
 	c.t.Helper()
 	auto := true
+	changes, front := c.signedAs(id, name, changes)
 	res, err := c.base.As(id, name).Commit(context.Background(), testNS, contract.CommitRequest{
 		IdempotencyKey: contract.NewULID(time.Now()), Changes: changes, Options: &contract.CommitOptions{AutoParents: &auto}})
 	if err != nil {
 		c.t.Fatalf("commit as %s: %v", name, err)
 	}
+	res.Results = res.Results[front:]
 	return res
 }
 
@@ -156,16 +165,30 @@ type testStorage struct {
 	whole bool
 	// indexes, missingCalls and olderReads count the index page requests, the missing checks and the reads of an older entry.
 	indexes, missingCalls, olderReads int
+	// pages is how many entries a page of the index has, 0 for as many as the device asks for.
+	pages int
 	// prefixes are the folders of which the index or the deleted paths were asked. forgets: the history has no delete any more.
 	prefixes []string
 	forgets  bool
+	lies     *lies // a hub that somebody took over (signed_hostile_test.go); nil: an honest one
 }
 
 func (s *testStorage) EntryAt(ctx context.Context, ns, p string, atSeq int64) (contract.Entry, error) {
 	s.mu.Lock()
 	s.olderReads++
 	s.mu.Unlock()
-	return s.Storage.EntryAt(ctx, ns, p, atSeq)
+	if s.c.hidden(s.id, p) {
+		return contract.Entry{}, contract.NewError(contract.CodeNotFound, "no such path")
+	}
+	e, err := s.Storage.EntryAt(ctx, ns, p, atSeq)
+	s.liar().entry(&e)
+	return e, err
+}
+
+func (s *testStorage) liar() *lies {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lies
 }
 
 func (s *testStorage) ask() error {
@@ -275,6 +298,9 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 			return contract.CommitResult{}, err
 		}
 	}
+	if err := s.c.closedTo(req); err != nil {
+		return contract.CommitResult{}, err
+	}
 	s.c.mu.Lock()
 	auth, oldHub := s.c.gitAuth, s.c.oldHub
 	s.c.mu.Unlock()
@@ -285,6 +311,9 @@ func (s *testStorage) Commit(ctx context.Context, ns string, req contract.Commit
 					WithDetails(map[string]any{"path": ch.Path, "authorityDeviceId": auth})
 			}
 		}
+	}
+	if res, err, lied := s.liar().commit(req); lied {
+		return res, err
 	}
 	s.c.hub.asked(ctx, "commit", 0)
 	s.c.landing.RLock()
@@ -319,6 +348,7 @@ func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts 
 		opts.Within = nil
 	}
 	page, err := s.Storage.Changes(ctx, ns, since, opts)
+	s.c.hideIn(s.id, &page)
 	s.mu.Lock()
 	hook := s.onChanges
 	s.mu.Unlock()
@@ -337,6 +367,9 @@ func (s *testStorage) Changes(ctx context.Context, ns string, since int64, opts 
 		}
 		page.Changes[i].Items = items
 	}
+	if err == nil {
+		err = s.liar().changes(&page, since)
+	}
 	return page, err
 }
 
@@ -344,6 +377,9 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	s.mu.Lock()
 	s.indexes++
 	s.prefixes = append(s.prefixes, opts.Prefix)
+	if s.pages > 0 {
+		opts.Limit = s.pages
+	}
 	s.mu.Unlock()
 	if err := s.ask(); err != nil {
 		return contract.IndexPage{}, err
@@ -351,9 +387,12 @@ func (s *testStorage) Index(ctx context.Context, ns string, opts contract.IndexO
 	if s.whole {
 		opts.Within = nil
 	}
-	page, err := s.Storage.Index(ctx, ns, opts)
+	page, err := s.c.indexFor(s.id, func(o contract.IndexOptions) (contract.IndexPage, error) { return s.Storage.Index(ctx, ns, o) }, opts)
 	for i := range page.Entries {
 		page.Entries[i].Path = s.c.served(page.Entries[i].Path)
+	}
+	if err == nil {
+		s.liar().index(&page, opts)
 	}
 	return page, err
 }
@@ -370,6 +409,7 @@ func (s *testStorage) Deleted(ctx context.Context, ns string, opts contract.Dele
 	if forgets {
 		page.Items = nil
 	}
+	page.Items = slices.DeleteFunc(page.Items, func(d contract.DeletedItem) bool { return s.c.hidden(s.id, d.Path) })
 	return page, err
 }
 
@@ -385,7 +425,11 @@ func (s *testStorage) GetBlob(ctx context.Context, sha string, r *contract.ByteR
 			return nil, err
 		}
 	}
-	return s.Storage.GetBlob(ctx, sha, r)
+	body, err := s.Storage.GetBlob(ctx, sha, r)
+	if err == nil {
+		body = s.liar().blob(sha, body)
+	}
+	return body, err
 }
 
 // committedPaths lists the paths of every commit request this device sent (attempts included).
@@ -411,6 +455,7 @@ type deviceConfig struct {
 	watcher   bool
 	debounce  time.Duration
 	rescan    time.Duration
+	goneLook  time.Duration
 	overrides []string
 	settings  contract.Settings
 	files     map[string]string // written into the root before the Syncer starts
@@ -418,18 +463,23 @@ type deviceConfig struct {
 	// caseSensitive: the welcome lists the space with caseInsensitive false (the cluster's store
 	// is set to match with c.base.SetCaseInsensitive).
 	caseSensitive bool
-	owner         *contract.FileOwner  // SyncDeps.Owner
-	leases        contract.LeaseOracle // SyncDeps.Leases
-	clock         contract.Clock       // SyncDeps.Clock (nil: the system clock)
-	batch         bool                 // the storage offers batch-get (fakes.BatchStorage)
-	rules         contract.RuleFiles   // SyncDeps.Rules (allowLists; nil: a version that knows none)
-	windows       bool                 // Options.windows
-	root          string               // the space's folder ("": one of the test's)
-	onStatus      func(ns string)      // SyncDeps.OnStatus
-	data          contract.SyncData    // SyncDeps.Data
-	keeping       bool                 // the device has a list of kept folders
-	asked         func()               // called before each look at that list
-	onlyUsed      bool                 // SyncDeps.OnlyUsed
+	owner         *contract.FileOwner        // SyncDeps.Owner
+	leases        contract.LeaseOracle       // SyncDeps.Leases
+	clock         contract.Clock             // SyncDeps.Clock (nil: the system clock)
+	batch         bool                       // the storage offers batch-get (fakes.BatchStorage)
+	rules         contract.RuleFiles         // SyncDeps.Rules (allowLists; nil: a version that knows none)
+	windows       bool                       // Options.windows
+	root          string                     // the space's folder ("": one of the test's)
+	onStatus      func(ns string)            // SyncDeps.OnStatus
+	data          contract.SyncData          // SyncDeps.Data
+	keeping       bool                       // the device has a list of kept folders
+	asked         func()                     // called before each look at that list
+	onlyUsed      bool                       // SyncDeps.OnlyUsed
+	held          func(ns string) []string   // SyncDeps.Held
+	runs          func(ns, path string) bool // SyncDeps.Runs
+	// storage gives the device another hub around the one of the test.
+	storage func(d *device, s contract.Storage) contract.Storage
+	line    *slowLine // what the device's blobs come over (overLine)
 }
 
 // onWindowsDisk gives the device the rules of a Windows PC's disk (D-423, D-425).
@@ -519,6 +569,10 @@ func withWatcher(debounce time.Duration) deviceOption {
 
 func withRescan(d time.Duration) deviceOption { return func(c *deviceConfig) { c.rescan = d } }
 
+// withGoneLook is how long a file that went a moment ago gets to come back: with a millisecond, as the others have it, a flush after a delete waits for
+// nothing.
+func withGoneLook(d time.Duration) deviceOption { return func(c *deviceConfig) { c.goneLook = d } }
+
 func withOverrides(globs ...string) deviceOption {
 	return func(c *deviceConfig) { c.overrides = globs }
 }
@@ -564,7 +618,7 @@ func (d *device) lostOf(session, cwd string, lastAck, until time.Time) {
 
 func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOption) *device {
 	c.t.Helper()
-	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, rules: allowLists{}}
+	cfg := deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, goneLook: time.Millisecond, rules: allowLists{}}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -572,11 +626,11 @@ func (c *cluster) device(name string, kind contract.DeviceKind, opts ...deviceOp
 	c.mu.Lock()
 	c.kinds[id] = kind
 	c.mu.Unlock()
-	d := &device{t: c.t, c: c, id: id, name: name, kind: kind, cfg: cfg, stateDir: c.t.TempDir()}
+	d := &device{t: c.t, c: c, id: id, name: name, kind: kind, cfg: cfg, stateDir: filepath.Join(c.t.TempDir(), "state")} // kept/files is beside it
 	if d.root = cfg.root; d.root == "" {
 		d.root = filepath.Join(c.t.TempDir(), name)
 	}
-	if err := os.MkdirAll(d.root, 0o755); err != nil {
+	if err := errors.Join(os.MkdirAll(d.root, 0o755), os.MkdirAll(d.stateDir, 0o700)); err != nil {
 		c.t.Fatal(err)
 	}
 	for p, content := range cfg.files {
@@ -627,13 +681,22 @@ func (d *device) begin() {
 	if d.bst != nil {
 		storage = d.bst
 	}
+	if d.cfg.storage != nil {
+		storage = d.cfg.storage(d, storage)
+	}
+	if d.cfg.line != nil {
+		storage = d.cfg.line.of(d.st)
+	}
 	deps := contract.SyncDeps{Storage: storage, Router: d.router, Clock: clock, Role: d.kind, StateDir: d.stateDir,
 		Owner:    d.cfg.owner,
 		Leases:   d.cfg.leases,
 		Rules:    d.cfg.rules,
 		Data:     d.cfg.data,
+		Book:     d.c.book(d.id, d.name, d.kind),
 		OnStatus: d.cfg.onStatus,
 		OnlyUsed: d.cfg.onlyUsed,
+		Held:     d.cfg.held,
+		Runs:     d.cfg.runs,
 		Settings: func() contract.Settings { return d.cfg.settings },
 		Spaces: func() []contract.LocalSpace { // read by refreshRules
 			if d.onLook != nil {
@@ -641,7 +704,7 @@ func (d *device) begin() {
 			}
 			return []contract.LocalSpace{d.localSpace()}
 		}}
-	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: !d.cfg.watcher,
+	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, GoneLook: d.cfg.goneLook, NoWatcher: !d.cfg.watcher,
 		windows: d.cfg.windows, gitAsStored: !d.cfg.windows}
 	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)
