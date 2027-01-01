@@ -19,7 +19,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/portproc"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/ports"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/runner"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
@@ -48,6 +47,9 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return e.daemonStatus(daemon.Supervise(ctx, daemon.SuperviseOptions{Paths: e.paths(), Env: e.Environ, Tray: hasTray,
 			Program: filepath.Join(filepath.Dir(e.Executable), "lunafold.exe")}))
 	case len(args) == 1 && args[0] == "ports": // the daemon starts this for the forwarded ports (D-524)
+		if !e.sleeping().Awake(contract.FeaturePorts) {
+			return contract.Asleep(contract.FeaturePorts)
+		}
 		return portproc.Serve(ctx, e.Stdin, e.Stdout, portproc.ServeOptions{HTTPClient: e.HTTPClient})
 	case len(args) != 0:
 		return usageError{"unexpected arguments"}
@@ -57,7 +59,7 @@ func runDaemon(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	return e.daemonStatus(daemon.Run(ctx, daemon.Options{Ready: ready, Paths: e.paths(), Home: e.Home, UID: os.Getuid(), Version: e.Version, Executable: e.Executable, Components: e.Components,
-		BackgroundOnly: e.backgroundOnly(), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Sleeping: e.sleeping(), Icon: e.keepsIcon(hasTray, runtime.GOOS), Secrets: e.Secrets, HTTPClient: e.HTTPClient, StartPower: e.StartPower, Apart: e.apart(), TestHooks: e.getenv(control.TestHooksEnv) == "1",
 		Review: e.Review, Env: e.Environ, Doctor: daemon.DoctorProbes{Command: e.Command}}))
 }
 
@@ -93,9 +95,9 @@ func startDaemon(ctx context.Context, e *Env, quiet bool) error {
 		return err
 	case quiet:
 	case already:
-		e.printf("the daemon is already running\n")
+		e.printf("Lunafold runs on this computer already.\n")
 	default:
-		e.printf("daemon started\n")
+		e.printf("Lunafold runs on this computer now.\n")
 	}
 	return nil
 }
@@ -128,7 +130,7 @@ func (s starter) start(ctx context.Context) (already bool, err error) {
 	spawn := func() error {
 		spawned = true
 		if err := s.spawn(exited); err != nil {
-			return fmt.Errorf("the daemon did not start: %w", err)
+			return fmt.Errorf("Lunafold did not start: %w", err)
 		}
 		return nil
 	}
@@ -142,7 +144,7 @@ func (s starter) start(ctx context.Context) (already bool, err error) {
 		select {
 		case code := <-exited:
 			if code != exitDaemonRunning {
-				return false, fmt.Errorf("the daemon stopped at once (exit status %d): see %s", code, s.out)
+				return false, fmt.Errorf("Lunafold stopped at once (exit status %d). Its last words are in %s", code, s.out)
 			}
 			if !managed {
 				return true, nil
@@ -158,7 +160,7 @@ func (s starter) start(ctx context.Context) (already bool, err error) {
 			}
 		}
 		if time.Since(begun) > daemonStartWait {
-			return false, fmt.Errorf("the daemon did not answer within %s: see %s", daemonStartWait, s.log)
+			return false, fmt.Errorf("Lunafold did not answer within %s. Its last words are in %s", daemonStartWait, s.log)
 		}
 	}
 	return false, nil
@@ -214,8 +216,10 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	}
 	defer out.Close()
 	env := e.Environ
-	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3)
-		env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, contract.EnvSessions+"=") })
+	if e.getenv(control.TestHooksEnv) != "1" { // a project can fill this environment, and no project turns sessions on (config.md §3) or wakes what sleeps (launch.md §2)
+		env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+			return strings.HasPrefix(kv, contract.EnvSessions+"=") || strings.HasPrefix(kv, contract.EnvAwake+"=")
+		})
 	}
 	var cmd *exec.Cmd
 	for _, way := range away() {
@@ -235,6 +239,8 @@ func (e *Env) spawnDaemon(exited chan<- int) error {
 	return nil
 }
 
+const stoppedHere = "Lunafold is stopped on this computer, so nothing syncs here. To start it: lunafold daemon start\n"
+
 // stopDaemon is POST /v1/shutdown, then waits until the socket is gone, and on a PC the supervisor, which would start the
 // daemon again.
 func stopDaemon(ctx context.Context, e *Env) error {
@@ -248,9 +254,9 @@ func stopDaemon(ctx context.Context, e *Env) error {
 		case err != nil:
 			return err
 		case was:
-			e.printf("daemon stopped\n")
+			e.printf(stoppedHere)
 		default:
-			e.printf("the daemon is not running\n")
+			e.printf("Lunafold did not run on this computer.\n")
 		}
 		return nil
 	}
@@ -266,7 +272,7 @@ func stopDaemon(ctx context.Context, e *Env) error {
 			if _, err := e.stopSupervisor(ctx); err != nil {
 				return err
 			}
-			e.printf("daemon stopped\n")
+			e.printf(stoppedHere)
 			return nil
 		}
 		select {
@@ -275,7 +281,7 @@ func stopDaemon(ctx context.Context, e *Env) error {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return errors.New("the daemon did not stop in time")
+	return errors.New("Lunafold did not stop in time. Try again in a minute")
 }
 
 func (e *Env) stopSupervisor(ctx context.Context) (was bool, err error) {
@@ -310,13 +316,7 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		}
 		// Docker reads only the exit code. The lines are for the person who asks what waits there.
 		if st, home, ok := runner.StatusNow(file, e.Now()); ok && args[0] == "health" {
-			level, lines := folderLines(st, statustext.Words{Now: e.Now(), Home: home}, runtime.GOOS)
-			if level != "" && st.Router.Connected {
-				lines = append([]string{level}, lines...)
-			}
-			for _, l := range lines {
-				e.printf("%s\n", l)
-			}
+			e.printServer(st, home)
 		}
 		return err
 	}
@@ -342,8 +342,11 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 	if len(args) > 0 && args[0] == "helper" {
 		return runRunnerHelper(e, args[1:])
 	}
-	if len(args) == 1 && args[0] == "seal-key" {
-		return runRunnerSealKey(e)
+	if len(args) == 1 && (args[0] == "keys" || args[0] == "trust") {
+		return runRunnerTrust(ctx, e, args[0], false)
+	}
+	if len(args) == 2 && args[0] == "keys" && args[1] == "--new" {
+		return runRunnerTrust(ctx, e, args[0], true)
 	}
 	if len(args) == 1 && args[0] == "port-labels" { // the runner starts it as the agents' user (machine.md §1.9)
 		return ports.LabelsMain(e.Stdin, e.Stdout)
@@ -371,7 +374,7 @@ func runRunner(ctx context.Context, e *Env, args []string) error {
 		return err
 	}
 	err = runner.Run(ctx, runner.Options{Env: env, Version: e.Version, Components: e.Components, HTTPClient: e.HTTPClient, Executable: e.Executable, Project: project,
-		BackgroundOnly: e.backgroundOnly()})
+		BackgroundOnly: e.backgroundOnly(), BigFiles: e.bigFiles(), Sleeping: e.sleeping()})
 	if errors.Is(err, runner.ErrGone) {
 		fmt.Fprintf(e.Stderr, "lunafold: %s\n", message(err))
 		return exitStatus(runner.StatusGone)
