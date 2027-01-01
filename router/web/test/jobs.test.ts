@@ -12,7 +12,6 @@ import {
   jobWords,
   lastLines,
   mergeOutput,
-  newestJob,
   outputText,
   placeOf,
   restWords,
@@ -24,6 +23,7 @@ import {
   type JobView,
   type ShownOutput,
 } from "../src/state/jobs.ts";
+import { JOB_RESULT_WHYS, type JobResultStays } from "../src/contract.ts";
 
 // Jobs as the page says them (src/state/jobs.ts): which have a line, its words, and an output that grows.
 
@@ -65,7 +65,7 @@ describe("the line of a job", () => {
     ["npm test, getting ready", job({ waits: "setup" })],
     ["npm test, getting ready", job({ waits: "a word of a newer hub" as never })],
     ["npm test, waiting for data", job({ waits: "data" })],
-    ["npm test, needs your yes", job({ waits: "env" })],
+    ["npm test, waits for its values", job({ waits: "env" })],
     ["npm test, failed after 21 min", ended(21 * MIN, { failed: true })],
     ["npm test, done after 2 h 14 min", ended(134 * MIN)],
     ["npm test, stopped after 3 min", ended(3 * MIN, { stoppedBy: "owner", failed: true, lost: true })],
@@ -94,7 +94,7 @@ describe("the line of a job", () => {
     expect(then({ quietSince: asOf - 9 * HOUR })).toBe("npm test, was running at 11:02");
     // What waits still waits, whenever that was.
     expect(then({ waits: "data" })).toBe("npm test, waiting for data");
-    expect(then({ waits: "env" })).toBe("npm test, needs your yes");
+    expect(then({ waits: "env" })).toBe("npm test, waits for its values");
     expect(then({ asOf: asOf - 24 * HOUR })).toBe("npm test, was running at 23 Dec, 11:02");
     expect(then({ asOf: NOW + HOUR })).toBe("npm test, was running at 14:02");
     // An end stays an end.
@@ -136,6 +136,14 @@ describe("the line of a job", () => {
     expect(notes({})).toEqual([]);
     expect(notes({ notes: ["sleeps", "packages", "env", "of a newer hub" as never] })).toEqual([SLEEPS, PACKAGES, "My PC does not have the .env values of search-model."]);
     expect(notes({ notes: ["left"], endedAt: NOW - 60_000 }), "what never comes by itself").toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync."]);
+    expect(notes({ notes: ["changes"] })).toEqual(["Changes made elsewhere wait on My PC while it runs."]);
+    expect(notes({ notes: ["deletes"], endedAt: NOW })).toEqual(["Many files were deleted on My PC, and your other machines still have them. To bring them back, type there: lunafold sync reject"]);
+    expect(notes({ notes: ["changes"], endedAt: NOW - 60_000 }), "they are in by then").toEqual([]);
+    const behind = (count: number, files: JobResultStays["files"]) => notes({ notes: ["left"], endedAt: NOW - 60_000, behind: { count, files } });
+    expect(behind(1, [{ path: "shop/out/model.bin", size: 120 * 1024 ** 2, why: "no_room" }]), "one that waits says so").toEqual(["model.bin (120 MB) waits on My PC: your hub has no room for it. It comes when there is room and My PC is on."]);
+    expect(behind(5, [{ path: "shop/a.csv", size: 1024, why: "day" }, { path: "shop/b.csv", why: "unreadable" }])).toEqual(["a.csv (1.0 KB) waits on My PC: your free hub is used up for today. It comes after 00:00 UTC, when My PC is on.",
+      "b.csv and 3 more stay on My PC: Lunafold cannot read or send them."]);
+    expect(behind(2, [{ path: "shop/big.bin", size: 6 * 1024 ** 3, why: "too_large" }, { path: "shop/server.key", why: "private" }])).toEqual(["big.bin (6.0 GB) stays on My PC: too large for your hub.", "server.key stays on My PC: a secret can be in it."]);
     const left = (count: number, files: string[], others?: true) => notes({ notes: ["left"], endedAt: NOW - 60_000, databases: { count, files, ...(others && { others }) } });
     expect(left(1, ["shop/dev.db"])).toEqual(["dev.db was still open on My PC when the command ended. It comes after that program closes it."]);
     expect(left(5, ["shop/a.db", "shop/b.db", "shop/c.db"], true)).toEqual(["Some files that it wrote stay on My PC: they cannot be read there, or their names do not sync.",
@@ -160,6 +168,28 @@ describe("the line of a job", () => {
     expect(notes({ quietSince: NOW - HOUR })).toEqual([]);
     expect(notes({ quietSince: NOW - 25 * MIN }, "asleep")).toEqual(["My PC is asleep. It goes on when it wakes."]);
     expect(notes({ quietSince: NOW + MIN })).toEqual([]);
+  });
+
+  // jobs.md §13.12: as the hub gives it, with the results that the start named.
+  it("says what became of the results that the start named", () => {
+    const notes = (patch: object, state: JobMachine["state"] = "online") => {
+      const [known] = jobsOf({ jobs: [{ ...job({ endedAt: NOW }), ...patch }] });
+      return jobNotes(known!, { name: "gpu-box", state }, "shop", NOW, "en-GB");
+    };
+    const out = (why?: string) => ({ results: { named: ["shop/out/"], files: 0, bytes: 0, ...(why && { stays: { count: 1, files: [{ path: "shop/out/model.bin", size: 1000, why }] } }) } });
+    const WAY = "out/ is still on its way. Keep gpu-box on.";
+    expect(notes(out("no_room")), "it waits, and the page said nothing").toEqual(["model.bin (1000 B) waits on gpu-box: your hub has no room for it. It comes when there is room and gpu-box is on."]);
+    expect(notes(out())).toEqual([WAY]);
+    expect(notes({ results: { named: ["shop/out/", "shop/model.pt"] } })).toEqual(["out/ and model.pt are still on their way. Keep gpu-box on."]);
+    expect(notes(out(), "offline")).toEqual(["Some of out/ can be only on gpu-box. It comes when gpu-box is back."]);
+    expect(notes(out("too_large"))).toEqual(["model.bin (1000 B) stays on gpu-box: too large for your hub.", WAY]);
+    expect(notes({ ...out("missing"), endSeq: 9 })).toEqual(["gpu-box has no model.bin (1000 B)."]);
+    for (const over of [{ ...out(), endSeq: 9 }, { ...out(), endedAt: null }, { ...out(), notStarted: "data" }]) expect(notes(over), JSON.stringify(over)).toEqual([]);
+    expect(notes({ ...out(), lost: true })).toEqual(["gpu-box went away while it ran, so nobody knows how it ended."]);
+    // Every reason of the contract has words of its own.
+    const said = JOB_RESULT_WHYS.map((why) => notes({ ...out(why), endSeq: 9 }).join(" "));
+    expect(said.filter((s) => !s.includes("model.bin"))).toEqual([]);
+    expect(new Set(said).size).toBe(JOB_RESULT_WHYS.length);
   });
 
   it("says why it was cut off", () => {
@@ -254,15 +284,6 @@ describe("the list on the dashboard", () => {
   it("calls nothing wrong that runs, went well or was stopped", () => {
     expect([job(), job({ waits: "env" }), ended(MIN), ended(MIN, { failed: true, stoppedBy: "agent" })].map(wentWrong)).toEqual([false, false, false, false]);
     expect(wentWrong(ended(MIN, { stoppedBy: "machine" }))).toBe(true);
-  });
-
-  it("knows an end from the answer to Stop before the list has it, and lets no late answer undo one", () => {
-    const over = ended(MIN, { stoppedBy: "owner", asOf: NOW - 5 });
-    expect(newestJob(job(), over)).toBe(over);
-    expect(newestJob(over, job({ asOf: NOW + 5 }))).toBe(over);
-    expect(newestJob(job(), null)).toEqual(job());
-    const other = job({ jobId: idOf(9) });
-    expect(newestJob(other, over)).toBe(other);
   });
 });
 
