@@ -26,6 +26,13 @@ units=/etc/systemd/system
 links=/etc/systemd/network
 link=$links/00-lunafold-$name.link
 
+# Whether this version has it (contracts/launch.md): only in a test.
+is_awake() {
+  [ "${LUNAFOLD_TEST_HOOKS:-}" = 1 ] || return 1
+  case ",${LUNAFOLD_AWAKE:-}," in *,all,* | *,power,*) return 0 ;; esac
+  return 1
+}
+
 has_systemd() { [ -d /run/systemd/system ] && command -v systemctl > /dev/null; }
 
 # A folder that is root's own, and that nobody else can enter.
@@ -126,6 +133,13 @@ keep_awake() {
     rm -f "$link" "$link.new"
   fi
 }
+
+# While it sleeps nothing of it comes here, and what an earlier version put here goes. Only then: a container that stays has
+# the control folder mounted, and the piece of the graphics card uses it too.
+if [ "$verb" = before ] && ! is_awake; then
+  [ -e "$script" ] || [ -e "$units/$unit.path" ] || [ -e "$link" ] || [ -e "$home/facts" ] || exit 0
+  verb=remove
+fi
 
 case $verb in
   before)

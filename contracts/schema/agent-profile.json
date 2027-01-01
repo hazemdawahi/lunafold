@@ -236,6 +236,13 @@
           },
           "unevaluatedProperties": false
         },
+        "toolServer": {
+          "description": "how the agent's own command takes a tool server and gives it back: what stands between its command and the server's name; absent: Lunafold says no such line",
+          "type": "object",
+          "required": ["add", "remove"],
+          "properties": { "add": { "$ref": "#/$defs/Args" }, "remove": { "$ref": "#/$defs/Args" } },
+          "unevaluatedProperties": false
+        },
         "home": {
           "type": "object",
           "required": ["dir", "credentialFiles"],

@@ -18,6 +18,7 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
@@ -42,10 +43,14 @@ type Options struct {
 	Shell func(ctx context.Context, stdin io.Reader, args ...string) *exec.Cmd
 	// Spaces are the folders of this device's spaces now. A job outside all of them is in no list.
 	Spaces func() []contract.LocalSpace
+	// Book is the list of machines and this device's key (jobs.md §15). It must be there before the first message.
+	Book signed.Book
+	// Refusals counts the stops that nobody signed, for `lunafold status`; nil: nobody asks.
+	Refusals *signed.Refusals
 	// Send asks for a device.status soon, since List gives another list now. Tell sends a job.ended and waits for its ack.
 	// Both are called only while Run runs, so they may need the node that is made after the Host.
 	Send func()
-	Tell func(ctx context.Context, m *contract.JobEndedMsg) error
+	Tell func(ctx context.Context, m *contract.JobEndedSignedMsg) error
 
 	Clock contract.Clock // nil: the real one
 	Log   *slog.Logger   // nil: none
@@ -368,7 +373,7 @@ func (h *Host) ref(j contract.Job, spaces []contract.LocalSpace, now time.Time) 
 		return r, true
 	}
 	if s, ok := h.Starts.Of(j.JobID); ok {
-		r.From, r.Notes = &s.From, s.Notes
+		r.From, r.Notes, r.Results = &s.From, s.Notes, s.Results
 		if s.EndSeq > 0 && r.EndedAt != nil {
 			r.EndSeq, r.Databases = &s.EndSeq, s.Databases
 		}
@@ -430,25 +435,29 @@ func (h *Host) tellEnds(ctx context.Context, jobs []contract.Job, list []contrac
 
 // tell sends the end of one job. done: nothing is left to do for it. An error is the router's: it is away.
 func (h *Host) tell(ctx context.Context, r contract.JobRef, stored bool) (done bool, away error) {
-	m := &contract.JobEndedMsg{JobID: r.JobID, SessionID: r.SessionID}
+	var end contract.JobKeptEnd
 	if stored {
 		out, err := h.Store.Read(ctx, r.JobID, contract.JobRead{Max: contract.JobEndKeepBytes})
 		if err != nil { // an output that nobody can read holds up no other end
 			return contract.IsCode(err, contract.CodeNotFound), nil
 		}
-		m.From, m.Size, m.Text = out.From, out.Size, out.Text
+		end = contract.JobKeptEnd{From: out.From, Size: out.Size, Text: out.Text}
 	} else {
 		text, _ := h.Starts.Said(ctx, r.JobID, 0)
-		m.Text = h.masked(r, text, contract.JobEndKeepBytes)
+		end.Text = h.masked(r, text, contract.JobEndKeepBytes)
 	}
-	if err := h.o.Tell(ctx, m); err != nil {
+	s, err := signed.Sign(h.o.Book, contract.PurposeJobs, contract.ReportText{At: h.o.Clock.Now().UnixMilli(), Jobs: []contract.JobRef{r}, End: &end})
+	if err != nil { // no key now: the end goes out once there is one
+		return false, err
+	}
+	if err := h.o.Tell(ctx, &contract.JobEndedSignedMsg{JobID: r.JobID, Signed: s}); err != nil {
 		var said *contract.Error
 		if !errors.As(err, &said) || said.Retryable {
 			return false, err
 		}
 		h.o.Log.Info("the router does not take the end of a job", "jobId", r.JobID, "code", string(said.Code))
 	} else if stored { // on a full disk the next daemon sends it once more
-		_ = h.Store.Seen(ctx, r.JobID, router, contract.JobSeen{UpTo: m.Size, End: true})
+		_ = h.Store.Seen(ctx, r.JobID, router, contract.JobSeen{UpTo: end.Size, End: true})
 	}
 	h.mu.Lock()
 	h.told[r.JobID] = true

@@ -26,7 +26,7 @@ import { harnessEnv } from "../src/paths.ts";
 import { sessionsOn } from "../src/position.ts";
 import { ManagedProcess } from "../src/proc.ts";
 import { CONFLICT_COPY, step } from "../src/scenario.ts";
-import { startStack } from "../src/stack.ts";
+import { LAPTOP_NAME, startStack } from "../src/stack.ts";
 import { FAKE_TUI_ENV } from "../src/stubs.ts";
 import { runs, takesJobs } from "../src/job.ts";
 import { talks } from "../src/talk.ts";
@@ -48,8 +48,7 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
   afterAll(async () => {
     await registry?.close();
   });
-  // As at Cloudflare, the hub's address has no port.
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER }));
 
   let next: NewComputer;
   let npm: Npm;
@@ -225,7 +224,7 @@ describe.skipIf(gate.binaries === null)("a new laptop, and the old one is gone",
     });
 
     await step("the lost laptop is removed, and its oldest session still goes on", "files-api.md §12", async () => {
-      await s.phone.removeDevice(s.boot.laptop.device.deviceId);
+      await next.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", LAPTOP_NAME);
       const oldest = newestFirst(sessions).at(-1) as OldSession;
       expect(transcriptAt(next.claudeConfigDir, next.spacePath, oldest), "it waited in the hub until now").toBeNull();
       if (!sessionsOn) {
@@ -245,7 +244,7 @@ describe.skipIf(gate.binaries === null)("another laptop, and the old one stays",
   afterAll(async () => {
     await registry?.close();
   });
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, laptopRoom: true, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, laptopRoom: true }));
 
   it("changes nothing on the old one, and after a week apart both have everything", async () => {
     const s = stack();
@@ -351,7 +350,7 @@ const rules = (c: Laptop) => readFileSync(join(c.claudeConfigDir, "CLAUDE.md"), 
 describe.skipIf(gate.binaries === null || !DISK_IMAGES)("a new laptop with a small disk", () => {
   const MB = 1024 * 1024;
   const DISK_MB = 90;
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER }));
 
   it("keeps a part of the disk free and says what waits", async () => {
     const s = stack();
