@@ -1,0 +1,24 @@
+{
+  "versions": [
+    {
+      "seq": 43,
+      "op": "delete",
+      "entry": null,
+      "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+      "deviceName": "Studio MacBook",
+      "committedAt": 1797431405000,
+      "message": "Reorganize docs",
+      "signed": {
+        "format": 1,
+        "key": 0,
+        "by": "dev_01kdq0000000000000000000bb",
+        "list": 7,
+        "chain": "1d3f9479e0934b37",
+        "before": 1798500000000,
+        "stamp": 1798560000000,
+        "sig": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"
+      }
+    }
+  ],
+  "nextBeforeSeq": 38
+}

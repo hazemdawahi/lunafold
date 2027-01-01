@@ -161,7 +161,10 @@ func (n *Node) stopSync() {
 	}
 }
 
-// Welcomed is closed after the first accepted welcome.
+// HasWholeFolder reports whether this server has the owner's yes to the whole folder (whole-folder.md §2).
+func (n *Node) HasWholeFolder() bool { return n.wholeFolder.Load() }
+
+// Welcomed is closed after the first accepted welcome; on a server, after the first one that says the owner's yes.
 func (n *Node) Welcomed() <-chan struct{} { return n.welcomed }
 
 // hello builds the hello of each connection (stream.md §5).
@@ -173,7 +176,7 @@ func (n *Node) hello(ctx context.Context) (*contract.DeviceHelloMsg, error) {
 	// It stands first: a router from before D-995 keeps the first 16 and drops the rest without a word.
 	caps := append([]contract.Capability{contract.CapabilitySetupSync}, n.cfg.Capabilities...)
 	h := &contract.DeviceHelloMsg{InstanceID: n.instance, BootID: BootID(n.cfg.Role), Role: n.cfg.Role, AppVersion: n.cfg.Version, OS: contract.HostOS(), Arch: hostArch(),
-		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: caps, Held: n.Leases.HeldForHello(), Heads: n.heads()}
+		Agents: agents, Paths: n.Profile(), PathMode: n.PathMode(), Capabilities: n.cfg.Sleeping.Capabilities(caps), Held: n.Leases.HeldForHello(), Heads: n.heads()}
 	if n.cfg.Setup != nil {
 		h.Setup = n.cfg.Setup()
 	}
@@ -216,6 +219,13 @@ func (n *Node) onWelcome(ctx context.Context, w contract.DeviceWelcomeMsg) {
 	n.clock = &clock
 	n.mu.Unlock()
 	n.applyOwner(w.DeploymentID, w.Owner)
+	n.wholeFolder.Store(w.WholeFolder)
+	if n.cfg.Role == contract.DeviceMachine && !w.WholeFolder {
+		// It says how it is, and nothing else happens here: no file, no value and no command, until a welcome says the yes.
+		n.log.Info("this server waits for the owner's yes to the whole folder")
+		n.Engine.OnWelcome(ctx, w)
+		return
+	}
 	if n.keeps != nil && w.Kept != nil { // before anything goes out on this connection
 		n.keeps.hear(ctx, *w.Kept)
 	}
@@ -551,6 +561,9 @@ func (n *Node) Status() contract.DaemonStatus {
 	if ws.LastConnectedAt != nil {
 		ms := ws.LastConnectedAt.UnixMilli()
 		st.Router.LastConnectedAt = &ms
+	}
+	if n.cfg.Unsigned != nil {
+		st.Unsigned = n.cfg.Unsigned()
 	}
 	n.mu.Lock()
 	if n.hasSet {
