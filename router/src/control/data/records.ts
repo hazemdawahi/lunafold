@@ -125,7 +125,7 @@ export class DataRecords {
   private depth = 0;
 
   constructor(
-    private readonly host: Pick<DataHost, "closed" | "mayTouch" | "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryAt" | "checkReserve">,
+    private readonly host: Pick<DataHost, "asleep" | "closed" | "mayTouch" | "db" | "now" | "devices" | "projects" | "removed" | "ordinaryFiles" | "ordinaryDeletes" | "entryAt" | "checkReserve">,
     private readonly limits: () => LossLimits = () => DEFAULTS,
     /** No other device that has the file or wants it has a straight path to this one. */
     private readonly alone: (deviceId: DeviceId, rec: DataRecord) => boolean = () => false,
@@ -866,6 +866,17 @@ export class DataRecords {
     return new Set(paths.filter((p) => this.isMarked(this.get(spaceId, p))));
   }
 
+  /**
+   * While the way for big files is asleep (data-moves.md §2.1): the name of a machine that has a newer version of this file than its
+   * entry, when none of those that have it brings it by itself. `before` names a machine of which that is so.
+   */
+  onlyNewerOn(spaceId: SpaceId, path: RelPath, before: (id: DeviceId) => string | null): string | null {
+    const rec = this.get(spaceId, path);
+    if (rec === null || !this.isMarked(rec) || rec.set.deletedAt !== undefined) return null;
+    const names = Object.entries(rec.held).filter(([, c]) => isCurrent(c)).map(([d]) => before(d));
+    return names.includes(null) ? null : (names[0] ?? null);
+  }
+
   endOf(spaceId: SpaceId, path: RelPath): { version: number; entry: number } | null {
     const set = this.get(spaceId, path)?.set;
     return set?.kind === "file" && set.deletedAt !== undefined && set.entry !== undefined ? { version: set.version, entry: set.entry } : null;
@@ -873,7 +884,7 @@ export class DataRecords {
 
   /** `by`: null is a page or WebDAV, which may write no big file. */
   refused(by: DeviceId | null, spaceId: SpaceId, puts: readonly DataPut[], tree: readonly DataTreeOp[] = []): RelPath[] {
-    if ((by !== null && this.capable(by) === null) || this.space(spaceId).recs.size === 0) return [];
+    if (this.host.asleep || (by !== null && this.capable(by) === null) || this.space(spaceId).recs.size === 0) return [];
     const big = (path: RelPath): boolean => {
       const set = this.get(spaceId, path)?.set;
       return set?.kind === "file" && set.deletedAt === undefined;
@@ -916,9 +927,16 @@ export class DataRecords {
         const rec = this.get(spaceId, path);
         if (entry === null || rec === null || !this.isMarked(rec) || follow.has(path)) continue;
         const { set, held } = rec;
-        if (set.deletedAt === undefined && (me === null || fromData !== set.version)) continue;
-        // A device that does not know big files writes on top of the entry that it has. Its version comes when its program is new.
-        if (by !== null && me === null && this.hasMarked(rec)) continue;
+        if (this.host.asleep) {
+          // This is the file from now on, unless another device has a newer one, which the entry goes on to name (§2.1).
+          const there = this.there(spaceId);
+          const newer = Object.entries(held).some(([d, c]) => d !== by && isCurrent(c) && there.has(d));
+          if (newer && !(by !== null && held[by] && isCurrent(held[by]))) continue;
+        } else {
+          if (set.deletedAt === undefined && (me === null || fromData !== set.version)) continue;
+          // A device that does not know big files writes on top of the entry that it has. Its version comes when its program is new.
+          if (by !== null && me === null && this.hasMarked(rec)) continue;
+        }
         const at = this.host.now();
         const ended: DataSet = { ...this.next(me, set, at), deletedAt: at, entry };
         this.save({ set: ended, held: {}, born: rec.born, ...(rec.to && { to: rec.to }) });
