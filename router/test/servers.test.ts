@@ -27,7 +27,7 @@ const machines = async (): Promise<MachineStatus[]> => (await status()).machines
 const states = async () => (await machines()).map((m) => m.state);
 const works = async (token: string) => (await call("GET", "/v1/status", { token, ip: "198.51.100.251" })).ok;
 const code = (who: Who, body: Json) => call("POST", "/v1/enrollment-codes", who, { kind: "machine", ...body });
-const ssh = (name: string, address = `root@${name}`): Json => ({ for: "new", via: "ssh", name, address });
+const ssh = (name: string, address = `root@${name}`): Json => ({ for: "new", via: "ssh", name, address, wholeFolder: true });
 /** From an address of its own, so that no failure counts in another step. */
 const enroll = (c: string, claim?: string) => call("POST", "/v1/enroll", { ip: `198.51.100.${++ips % 250}` }, { code: c, ...INFO, claim });
 const remove = (s: Server) => ok(call("DELETE", `/v1/devices/${s.id}`, admin()), 204);

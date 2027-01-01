@@ -191,14 +191,16 @@ func (e *Engine) settleLosses() {
 			lctx, cancel := context.WithTimeout(ctx, offerWait)
 			s, err := e.d.Session(lctx, l.SessionID)
 			cancel()
-			if err != nil && !contract.IsCode(err, contract.CodeSessionNotFound) {
+			// A router without sessions (launch.md §6) says so for good: the folder syncs again, and an edit of another device keeps both versions.
+			asleep := contract.IsCode(err, contract.CodeNotSupported)
+			if err != nil && !asleep && !contract.IsCode(err, contract.CodeSessionNotFound) {
 				e.log.Info("session unavailable: the edits after its lost lease wait", "sessionId", l.SessionID, "code", string(contract.CodeOf(err)))
 				if e.sleep(ctx, e.d.Timing.ReleaseRetry) != nil || e.d.Router.State() != contract.ConnReady {
 					return // the next welcome asks again
 				}
 				break
 			}
-			e.d.Syncer.SettleLoss(l.SessionID, l.Epoch, err == nil && keptSince(s.SessionSummary, l.Epoch, e.deviceID()))
+			e.d.Syncer.SettleLoss(l.SessionID, l.Epoch, asleep || err == nil && keptSince(s.SessionSummary, l.Epoch, e.deviceID()))
 		}
 	}
 }
