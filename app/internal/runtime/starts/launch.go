@@ -27,6 +27,7 @@ func (s *Starts) launch(ctx context.Context, j *one, b begin) error {
 	st := s.start(j)
 	s.at(j.JobID, launching)
 	record := contract.JobRecord{V: 1, JobID: st.JobID, Command: st.Command, Line: st.Command, Cwd: st.Dir, StartedAt: s.now().UnixMilli()}
+	record.Masked = s.masks().Remember(contract.Job{JobRecord: record})
 	in, err := json.Marshal(keeper.Begin{Record: record, Env: b.env, First: b.first})
 	if err != nil {
 		return s.cannot("")
@@ -56,7 +57,7 @@ func (s *Starts) launch(ctx context.Context, j *one, b begin) error {
 }
 
 func (s *Starts) cannot(why string) error {
-	text := s.name(s.o.DeviceID()) + " could not start the command"
+	text := s.Name() + " could not start the command"
 	if why = strings.TrimSuffix(contract.OneLine(why, contract.JobToolChars/20), "."); why != "" {
 		text += ": " + why
 	}
@@ -80,6 +81,7 @@ func (s *Starts) toLaunching(j *one, at int64) (moved bool, err error) {
 		s.o.Logger.Warn("a command does not start: its note cannot be written", "job", j.JobID, "err", err)
 		s.mu.Lock()
 		j.State, j.StartedAt = waits, 0
+		j.letGo()
 		s.changed()
 		s.mu.Unlock()
 		return false, err
@@ -127,8 +129,8 @@ func (s *Starts) started(j *one, at int64) {
 	s.at(j.JobID, started)
 	s.mu.Lock()
 	j.State, j.StartedAt = started, at
-	j.Command, j.Git, j.Trust = "", nil, nil
-	j.EndedAt, j.Why, j.Text, j.StoppedBy, j.EndSeq = 0, "", "", "", 0
+	j.Command, j.Git, j.Stays = "", nil, nil
+	j.EndedAt, j.Why, j.Text, j.Older, j.StoppedBy, j.EndSeq = 0, "", "", false, "", 0
 	s.changed()
 	s.mu.Unlock()
 	s.keep(j)
@@ -157,5 +159,5 @@ func (s *Starts) resolve(ctx context.Context, j *one) error {
 			return ctx.Err()
 		}
 	}
-	return &Ended{Why: unknown, Text: "Nobody knows whether the command began: " + s.name(s.o.DeviceID()) + " was cut off while it started it."}
+	return &Ended{Why: unknown, Text: "Nobody knows whether the command began: " + s.Name() + " was cut off while it started it."}
 }
