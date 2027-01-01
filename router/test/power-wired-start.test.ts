@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { newId } from "../src/lib/ids.ts";
 import { call, fails, ok, received } from "./helpers/client.ts";
+import { answer, order, said } from "./helpers/orders.ts";
 import { World } from "./helpers/power.ts";
 
 let w: World;
@@ -10,16 +11,21 @@ beforeEach(async () => {
 });
 afterEach(() => w.end());
 
-const start = () => call("PUT", `/v1/devices/${w.id}/jobs/${newId("job_")}`, { token: w.dep.laptop.token }, { spaceId: w.dep.space.spaceId, cwd: "train", command: "true", seq: 1 });
+const start = () => {
+  const { device, token } = w.dep.laptop;
+  const jobId = newId("job_");
+  return call("PUT", `/v1/devices/${w.id}/jobs/${jobId}`, { token }, order(device.deviceId, w.id, jobId, 1, { spaceId: w.dep.space.spaceId, cwd: "train", command: "true", seq: 1 }));
+};
 
 it("a server that stops, is off, or starts again", async () => {
   const capabilities = ["power", "data", "job_start"];
   const s = await w.server("a", w.hetzner(), { capabilities });
   const l = await w.laptop();
   const going = start();
-  const { id, jobId } = await s.peer.next("job.start");
-  s.peer.send({ type: "ack", replyTo: id, result: { state: "runs", jobId, startedAt: 5 } });
-  expect(await ok(going)).toEqual({ state: "runs", jobId, startedAt: 5 });
+  const asked = await s.peer.next("job.start");
+  const { id, jobId } = asked;
+  s.peer.send({ type: "ack", replyTo: id, result: answer(w.id, asked, "start", 5, { state: "runs", jobId, startedAt: 5 }) });
+  expect(said(await ok(going)).result).toEqual({ state: "runs", jobId, startedAt: 5 });
   const why = async (reason: string) => expect((await fails(start(), 409, "machine_unavailable")).details).toEqual({ deviceId: w.id, reason, since: expect.any(Number), asked: false });
 
   await w.unlock();
