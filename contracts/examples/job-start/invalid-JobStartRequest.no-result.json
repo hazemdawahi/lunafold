@@ -1,0 +1,12 @@
+{
+  "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+  "cwd": "search-model",
+  "command": "python train.py",
+  "seq": 4182,
+  "agent": "claude-code",
+  "git": {
+    "name": "Ada Lovelace",
+    "email": "ada@example.com"
+  },
+  "results": []
+}
