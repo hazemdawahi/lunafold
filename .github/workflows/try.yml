@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "windows 1: Set-Location app  go test -c -o t.exe ./internal/sync  if  L", "os": "windows-latest", "run": "Set-Location app; go test -c -o t.exe ./internal/sync; if ($LASTEXITCODE) { exit 1 }; Set-Location internal/sync; ..\\..\\t.exe \"-test.v\" \"-test.count=14\" \"-test.timeout=35m\" \"-test.run=^TestWindowsALookRefusesNoSave$\" *> p.txt; $c = $LASTEXITCODE; \"code $c\"; Select-String -Path p.txt -Pattern \"STATUS|were refused|a look|^--- |^    --- FAIL\" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; ..\\..\\t.exe \"-test.v\" \"-test.count=2\" \"-test.timeout=20m\" \"-test.run=^(TestWindowsSavesBesideTheFileSync|TestWindowsALookByNameSaysTheSame)$\" *> q.txt; $e = $LASTEXITCODE; \"code $e\"; Select-String -Path q.txt -Pattern \"STATUS|opened the file|^--- \" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit ($c + $e)", "shell": "pwsh"}, {"name": "windows-arm 1: Set-Location app  go test -c -o t.exe ./internal/sync  if  L", "os": "windows-11-arm", "run": "Set-Location app; go test -c -o t.exe ./internal/sync; if ($LASTEXITCODE) { exit 1 }; Set-Location internal/sync; ..\\..\\t.exe \"-test.v\" \"-test.count=14\" \"-test.timeout=35m\" \"-test.run=^TestWindowsALookRefusesNoSave$\" *> p.txt; $c = $LASTEXITCODE; \"code $c\"; Select-String -Path p.txt -Pattern \"STATUS|were refused|a look|^--- |^    --- FAIL\" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; ..\\..\\t.exe \"-test.v\" \"-test.count=2\" \"-test.timeout=20m\" \"-test.run=^(TestWindowsSavesBesideTheFileSync|TestWindowsALookByNameSaysTheSame)$\" *> q.txt; $e = $LASTEXITCODE; \"code $e\"; Select-String -Path q.txt -Pattern \"STATUS|opened the file|^--- \" | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit ($c + $e)", "shell": "pwsh"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
