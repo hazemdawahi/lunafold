@@ -3,7 +3,6 @@ package sync
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -207,6 +206,17 @@ func (l *localFS) identity() (treeID, error) {
 // diskOf: a volume's serial number stays the same, so no record has to be recognized by its disk (treeID.same).
 func diskOf(string) string { return "" }
 
+// totalBytes is the size of the root's volume.
+func (l *localFS) totalBytes() (int64, error) {
+	root, err := windows.UTF16PtrFromString(l.root)
+	if err != nil {
+		return 0, err
+	}
+	var total uint64
+	err = windows.GetDiskFreeSpaceEx(root, nil, &total, nil)
+	return int64(total), err
+}
+
 // freeBytes is the space available to the user on the root's volume.
 func (l *localFS) freeBytes() (int64, error) {
 	root, err := windows.UTF16PtrFromString(l.root)
@@ -344,8 +354,8 @@ var ntQueryByName = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryInform
 
 // statByName is what Windows says of the entry name in d without opening it (D-1182): while anybody has a file open, however
 // kindly, Windows lets no program put another one in its place, and a training that saves in that very moment fails. It knows plain
-// files and folders of a disk with 64-bit file IDs, as NTFS has them. For all else ok is false, and statAt opens the entry
-// (https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname).
+// files and folders of a disk with 64-bit file IDs, as NTFS has them, and a name with nothing behind it (kindNone). For all else ok is
+// false, and statAt opens the entry (https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryinformationbyname).
 func statByName(d dirHandle, name string) (st localStat, ok bool) {
 	const statInformation = 68 // FileStatInformation
 	var id struct {            // FILE_ID_INFO of the folder
@@ -371,6 +381,9 @@ func statByName(d dirHandle, name string) (st localStat, ok bool) {
 	}
 	status, _, _ := ntQueryByName.Call(uintptr(unsafe.Pointer(&attrs)), uintptr(unsafe.Pointer(&windows.IO_STATUS_BLOCK{})),
 		uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), statInformation)
+	if none := windows.NTStatus(status); none == windows.STATUS_OBJECT_NAME_NOT_FOUND || none == windows.STATUS_DELETE_PENDING {
+		return localStat{}, true
+	}
 	if status != 0 || info.file == 0 || info.attributes&(attrReparse|attrRecall) != 0 {
 		return localStat{}, false
 	}
@@ -442,17 +455,16 @@ func madeAt(dirHandle, string) int64 { return 0 }
 // statAt stats name in d without following it. A name whose delete waits for the last program that
 // has it open counts as gone: nobody can open it any more.
 func statAt(d dirHandle, name string) (localStat, error) {
-	if st, ok := statByName(d, name); ok {
+	st, ok := statByName(d, name)
+	if ok && st.Kind == kindNone {
+		// A save that puts a new file in the place of the last one can leave the name without any for a moment. Nobody opens it to be
+		// sure: that would meet the new file, and the next save fails (D-1199).
+		st, ok = statByName(d, name)
+	}
+	if ok {
 		return st, nil
 	}
-	st, err := statOpened(d, name)
-	if err == nil && st.Kind == kindNone {
-		// A save that puts a new file in the place of the last one can leave the name without any for a moment.
-		if now, ok := statByName(d, name); ok {
-			return now, nil
-		}
-	}
-	return st, err
+	return statOpened(d, name)
 }
 
 // statOpened is statAt for what Windows does not say by the name alone.
@@ -470,6 +482,9 @@ func statOpened(d dirHandle, name string) (localStat, error) {
 	defer windows.CloseHandle(h)
 	return statHandle(h)
 }
+
+// mayRead: nobody knows before the file is opened, and the look at the room opens none.
+func mayRead(dirHandle, string) bool { return true }
 
 // statBelow is statAt for an entry any number of folders below d. No link on the way is followed.
 func statBelow(d dirHandle, rel string) (localStat, error) {
@@ -799,29 +814,67 @@ func openRWAt(d dirHandle, name, rel string) (*os.File, error) {
 	return f, nil
 }
 
-// writeFile creates or replaces rel by writing a temp file in the same directory and renaming it
-// over the target (state.md §5.4). check sees the target's stat right before the rename; an error
-// from it aborts. mtimeMs (if > 0) becomes the file's modification time. The disk has no executable
-// bit (D-425).
-func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.Writer) error, check func(cur localStat) error) (localStat, error) {
+// tempAccess is how a temp file is opened. With delete access held until the rename is over, no other program (a virus scanner,
+// the search index) can open the new file in a way that would keep it from being renamed.
+const tempAccess = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.DELETE
+
+// openPart opens the temp file tmp that a cut download left in d (state.md §5.5). nil: there is none that serves. A virus scanner or
+// the search index can have it open right after it was closed: then it stays with all that came (errInUse), and the next try goes on in it.
+func openPart(d dirHandle, tmp string) (f *os.File, err error) {
+	var info windows.ByHandleFileInformation
+	err = whileHeld(func() (err error) {
+		f, info, _, err = openData(d, tmp, tmp, tempAccess)
+		return err
+	})
+	switch {
+	case errors.Is(err, errInUse):
+		return nil, err
+	case err == nil && info.NumberOfLinks == 1:
+		return f, nil
+	case err == nil:
+		f.Close()
+	}
+	_ = removeAt(d, tmp, false)
+	return nil, nil
+}
+
+// writeTemp is writeFile with the name of the temp file, tmp. A part (isPart) that is there already is written on. stays says
+// after an error whether the temp file is left for the next try. The disk has no executable bit (D-425).
+func (l *localFS) writeTemp(rel, tmp string, _ bool, mtimeMs int64, write func(f *os.File) error, check func(cur localStat) error, stays func(error) bool) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
+	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
 	}
 	pfd, err := l.openDir(parentOf(rel), true)
 	if err != nil {
 		return localStat{}, err
 	}
 	defer closeDir(pfd)
-	tmp := tempName()
-	// With delete access held until the rename is over, no other program (a virus scanner, the search
-	// index) can open the new file in a way that would keep it from being renamed.
-	h, err := ntOpen(pfd, tmp, windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, nil)
-	if err != nil {
-		return localStat{}, &os.PathError{Op: "create", Path: rel, Err: ntError(err)}
+	var f *os.File
+	if isPart(tmp) {
+		if f, err = openPart(pfd, tmp); err != nil {
+			return localStat{}, err
+		}
 	}
-	f := os.NewFile(uintptr(h), tmp)
+	if f == nil {
+		h, err := ntOpen(pfd, tmp, tempAccess, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, nil)
+		if err != nil {
+			return localStat{}, &os.PathError{Op: "create", Path: rel, Err: ntError(err)}
+		}
+		f = os.NewFile(uintptr(h), tmp)
+	}
 	defer f.Close()
-	cleanup := func() { _ = removeAt(pfd, tmp, false) }
+	h := windows.Handle(f.Fd())
+	cleanup := func(err error) {
+		if !stays(err) {
+			_ = removeAt(pfd, tmp, false)
+			return
+		}
+		now := windows.NsecToFiletime(time.Now().UnixNano())
+		_ = windows.SetFileTime(h, nil, nil, &now) // it can have the file's own time by now: downloadPartKeepS begins here
+	}
 	if err = write(f); err == nil {
 		err = f.Sync()
 	}
@@ -840,10 +893,11 @@ func (l *localFS) writeFile(rel string, _ bool, mtimeMs int64, write func(w io.W
 		st, err = statHandle(h)
 	}
 	if err != nil {
-		cleanup()
-		return localStat{}, winError(err)
+		err = winError(err)
+		cleanup(err)
+		return localStat{}, err
 	}
-	if _, err := l.replace(pfd, tmp, rel, check, cleanup); err != nil {
+	if _, err := l.replace(pfd, tmp, rel, check, func() { cleanup(nil) }); err != nil {
 		return localStat{}, err
 	}
 	err = f.Close()
@@ -877,6 +931,9 @@ var linkRight = gosync.OnceFunc(func() {
 func (l *localFS) writeSymlink(rel, target string, check func(cur localStat) error) (localStat, error) {
 	if err := l.valid(rel); err != nil || rel == "" {
 		return localStat{}, &unsafePathError{path: rel}
+	}
+	if err := l.free(rel, false); err != nil {
+		return localStat{}, err
 	}
 	data, err := linkData(target)
 	if err != nil {
