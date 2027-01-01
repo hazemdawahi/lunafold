@@ -217,8 +217,10 @@ func dropAside(pfd dirHandle, aside string, looked localStat) bool {
 }
 
 // takeOut removes the entry rel of pfd, which was cur at the last look. It leaves its place first, so a save of that moment is
-// seen and goes back (errLocalChanged).
-func (l *localFS) takeOut(pfd dirHandle, rel string, cur localStat) error {
+// seen and goes back (errLocalChanged). A file stays for swapLook too, for a program that opened it right before: many has dropTaken
+// look once more at all of them together, and one alone waits here.
+func (l *localFS) takeOut(pfd dirHandle, rel string, cur localStat, many bool) error {
+	l.dropTaken(false)
 	name := baseOf(rel)
 	aside := asideName(noMark, mark(cur), name)
 	switch err := moveEntry(pfd, name, pfd, aside); {
@@ -230,6 +232,16 @@ func (l *localFS) takeOut(pfd dirHandle, rel string, cur localStat) error {
 		return &os.PathError{Op: "remove", Path: rel, Err: err}
 	}
 	l.changed("remove", rel)
+	if cur.Kind == kindFile {
+		if st, err := statAt(pfd, aside); many && err == nil && mark(st) == mark(cur) {
+			l.dmu.Lock()
+			l.taken = append(l.taken, takenOut{rel, aside, cur, time.Now()})
+			l.dmu.Unlock()
+			return nil
+		} else if !many {
+			time.Sleep(swapLook)
+		}
+	}
 	if dropAside(pfd, aside, cur) {
 		return nil
 	}
