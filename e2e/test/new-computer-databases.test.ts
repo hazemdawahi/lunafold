@@ -25,12 +25,12 @@ import { runs } from "../src/job.ts";
 import type { NewComputer } from "../src/new-computer.ts";
 import { gone, holding, Hub, hubText, installs, lastTouched, newestFirst, saying, startsWithProjects, switches, toldAll } from "../src/new-laptop.ts";
 import { git, makeSetup, put, work, writeSession, type OldSession } from "../src/old-laptop.ts";
-import { bringWith, letInWithKey, stepUpWithKey, type OpenKey } from "../src/owner-key.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
 import { serverIsUp } from "../src/server-holds.ts";
 import { startStack, type Stack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
+import { forTheCode } from "../src/values-world.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 
 const env = harnessEnv();
@@ -56,7 +56,7 @@ function world() {
   let downloads: Downloads | null = null;
   const stack = useStack(async () => {
     downloads = await Downloads.start(join(env.stateDir, `databases-${process.pid}`));
-    return startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost" }, routerNumbers: { ownerKeysMax: 4 } });
+    return startStack({ env, binaries: gate.binaries, laptopFolder: "dev" });
   });
   afterAll(async () => {
     for (const x of ends) await x.stop();
@@ -109,22 +109,10 @@ const listOf = (s: Stack, old: Laptop, whole: (l: Noted) => boolean): Promise<st
     return whole(JSON.parse(text) as Noted) ? text : undefined;
   }, { timeoutMs: 120_000, intervalMs: 1_000 });
 
-/** The owner's key, and at the hub a copy for it of each of these files: with it values come while the old computer is off. */
-async function sealed(s: Stack, files: string[]): Promise<void> {
-  const made = await stepUpWithKey(s.phone);
-  const { passkeyId } = await s.phone.me();
-  await waitFor("a copy of every .env for the owner's key", async (seen) => {
-    const known = (await s.phone.values()).files;
-    seen.value = known.map((f) => `${f.root}/${f.name}`);
-    return files.every((p) => known.some((f) => `${f.root}/${f.name}` === p && f.copies.some((c) => c.to === passkeyId && c.sealKey === made))) ? true : undefined;
-  }, { timeoutMs: 120_000 });
-}
-
-/** It joins with one Face ID, which brings the values too. */
+/** It joins with the recovery code, since the old computer is off, and that brings the values too (values.md §12.3). */
 async function joins(s: Stack, c: NewComputer, want: Wanted, files: number, tools: Homebrew | null = null): Promise<BackWatch> {
-  let key: OpenKey | null = null;
-  const { back } = await new Hub(s).join(c, tools, want, async (id, number) => (key = await letInWithKey(s.phone, id, number)));
-  if (files > 0) expect(await bringWith(s.phone, s.boot.deploymentId, c.deviceId as string, key)).toBe(files);
+  const { back, run } = await new Hub(s).join(c, tools, want);
+  if (files > 0) expect(run.screen).toContain(`Your code opened the .env values of ${files} project${files === 1 ? "" : "s"}.`);
   await back.says(WORK_HERE, READY_MS);
   return back;
 }
@@ -224,7 +212,7 @@ volumes:
       expect(his.calls.filter((c) => !["context", "container"].includes(c.args[0] as string) && c.line !== "compose version"), "it only asks").toEqual([]);
     });
 
-    await sealed(s, ["shop/.env"]);
+    await forTheCode(s, ["shop/.env"]);
     await new Hub(s).hasAll(old, sessions, ["the list"]);
     await toldAll(s, sessions);
     await his.databases.stop(); // both computers are this machine
@@ -360,7 +348,7 @@ describe.skipIf(gate.binaries === null || !MAC)("the databases of a new Mac, in 
     const text = await listOf(s, old, (l) => l.homebrew?.formulae.filter((f) => f.started).length === 2);
     expect(Object.fromEntries((JSON.parse(text) as Required<Noted>).homebrew.formulae.map((f) => [f.name, f.started]))).toEqual({ jq: undefined, "postgresql@17": true, redis: true });
     expect([...MARKS, String(db)].filter((w) => text.includes(w))).toEqual([]);
-    await sealed(s, ["shop/.env"]);
+    await forTheCode(s, ["shop/.env"]);
     await new Hub(s).hasAll(old, [session], ["the list"]);
     await toldAll(s, [session]);
     const is = (): boolean => brew.databases.answers(db);

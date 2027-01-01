@@ -24,22 +24,19 @@ export function momentWords(at: number, now: number, locale?: string): string {
   return sinceWords(at, now, locale).slice("since ".length);
 }
 
-/** How many of its files the hub has refused for so long that a list says it. */
-function refusedLong({ problems = [], problemCount = 0 }: DeviceSync, now: number): number {
-  const long = problems.filter((p) => now - p.since >= D.webRefusedShowAfterMs).length;
-  // The hub names only the oldest.
-  return long > 0 && long === problems.length ? Math.max(long, problemCount) : long;
-}
+/** Whether the hub has refused a file of it for so long that a list says it. */
+const refusedLong = ({ problems = [] }: DeviceSync, now: number): boolean => problems.some((p) => now - p.since >= D.webRefusedShowAfterMs);
 
 /** What is wrong with a machine's files for longer, a few words beside its name; null when nothing is. */
 export function syncAlert(m: Pick<Machine, "device">, now: number, locale?: string): string | null {
+  if (m.device?.waitsForYes) return "Waits for your yes";
   const sync = m.device?.fileSync;
   if (!sync || sync.state === "unknown") return null;
   if (sync.state === "folder_missing") return "Its folder is missing";
   if (sync.state === "paused" && sync.pausedReason === "space_too_large") return "Too big for its disk";
   if (sync.state === "paused") return sync.pausedUntil ? `Sync paused until ${momentWords(sync.pausedUntil, now, locale)}` : "Sync paused";
-  const refused = refusedLong(sync, now);
-  return refused > 0 ? `${countWords(refused, locale)} ${refused === 1 ? "file is" : "files are"} only there` : null;
+  // How many says the line over the lists (upToDate.ts): it also counts what the hub was never asked for.
+  return refusedLong(sync, now) ? "Some files are only there" : null;
 }
 
 /** "212 changes behind": where the next session picks its machine. */
