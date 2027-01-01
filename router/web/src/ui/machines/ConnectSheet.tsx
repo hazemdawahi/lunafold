@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import { CircleCheck, Laptop, LoaderCircle, Server, type LucideIcon } from "lucide-react";
 import type { EnrollmentCodeResponse, ServerAdd } from "../../contract.ts";
 import { RemoteText } from "../../render/remoteText.tsx";
+import { app } from "../../state/app.ts";
 import { asksOwner, createServerLine, getsReady, stoppedOnItsWay, unusedLine, useAdds } from "../../state/adds.ts";
 import { joins, joinShown } from "../../state/joins.ts";
 import type { Machine } from "../../state/machines.ts";
@@ -22,7 +23,7 @@ import { ServerLine } from "./ServerLine.tsx";
 import { cn } from "@/lib/utils";
 
 /** One way to add a machine, where the sheet has two: what it is for, and its line. */
-function Way({ icon, title, what, children }: { icon: LucideIcon; title: string; what: string; children: ReactNode }) {
+export function Way({ icon, title, what, children }: { icon: LucideIcon; title: string; what: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center gap-4">
@@ -39,14 +40,15 @@ function Way({ icon, title, what, children }: { icon: LucideIcon; title: string;
 
 const WHAT: Record<Connectable, string> = { computer: "A Mac or a Linux PC", server: "Any Linux server" };
 
-/** Without sessions of our own no agent runs on a server, and no conversation goes there. */
+/** Without sessions of our own no agent runs on a server, and no conversation goes there. Where those sleep, none goes anywhere. */
 function comesAlong(to: readonly Connectable[]): string {
+  if (!app.get().status?.awake?.includes("agent_state")) return "Your files come along.";
   if (withSessions() || !to.includes("server")) return "Your files and conversations come along.";
   return to.includes("computer") ? "Your files come along, to a computer your conversations too." : "Your files come along.";
 }
 
 /** The page of a machine takes the place of the sheet's address: the way back does not open the sheet again. */
-function openInPlace(e: MouseEvent<HTMLAnchorElement>): void {
+export function openInPlace(e: MouseEvent<HTMLAnchorElement>): void {
   // A click that opens a tab or a window is the browser's.
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
@@ -92,7 +94,7 @@ function AddCard({ add, machines, gone, again }: { add: ServerAdd; machines: rea
 }
 
 /** What has happened since the sheet is open, in one line each. */
-function Line({ icon: Icon, spins, children }: { icon: LucideIcon; spins?: boolean; children: ReactNode }) {
+export function SheetLine({ icon: Icon, spins, children }: { icon: LucideIcon; spins?: boolean; children: ReactNode }) {
   return (
     <div className="flex items-center gap-3 text-foreground appear">
       <Icon aria-hidden="true" className={cn("size-5 shrink-0 text-brand-text", spins && "animate-spin motion-reduce:animate-none")} />
@@ -147,7 +149,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
     setLineOpen(true);
   };
   const came = added.map((m) => (
-    <Line key={m.id} icon={CircleCheck}>
+    <SheetLine key={m.id} icon={CircleCheck}>
       <span className="min-w-0 flex-1">
         <span className="block [overflow-wrap:anywhere]">
           <RemoteText text={m.name} className="font-semibold" /> {m.kind === "computer" ? "is in. Your folder is on its way." : "is connected."}
@@ -157,7 +159,7 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
       <a href={href(["machines", m.id])} onClick={openInPlace} className={buttonClass({ variant: "outline" })}>
         Open
       </a>
-    </Line>
+    </SheetLine>
   ));
   if (asks) {
     return (
@@ -204,11 +206,11 @@ export function ConnectSheet({ kinds, line: offersLine, machines, onClose }: { k
         <div role="status" data-slot="connect-state" className={cn(QUIET_TEXT, "flex min-h-11 flex-col justify-center gap-2.5")}>
           {refused && ready.length === 0 ? <p>It was not let in. Make a new line.</p> : null}
           {ready.map((a) => (
-            <Line key={a.addId} icon={LoaderCircle} spins>
+            <SheetLine key={a.addId} icon={LoaderCircle} spins>
               <span className="min-w-0 flex-1 truncate">
                 <RemoteText text={a.name} className="font-semibold" /> is getting ready.
               </span>
-            </Line>
+            </SheetLine>
           ))}
           {came}
           {!refused && ready.length + added.length === 0 ? "It shows up here as soon as it is connected." : null}

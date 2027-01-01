@@ -1,0 +1,290 @@
+diff --git b/app/internal/agentstate/holdskey.go a/app/internal/agentstate/holdskey.go
+index 9aaa8e7d4..24be573dd 100644
+--- b/app/internal/agentstate/holdskey.go
++++ a/app/internal/agentstate/holdskey.go
+@@ -11,53 +11,22 @@ var (
+ 	// What a text about keys writes in the place of one: AKIAIOSFODNN7EXAMPLE, your-key-here.
+ 	exampleRe      = regexp.MustCompile(`(?i)example`)
+ 	exampleWordsRe = regexp.MustCompile(`(?i)your|here|placeholder|change|replace|insert|dummy|fake|sample|todo`)
+-
+-	// Key files that no conversation has: a private key of PuTTY and of OpenVPN, a private JWK (RFC 7517; d of a pair, k of a single
+-	// one) and a line of pgpass with the port of a database.
+-	keyFileRe = regexp.MustCompile(`PuTTY-User-Key-File-\d: \S+\s+Encryption: |-----BEGIN OpenVPN Static key V1-----\s+[0-9a-f]{16}`)
+-	jwkRe     = regexp.MustCompile(`"[dk]"\s*:\s*"[\w-]{40,}"`)
+-	pgpassRe  = regexp.MustCompile(`(?m)^[^:\s#]+:(?:5432|6432|\*):[^:\s]+:[A-Za-z_][^:\s]*:([^:\s]+)\r?$`)
+ )
+ 
+-// HoldsKey reports whether the text of a file has a key in it: one that ReplaceKeysText finds and that is no example, or that of a key
+-// file. A .md file is written to be read, so there only a long value counts that is no words. It is contract.SyncDeps.HoldsKey.
+-//
+-// A file with a zero byte is no text: a model, a picture, a database. Each short form comes there by chance, and whoever gets a model
+-// back without one of its files has nothing. So only a whole private key counts there.
++// HoldsKey reports whether the text of a file has a key in it: one that ReplaceKeysText finds and that is no example. A .md file is
++// written to be read, so there only a long value counts that is no words. It is contract.SyncDeps.HoldsKey.
+ //
+ // A key of Google has 39 characters. A longer or a shorter one is a piece of base64, such as a hash in a lockfile, that has its four
+ // first letters by chance.
+ func HoldsKey(name, text string) bool {
+-	const begin = "-----BEGIN "
+-	if (strings.Contains(text, "PuTTY-User-Key-File-") || strings.Contains(text, begin+"OpenVPN")) && keyFileRe.MatchString(text) {
+-		return true
+-	}
+ 	var known []string
+ 	c := keyCutter{s: text, known: &known}
+-	if strings.IndexByte(text, 0) >= 0 {
+-		for i := strings.Index(text, begin); i >= 0; {
+-			c.keyBlock(i, 0)
+-			next := strings.Index(text[i+1:], begin)
+-			if next < 0 {
+-				break
+-			}
+-			i += 1 + next
+-		}
+-		return len(c.cuts) > 0
+-	}
+-	if strings.Contains(text, `"kty"`) && jwkRe.MatchString(text) {
+-		return true
+-	}
+ 	c.run()
+ 	found := c.cuts
+ 	if strings.EqualFold(path.Ext(name), ".md") {
+ 		found = known
+-	} else if strings.Contains(text, ":5432:") || strings.Contains(text, ":6432:") || strings.Contains(text, ":*:") {
+-		for _, m := range pgpassRe.FindAllStringSubmatch(text, -1) {
+-			found = append(found, m[1])
+-		}
+ 	}
+ 	return slices.ContainsFunc(found, func(v string) bool {
+-		return (!strings.HasPrefix(v, "AIza") || len(v) == 39) && !exampleRe.MatchString(v) && !(exampleWordsRe.MatchString(v) && isWords(v)) && v != "password"
++		return (!strings.HasPrefix(v, "AIza") || len(v) == 39) && !exampleRe.MatchString(v) && !(exampleWordsRe.MatchString(v) && isWords(v))
+ 	})
+ }
+diff --git b/app/internal/agentstate/oldkeys.go a/app/internal/agentstate/oldkeys.go
+index 00a4ceea9..6e2eb3195 100644
+--- b/app/internal/agentstate/oldkeys.go
++++ a/app/internal/agentstate/oldkeys.go
+@@ -552,7 +552,7 @@ func longRandom(v string) bool {
+ 
+ // exactForm: back is how much of the key stands before i.
+ func (c *keyCutter) exactForm(i, back int, re *regexp.Regexp) {
+-	if i-back < c.last || back == 0 && (!c.begins(i) || c.inPicture(i)) {
++	if i-back < c.last || back == 0 && !c.begins(i) {
+ 		return
+ 	}
+ 	if m := re.FindStringIndex(c.s[i-back : min(len(c.s), i+16<<10)]); m != nil {
+@@ -574,7 +574,7 @@ var (
+ func (c *keyCutter) awsKey(i, end int) {
+ 	to := end + 16
+ 	if to > len(c.s) || !awsIDRe.MatchString(c.s[end:to]) || isWords(c.s[i:to]) || maskedRe.MatchString(c.s[i:to]) ||
+-		strings.Contains(c.s[i:to], "AAAA") || c.s[i:end] != "AKIA" && c.s[i:end] != "ASIA" && !c.begins(i) || c.inPicture(i) {
++		strings.Contains(c.s[i:to], "AAAA") || c.s[i:end] != "AKIA" && c.s[i:end] != "ASIA" && !c.begins(i) {
+ 		return
+ 	}
+ 	c.cut(i, to)
+diff --git b/app/internal/runtime/daemon/backend.go a/app/internal/runtime/daemon/backend.go
+index 343016824..19c8cf53f 100644
+--- b/app/internal/runtime/daemon/backend.go
++++ a/app/internal/runtime/daemon/backend.go
+@@ -329,7 +329,7 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
+ 			if err == nil {
+ 				changed[p] = st.ModTime().UnixMilli()
+ 			}
+-			if err == nil && !f.Held && !f.Command && f.Why == "" && (f.Waits || st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes) {
++			if err == nil && !f.Held && !f.Command && (f.Waits || st.Mode().IsRegular() && st.Size() >= contract.DataMinBytes) {
+ 				n := st.Size()
+ 				large = append(large, contract.FlushFile{Path: p, Size: &n})
+ 				continue
+@@ -341,7 +341,7 @@ func (b *backend) behind(ctx context.Context, ns string, space *os.Root, in func
+ 				repos[git] += n // all of it waits
+ 				whys[git] = f.Why
+ 			case f.Why != "":
+-				files = append(files, contract.FlushFile{Path: p, Why: f.Why, Bytes: &n, Older: f.Older})
++				files = append(files, contract.FlushFile{Path: p, Why: f.Why, Bytes: &n})
+ 				whys[git] = f.Why
+ 			default:
+ 				files = append(files, contract.FlushFile{Path: p})
+@@ -483,11 +483,6 @@ func (b *backend) Applied(_ context.Context, ns, folder string) (contract.Applie
+ 			at.Refused = &contract.RefusedFile{Path: dbs[0], Rule: "in_use", Database: true}
+ 		}
+ 	}
+-	if s, ok := b.d.Node.Syncer.(contract.SyncerNotHere); ok {
+-		if list := s.NotHereIn(ns, folder); len(list) > 0 {
+-			at.NotHere = &contract.NotHereFiles{Count: int64(len(list)), Files: list[:min(len(list), contract.FlushPendingMax)]}
+-		}
+-	}
+ 	return at, nil
+ }
+ 
+diff --git b/app/internal/runtime/starts/end.go a/app/internal/runtime/starts/end.go
+index eb047d29c..d617e82d6 100644
+--- b/app/internal/runtime/starts/end.go
++++ a/app/internal/runtime/starts/end.go
+@@ -199,9 +199,7 @@ func (s *Starts) prove(j *one) {
+ 			var seq int64
+ 			var stay stays
+ 			var err error
+-			if proves && s.waits(j) {
+-				err = errBehind
+-			} else if proves {
++			if proves {
+ 				if seq, stay, err = s.sent(ctx, j); err == nil || errors.Is(err, errBehind) {
+ 					s.leaves(j, stay.list())
+ 				}
+@@ -399,7 +397,7 @@ func (s *Starts) sent(ctx context.Context, j *one) (seq int64, stay stays, err e
+ 		return 0, stays{}, errors.New("another command runs in the project")
+ 	}
+ 	defer func() {
+-		if err != nil && !errors.Is(err, errAway) && noRoom(err) == "" {
++		if err != nil && !errors.Is(err, errAway) {
+ 			s.mu.Lock()
+ 			j.triedAt = s.now()
+ 			s.mu.Unlock()
+@@ -407,7 +405,7 @@ func (s *Starts) sent(ctx context.Context, j *one) (seq int64, stay stays, err e
+ 	}()
+ 	seq, behind, stay, err := s.flushed(ctx, j, root)
+ 	if err != nil {
+-		return 0, stay, err
++		return 0, stays{}, err
+ 	}
+ 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
+ 	defer cancel()
+@@ -501,17 +499,15 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
+ 	}
+ 	ctx, cancel := context.WithTimeout(ctx, contract.RunResultsSendMs*time.Millisecond)
+ 	defer cancel()
+-	seq, err = s.o.Sync.Flush(contract.WithFlushFolder(ctx, root), j.SpaceID) // no other project holds the end up
+-	short := noRoom(err)                                                      // nothing of the project goes now, and Unsent has what waits
+-	if err != nil && short == "" {
++	if seq, err = s.o.Sync.Flush(contract.WithFlushFolder(ctx, root), j.SpaceID); err != nil { // no other project holds the end up
+ 		return 0, nil, stay, errors.Join(errAway, err)
+ 	}
+ 	space, here := s.space(j.SpaceID)
+ 	if !here {
+-		return seq, nil, stay, err
++		return seq, nil, stay, nil
+ 	}
+ 	waiting, dbs, whole := contract.StaysHere(s.o.Sync, j.SpaceID)
+-	if !whole && short == "" {
++	if !whole {
+ 		return 0, nil, stay, errors.New("not every file was looked at")
+ 	}
+ 	behind = map[string]bool{}
+@@ -553,8 +549,6 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
+ 				why = contract.JobResultPrivate
+ 			}
+ 			stay.file(p, f.Bytes, why)
+-		case cmp.Or(f.Why, short) != "" && changed >= j.StartedAt:
+-			stay.file(p, f.Bytes, cmp.Or(f.Why, short))
+ 		case s.o.PC && known && max(written, changed) < j.StartedAt:
+ 		case s.fromBefore(j.EndedAt, min(written, changed)):
+ 			behind[p] = true
+@@ -567,38 +561,9 @@ func (s *Starts) flushed(ctx context.Context, j *one, root string) (seq int64, b
+ 			}
+ 		}
+ 	}
+-	if short != "" {
+-		return 0, nil, stay, errors.Join(errBehind, err)
+-	}
+ 	return seq, behind, stay, nil
+ }
+ 
+-// noRoom is why the router refused all that was sent: for its room or its day, "" for any other error. A full disk here is none of these.
+-func noRoom(err error) contract.JobResultWhy {
+-	switch {
+-	case contract.IsRouterFull(err):
+-		return contract.JobResultNoRoom
+-	case contract.IsCode(err, contract.CodePlatformQuotaExceeded):
+-		return contract.JobResultDay
+-	}
+-	return ""
+-}
+-
+-// waits reports whether a file that the last look named still waits for the router: that not all is there is known without another look at
+-// the whole folder.
+-func (s *Starts) waits(j *one) bool {
+-	s.mu.Lock()
+-	b := j.Behind
+-	s.mu.Unlock()
+-	files, _ := s.o.Sync.Unsent(j.SpaceID)
+-	return b != nil && slices.ContainsFunc(files, func(f contract.UnsentFile) bool {
+-		return f.Why.Waits() && slices.ContainsFunc(b.Files, func(o contract.JobResultFile) bool {
+-			p := lfsync.ShownPath(f.Path)
+-			return o.Why == f.Why && (o.Path == p || strings.HasSuffix(o.Path, "/") && strings.HasPrefix(p, o.Path)) // a .git is one entry
+-		})
+-	})
+-}
+-
+ // concerns reports whether a path that was not sent is in the project at root. One that ends in "/" is a whole folder.
+ func concerns(p, root string) bool {
+ 	return root == "" || p == root || isBelow(p, root) || strings.HasSuffix(p, "/") && isBelow(root+"/", strings.TrimSuffix(p, "/"))
+diff --git b/app/internal/sync/status.go a/app/internal/sync/status.go
+index c2c314e86..7e77ddbd8 100644
+--- b/app/internal/sync/status.go
++++ a/app/internal/sync/status.go
+@@ -31,13 +31,12 @@ type statusData struct {
+ 	pausedFor                   contract.SyncPauseReason
+ 	pausedUntil                 int64
+ 	lastErr                     *contract.ErrorBody
+-	noRight                     string                // engine.noRight
+-	shortFor                    contract.JobResultWhy // why short and shortWhole wait
++	noRight                     string // engine.noRight
++	shortFor                    contract.JobResultWhy
+ 	waiting                     *contract.SyncWaiting
+ 	behind                      map[string]bool // the projects of which something waits here (Behind); never changed in place
+ 	inside                      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
+-	short                       []string        // the units of single files that have no room (nameWaits), for Unsent
+-	shortWhole                  []string        // and those of whole projects, for the same
++	short                       []string        // the units of single files that have no room (nameWaits), for Unsent; shortFor is for what
+ 	warnings                    map[string]contract.Warning
+ 	guards                      []contract.LocalGuard
+ 	reviews                     []ReviewItem
+@@ -173,13 +172,11 @@ func (e *engine) publish() {
+ 		maps.Copy(behind, e.meta.First) // the first scan finds what is left of them
+ 	}
+ 	moving := false
+-	var short, shortWhole []string
++	var short []string
+ 	in := e.projects()
+ 	for unit := range e.firstSums {
+ 		if _, alone := e.lone[unit]; alone && e.told[unit] {
+ 			short = append(short, unit)
+-		} else if e.told[unit] {
+-			shortWhole = append(shortWhole, unit)
+ 		}
+ 		behind[e.unitProject(in, unit)] = true
+ 		moving = moving || waiting == nil || !e.told[unit] // what waits for room can wait for days
+@@ -209,7 +206,7 @@ func (e *engine) publish() {
+ 	e.mu.Lock()
+ 	e.touchSync()
+ 	e.st.guards, e.st.reviews, e.st.inUse, e.st.behind, e.st.unsent = guards, reviews, inUse, behind, stuck
+-	e.st.inside, e.st.short, e.st.shortWhole, e.st.shortFor = maps.Clone(e.meta.Inside), short, shortWhole, contract.JobResultNoRoom
++	e.st.inside, e.st.short, e.st.shortFor = maps.Clone(e.meta.Inside), short, contract.JobResultNoRoom
+ 	if waiting != nil && waiting.For == contract.WaitForDay {
+ 		e.st.shortFor = contract.JobResultDay
+ 	}
+diff --git b/app/internal/sync/unsent.go a/app/internal/sync/unsent.go
+index f8449cca7..a83e2cd5a 100644
+--- b/app/internal/sync/unsent.go
++++ a/app/internal/sync/unsent.go
+@@ -96,19 +96,11 @@ func (s *Syncer) Unsent(ns string) ([]contract.UnsentFile, bool) {
+ 	e.mu.Lock()
+ 	files, whole := slices.Collect(maps.Values(e.unsent)), e.st.whole
+ 	for i := range files {
+-		switch f := &files[i]; {
+-		case underAny(f.Path, e.st.short):
+-			f.Held, f.Why = true, e.st.shortFor
+-		case !f.Held && !f.Moving && !f.Database && !f.Waits && !f.Command && underAny(f.Path, e.st.shortWhole):
+-			f.Why = e.st.shortFor
++		if underAny(files[i].Path, e.st.short) {
++			files[i].Held, files[i].Why = true, e.st.shortFor
+ 		}
+ 	}
+ 	e.mu.Unlock()
+-	e.recMu.RLock()
+-	for i, f := range files {
+-		files[i].Older = f.Why != "" && e.recs[f.Path].remote()
+-	}
+-	e.recMu.RUnlock()
+ 	files = e.shownFiles(files)
+ 	if d := s.deps.Data; d != nil {
+ 		files = slices.DeleteFunc(files, func(f contract.UnsentFile) bool {
