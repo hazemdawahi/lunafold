@@ -410,6 +410,48 @@ func TestACommandThatBeganUnseen(t *testing.T) {
 	})
 }
 
+// A job that looks lost at one look after the other counts as lost for its note after ten of them, a second apart, however many come
+// at once. The store has it for as long as its folder is there, and the starts from then on (D-1198).
+func TestALostJobStaysInAList(t *testing.T) {
+	in(t, nil, func(t *testing.T, w *world) {
+		id := w.starts()
+		folder := filepath.Join(w.jobs, id)
+		must(t, os.Mkdir(folder, 0o700))
+		is := func(state contract.JobState) {
+			set(w, &w.list, []contract.Job{{JobRecord: contract.JobRecord{JobID: id}, State: state}})
+		}
+		is(contract.JobRunning)
+		after(3 * time.Second)
+		is(contract.JobLost)
+		for range 100 {
+			w.s.look()
+			after(50 * time.Millisecond)
+		}
+		if n := w.note(id); n.Lost || n.EndedAt != 0 {
+			t.Fatalf("after five seconds: %+v", n)
+		}
+		is(contract.JobRunning)
+		after(10 * time.Second)
+		is(contract.JobLost)
+		after(5 * time.Second)
+		if n := w.note(id); n.Lost {
+			t.Fatalf("the looks before it ran again count: %+v", n)
+		}
+		after(15 * time.Second)
+		if n := w.note(id); !n.Lost {
+			t.Fatalf("after twenty seconds: %+v", n)
+		}
+		if l := w.s.List(); len(l) != 0 {
+			t.Fatalf("the store has it, and the starts too: %+v", l)
+		}
+		must(t, os.Remove(folder))
+		set(w, &w.list, nil)
+		if l := w.s.List(); len(l) != 1 || !l[0].Lost || l[0].JobID != id {
+			t.Fatalf("its folder went, and it is in no list: %+v, note %+v", l, w.note(id))
+		}
+	})
+}
+
 func TestWhatAPCRefuses(t *testing.T) {
 	in(t, func(w *world) { w.o.PC, w.applied = true, 0 }, func(t *testing.T, w *world) {
 		m := w.msg()
@@ -422,7 +464,7 @@ func TestWhatAPCRefuses(t *testing.T) {
 		w.o.BootID = "another sign-in"
 		w.begin()
 		after(time.Second)
-		w.notStarted(id, target, "This machine was restarted or signed out before everything was ready.")
+		w.notStarted(id, target, "gpu-box was restarted or signed out before everything was ready.")
 	})
 }
 

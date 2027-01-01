@@ -186,6 +186,8 @@ func TestWhatLeavesARoundIsNamed(t *testing.T) {
 	a.write("gone.txt", "soon gone")
 	a.write("r/.git/HEAD", "ref: refs/heads/main\n")
 	a.write("r/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.write("r/"+objectPath(strings.Repeat("a", 40)), "a commit")
+	a.write("r/"+objectPath(strings.Repeat("b", 40)), "the next one")
 	a.write("state.json", `{"step": 1}`)
 	a.write("notes.md", "saved once")
 	a.onMissingCheck(func() {
@@ -491,6 +493,8 @@ func TestARoundKeepsWhatItDidNotLookAt(t *testing.T) {
 	a := c.device("Alpha", contract.DeviceLaptop)
 	a.write("r/.git/HEAD", "ref: refs/heads/main\n")
 	a.write("r/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.write("r/"+objectPath(strings.Repeat("a", 40)), "a commit")
+	a.write("r/"+objectPath(strings.Repeat("b", 40)), "the next one")
 	a.write("notes.md", "one")
 	a.flush()
 	first := c.mustEntry("notes.md")
@@ -807,7 +811,7 @@ func TestAHugeFileThatGrows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := f.Truncate(contract.MaxFileBytes - 1<<20); err != nil { // sparse: it takes no room
+	if err := f.Truncate(contract.MaxFileBytes - 64<<20); err != nil { // sparse: it takes no room, and grows for an hour before it is too large
 		t.Fatal(err)
 	}
 	var stop atomic.Bool
