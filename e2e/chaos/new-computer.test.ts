@@ -19,7 +19,7 @@ import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
-import { allRight, arrive, computerView, countIn, halfFiles, joinPlain, leaks, makeValueProjects, NAME_MARK, namesAtHub, textOf, VALUE_MARK, written } from "../src/values-world.ts";
+import { allRight, arrive, computerView, countIn, forTheCode, halfFiles, joinPlain, leaks, makeValueProjects, NAME_MARK, namesAtHub, textOf, VALUE_MARK, written } from "../src/values-world.ts";
 import { sleep, waitFor } from "../src/wait.ts";
 import { PROXY_SLOTS } from "./lib/network-stack.ts";
 import { startProxy, type FaultProxy } from "./lib/proxy.ts";
@@ -54,7 +54,7 @@ describe.skipIf(gate.binaries === null)("a new computer under faults", () => {
     await line?.close();
     await registry?.close();
   });
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev" }));
 
   it("killed twenty times, cut off for a minute, and the hub starts again: the end is the same", async () => {
     console.info(`[e2e] LUNAFOLD_CHAOS_SEED=${SEED}`);
@@ -142,7 +142,7 @@ const PROJECT_COUNT = 40;
 const ROUNDS = 16;
 
 describe.skipIf(gate.binaries === null)("the values of forty projects under faults", () => {
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev" }));
 
   it("whoever is killed: each file comes once and whole, and the count is true", async () => {
     console.info(`[e2e] LUNAFOLD_CHAOS_SEED=${SEED}`);
@@ -156,7 +156,9 @@ describe.skipIf(gate.binaries === null)("the values of forty projects under faul
     makeValueProjects(old, files);
     await namesAtHub(s, files);
     const mine = written(old, files);
-    // It is off until the first round. So the first kill comes right behind the first file, however fast this machine is.
+    await forTheCode(s, Object.keys(files));
+    // It is off until the first round, so the recovery code brings them (values.md §12.3), and the first kill comes right behind the
+    // first file, however fast this machine is.
     await old.stop();
     const next = s.newComputer("MacBook-Air.local");
     const { run } = await joinPlain(s, next);

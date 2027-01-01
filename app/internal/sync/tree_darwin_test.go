@@ -4,7 +4,6 @@ package sync
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,8 +39,12 @@ func newMacDiskOf(t *testing.T, fs string) *macDisk {
 		t.Fatal(err)
 	}
 	d := &macDisk{t: t, image: filepath.Join(dir, "disk.sparseimage")}
-	if _, err := hdiutil("create", "-size", "60m", "-type", "SPARSE", "-fs", fs, "-volname", "LFTEST", d.image); err != nil {
-		t.Skipf("no disk images here: %v", err)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(time.Second) { // a busy Mac says "Resource busy" now and then
+		if _, err = hdiutil("create", "-ov", "-size", "60m", "-type", "SPARSE", "-fs", fs, "-volname", "LFTEST", d.image); err == nil {
+			break
+		} else if time.Now().After(end) {
+			t.Skipf("no disk images here: %v", err)
+		}
 	}
 	t.Cleanup(d.detach)
 	d.attach(filepath.Join(dir, "disk"))
@@ -55,13 +58,7 @@ func newMacDiskOf(t *testing.T, fs string) *macDisk {
 	}
 }
 
-func hdiutil(args ...string) (out string, err error) {
-	b, err := exec.Command("/usr/bin/hdiutil", args...).Output()
-	if err != nil {
-		err = fmt.Errorf("hdiutil %s: %w", strings.Join(args, " "), err)
-	}
-	return string(b), err
-}
+func hdiutil(args ...string) (out string, err error) { return diskimage.Output(args...) }
 
 func (d *macDisk) attach(on string) {
 	d.t.Helper()

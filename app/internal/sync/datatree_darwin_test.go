@@ -5,7 +5,6 @@ package sync
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -21,22 +20,19 @@ func TestDataTreeOnADrive(t *testing.T) {
 	}
 	d := newDataSpace(t)
 	images := t.TempDir()
-	hdiutil := func(args ...string) error {
-		return exec.Command("/usr/bin/hdiutil", append(args[:1:1], append([]string{"-quiet"}, args[1:]...)...)...).Run()
-	}
 	attach := func(image, on string) (detach func()) {
 		t.Helper()
 		if err := os.MkdirAll(on, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", on, filepath.Join(images, image)); err != nil {
+		if err := diskimage.Run("attach", "-nobrowse", "-noautoopen", "-mountpoint", on, filepath.Join(images, image)); err != nil {
 			t.Fatalf("attaching %s: %v", image, err)
 		}
 		mounted := true
 		detach = func() {
 			if mounted {
 				mounted = false
-				if err := diskimage.LetGo(on, func() error { return hdiutil("detach", "-force", on) }); err != nil {
+				if err := diskimage.LetGo(on, func() error { return diskimage.Run("detach", "-force", on) }); err != nil {
 					t.Errorf("detaching %s: %v", image, err)
 				}
 			}
@@ -45,7 +41,7 @@ func TestDataTreeOnADrive(t *testing.T) {
 		return detach
 	}
 	for _, image := range []string{"a.sparseimage", "b.sparseimage"} {
-		if err := hdiutil("create", "-size", "40m", "-type", "SPARSE", "-fs", "APFS", "-volname", "LFTEST", filepath.Join(images, image)); err != nil {
+		if err := diskimage.Run("create", "-size", "40m", "-type", "SPARSE", "-fs", "APFS", "-volname", "LFTEST", filepath.Join(images, image)); err != nil {
 			t.Skipf("no disk images here: %v", err)
 		}
 	}

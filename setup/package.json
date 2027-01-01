@@ -1,7 +1,7 @@
 {
   "name": "lunafold",
   "version": "0.1.0",
-  "description": "Set up Lunafold: sync a folder and Claude Code's state to your own Cloudflare account and cloud machine",
+  "description": "One folder. Every machine. Keep your projects in sync across laptops, desktops and servers. Run work anywhere.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/hazemdawahi/lunafold",
   "repository": {
