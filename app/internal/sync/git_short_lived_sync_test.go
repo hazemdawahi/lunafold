@@ -17,6 +17,10 @@ func TestGitShortLived(t *testing.T) {
 		"objects/pack/pack-1.pack": false, "objects/pack/.tmp-412-pack-1.pack": false, "objects/info/commit-graphs/commit-graph-chain": false,
 		"worktrees/task1/index": false, "index": false, "refs/heads/t3-checkpoint-index": false, "refs/heads/.tmp-x": false,
 		"refs/t3/checkpoints/one": false, "FETCH_HEAD": false,
+		"modules/lib/objects/pack/multi-pack-index": true, "modules/lib/objects/pack/multi-pack-index.d/multi-pack-index-chain": true,
+		"worktrees/task1/modules/lib/objects/pack/tmp_pack_x1": true, "modules/lib/objects/ab/tmp_obj_x1": true, "modules/lib/gc.pid": true,
+		"modules/lib/objects/pack/pack-1.pack": false, "modules/lib/objects/pack/.tmp-412-pack-1.pack": false, "modules/gc.pid/HEAD": false,
+		"modules/x.lock/HEAD": false, "modules/lib/refs/heads/gc.pid": false,
 	} {
 		out := false // as the scan asks: the folders first
 		for i := range file + "/" {

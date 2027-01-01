@@ -80,8 +80,11 @@ func (p *handler) safe(a slog.Attr) (slog.Attr, bool) {
 	if pathKeys[a.Key] {
 		return slog.Attr{}, false
 	}
-	v := a.Value.Resolve()
-	if v.Kind() == slog.KindAny {
+	v := a.Value
+	if _, ok := v.Any().(error); !ok { // one that has words of its own for a log is described here all the same
+		v = v.Resolve()
+	}
+	if v.Kind() == slog.KindAny || v.Kind() == slog.KindLogValuer {
 		if err, ok := v.Any().(error); ok {
 			v = slog.StringValue(p.describe(err))
 		} else {

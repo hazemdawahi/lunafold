@@ -807,16 +807,19 @@ func TestTheFolderAroundAKeptOneGoesHere(t *testing.T) {
 func (d *device) close(p string) {
 	d.st.mu.Lock()
 	defer d.st.mu.Unlock()
-	d.st.onCommit = func(req contract.CommitRequest) error {
-		for _, ch := range req.Changes {
-			if isUnder(ch.Path, p) || ch.Op == contract.OpDelete && ch.Recursive != nil && *ch.Recursive && isUnder(p, ch.Path) {
-				return contract.NewError(contract.CodeLocked, "closed").WithDetails(map[string]any{"path": ch.Path, "lock": contract.Lock{
-					LockID: "kep_x", Path: p, Depth: contract.DepthInfinity, Kept: true, Reason: contract.LockReasonUser,
-					Holder: contract.LockHolder{Kind: contract.HolderDevice, ID: d.id}, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}})
-			}
+	d.st.onCommit = func(req contract.CommitRequest) error { return lockedAt(req, p, d.id) }
+}
+
+// lockedAt is the hub's answer to a commit into the folder p, which the device by keeps.
+func lockedAt(req contract.CommitRequest, p, by string) error {
+	for _, ch := range req.Changes {
+		if isUnder(ch.Path, p) || ch.Op == contract.OpDelete && ch.Recursive != nil && *ch.Recursive && isUnder(p, ch.Path) {
+			return contract.NewError(contract.CodeLocked, "closed").WithDetails(map[string]any{"path": ch.Path, "lock": contract.Lock{
+				LockID: "kep_x", Path: p, Depth: contract.DepthInfinity, Kept: true, Reason: contract.LockReasonUser,
+				Holder: contract.LockHolder{Kind: contract.HolderDevice, ID: by}, ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}})
 		}
-		return nil
 	}
+	return nil
 }
 
 // A folder that the router has closed and this device has not heard of: the rest of the commit arrives, and no copy is made.
