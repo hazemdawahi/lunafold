@@ -42,7 +42,7 @@ export function serversOf({ servers }: Pick<ProjectView, "servers">, machines: r
  */
 export function emptyServer(machine: Machine, projects: readonly ProjectView[]): boolean {
   const named = projects.flatMap((p) => (p.servers === null ? [] : [p.servers]));
-  return serversIn([machine]).length > 0 && Boolean(machine.device?.fileSync) && named.length > 0 && !named.some((servers) => servers.includes(machine.id));
+  return serversIn([machine]).length > 0 && Boolean(machine.device?.fileSync) && !machine.device?.waitsForYes && named.length > 0 && !named.some((servers) => servers.includes(machine.id));
 }
 
 /**
