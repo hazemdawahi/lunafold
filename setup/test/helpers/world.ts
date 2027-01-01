@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { parseOptions } from "../../src/args.ts";
 import { type Ctx, exitWork, pathsFor, sessionsOn } from "../../src/context.ts";
-import { DEFAULTS, type FirstLook, type FolderProjects, type FolderSize } from "../../src/contract.ts";
+import { DEFAULTS, type FirstLook, type FolderProjects, type FolderSize, type RoomCheck } from "../../src/contract.ts";
 import type { ApiError } from "../../src/errors.ts";
 import { dryRunIo } from "../../src/io/dry-run.ts";
-import type { Choice, ExecResult, Io, Key, Prompter, RunningJob, SystemInfo, TextOptions } from "../../src/io/types.ts";
+import type { Choice, ExecResult, Io, Key, Prompter, RunningJob, SystemInfo, TextOptions, TrustAnswer, TrustCall } from "../../src/io/types.ts";
 import type { LineLeft } from "../../src/lib/data-key.ts";
 import { archiveName, archiveUrl, imageReference, type ReleaseDigests } from "../../src/lib/release.ts";
 import { loadState } from "../../src/state.ts";
@@ -190,6 +190,10 @@ function told<T extends object>(name: string, it: T, tell: (call: string) => voi
   });
 }
 
+/** The program's words when somebody else sent the first list (contracts/trust.md §14; app/internal/runtime/joining/first.go). */
+const OTHER = "Another computer began here: MacBook Air.";
+const NOT_YOURS = "is it yours? Then run npx lunafold again. If not, somebody is in your Cloudflare account: change its password";
+
 export class World {
   /** The calls that leave setup, in their order, with the lines of the screen between them (`> ok Your folder: ~/dev.`). */
   calls: string[] = [];
@@ -213,9 +217,21 @@ export class World {
   folderSizes = new Map<string, FolderSize | null>();
   /** And for `--projects`, by folder: nothing where the test names none. */
   projects = new Map<string, FolderProjects | null>();
+  /** And for `--room`, by folder. Where the test names none, everything that is in the folder has room. */
+  rooms = new Map<string, RoomCheck | null | ((kept: string[]) => RoomCheck | null)>();
   /** What `lunafold projects --keep-here` wrote into the program's list, and why it does not. */
   keptHere: string[] = [];
   keepFails: string | Error | null = null;
+  /** What `lunafold trust` was asked, and answers that come before those of its own. */
+  trustAsks: { call: TrustCall; asks: Record<string, unknown> }[] = [];
+  trustSays: TrustAnswer[] = [];
+  /** How often the person saw a recovery code. false: nobody is at a screen of this computer. */
+  codesShown = 0;
+  codeCanShow = true;
+  /** While the person reads it. */
+  onCode: () => void = () => undefined;
+  /** How often `lunafold yes --waiting` ran. */
+  waited = 0;
   /** What was asked of `first-look`. */
   looks: string[] = [];
   /** false: a run over SSH, or Linux without a display. */
@@ -224,15 +240,25 @@ export class World {
   browserWorks = true;
   keychain = new Map<string, string>();
   keychainFailures = 0;
+  /**
+   * What `lunafold first-look --hub` finds wrong before it asks the hub. `locked`: the Keychain, as over SSH. `key`: this
+   * computer's own key or its list is gone, so a token that is lost does not come back. `copied`: another one with the same disk
+   * goes on beside it. `gone`: for a long while nothing at the hub's address was the hub.
+   */
+  wrong: "locked" | "key" | "copied" | "gone" | null = null;
   hooksInstalled = 0;
   hooksFailures = 0;
   hooksUninstalled = 0;
   /** What other computers run here. */
   runningJobs: RunningJob[] = [];
+  /** The program that runs may not read the linked folder. */
+  mayNotRead = false;
   /** What `lunafold hooks install` and `uninstall` do with the agents' own settings: nothing, as the list ships. */
   withTools = (): string[] => [];
   withoutTools = (): string[] => [];
   loaded = new Set<string>();
+  /** After `lunafold daemon stop`: launchd has it still, and does not start it again. */
+  daemonStopped = false;
   /** The program runs in the background, and the hub sees this computer online. */
   online: () => boolean = () => this.loaded.size > 0;
   launchdBootstraps = 0;
@@ -252,9 +278,6 @@ export class World {
   /** What followed `--on` in each `lunafold agent login claude` (`<host> --if-needed`), and whether it exits 0. */
   agentLogins: string[] = [];
   agentLogin: () => boolean = () => true;
-  /** The servers whose key `lunafold values trust --ssh` read, and whether it exits 0. */
-  valuesTrusted: string[] = [];
-  valuesTrust = true;
   /** Whom the program was told to open a way for big files to, what comes of it, and the same for its end. */
   dataWays: string[] = [];
   dataWay = "";
@@ -290,7 +313,8 @@ export class World {
   flyctlRuns: string[] = [];
   flyLoginLimits: number[] = [];
   alivePids = new Set<number>();
-  env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin", LUNAFOLD_SESSIONS: "on" };
+  /** What sleeps in this version is awake, as in every test from before the switch (launch.md §2); launch.test.ts takes it out. */
+  env: Record<string, string | undefined> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin", LUNAFOLD_SESSIONS: "on", LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_AWAKE: "all" };
   /** os.release(): Darwin 25 is macOS 26. */
   osRelease = "25.2.0";
   /** What is another computer about this one. */
@@ -333,6 +357,8 @@ export class World {
     this.fs.mkdirSync(TMP, 0o777);
     this.fs.mkdirSync(FOLDER);
     this.publish("1.2.3");
+    // Of `--recover`: he has no other computer and no recovery code.
+    this.prompt.on(/^I have neither\. Go on\?$/, true);
     // How Claude signs in on the machine: Enter, the owner's Claude plan, on an own server; Fly takes a key.
     this.prompt.on(/^Sign in to Claude on /, "").on(/^Paste an Anthropic API key/, API_KEY).on(/^Fly organization token$/, FLY_TOKEN);
     // The person confirms in this computer's browser, or with the phone where it has none.
@@ -345,6 +371,40 @@ export class World {
     this.router.onMachineStop = () => {
       for (const app of this.fly.apps.values()) for (const m of app.machines) m.state = "stopped";
     };
+  }
+
+  /** The program's part of a first computer (contracts/trust.md §14, §16.4): the hub keeps the list, and the code is shown once. */
+  trust(call: TrustCall, asks: Record<string, unknown>): TrustAnswer {
+    if (call === "join") return this.trustJoin(asks);
+    if (call === "server") throw new Error("this world has no server that is added (test/add/world.ts)");
+    const config = JSON.parse(this.fs.text(`${HOME}/.lunafold/config.json`) ?? "{}") as { deviceId?: string; spaces?: unknown[] };
+    if (config.deviceId === undefined || config.spaces?.length !== 1) throw new Error("fake program: the settings are not whole yet");
+    const d = [...this.router.deployments.values()].find((one) => one.devices.some((x) => x.deviceId === config.deviceId && x.token === this.keychain.get("device-token") && !x.revoked));
+    if (d === undefined) return { ok: false, code: "hub", what: "Your cloud account does not know this computer.", fix: "run npx lunafold again" };
+    if (call === "new" && !d.admins.has(String(asks.adminToken))) return { ok: false, code: "hub", what: "Your cloud account did not take this.", fix: "run npx lunafold again" };
+    if (call === "first" && d.list?.has(config.deviceId)) return { ok: true };
+    if (call === "first" && d.list !== undefined) return { ok: false, code: "taken", what: OTHER, fix: NOT_YOURS };
+    if (!this.codeCanShow) return { ok: false, code: "no_screen", what: "This needs you at this computer.", fix: "run npx lunafold in a terminal of your own" };
+    this.codesShown++;
+    this.onCode();
+    if (call === "first" && d.list !== undefined) return { ok: false, code: "taken", what: `${OTHER} The code that you just saved counts for nothing: throw it away.`, fix: NOT_YOURS };
+    d.list = new Set([config.deviceId]);
+    return { ok: true };
+  }
+
+  /** Its part of one more computer (§15), with a yes. test/join/world.ts has the whole of it. */
+  private trustJoin({ host, accountProof, name }: Record<string, unknown>): TrustAnswer {
+    const [worker, w] = [...this.cf.workers].find(([, { config }]) => (config.vars as Record<string, string>).LUNAFOLD_ORIGIN === `https://${host}`) ?? [];
+    const d = this.router.deployments.get(worker ?? "");
+    if (d?.list === undefined) return { ok: false, code: "no_list", what: "This workspace has no list of machines yet.", fix: "run npx lunafold on the computer that you began with" };
+    if (w?.secrets.LUNAFOLD_JOIN_SHA256 !== sha256(Buffer.from(String(accountProof)))) return { ok: false, code: "proof", what: "Your hub does not know this computer's proof yet." };
+    const n = d.devices.length + 1;
+    const device = { deviceId: `dev_01j${String(900 + n).padStart(23, "0")}`, kind: "laptop" as const, name: String(name), primary: false, joined: true as const, token: `lfd_joined${n}`, revoked: false };
+    d.devices.push(device);
+    d.list.add(device.deviceId);
+    this.wrong = null;
+    this.keychain.set("device-token", device.token);
+    return { ok: true, deploymentId: d.deploymentId, device: { deviceId: device.deviceId, name: device.name }, space: { spaceId: d.spaceId, name: d.spaceName, totalBytes: 0 }, plan: "free", place: "dev", madeOn: d.devices[0]?.name, madeAt: 0 };
   }
 
   private randomSeed = 0;
@@ -427,6 +487,33 @@ export class World {
     };
   }
 
+  /** What the program says where something of it is wrong. */
+  protected answers(): "no_key" | "refused" | "copied" | "gone" | null {
+    return this.wrong === null ? null : ({ locked: "no_key", key: "refused", copied: "copied", gone: "gone" } as const)[this.wrong];
+  }
+  /** A computer of the list signs for a token when its own is gone (contracts/trust.md §10.2). undefined: it is in no list. */
+  private newToken(): string | undefined {
+    const me = (this.state().bootstrap as { laptopDeviceId?: string } | undefined)?.laptopDeviceId ?? "";
+    for (const [name, d] of this.router.deployments) {
+      const its = d.devices.find((x) => x.deviceId === me && !x.revoked);
+      if (this.cf.workers.get(name) === undefined || its === undefined || d.list?.has(me) !== true) continue;
+      its.token = `lfd_signed${this.t}`;
+      this.keychain.set("device-token", its.token);
+      return its.token;
+    }
+    return undefined;
+  }
+
+  /** The program's answer to `first-look --room`: it leaves out what is in its list by then. */
+  protected roomOf(folder: string): RoomCheck | null {
+    this.looks.push(`--room ${folder}`);
+    const said = this.rooms.get(folder);
+    if (said !== undefined) return typeof said === "function" ? said(this.keptHere) : said;
+    const there = [...this.fs.dirs.keys(), ...this.fs.files.keys()].some((path) => path.startsWith(`${folder}/`));
+    const all = { roomBytes: 3e9, storage: "do" as const, fits: true, waiting: [], waitingMore: 0, tooLarge: [], tooLargeMore: 0, left: [], leftMore: 0 };
+    return there ? { ...all, git: true as const, files: 41_200, bytes: 2.1e9, projects: [{ path: "app", files: 40_000, bytes: 1.9e9 }], more: 11 } : { ...all, files: 0, bytes: 0, projects: [], more: 0 };
+  }
+
   private fakes(): Io {
     const w = this;
     return {
@@ -445,12 +532,14 @@ export class World {
           w.looks.push(`--projects ${folder}`);
           return w.projects.get(folder) ?? null;
         },
+        room: async (_bin, folder) => w.roomOf(folder),
         hub: async (bin) => {
           w.looks.push("--hub");
           const host = (w.state().router as { host?: string } | undefined)?.host;
-          const token = w.keychain.get("device-token");
           if (host === undefined || (await w.fs.stat(bin)) === null) return null;
-          if (token === undefined) return "no_key";
+          if (w.wrong !== null) return w.answers();
+          const token = w.keychain.get("device-token") ?? w.newToken();
+          if (token === undefined) return "refused";
           return w.router.client(`https://${host}`).status(token).catch((e: ApiError) => (e.status === 401 ? "refused" : null));
         },
       },
@@ -504,8 +593,13 @@ export class World {
           }
           w.keychain.set("device-token", token);
         },
-        joinCheck: async () => {
-          throw new Error("this world has no join (test/join/world.ts)");
+        trust: async (bin, call, asks) => {
+          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
+          w.trustAsks.push({ call, asks });
+          return w.trustSays.shift() ?? w.trust(call, asks);
+        },
+        waiting: async () => {
+          w.waited++;
         },
         keepHere: async (bin, path) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
@@ -528,16 +622,12 @@ export class World {
           return w.withoutTools();
         },
         running: async (bin) => (w.fs.files.get(bin) === undefined ? [] : w.runningJobs),
+        mayNotRead: async (bin) => w.fs.files.get(bin) !== undefined && w.mayNotRead,
         atHome: async (_bin, ip, gateway) => w.atHome.has(`${ip} ${gateway}`),
         agentLogin: async (bin, host, ifNeeded) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
           w.agentLogins.push(ifNeeded ? `${host} --if-needed` : host);
           return w.agentLogin();
-        },
-        valuesTrust: async (bin, host) => {
-          if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
-          w.valuesTrusted.push(host);
-          return w.valuesTrust;
         },
         openDataWay: async (bin, script, { host, deviceId }) => {
           if (w.fs.files.get(bin) === undefined) throw new Error("binary missing");
@@ -555,12 +645,14 @@ export class World {
       },
       launchd: {
         isLoaded: async (l) => w.loaded.has(l),
+        runs: async (l) => w.loaded.has(l) && !w.daemonStopped,
         bootout: async (l) => {
           w.loaded.delete(l);
         },
         bootstrap: async (p) => {
           if (w.fs.text(p) === null) throw new Error("plist missing");
           w.loaded.add("com.github.hazemdawahi.lunafold");
+          w.daemonStopped = false;
           w.launchdBootstraps++;
         },
       },

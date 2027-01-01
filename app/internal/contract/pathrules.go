@@ -20,7 +20,7 @@ var (
 	// Behind the lists stands what the profiles of the agents name, the owner's sign-ins and an agent's files in a project: a
 	// workspace can hold such a folder.
 	NeverSyncedPatterns = append([]string{
-		".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
+		".env", ".env.*", ".env-*", ".env_*", ".flaskenv", "*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks",
 		"id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*", ".npmrc", ".pypirc", ".netrc", ".git-credentials*",
 		".aws/", ".ssh/", ".gnupg/", ".docker/config.json", "credentials.json", "service-account*.json",
 		".dev.vars", ".envrc", "*.tfvars", "*.tfstate", "*.tfstate.backup", ".terraform/", ".kube/", "kubeconfig*",
@@ -35,7 +35,8 @@ var (
 		".gemini/antigravity*/*-secrets.json", ".local/share/opencode/*auth.json", ".local/share/opencode/*.db*",
 		".copilot/config.json", ".copilot/providers.json", ".copilot/mcp-oauth-config/", ".copilot/mcp-secrets/",
 		".grok/auth.json*", ".grok/mcp_credentials.json", ".grok/.*.tmp",
-		".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".config/gh/hosts.yml",
+		".kimi*/credentials/", ".kimi*/config.*", ".kimi/mcp-oauth/", ".lunafold/secrets/", ".lunafold/state/trust/",
+		".lunafold/state/values/", "lunafold-recovery-code*", ".config/gh/hosts.yml",
 		".config/git/credentials*", ".config/gcloud/", "application_default_credentials.json",
 		".config/configstore/firebase-tools.json", "*-firebase-adminsdk-*.json", ".azure/msal_token_cache.*",
 		".azure/service_principal_entries.*", ".azd/auth/", ".wrangler/config/", ".cloudflared/*.json", ".oci/config",
@@ -47,8 +48,11 @@ var (
 		"rclone.conf", ".streamlit/secrets.toml", "client_secret.json", "client_secrets.json",
 		"client_secret_*.apps.googleusercontent.com.json",
 	}, ofAgents(func(p AgentProfile) []string { return p.Home.CredentialFiles })...)
-	NeverSyncedExceptions = []string{".env.example", ".env.sample", ".env.template"}
-	ProtectedPatterns     = append([]string{
+	NeverSyncedExceptions = []string{
+		".env.example", ".env.sample", ".env.template", ".env-example", ".env-sample", ".env-template", ".env_example", ".env_sample",
+		".env_template", ".env-*.example", ".env-*.sample", ".env-*.template", ".env_*.example", ".env_*.sample", ".env_*.template",
+	}
+	ProtectedPatterns = append([]string{
 		".git/**", ".envrc", ".vscode/**", ".idea/**", ".devcontainer/**", ".husky/**",
 	}, ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.Protect })...)
 	ProtectedExceptions = []string{
@@ -71,8 +75,12 @@ var (
 		"acme.json", "private_key*", "privkey*", "deploy_key*", "*_rsa", "*_ed25519", "*_ecdsa", "utc--*", "wallet.dat", "wallet.json",
 		"*.kdbx", "*.gpg", "*.pgp", "wg[0-9]*.conf", "*.ovpn", "tailscaled.state*", "rclone.conf", ".s3cfg", ".boto",
 		".huggingface/", ".kaggle/", "kaggle.json", ".storage/auth*", "gitea/conf/app.ini",
+		".terraformrc", "terraform.rc", "*.kubeconfig", "accesskeys.csv", "*_accesskeys.csv",
 	}
 	PrivateExceptions = []string{"*.env.example", "*.env.sample", "*.env.template"}
+	// gitRunsPatterns are the names in a folder of git by which it runs something or reads its settings elsewhere, and the short
+	// names that a Windows disk gives them (CONFIG~1.WOR). git takes no "~" in the name of a branch.
+	gitRunsPatterns = []string{"config", "config.worktree", "commondir", "gitdir", "info", "hooks", "sequencer", "rebase-merge", "rebase-apply", "rr-cache", "*~*"}
 	// forceIncludedPatterns are the agents' own files in a project, which sync even when git ignores them (state.md §10.1
 	// step 3), of every profile. Only devices need them, so PathRules.json does not have them.
 	forceIncludedPatterns = ofAgents(func(p AgentProfile) []string { return p.ProjectFiles.ForceInclude })
@@ -92,8 +100,22 @@ func ofAgents(names func(AgentProfile) []string) (all []string) {
 
 // CopyEnding is what a conflict copy (state.md §8), a file manager, a browser, an editor or a person adds
 // to the name of a copy, before its last extension or at its end (§10.3, D-561), matched without regard to
-// case. The name it is a copy of is groups 1 and 2.
-const CopyEnding = `^(.+?)(?: \([^()]*\)|\(\d+\)|(?: - |[ ._-])(?:\d+|copy|bak|backup|old|orig|save)|(?:\.~\d+)?~)+(\.[^.]*)?$`
+// case. The name it is a copy of is groups 1 and 2. The words are those of Finder and Explorer in the languages of
+// examples/state/CopyNames.json. A number after a word without a space is only one that is written against it: with a
+// space too, one name could be read in many ways, and a long one would take for ever.
+const CopyEnding = `^(.+?)(?: \([^()]*\)|\(\d+\)|(?: [-–—] |[ ._-])(?:\d+|copy|kopie|copie|copia|cópia|kopia|kopi|kopya|kopyas[ıi]|копия|bak|backup|old|orig|save)|(?: [-–—] |[ ._-])?(?:の?コピー|的?副本|的?拷[贝貝]|複製|复制|복사본)\d*|(?:\.~\d+)?~)+(\.[^.]*)?$`
+
+// CopyNames is examples/state/CopyNames.json: names of copies, and of files that are none, by language. Go and TypeScript run all.
+type CopyNames struct {
+	Cases []CopyName `json:"cases"`
+}
+
+// CopyName is one of them, and whether it is never synced.
+type CopyName struct {
+	From        string `json:"from"`
+	Path        string `json:"path"`
+	NeverSynced bool   `json:"neverSynced"`
+}
 
 // PathRules is the shape of examples/state/PathRules.json (state.json PathRules).
 type PathRules struct {
@@ -113,6 +135,8 @@ var (
 	protected         = compileRules(ProtectedPatterns, ProtectedExceptions, false)
 	protectedFolded   = compileRules(ProtectedPatterns, ProtectedExceptions, true)
 	private           = compileRules(PrivatePatterns, PrivateExceptions, true)
+	gitRuns           = compileRules(gitRunsPatterns, nil, false)
+	gitRunsFolded     = compileRules(gitRunsPatterns, nil, true)
 	forced            = compileRules(forceIncludedPatterns, nil, false)
 	forcedFolded      = compileRules(forceIncludedPatterns, nil, true)
 )
@@ -151,19 +175,33 @@ func WithoutCopyEnding(p string) string {
 }
 
 // mayBeCopy is false for a string that CopyEnding cannot match: every ending has a space, a "(" or a "~" in
-// it, or starts with ".", "_" or "-" and a digit or a word's first letter.
+// it, or starts with ".", "_" or "-" and a digit or a word's first letter, or is one of the words that need nothing before them.
 func mayBeCopy(s string) bool {
 	for i := range len(s) {
 		switch s[i] {
 		case ' ', '(', '~':
 			return true
 		case '.', '_', '-':
-			if i+1 < len(s) && strings.IndexByte("0123456789bcosBCOS", s[i+1]) >= 0 {
+			if i+1 < len(s) && strings.IndexByte("0123456789bckosBCKOS\xd0", s[i+1]) >= 0 { // \xd0: the first byte of a Cyrillic к
 				return true
+			}
+		case 0xe3, 0xe5, 0xe6, 0xe8, 0xeb: // the first bytes of these words
+			for _, w := range [...]string{"コピー", "副本", "拷", "複製", "复制", "복사본"} {
+				if strings.HasPrefix(s[i:], w) {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// GitFolder is the .git around a space path, with "/" at its end; "" when it is in none.
+func GitFolder(p string) string {
+	if i := strings.Index("/"+p, "/.git/"); i >= 0 {
+		return p[:i+len(".git/")]
+	}
+	return ""
 }
 
 // IsNeverSynced reports whether a space path is on the never-synced list (state.md §10.3), as spelled.
@@ -232,6 +270,7 @@ const (
 // IsNeverSyncedFold is IsNeverSynced compared under f. A copy counts as the name it is a copy of; an
 // ending takes no name off the list (D-561).
 func IsNeverSyncedFold(p string, f RuleFold) bool {
+	p = aboveRefs(p, f)
 	if matchFold(neverSynced, neverSyncedFolded, p, f) {
 		return true
 	}
@@ -239,8 +278,33 @@ func IsNeverSyncedFold(p string, f RuleFold) bool {
 	return q != p && IsNeverSyncedFold(q, f)
 }
 
+// aboveRefs is p without what is below a folder refs in a ".git": the names of branches and tags, and of their logs. Such a file holds the id
+// of a commit, whatever its name is, so the branch "kubeconfig-new" syncs (state.md §10.3, D-1209).
+func aboveRefs(p string, f RuleFold) string {
+	is := func(s, name string) bool { return s == name || f != FoldNone && strings.EqualFold(s, name) }
+	for i, in := 0, false; ; {
+		n := strings.IndexByte(p[i:], '/')
+		if n < 0 {
+			return p
+		}
+		s := p[i : i+n]
+		if i += n; in && is(s, "refs") {
+			return p[:i]
+		}
+		in = in || is(s, ".git")
+		i++
+	}
+}
+
 // IsProtectedFold is IsProtected compared under f.
 func IsProtectedFold(p string, f RuleFold) bool { return matchFold(protected, protectedFolded, p, f) }
+
+// IsProtectedInGit reports whether inner, a path in the repository of a submodule or in what git keeps about a linked worktree, is
+// protected there, compared under f: where it would be in a ".git", and where anything on it has a name by which git runs something. A
+// submodule can be named "x/refs/y", and its config is then in the place of a branch of the submodule "x".
+func IsProtectedInGit(inner string, f RuleFold) bool {
+	return IsProtectedFold(".git/"+inner, f) || matchFold(gitRuns, gitRunsFolded, strings.TrimPrefix(inner, "objects/info/"), f)
+}
 
 // IsNeverSyncedHere is IsNeverSynced for a path on this computer's own disk that no space's syncer
 // checks (agent state, event redaction): on macOS and Windows, whose volumes fold names by default,
