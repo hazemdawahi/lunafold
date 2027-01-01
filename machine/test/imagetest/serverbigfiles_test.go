@@ -27,6 +27,9 @@ func TestOwnServerBigFiles(t *testing.T) {
 	if os.Getenv("LUNAFOLD_TEST_OWN_SERVER") != "1" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1; sh machine/test/run.sh --own-server runs this test")
 	}
+	if !bigFilesOn {
+		t.Skip("the separate way for very large files is asleep; LUNAFOLD_TEST_BIG_FILES=on runs this test")
+	}
 	w := newServerWorld(t)
 	rel := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
 	// Not in t.TempDir(): below it the path of the daemon's socket would be too long on a Mac.

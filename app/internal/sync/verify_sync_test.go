@@ -15,23 +15,22 @@ import (
 
 // Edge cases added by the verification of A1's work (docs/build/A1.md "Verification").
 
-// The client guard uses the router's threshold: trackedFiles counts every file and symlink entry
-// of the namespace, .git included (state.md §1, §9). Only the deletes leave .git out.
-func TestVerifyGuardThresholdCountsGitFiles(t *testing.T) {
+// The threshold is of the files outside .git, as the deletes are (state.md §9).
+func TestVerifyGuardThresholdLeavesOutGitFiles(t *testing.T) {
 	files := bulkFiles("bulk", 60)
 	for i := 0; i < 200; i++ {
 		files[objectPath(objectID(fmt.Sprint("object ", i)))] = "zlib"
 	}
 	c, a, _ := syncedPair(t, files)
-	// 55 deletes: above massDeleteMinFiles, below ceil(30% of 261 tracked) = 79.
+	// 55 deletes: above massDeleteMinFiles, and below 30 % of all 261 files, but not of the 61 outside .git.
 	for i := 0; i < 55; i++ {
 		a.remove(fmt.Sprintf("bulk/f%02d.txt", i))
 	}
 	a.flush()
-	if gs := c.base.Guards(); len(gs) != 0 {
-		t.Fatalf("guards %+v; the threshold must count the .git entries", gs)
+	if held := a.heldDeletes(); len(held) != 1 || held[0].Text.Count != 55 {
+		t.Fatalf("held %+v", held)
 	}
-	c.noEntry("bulk/f00.txt")
+	c.mustEntry("bulk/f00.txt")
 	for _, r := range a.st.requests() {
 		if r.Options == nil {
 			continue
@@ -388,6 +387,10 @@ func TestVerifyDirToFileSwapByWatcher(t *testing.T) {
 // A remote directory where the device has a file of the same name, and a remote file below a path
 // that is a local directory: the local versions become conflict copies, nothing is lost.
 func TestVerifyKindClashesKeepLocalData(t *testing.T) {
+	asThePage(t, testVerifyKindClashesKeepLocalData)
+}
+
+func testVerifyKindClashesKeepLocalData(t *testing.T, web string) {
 	c, a, b := syncedPair(t, map[string]string{"seed.txt": "s"})
 	b.write("x", "beta file named x")
 	a.write("x/inner.txt", "alpha dir x")
@@ -407,7 +410,7 @@ func TestVerifyKindClashesKeepLocalData(t *testing.T) {
 	// The other way round: the router answers parent_not_dir for Beta's commit below a remote file.
 	var once gosync.Once
 	b.st.onCommit = func(req contract.CommitRequest) error {
-		once.Do(func() { c.commitAs("wss_web", "Web", c.fileChange("y", "web file named y", contract.BaseAbsent())) })
+		once.Do(func() { c.commitAs(web, "Web", c.fileChange("y", "web file named y", contract.BaseAbsent())) })
 		return nil
 	}
 	b.write("y/inner.txt", "beta dir y")
