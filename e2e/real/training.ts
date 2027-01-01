@@ -15,7 +15,7 @@ const FOLDER = "lunafold-training-test";
 /** The training writes a line every 3 seconds. A longer hole than this means that it stood still. */
 const GAP_MAX_S = 10;
 
-const linesOf = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((l) => l !== "") : []);
+export const linesOf = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((l) => l !== "") : []);
 
 /** What the training left in `dir`: was it one run, without a hole, to its end, and is every file whole? */
 export function checkTraining(dir: string, minutes: number): { broken: string[]; lines: string[]; ended: boolean } {
@@ -47,6 +47,19 @@ export function checkTraining(dir: string, minutes: number): { broken: string[];
       card.length === 0 ? "- The training saw no NVIDIA card" : `- The card: ${card[0]}, noted ${card.length} times`,
     ],
   };
+}
+
+/** Judges what is in `dir` until its end came home whole, or for `quietMs` in which this computer is awake nothing new came. */
+export async function comesHome(dir: string, minutes: number, quietMs: number, steps: (n: number) => void = () => undefined): Promise<ReturnType<typeof checkTraining>> {
+  let result = checkTraining(dir, minutes);
+  for (let quiet = 0, seen = 0; (!result.ended || result.broken.length > 0) && quiet < quietMs; quiet += 5_000) {
+    await awake(5_000);
+    result = checkTraining(dir, minutes);
+    const lines = linesOf(join(dir, "log.txt")).length;
+    if (lines !== seen) quiet = 0;
+    steps((seen = lines));
+  }
+  return result;
 }
 
 async function run(): Promise<Verdict> {
@@ -90,16 +103,11 @@ Leave this script running. It waits for the first line.`);
     await awake(5_000);
   }
   say("The training runs.");
-  let result = checkTraining(dir, minutes);
-  // Until the end came home whole, or for 15 minutes nothing new came.
-  for (let quiet = 0, seen = 0; (!result.ended || result.broken.length > 0) && quiet < 900_000; quiet += 10_000) {
-    await awake(10_000);
-    result = checkTraining(dir, minutes);
-    const lines = linesOf(log).length;
-    if (lines !== seen) quiet = 0;
-    if (Math.floor(lines / 400) > Math.floor(seen / 400)) say(`  ${number(lines)} of ${number(minutes * 20)} steps`);
-    seen = lines;
-  }
+  let shown = 0;
+  const result = await comesHome(dir, minutes, 900_000, (steps) => {
+    if (Math.floor(steps / 400) > Math.floor(shown / 400)) say(`  ${number(steps)} of ${number(minutes * 20)} steps`);
+    shown = steps;
+  });
   say(`\nThe numbers: ${writeResult(harnessEnv().stateDir, "training", "A training on a server", result.broken, result.lines, [hub, path])}`);
   if (await ask(`Remove the folder ${FOLDER}, here and on the server?`)) rmSync(dir, { recursive: true });
   return result.broken;
