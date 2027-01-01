@@ -6,6 +6,7 @@ import { ApiError } from "../../src/errors.ts";
 import { request } from "../../src/io/http.ts";
 import { downloader } from "../../src/io/tools.ts";
 import { withRetry } from "../../src/lib/retry.ts";
+import { connectPhone } from "../../src/run/phone.ts";
 import { World, freshFlyAnswers } from "../helpers/world.ts";
 
 vi.mock("../../src/contract.ts", async (importOriginal) => {
@@ -118,7 +119,8 @@ describe("contract DEFAULTS drive setup's limits", () => {
         },
       };
     };
-    await w.init();
+    // No run comes there now, so it is called by itself.
+    await connectPhone(await w.init());
     expect(polls).toHaveLength(2);
     expect((polls[1] ?? 0) - (polls[0] ?? 0)).toBe(1234);
   });
