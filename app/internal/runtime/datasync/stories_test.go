@@ -107,7 +107,8 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 	// Who wrote which text, and what became of it by hand. A text is of one file, and is written once.
 	type fate struct {
 		by       *device
-		replaced bool // or deleted, by a person, or by a program that had the only one
+		mover    *device // who renamed it last: the version at its new place is that device's
+		replaced bool    // or deleted, by a person, or by a program that had the only one
 		byServer bool
 		path     string // where and when the server replaced it
 		at       time.Time
@@ -171,6 +172,9 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 				}
 				d.gone[p] = true
 				touch(d, to)
+				if f := texts[d.read(p)]; f != nil {
+					f.mover = d
+				}
 				do("%s renames %s to %s: %q", d.name(), p, to, d.read(p))
 				if err := os.MkdirAll(filepath.Dir(d.path(to)), 0o755); err != nil {
 					t.Fatal(err)
@@ -299,6 +303,7 @@ func tellStory(t *testing.T, seed uint64, dirs []string) {
 		case !f.byServer:
 			t.Errorf("only in a trash, and nobody replaced it: %q", s)
 		case w.newer(f.by, f.path, f.at): // of the versions of a day that one device made, only the newest waits in a trash
+		case f.mover != nil && w.newer(f.mover, f.path, f.at): // the same: a version that came by a rename is of the device that renamed it
 		case f.by.kind == contract.DeviceLaptop && !fills && !trash[s]:
 			t.Errorf("the server replaced it, and no trash has it: %q", s)
 		}

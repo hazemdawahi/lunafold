@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
@@ -23,6 +24,7 @@ type output struct {
 	size int64
 	gone *contract.JobSpan // what its keeper gave back to the disk, nil with none
 	err  error             // the first read that failed
+	runs bool              // more can be printed
 }
 
 func openOutput(f *jobs.Folder) (*output, error) {
@@ -72,7 +74,7 @@ func (o *output) piece(at int64) (from, to int64) {
 // text is what the bytes from..to say, clean and masked. The bytes around them are looked at too, so that a secret that
 // runs over an end of the part is known as one. Where nothing is around them, at the end of the output and at an edge of what
 // the keeper gave back, a secret can be there only in part.
-func (o *output) text(from, to int64, m masker) string {
+func (o *output) text(from, to int64, m masking) string {
 	first, last := o.piece(from)
 	begin, end := max(from-contract.JobMaskMarginBytes, first), min(to+contract.JobMaskMarginBytes, last)
 	b := o.bytes(begin, end)
@@ -126,6 +128,24 @@ func (o *output) until(from int64, n int) int64 {
 	return to
 }
 
+// wholeRune is where a part from at to to ends when a character is there only in part: the next one has it whole. The last one of
+// an output that is over has what there is, and so has the one in front of what was given back.
+func (o *output) wholeRune(at, to int64) int64 {
+	if _, last := o.piece(at); to == last && (to < o.size || !o.runs) {
+		return to
+	}
+	b := o.bytes(max(at, to-utf8.UTFMax), to)
+	for i := len(b) - 1; i >= 0; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return to - int64(len(b)-i)
+			}
+			break
+		}
+	}
+	return to
+}
+
 // since is where a part begins that ends with the output and has at most n bytes of text.
 func (o *output) since(n int) int64 {
 	first, _ := o.piece(o.size)
@@ -145,7 +165,7 @@ func (o *output) since(n int) int64 {
 }
 
 // read is the part of the output that r names.
-func (o *output) read(ctx context.Context, r contract.JobRead, m masker) (contract.JobOutput, error) {
+func (o *output) read(ctx context.Context, r contract.JobRead, m masking) (contract.JobOutput, error) {
 	n := max(cmp.Or(r.Max, contract.JobToolChars), 2) // each half has room for something
 	out := contract.JobOutput{To: o.size, Size: o.size}
 	switch {
@@ -159,7 +179,14 @@ func (o *output) read(ctx context.Context, r contract.JobRead, m masker) (contra
 	default:
 		at := max(*r.From, 0)
 		first, _ := o.piece(at)
-		out.From = o.lineStart(max(at, first))
+		at = max(at, first)
+		out.From = o.lineStart(at)
+		if r.Follow {
+			// The line can begin further back than a part is long: what counts is how far the part goes behind the byte.
+			out.To = o.wholeRune(at, o.until(at, n))
+			out.Text = o.text(out.From, out.To, m)
+			break
+		}
 		head, tail := o.until(out.From, n), o.size
 		if head < o.size { // more than fits: the first half and the last
 			head, tail = o.until(out.From, n/2), o.since(n/2)
@@ -174,8 +201,12 @@ func (o *output) read(ctx context.Context, r contract.JobRead, m masker) (contra
 		}
 		out.Text += fmt.Sprintf("[Lunafold: bytes %d to %d are left out here.]\n", head, tail) + o.text(tail, o.size, m)
 	}
-	if g := o.gone; g != nil && g.From < out.To && g.To > out.From {
-		out.Gone = &contract.JobSpan{From: max(g.From, out.From), To: min(g.To, out.To)}
+	asked := out.From
+	if r.From != nil { // a part can begin behind what is gone
+		asked = min(asked, max(*r.From, 0))
+	}
+	if g := o.gone; g != nil && g.From < out.To && g.To > asked {
+		out.Gone = &contract.JobSpan{From: max(g.From, asked), To: min(g.To, out.To)}
 	}
 	return out, cmp.Or(ctx.Err(), o.err)
 }
@@ -199,7 +230,7 @@ func (o *output) blocks(ctx context.Context, from int64, each func(from, to int6
 
 // find is the lines that hold a text, each behind the byte it begins at: when they are too many, the first ones and the
 // last ones.
-func (o *output) find(ctx context.Context, text string, n int, m masker) string {
+func (o *output) find(ctx context.Context, text string, n int, m masking) string {
 	var first, last []string
 	firstLen, lastLen, left := 0, 0, 0
 	o.blocks(ctx, 0, func(from, to int64, b []byte) {
