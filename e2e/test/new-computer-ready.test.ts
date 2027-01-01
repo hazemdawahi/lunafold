@@ -109,7 +109,7 @@ describe.skipIf(gate.binaries === null)("a new computer, and the old one is gone
   let downloads: Downloads | null = null;
   const stack = useStack(async () => {
     downloads = await Downloads.start(join(env.stateDir, `ready-${process.pid}`));
-    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } });
+    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER });
   });
   afterAll(async () => await downloads?.stop());
 
@@ -306,7 +306,7 @@ describe.skipIf(gate.binaries === null || !DISK_IMAGES)("a new computer whose di
   let downloads: Downloads | null = null;
   const stack = useStack(async () => {
     downloads = await Downloads.start(join(env.stateDir, `full-${process.pid}`));
-    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } });
+    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER });
   });
   afterAll(async () => await downloads?.stop());
 
@@ -351,7 +351,7 @@ describe.skipIf(gate.binaries === null)("a new computer, and the old one has no 
   let downloads: Downloads | null = null;
   const stack = useStack(async () => {
     downloads = await Downloads.start(join(env.stateDir, `older-${process.pid}`));
-    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, laptopRoom: true, routerVars: { LUNAFOLD_ORIGIN: "https://localhost" } });
+    return startStack({ env, binaries: gate.binaries, laptopFolder: FOLDER, laptopRoom: true });
   });
   afterAll(async () => await downloads?.stop());
 
