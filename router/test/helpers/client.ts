@@ -1,9 +1,11 @@
 // Test client: requests through the real Worker entry (exports.default), the real bootstrap, passkey and token
 // flows, and WebSocket peers speaking stream.md. No auth bypass exists anywhere.
+import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import { contentIdOf, crc32, crc32Hex, sha256Hex } from "../../../contracts/ts/src/files-service.ts";
 import { TUNNEL_SUBPROTOCOL } from "../../../contracts/ts/src/index.ts";
+import type { App } from "../../src/control/app.ts";
 import { SoftAuthenticator } from "./authenticator.ts";
 
 export const ORIGIN = env.LUNAFOLD_ORIGIN;
@@ -43,8 +45,22 @@ export async function call(method: string, path: string, who: Who = {}, body?: u
     if (!h.has("Content-Type")) h.set("Content-Type", "application/json");
     h.set("Content-Length", String(new TextEncoder().encode(text).byteLength));
   }
-  return exports.default.fetch(new Request(ORIGIN + path, { method, headers: h, ...(b !== undefined ? { body: b } : {}), ...(who.cf === undefined ? {} : { cf: who.cf }) }));
+  const res = await exports.default.fetch(new Request(ORIGIN + path, { method, headers: h, ...(b !== undefined ? { body: b } : {}), ...(who.cf === undefined ? {} : { cf: who.cf }) }));
+  if (yes.given && method === "POST" && res.status === 201 && /^\/v1\/(enroll|devices|bootstrap)$/.test(path)) await hasTheYes(await res.clone().json());
+  return res;
 }
+
+/**
+ * A server of a test has the person's yes to the whole folder from its first moment on, as one that `npx lunafold add` brought
+ * (whole-folder.md §1). Only the tests about the yes itself turn that off.
+ */
+export const yes = { given: true };
+const hasTheYes = ({ device, machine }: Json): Promise<void> =>
+  runInDurableObject(env.CONTROL.getByName("control"), (i) => {
+    const { devices } = (i as unknown as { app: App }).app;
+    const d = devices.get((device ?? machine?.device ?? machine)?.deviceId ?? "");
+    if (d?.kind === "machine" && d.wholeFolder === undefined) devices.save({ ...d, wholeFolder: { at: d.createdAt, by: "" } });
+  });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Json = any;
@@ -94,6 +110,9 @@ export async function bootstrap(provider: "fly" | "own" | "none" = "fly"): Promi
     201,
   );
 }
+
+/** The person's yes to the whole folder on a server, from the computer of the deployment (whole-folder.md §1). */
+export const saysYes = (dep: Deployment, deviceId: string): Promise<Json> => ok(call("POST", `/v1/devices/${deviceId}/whole-folder`, { token: dep.laptop.token }), 204);
 
 export interface Web {
   cookie: string;

@@ -1,0 +1,20 @@
+{
+  "seq": 4182,
+  "notHere": {
+    "count": 4,
+    "files": [
+      {
+        "path": "search-model/.vscode/tasks.json",
+        "rule": "review"
+      },
+      {
+        "path": "search-model/docs/new.md",
+        "link": "search-model/docs"
+      },
+      {
+        "path": "search-model/log/2026-12-31T15:54.txt",
+        "rule": "windows_char"
+      }
+    ]
+  }
+}
