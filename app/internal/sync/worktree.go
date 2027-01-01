@@ -2,7 +2,6 @@ package sync
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"io"
 	"maps"
@@ -102,8 +101,9 @@ func below(root, dir string, folds bool) (p string, ok bool) {
 }
 
 // syncs reports whether the files of a worktree go to the other devices. gitdir is the text of the file gitdir in its entry:
-// <the worktree's folder>/.git. own: it is the one on this disk.
-func (e *engine) syncs(entry string, gitdir []byte, own bool) bool {
+// <the worktree's folder>/.git. own: it is the one on this disk. The rules are those of rules: what is sent and what comes are not
+// asked alike, since nothing new is sent from a folder whose rule file is still to come (D-1368).
+func (e *engine) syncs(entry string, gitdir []byte, own bool, rules *ruleView) bool {
 	dir, p, inside := treeFolder(e.fs, e.localPath(entry), gitdir, e.diskFold() != contract.FoldNone, own)
 	if !inside {
 		return dir != "" && e.inSpaces(dir) // of another workspace on this computer
@@ -113,21 +113,24 @@ func (e *engine) syncs(entry string, gitdir []byte, own bool) bool {
 	}
 	// git makes none in a .git: the path of another system ends up there.
 	_, _, in := gitDirOf(p)
-	return !in && pathRule(p) == "" && !e.upRules.decide(p, true).excluded
+	return !in && pathRule(p) == "" && !rules.decide(p, true).excluded
 }
 
 // treeStays is what the file gitdir of an entry said when it was read last: its content, "" when it does not say where the
-// folder is, and whether that folder syncs.
+// folder is, and whether that folder syncs: by the rules for what is sent, and by those for what comes.
 type treeStays struct {
-	st            localStat
-	text          string
-	syncs, tables bool
+	st                   localStat
+	text                 string
+	syncs, comes, tables bool
 }
 
 // staysHere reports whether entry is of a worktree whose files do not sync from here, so nothing of it is sent. An entry that
 // does not say where its folder is, because git is just making it, is not sent before it does. It is asked for every path in
 // the entry, so the answer stands while the file gitdir and the rules do.
-func (e *engine) staysHere(entry string) bool {
+func (e *engine) staysHere(entry string) bool { return e.staysBy(entry, false) }
+
+// staysBy is staysHere, for what comes from another device too.
+func (e *engine) staysBy(entry string, comes bool) bool {
 	where := joinPath(entry, "gitdir")
 	st, err := e.lstatPath(where)
 	t, known := e.trees.stays[entry]
@@ -135,7 +138,8 @@ func (e *engine) staysHere(entry string) bool {
 		t = treeStays{st: st, tables: e.reftable(parentOf(parentOf(entry)))}
 		data, err2 := e.fs.readFile(e.localPath(where), maxRuleBytes)
 		if len(bytes.TrimSpace(data)) > 0 {
-			t.text, t.syncs = digestBytes(data).ContentID, e.syncs(entry, data, true)
+			t.text = digestBytes(data).ContentID
+			t.syncs, t.comes = e.syncs(entry, data, true, e.upRules), e.syncs(entry, data, true, e.downRules)
 		}
 		if e.trees.stays == nil {
 			e.trees.stays = map[string]treeStays{}
@@ -153,7 +157,7 @@ func (e *engine) staysHere(entry string) bool {
 	case r.remote() && !r.observed() && r.Writer != e.deviceID() && r.ContentID != t.text:
 		return true // the hub has another device's worktree with this name: two stay two
 	}
-	return !t.syncs
+	return !t.syncs && !(comes && t.comes)
 }
 
 // reftable reports whether .git directory g has its refs in git's newer format, tables. What is written there about worktrees and
@@ -205,11 +209,12 @@ func (e *engine) leadsAway(ctx context.Context, p string, en *contract.Entry) (b
 	r := e.recs[where]
 	here, err := e.fs.readFile(e.localPath(where), maxRuleBytes)
 	switch {
-	case err == nil && e.staysHere(entry):
+	case err == nil && e.staysBy(entry, true):
 		return true, nil
 	case p == where:
 	case r.remote():
-		return !r.observed(), nil // as the file gitdir: synced, or git here just took it away, or it led away
+		// As the file gitdir: synced, or git here just took it away, or it led away. When it is here, it leads to a folder that syncs.
+		return !r.observed() && err != nil, nil
 	default:
 		en = nil
 	}
@@ -217,7 +222,7 @@ func (e *engine) leadsAway(ctx context.Context, p string, en *contract.Entry) (b
 	if err2 != nil || there == nil { // not all of the entry is at the hub: the rest comes with this file
 		return !r.observed(), err2
 	}
-	if !e.syncs(entry, there, false) || err == nil && !(r.remote() && r.observed()) && !bytes.Equal(here, there) {
+	if !e.syncs(entry, there, false, e.downRules) || err == nil && !(r.remote() && r.observed()) && !bytes.Equal(here, there) {
 		return true, nil
 	}
 	if p == where && !r.observed() {
@@ -233,7 +238,9 @@ func (e *engine) leadsAway(ctx context.Context, p string, en *contract.Entry) (b
 // withLinks adds to deletes what this device only recorded of the worktrees that another one made in the linked folder, at a path
 // that is not here (leadsAway, gitdirInside): the entry goes with its repository, also when another clone is in that place, and the
 // `.git` file with the folder around it. Else a project that is deleted here comes back everywhere with nothing else in it. Only an
-// entry that keeps the name of a commit in another repository here stays: the project was renamed or copied (treeElsewhere).
+// entry that keeps the name of a commit in another repository here stays: the project was renamed or copied (treeElsewhere). What is on
+// its way here stays too, and with the file gitdir the whole entry: this device asked for it, since it holds work that the delete had not
+// seen (deletedHere).
 func (e *engine) withLinks(out *scanOut, deletes []change) []change {
 	phases, stays := map[string]int{}, map[string]bool{}
 	for d := range out.left {
@@ -248,13 +255,13 @@ func (e *engine) withLinks(out *scanOut, deletes []change) []change {
 		if len(phases) == 0 {
 			break
 		}
-		entry, d := treeEntry(p), parentOf(p)
+		entry, d, with := treeEntry(p), parentOf(p), p
 		if entry != "" {
-			d = parentOf(parentOf(entry))
+			d, with = parentOf(parentOf(entry)), joinPath(entry, "gitdir")
 		} else if baseOf(p) != ".git" || r.Kind != contract.EntryFile {
 			continue
 		}
-		if phase, gone := phases[d]; gone && r.remote() && !r.observed() && out.items[p] == nil && !e.reviewHeld(p) {
+		if phase, gone := phases[d]; gone && !e.comesLater(p) && !e.comesLater(with) && r.remote() && !r.observed() && out.items[p] == nil && !e.reviewHeld(p) {
 			if _, known := stays[entry]; !known {
 				stays[entry] = entry != "" && e.namedElsewhere(out, entry)
 			}
@@ -299,9 +306,14 @@ func (e *engine) gitdirThere(ctx context.Context, entry string, en *contract.Ent
 		return t.data, nil
 	}
 	where := joinPath(entry, "gitdir")
-	if en = cmp.Or(en, e.coming[where]); en == nil {
-		var err error
-		if en, err = e.indexEntry(ctx, where); err != nil {
+	var err error
+	if comes := e.coming[where]; en == nil && comes != nil {
+		if en, _, err = e.counts(where, comes, nil); err != nil {
+			return nil, err
+		}
+	}
+	if en == nil {
+		if en, _, err = e.hubNow(ctx, where); err != nil {
 			return nil, err
 		}
 	}
@@ -317,7 +329,7 @@ func (e *engine) gitdirThere(ctx context.Context, entry string, en *contract.Ent
 
 // stored is the content of the small file that the router has at p now; nil when it has none.
 func (e *engine) stored(ctx context.Context, p string) ([]byte, error) {
-	en, err := e.indexEntry(ctx, p)
+	en, _, err := e.hubNow(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +387,10 @@ func (e *engine) settleTrees() {
 			}
 		}
 	}
-	maps.DeleteFunc(t.texts, func(_ string, x treeText) bool { return e.clock().Now().Sub(x.at) >= gitRetry })
+	maps.DeleteFunc(t.texts, func(entry string, x treeText) bool { // that of a worktree which is not here stays (wantingToo)
+		r := e.recs[joinPath(entry, "gitdir")]
+		return e.clock().Now().Sub(x.at) >= gitRetry && (!r.remote() || r.observed())
+	})
 	if t.again || t.scans != e.scans {
 		t.again, t.scans, t.repos = false, e.scans, nil
 		for g := range t.left {
@@ -410,6 +425,9 @@ func (e *engine) allHere(g string) bool {
 		if isUnder(p, objects) {
 			return false
 		}
+	}
+	if e.isStill(g) {
+		return false // nothing moves there now
 	}
 	id := e.checkedOut(g)
 	return id != "" && e.gitHasObjects(g, []string{id})
