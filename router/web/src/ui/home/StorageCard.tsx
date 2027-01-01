@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { Cloud } from "lucide-react";
 import { app, toast } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import { hubRoom, keepOnMachines, useHubRoom } from "../../state/hubRoom.ts";
 import { useMachines } from "../../state/machines.ts";
 import { Modal } from "../kit.tsx";
 import { useSettled } from "../hooks.ts";
-import { workWaits } from "../machines/hub.ts";
+import { waitersLine, workWaits } from "../machines/hub.ts";
 import { CommandLine } from "../more/CopyLine.tsx";
 import { navigate } from "../router.ts";
 import { AnswerChoice, AnswerChoices } from "../shared/AnswerChoices.tsx";
 import { Sentence } from "../shared/Lines.tsx";
+import { RemoteSentence } from "../../render/remoteText.tsx";
 import { QUIET_TEXT } from "../shared/RackWaiting.tsx";
 import { ASK_PANEL } from "./skeletons.tsx";
 import { cn } from "@/lib/utils";
@@ -17,7 +19,7 @@ import { cn } from "@/lib/utils";
 // The one question about storage, on Home and only there (state/hubRoom.ts says when): some work has no place in the hub.
 // He adds Cloudflare's storage, or keeps that work on his machines with one tap.
 
-const ADD_STORAGE = "npx lunafold init --storage r2";
+const ADD_STORAGE = "npx lunafold --storage r2";
 
 const TITLE = { waits: "Not all your work fits in the hub", almost: "Your hub is almost full", full: "Your hub is full" };
 const LINE = { waits: null, almost: "New work needs a place soon.", full: "New work stays on your machines until it has room." };
@@ -38,7 +40,7 @@ export function AddStorageSheet({ onClose }: { onClose: () => void }) {
     <Modal title="Add storage" description="Cloudflare's R2 is free up to 10 GB. This line opens its form in the browser there." slot="storage-sheet" onClose={onClose}>
       <div className="flex flex-col gap-3 pt-3">
         <CommandLine label="Add storage: command" where={computer ? `On ${computer.name}` : "On your computer"} text={ADD_STORAGE} />
-        <p className={QUIET_TEXT}>Your files move by themselves then, and you go on working.</p>
+        <p className={QUIET_TEXT}>Your files move there by themselves, and you go on working. They cannot move back.</p>
       </div>
     </Modal>
   );
@@ -47,7 +49,10 @@ export function AddStorageSheet({ onClose }: { onClose: () => void }) {
 export function StorageCard() {
   const room = useHubRoom();
   const machines = useMachines();
+  const status = useStore(app, (s) => s.status);
   const [adding, setAdding] = useState(false);
+  // The setting behind that answer sleeps with the conversations it was made for (contracts/launch.md).
+  const keeps = useStore(app, (s) => s.status?.awake?.includes("agent_state") === true);
   // One tap decides, so none counts that was meant for what stood here a moment ago.
   const settled = useSettled(room.show);
   if (room.show !== "ask") return null;
@@ -63,13 +68,16 @@ export function StorageCard() {
         </h2>
       </div>
       <p>{LINE[why] ?? workWaits(bytes)}</p>
+      <p className={cn(QUIET_TEXT, "[overflow-wrap:anywhere]")}>
+        <RemoteSentence text={waitersLine(status!)} />
+      </p>
       <AnswerChoices className={cn("mt-2", !settled && "pointer-events-none")}>
         {more === "add" ? (
           <AnswerChoice label="Add storage" note="Cloudflare's R2, free up to 10 GB. One form with a payment method." onClick={() => setAdding(true)} />
         ) : (
           <AnswerChoice label="Raise the storage limit" note="On your hub's page. It says what more costs." onClick={() => navigate("#/machines/hub")} />
         )}
-        {why === "full" ? null : (
+        {why === "full" || !keeps ? null : (
           <AnswerChoice
             label="Keep it on my machines"
             note={<Sentence text={on ? `Free. Only ${on.name} has it, so a lost ${on.name} loses it.` : "Free. Only your machines have it, so a lost machine loses it."} />}

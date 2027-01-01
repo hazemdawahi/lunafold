@@ -40,6 +40,9 @@ func (e *engine) block(l contract.Lock) {
 	if exp == 0 {
 		exp = e.s.id.now().Add(contract.FileLockDefaultTtlS * time.Second).UnixMilli()
 	}
+	if most := e.s.id.now().Add(contract.FileLockMaxTtlS * time.Second).UnixMilli(); e.signs() {
+		exp = min(exp, most) // no hub holds a file up for longer than a lock can last
+	}
 	e.blocked[lockKey(l)] = blockedLock{lockID: l.LockID, path: l.Path, infinity: l.Depth == contract.DepthInfinity, expiresAt: exp, kept: l.Kept}
 }
 
@@ -176,8 +179,8 @@ func (e *engine) releaseOwnerLocks() {
 // flushConflictCopy turns a put blocked by another principal's lock into a conflict copy at flush
 // (handoff.md §2.1 R4, CR-16); the copy is listed in continuation.pendingPaths.
 func (e *engine) flushConflictCopy(c change) {
-	if b := e.blockedBy(c.path, c.recursive); b != nil && b.kept {
-		e.putBack(c) // the folder is closed for everybody, and the list that says so is on its way here
+	if b := e.blockedBy(c.path, c.recursive); b != nil && b.kept || e.signs() {
+		e.putBack(c) // the folder is closed for everybody, and the list that says so is on its way here; and no lock is signed
 		return
 	}
 	cp, err := e.conflictCopyLocal(c.path)

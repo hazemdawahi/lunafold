@@ -23,6 +23,8 @@ import (
 const (
 	envTestSecretsDir = "LUNAFOLD_TEST_SECRETS_DIR"
 	envTestCAFile     = "LUNAFOLD_TEST_CA_FILE"
+	// envTestLists wakes the lists of a server's projects, which sleep (contract.ServerProjectLists).
+	envTestLists = "LUNAFOLD_TEST_SERVER_LISTS"
 )
 
 // testHooks returns the secret store and the router HTTP client of this process: with
@@ -39,13 +41,15 @@ func testHooks(environ []string, stderr io.Writer, keychain contract.SecretStore
 		}
 	}
 	if env[control.TestHooksEnv] != "1" {
-		for _, k := range []string{envTestSecretsDir, envTestCAFile} {
+		for _, k := range []string{envTestSecretsDir, envTestCAFile, envTestLists} {
 			if env[k] != "" {
 				fmt.Fprintf(stderr, "lunafold: warning: %s is ignored without %s=1\n", k, control.TestHooksEnv)
 			}
 		}
 		return keychain, nil, nil
 	}
+	contract.ServerProjectLists = env[envTestLists] == "1"
+	contract.IgnoredAgentFiles = contract.SleepingIn(environ).Awake(contract.FeatureAgentState)
 	dir := env[envTestSecretsDir]
 	var store contract.SecretStore = secrets.FileStore{Dir: dir}
 	switch {
