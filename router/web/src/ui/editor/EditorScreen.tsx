@@ -17,11 +17,12 @@ import { toast } from "../../state/app.ts";
 import { toastWithUndo } from "../../state/optimistic.ts";
 import { hasLeft } from "../../state/signOut.ts";
 import { choose } from "../dialogs.tsx";
-import { useNow, useSpaces } from "../hooks.ts";
+import { useAwake, useNow, useSpaces } from "../hooks.ts";
 import { Button, reportError } from "../kit.tsx";
 import { PLAIN_BUTTON, QUIET } from "../projects/look.ts";
 import { Coming, SkeletonContent, useSeen } from "../projects/skeletons.tsx";
-import { href, navigate } from "../router.ts";
+import { EditorWaiting } from "../projects/waiting.tsx";
+import { atAddress, href, navigate } from "../router.ts";
 import { ASK } from "../shared/Ask.tsx";
 import { AnswerButton, Answers, AskWords } from "../shared/Answers.tsx";
 import { COLUMN, Failed, SCREEN } from "../shared/Page.tsx";
@@ -415,5 +416,11 @@ function Editor({ ns, path }: { ns: string; path: string }) {
 
 /** Another file is another editor: nothing of the one before it shows. */
 export function EditorScreen({ ns, path }: { ns: string; path: string }) {
-  return <Editor key={`${ns}:${path}`} ns={ns} path={path} />;
+  // While it sleeps (contracts/launch.md) its address leads to the file. Until the hub has said it, what stands in for the editor stays.
+  const awake = useAwake("page_files");
+  useEffect(() => {
+    if (awake === false && atAddress()) navigate(href(["file", ns], { path }), true);
+  }, [awake, ns, path]);
+  if (awake) return <Editor key={`${ns}:${path}`} ns={ns} path={path} />;
+  return awake === false ? null : <EditorWaiting ns={ns} path={path} />;
 }
