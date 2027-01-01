@@ -11,6 +11,7 @@ import (
 )
 
 func TestSyncLockedPathsWait(t *testing.T) {
+	withoutBook(t, "with one no lock moves a file (TestHubLocksAFileForAYear)")
 	c, a, _ := syncedPair(t, map[string]string{"locked.txt": "v0", "free.txt": "v0"})
 	other := c.base.As("dev_other", "Other")
 	ctx := context.Background()
