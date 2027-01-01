@@ -21,6 +21,7 @@ import (
 // A person restores, moves or uploads a database and its -wal one by one, as the web app and WebDAV do, or the database alone. The
 // rows in the -wal stay, at the router and on every device, whoever looks in between.
 func TestDBWalByItself(t *testing.T) {
+	withoutBook(t, "the page and a file app write a database and its -wal one by one")
 	put := func(c *cluster, p, text string) {
 		c.commitAs("web", "Web", c.fileChange(p, text, contract.BaseAbsent()))
 	}
@@ -471,7 +472,9 @@ func TestDBManyInOneCommit(t *testing.T) {
 
 // A rule that names only the database leaves its -wal out too: beside a database that stays on its device nothing is written, and
 // nothing is taken away. A computer that does not have the database gets no -wal alone.
-func TestDBLeftOutComes(t *testing.T) {
+func TestDBLeftOutComes(t *testing.T) { asThePage(t, testDBLeftOutComes) }
+
+func testDBLeftOutComes(t *testing.T, web string) {
 	put := func(c *cluster, p, text string) contract.Change {
 		base := contract.BaseAbsent()
 		if e, ok := c.entry(p); ok {
@@ -512,7 +515,7 @@ func TestDBLeftOutComes(t *testing.T) {
 				b.putDB("app.db", "1", more)
 				b.flush()
 			}
-			c.commitAs("web", "Web", put(c, ".gitignore", "app.db\n"))
+			c.commitAs(web, "Web", put(c, ".gitignore", "app.db\n"))
 			b.apply()
 			if !tc.synced {
 				more = ""
@@ -521,7 +524,7 @@ func TestDBLeftOutComes(t *testing.T) {
 			}
 			g := c.device("Gamma", contract.DeviceLaptop, withFiles(map[string]string{".gitignore": "app.db\n"}))
 			g.flush()
-			c.commitAs("web", "Web", tc.come(c)...)
+			c.commitAs(web, "Web", tc.come(c)...)
 			for range 2 {
 				b.apply()
 				b.holdsDB("app.db", "1", more)

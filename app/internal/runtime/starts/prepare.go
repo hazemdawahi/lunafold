@@ -3,13 +3,13 @@ package starts
 import (
 	"context"
 	"errors"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/logsafe"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 )
@@ -31,10 +31,14 @@ func (s *Starts) bring(ctx context.Context, j *one) {
 		if s.o.PC {
 			was = " was restarted or signed out"
 		}
-		err = &Ended{Why: target, Text: s.name(s.o.DeviceID()) + was + " before everything was ready."}
+		err = &Ended{Why: target, Text: s.Name() + was + " before everything was ready."}
 	default:
-		for err = errAgain; err == errAgain; {
-			if err = s.prepare(ctx, j); err == errAgain && !s.wait(ctx, pauseMax) {
+		for err = errAgain; err == errAgain || err == errNews; {
+			pause := pauseMax
+			if err = s.prepare(ctx, j); err == errNews {
+				pause = lookEvery
+			}
+			if (err == errAgain || err == errNews) && !s.wait(ctx, pause) {
 				return
 			}
 		}
@@ -65,8 +69,10 @@ func (s *Starts) prepare(life context.Context, j *one) error {
 	}()
 	defer func() { stop(nil); <-looked }()
 
-	s.learnNames(ctx)
 	if err := s.step(ctx, j, files, s.files); err != nil {
+		return err
+	}
+	if err := s.older(j, ""); err != nil { // before anything is installed for it
 		return err
 	}
 	big := make(chan error, 1)
@@ -94,6 +100,9 @@ func (s *Starts) prepare(life context.Context, j *one) error {
 	// Time went by: what was ready first can have changed.
 	b, err := s.last(ctx, j)
 	if err != nil {
+		return err
+	}
+	if err := s.hold(ctx, j, &b); err != nil {
 		return err
 	}
 	// Whatever the looks see from here on comes too late, so the one that counts is made here. This computer can have slept.
@@ -141,15 +150,20 @@ func (s *Starts) last(ctx context.Context, j *one) (b begin, err error) {
 	s.mu.Unlock()
 	st, tell := s.start(j), func(text string) {
 		if text != "" {
-			b.first = strings.TrimPrefix(b.first+"\n[Lunafold: "+s.line(j, text)+".]", "\n")
+			b.first = strings.TrimPrefix(b.first+"\n[Lunafold: "+strings.TrimSuffix(s.line(j, text), ".")+".]", "\n")
 		}
 	}
 	if m != nil {
 		tell(s.elsewhere(*m, st.Project, "did not come here"))
 	}
-	for _, text := range s.inUse(ctx, st) {
+	for _, text := range append(s.inUse(ctx, st), s.notHere(st)...) {
 		tell(text)
 	}
+	for _, h := range st.Stays {
+		h.Files = h.Files[:min(len(h.Files), contract.FlushPendingMax)]
+		tell(statustext.AtHome(h, s.name(st.From.DeviceID), func(p string) string { return inProject(p, st.Project) }))
+	}
+	tell(s.olderResults(st))
 	return b, nil
 }
 
@@ -160,7 +174,7 @@ func (s *Starts) start(j *one) Start {
 	s.mu.Unlock()
 	st := Start{Dir: n.Dir, AskedAt: time.UnixMilli(n.AskedAt)}
 	st.JobID, st.SpaceID, st.Cwd, st.Command, st.Seq = n.JobID, n.SpaceID, n.Cwd, n.Command, n.Seq
-	st.WithoutEnv, st.Git, st.From, st.Trust = n.WithoutEnv, n.Git, n.From, n.Trust
+	st.WithoutEnv, st.Git, st.From, st.Live, st.Stays = n.WithoutEnv, n.Git, n.From, !n.Keeps, n.Stays
 	st.Project = s.project(n.SpaceID, n.Cwd)
 	if path, ok := s.space(n.SpaceID); ok {
 		st.Cwd = s.spelled(path, n.Cwd)
@@ -207,7 +221,7 @@ func (s *Starts) again(ctx context.Context, j *one, name string, do Step) error 
 }
 
 func (s *Starts) offHere() error {
-	return &Ended{Why: target, Text: s.name(s.o.DeviceID()) + " takes no commands any more."}
+	return &Ended{Why: target, Text: s.Name() + " takes no commands any more."}
 }
 
 // say takes what a step says of itself. A step that was over waits again then.
@@ -273,6 +287,9 @@ func (j *one) text() string {
 	if t := j.says[step].text; t != "" {
 		return t
 	}
+	if j.asks != "" && step == setup {
+		return j.asks
+	}
 	return map[string]string{files: "waiting for your files", env: "looking for the .env values", setup: "looking at the packages",
 		data: "looking for big files"}[step]
 }
@@ -300,6 +317,7 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 	var holdWas string
 	tried := false
 	stood, last := time.Duration(0), s.now()
+	loaded, came := int64(-1), s.now() // how much of the results of other commands is here, and since when
 	for {
 		seq, err := s.o.Place.Files(ctx, st)
 		if err != nil {
@@ -309,9 +327,9 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 			want = max(seq, st.Seq) // what other computers send later is not waited for
 		}
 		s.waitFor(st.JobID, want)
-		applied, holds := s.o.Sync.AppliedIn(st.SpaceID, st.Project)
+		applied, holds := AppliedPast(s.o.Sync, st.SpaceID, st.Project)
 		root := s.project(st.SpaceID, st.Cwd) // the file that makes a folder a project can be one of those that come
-		if applied >= want && root == st.Project {
+		if applied >= want && root == st.Project && (holds == "" || !s.onWhole(st.JobID)) {
 			if _, err := s.o.Place.Files(ctx, st); err != nil {
 				return err
 			}
@@ -319,7 +337,20 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 				return s.notThere(st)
 			}
 			end := s.refused(st)
-			if end == nil || tried {
+			if end == nil {
+				if n := s.o.Sync.DownloadedBytes(st.SpaceID); n != loaded {
+					loaded, came = n, s.now()
+				}
+				if !s.resultsCome(st) || s.now().Sub(came).Abs() >= contract.GitLockMaxWaitMs*time.Millisecond {
+					return nil
+				}
+				say(State{Text: "waiting for the results of another command"})
+				if !s.wait(ctx, lookEvery) {
+					return ctx.Err()
+				}
+				continue
+			}
+			if tried {
 				return end
 			}
 			tried = true
@@ -327,7 +358,7 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 			continue
 		}
 		st.Project = root
-		text := "waiting for your files"
+		text := s.Comes(st.SpaceID, st.Cwd, "waiting for your files")
 		now := s.now()
 		if holds != "" {
 			text = s.held(st, holds)
@@ -345,6 +376,13 @@ func (s *Starts) here(ctx context.Context, st Start, say func(State)) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// resultsCome reports whether the result of another command is on its way into the project. No applied position waits for one (state.md
+// §10.5), and this command would read the one before.
+func (s *Starts) resultsCome(st Start) bool {
+	files, ok := s.o.Sync.(contract.SyncerResults)
+	return ok && files.ResultsIn(st.SpaceID, []string{st.Project}, false).Coming > 0
 }
 
 // waitFor notes the commit that a start waits for now: until then the files that come are its own movement.
@@ -395,9 +433,9 @@ func keptHere() error { return &Ended{Why: files, Text: statustext.StaysHere} }
 
 func (s *Starts) notThere(st Start) error {
 	if st.Cwd == "" {
-		return &Ended{Why: files, Text: "The workspace is not on " + s.name(s.o.DeviceID()) + "."}
+		return &Ended{Why: files, Text: "The workspace is not on " + s.Name() + "."}
 	}
-	return &Ended{Why: files, Text: "The folder " + path.Base(st.Cwd) + " is not on " + s.name(s.o.DeviceID()) + "."}
+	return &Ended{Why: files, Text: s.NoFolder(st, s.Name())}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -406,6 +444,14 @@ func (s *Starts) notThere(st Start) error {
 
 // data asks the router until nothing of the project is missing here: at once, when nothing comes any more, and from time to time.
 func (s *Starts) data(ctx context.Context, st Start, say func(State)) ([]string, error) {
+	if s.o.Place.Said == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if j := s.all[st.JobID]; j != nil && j.Counted { // the program before this one waited for it, and nobody brings it now
+			return nil, &Ended{Why: data, Text: "a large file had not come yet when Lunafold was updated. Run it again."}
+		}
+		return nil, nil
+	}
 	if err := s.lookOnce(ctx, st); err != nil {
 		return nil, err
 	}
@@ -510,7 +556,7 @@ func (s *Starts) lookOnce(ctx context.Context, st Start) error {
 	if over {
 		return nil
 	}
-	if root := s.project(st.SpaceID, st.Cwd); !s.runsIn(st.SpaceID, root) {
+	if root := s.project(st.SpaceID, st.Cwd); !s.RunsIn(st.SpaceID, root) {
 		if err := s.o.Place.Look(ctx, st.SpaceID, root); err != nil {
 			return err
 		}
@@ -526,7 +572,7 @@ func (s *Starts) lookOnce(ctx context.Context, st Start) error {
 func (s *Starts) unseen(j *one) bool {
 	st := s.start(j)
 	root := s.project(st.SpaceID, st.Cwd)
-	if s.o.Place.Unseen == nil || s.runsIn(st.SpaceID, root) || !s.o.Place.Unseen(st.SpaceID, root) {
+	if s.o.Place.Unseen == nil || s.RunsIn(st.SpaceID, root) || !s.o.Place.Unseen(st.SpaceID, root) {
 		return false
 	}
 	s.mu.Lock()
@@ -565,15 +611,23 @@ func (s *Starts) big(spaceID, root string) int64 {
 	return s.o.Moved(spaceID, root)
 }
 
-// known waits until the router says that the caller still is a device of the owner.
+// known waits until this device has the newest list, and looks whether the caller still is a computer of it (jobs.md §15.2). A
+// start of before the signatures names nobody who signed it, and never begins.
 func (s *Starts) known(ctx context.Context, st Start, say func(State)) error {
-	devices, err := s.o.Hub.Devices(ctx)
-	if err != nil {
+	if err := s.o.Book.Fresh(ctx); err != nil {
 		say(State{Text: "waiting for the connection"})
 		return err
 	}
-	s.setNames(devices)
-	if !slices.ContainsFunc(devices, func(d contract.Device) bool { return d.DeviceID == st.From.DeviceID && d.RevokedAt == nil }) {
+	s.mu.Lock()
+	by := ""
+	if j := s.all[st.JobID]; j != nil {
+		by = j.By
+	}
+	s.mu.Unlock()
+	if m, ok := signed.Machine(s.o.Book.List(), by); !ok || m.Kind != contract.KindComputer {
+		if by == "" {
+			return &Ended{Why: target, Text: "It was asked for before commands were signed. Run it again."}
+		}
 		return &Ended{Why: target, Text: "The computer that asked for it was removed from your workspace."}
 	}
 	return nil
@@ -614,7 +668,7 @@ func (l *look) once(ctx context.Context) error {
 	}
 	var is [2]int64
 	if feed > 0 { // only until its own files are here: another project can sync all day
-		applied, _ := s.o.Sync.AppliedIn(space, s.project(space, cwd))
+		applied, _ := AppliedPast(s.o.Sync, space, s.project(space, cwd))
 		is = [2]int64{min(applied, feed), s.o.Sync.DownloadedBytes(space)}
 	}
 	s.mu.Lock()
