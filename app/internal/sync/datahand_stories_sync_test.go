@@ -22,7 +22,12 @@ import (
 // person wrote and did not take away is in place, beside it, or in a trash. In every second story the router's room for big files
 // comes and goes, in the others there is none. LUNAFOLD_TEST_STORIES is how many there are,
 // LUNAFOLD_TEST_SEED the first one.
-func TestHandStories(t *testing.T) {
+func TestHandStories(t *testing.T) { stories(t, newTown) }
+
+// The same stories with the separate way for big files asleep, as Lunafold runs: a big file is one like any other.
+func TestHandStoriesAsleep(t *testing.T) { stories(t, newOrdinaryTown) }
+
+func stories(t *testing.T, town func(testing.TB) *town) {
 	stories, seed := 200, rand.Uint64()>>1
 	if testing.Short() {
 		stories = 20
@@ -38,7 +43,7 @@ func TestHandStories(t *testing.T) {
 			t.Parallel()
 			for i := worker; i < stories && !t.Failed(); i += min(8, runtime.GOMAXPROCS(0)) {
 				at := seed + uint64(i)
-				t.Run(fmt.Sprint("seed ", at), func(t *testing.T) { tell(t, at) })
+				t.Run(fmt.Sprint("seed ", at), func(t *testing.T) { tell(t, town(t), at) })
 			}
 		})
 	}
@@ -72,8 +77,7 @@ var (
 	packPaths = []string{"p/m.pt", "p/data/x.csv", "p/data/a.txt", "p/data/b.txt", "p/data/in/c.txt"}
 )
 
-func tell(t *testing.T, seed uint64) {
-	w := newTown(t)
+func tell(t *testing.T, w *town, seed uint64) {
 	s := &story{town: w, r: rand.New(rand.NewPCG(seed, 7)), alive: map[string]bool{}, last: map[string]map[*hand]string{}, loose: map[string]bool{}, fresh: map[*hand]bool{}, cut: map[string]bool{}, room: seed%2 == 1,
 		paths: storyPaths, holds: seed%8 >= 6, held: map[*hand]map[string]bool{}}
 	if seed%4 >= 2 {
@@ -314,7 +318,7 @@ func (s *story) keepsAll() {
 // file ordinary that another device leaves out. It reports whether there was one.
 func (s *story) accept() (any bool) {
 	for _, d := range s.devs {
-		if d.s == nil || d.old {
+		if d.s == nil || d.old && !s.sleeps {
 			continue
 		}
 		for _, r := range d.s.Reviews(handNS) {
@@ -352,7 +356,7 @@ func (s *story) ignored() func(p string) bool {
 				big = false
 			}
 		}
-		return !inData && !big
+		return s.sleeps || !inData && !big // without the separate way nobody looks into an ignored folder
 	}
 }
 
@@ -362,6 +366,9 @@ func (s *story) everywhere() func(text string) bool {
 	for _, d := range s.devs {
 		for _, text := range d.files() {
 			ids[text] = true
+		}
+		if d.store == nil {
+			continue
 		}
 		trash, err := d.store.Trash()
 		ok(s.t, err)
