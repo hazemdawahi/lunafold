@@ -88,7 +88,8 @@
         "spaces": { "type": "array", "items": { "$ref": "config.json#/$defs/DaemonSpaceStatus" } },
         "guards": { "type": "array", "items": { "$ref": "config.json#/$defs/LocalGuard" } },
         "warnings": { "type": "array", "items": { "$ref": "common.json#/$defs/Warning" } },
-        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" } }
+        "agentFiles": { "type": "array", "items": { "$ref": "stream.json#/$defs/NamespaceSyncStatus" } },
+        "unsigned": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       },
       "unevaluatedProperties": false
     }
