@@ -1,4 +1,4 @@
-import { parseValuesYes, valuesYesCovers, type ValuesFile, type ValuesProject, type ValuesView, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
+import { parseValuesYes, valuesYesCovers, type ValuesCopy, type ValuesFile, type ValuesProject, type ValuesView, type ValuesYesStatement } from "../../../../contracts/ts/src/values.ts";
 import { baseName } from "../files/paths.ts";
 import type { JobView } from "../contract.ts";
 import { parseHash } from "../ui/addresses.ts";
@@ -100,4 +100,30 @@ export function takeBackText(v: Pick<ServerValues, "yeses">, project: string, ma
     wide.length > 0 ? `You gave them for ${[...new Set(wide)].join(" and ")}, so they are taken out everywhere there.` : `${machine} takes them out of the files of ${project}.`,
     "What a program has read already stays with it: change a secret that must end.",
   ].join(" ");
+}
+
+// The values on a server as the page shows them with a list of machines: by the copies that the hub has for it.
+
+/** The copy of a file that the hub has for a machine; undefined for none, and once it holds no bytes of it any more. */
+export const sentTo = (f: ValuesFile, deviceId: string): ValuesCopy | undefined => f.copies.find((c) => c.to === deviceId && c.sealKey !== null);
+
+/** A project whose values the hub has for one server. */
+export interface SentValues {
+  project: ValuesProject;
+  files: ValuesFile[];
+  names: number;
+  /** When the newest of them came. */
+  at: number;
+}
+
+/** With a list of machines (contracts/values.md §12) a yes stands in no answer of the hub: what is there are the copies. */
+export function valuesSentTo(view: ValuesView, deviceId: string): SentValues[] {
+  const there = view.files.filter((f) => f.names.length > 0 && sentTo(f, deviceId));
+  return there
+    .filter((f, i) => there.findIndex((g) => g.spaceId === f.spaceId && g.root === f.root) === i)
+    .map(({ spaceId, root }) => {
+      const files = filesOf(view, { spaceId, root }).filter((f) => sentTo(f, deviceId));
+      return { project: { spaceId, root }, files, names: files.reduce((n, f) => n + f.names.length, 0), at: Math.max(...files.map((f) => sentTo(f, deviceId)!.at)) };
+    })
+    .sort((a, b) => (a.project.root < b.project.root ? -1 : 1));
 }

@@ -1,27 +1,24 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Folder, History } from "lucide-react";
 import { contentKind, type ContentKind } from "../../files/fileTypes.ts";
 import { SlowLine } from "../shared/Lines.tsx";
 import { Shape, Waiting } from "../shared/Skeletons.tsx";
 import { BY, CHANGED, ColumnNames, ICON, SIZE } from "./columns.tsx";
 import { ROW_SIDES, ROWS } from "./look.ts";
+import { whenSeen } from "../waited.ts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 // What stands where the projects, a folder or a file are still on their way (sessions: sessionSkeletons.tsx): the same rows at the
 // same places and of the same height, with bars instead of words. Nothing jumps when the words come.
 
-/** A shape shows itself so long after it took its room (index.css `appear-late`): before that nobody has seen one. */
-const SEEN_AFTER_MS = 120;
-
 /** Whether a shape was in view while something was `waiting`: then what takes its place fades in. Each wait is one anew. */
 export function useSeen(waiting: boolean): boolean {
   const seen = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!waiting) return;
     seen.current = false;
-    const t = window.setTimeout(() => void (seen.current = true), SEEN_AFTER_MS);
-    return () => window.clearTimeout(t);
+    return whenSeen(() => void (seen.current = true));
   }, [waiting]);
   return seen.current;
 }
