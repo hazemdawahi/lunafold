@@ -24,7 +24,8 @@ keepLastLook();
 installGlobalHandlers();
 installMotion();
 installKeyboard();
-void bootAuth();
+// A setup link in a browser that is signed in already is the page itself, so its address is, too.
+void bootAuth().then(() => setup && app.get().auth === "signed_in" && history.replaceState(null, "", "/"));
 const draw = () => createRoot(document.getElementById("app")!).render(<App setup={setup} />);
 const wide = layoutFor(window.innerWidth) !== "phone";
 if (setup) draw();
