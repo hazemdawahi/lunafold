@@ -27,9 +27,11 @@ describe("the command line", () => {
     expect(USAGE).not.toContain("--key");
   });
 
-  it("names the two ways when there is no address", () => {
+  it("names the one way when there is no address", () => {
     const answer = parseAdd([]);
-    expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(/npx lunafold add user@server\n[\s\S]*on your dashboard/) });
+    expect(answer).toMatchObject({ status: 2, text: expect.stringMatching(/npx lunafold add user@server\n[\s\S]*asks you once/) });
+    // No page of the hub makes a line for a server.
+    expect(USAGE).not.toMatch(/dashboard|paste/);
     expect(parseAdd(["--help"])).toEqual({ text: USAGE, status: 0 });
     expect(USAGE.split("\n").every((line) => line.length <= 80)).toBe(true);
   });

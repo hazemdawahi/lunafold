@@ -1,0 +1,39 @@
+{
+  "version": "0.1.0",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "router": {
+    "connected": true,
+    "lastConnectedAt": 1797427805000,
+    "lastError": null
+  },
+  "mode": "laptop",
+  "awake": true,
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "/Users/sam/Projects",
+      "state": "idle",
+      "pendingUploads": 0,
+      "pendingDownloads": 0,
+      "lastSyncAt": 1797431405000,
+      "stays": [
+        {
+          "why": "private",
+          "count": 1,
+          "files": [
+            "shop/key.pem"
+          ]
+        },
+        {
+          "why": "server",
+          "count": 1,
+          "files": [
+            "shop/pgdata/"
+          ]
+        }
+      ]
+    }
+  ],
+  "leases": [],
+  "guards": []
+}
