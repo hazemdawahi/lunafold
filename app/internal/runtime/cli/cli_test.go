@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 	"io"
 	"net/http"
 	"os"
@@ -58,6 +59,7 @@ type rig struct {
 	task     func(ctx context.Context) error // starts the scheduled task of a PC
 	stdin    string                          // of the commands in the container, "" for a code
 	realSync func(contract.SyncDeps) (contract.Syncer, error)
+	review   func(contract.Syncer) control.ReviewBackend
 }
 
 func newRig(t *testing.T, withConfig bool) *rig {
@@ -97,8 +99,8 @@ func newRig(t *testing.T, withConfig bool) *rig {
 func (r *rig) env(stdin string, args ...string) (Env, *bytes.Buffer, *bytes.Buffer) {
 	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
 	return Env{Args: args, Stdin: strings.NewReader(stdin), Stdout: out, Stderr: errOut, Home: r.home, Version: "0.1.0",
-		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on"}, Secrets: r.secrets, Command: r.command,
-		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, startTask: r.task, Components: node.Components{
+		Executable: "/usr/local/bin/lunafold", Environ: []string{"LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on", "LUNAFOLD_BIG_FILES=on", "LUNAFOLD_AWAKE=all"}, Secrets: r.secrets, Command: r.command,
+		RunInput: r.runInput, FlyAPI: r.flyAPI, adminPoll: 5 * time.Millisecond, startTask: r.task, Review: r.review, Components: node.Components{
 			Storage: func(node.StorageOptions) (contract.Storage, error) {
 				return fakes.NewStorage("dev_01test", "Mac", nil), nil
 			},
@@ -313,6 +315,7 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(contract.GuardRejectResponse{Guard: contract.GuardConfirmation{ConfirmationID: "gc_1", Namespace: "spc_1",
 			Reason: "mass_delete", State: "rejected", DeleteCount: 40}})
 	})
+	signtest.CopyDir(t, config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir, signtest.New(t, contract.KindComputer).M[0].Dir)
 	r.startDaemon(t)
 	code, out, _ := r.run(t, "", "status", "--json")
 	var st contract.DaemonStatus
@@ -339,7 +342,7 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	}
 	cli, adapter := "2.1.347", contract.ClaudeAgentAcpVersion
 	r.adapter.Auth = contract.AgentAuthStatus{Agent: "claude", OK: true, CLIVersion: &cli, AdapterVersion: &adapter}
-	if code, out, _ := r.run(t, "", "doctor"); code != 0 || !strings.Contains(out, "daemon") {
+	if code, out, _ := r.run(t, "", "doctor"); code != 0 || !strings.Contains(out, "Lunafold runs on this computer") {
 		t.Fatalf("doctor: %d %s", code, out)
 	}
 	if code, out, _ := r.run(t, "", "sync", "pause"); code != 0 || r.syncer.Paused(r.spaceID) != "user" || !pausedUntil(out, 2*time.Hour) {
@@ -365,7 +368,7 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 	if code, _, errOut := r.run(t, "", "sync", "rescan", "spc_unknown"); code != exitError || !strings.Contains(errOut, "not_found") {
 		t.Fatalf("sync rescan unknown: %d %q", code, errOut)
 	}
-	if code, out, _ := r.run(t, "", "sync", "reject", "gc_1"); code != 0 || !strings.Contains(out, "guard gc_1 on spc_1: rejected") {
+	if code, out, _ := r.run(t, "", "sync", "reject", "gc_1"); code != 0 || out != "Nothing was changed on your machines.\n" {
 		t.Fatalf("sync reject: %d %q", code, out)
 	}
 	if code, _, errOut := r.run(t, "", "sync", "reject", "gc_9"); code != exitError || !strings.Contains(errOut, "not_found") {
@@ -375,14 +378,14 @@ func TestDaemonCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("sync jump: %d", code)
 	}
 	code, out, _ = r.run(t, "", "daemon", "stop")
-	if code != 0 || out != "daemon stopped\n" {
+	if code != 0 || out != stoppedHere {
 		t.Fatalf("stop: %d %q", code, out)
 	}
 	if sl := fakews.OfType[*contract.PresenceSleepingMsg](r.router); len(sl) != 1 || sl[0].Reason != "user" {
 		t.Fatalf("presence.sleeping %+v", sl)
 	}
 	// Every system starts it the same way (D-187): no launch agent to log out and in for on Linux.
-	if code, _, errOut := r.run(t, "", "status"); code != exitError || !strings.Contains(errOut, "daemon is not running (start it with `lunafold daemon start`)") {
+	if code, _, errOut := r.run(t, "", "status"); code != exitError || errOut != "lunafold: "+notRunning+"\n" {
 		t.Fatalf("status after stop: %d %s", code, errOut)
 	}
 }
@@ -450,6 +453,13 @@ func TestWaitLine(t *testing.T) {
 		return contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: bytes, Files: 3, For: contract.WaitForRoom}}
 	}
 	day := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay, Until: &until}}
+	named := func(more int64, names ...string) contract.DaemonSpaceStatus {
+		s := room(4_700_000_000)
+		s.Path, s.Waiting.Names, s.Waiting.More = "/w", names, &more
+		return s
+	}
+	namedDay := named(1, "video", "")
+	namedDay.Waiting.For, namedDay.Waiting.Until = contract.WaitForDay, &until
 	noTime := contract.DaemonSpaceStatus{Waiting: &contract.SyncWaiting{Bytes: 5, Files: 1, For: contract.WaitForDay}}
 	for _, tc := range []struct {
 		goos   string
@@ -466,6 +476,10 @@ func TestWaitLine(t *testing.T) {
 		{"darwin", noon, []contract.DaemonSpaceStatus{noTime}, "The rest goes up at 16:00, when Cloudflare's free day starts again."},
 		{"darwin", noon.Add(4 * time.Hour), []contract.DaemonSpaceStatus{day}, "The rest waits to go up. It tries again."},
 		{"darwin", noon, []contract.DaemonSpaceStatus{day, room(1)}, "Your hub is full. 1 MB of older projects wait on this Mac."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{named(0, "video")}, "Your hub is full. 4.7 GB wait on this Mac."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{room(1), named(2, "video", "")}, "Your hub is full. 4.7 GB wait on this Mac."},
+		{"darwin", noon, []contract.DaemonSpaceStatus{namedDay}, "The rest goes up at 16:00, when Cloudflare's free day starts again. It is 4.7 GB: video, the files in /w and 1 more."},
+		{"darwin", noon.Add(4 * time.Hour), []contract.DaemonSpaceStatus{namedDay}, "The rest waits to go up. It tries again. It is 4.7 GB: video, the files in /w and 1 more."},
 	} {
 		if got := waitLine(tc.spaces, statustext.Words{Now: tc.now}, tc.goos); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)
@@ -740,15 +754,16 @@ func TestRunnerHealthCommand(t *testing.T) {
 		t.Fatalf("healthy: %d %q", code, out)
 	}
 	// What waits there is told after it, and Docker still gets the same exit code.
-	for connected, want := range map[bool]string{true: "healthy\n~/dev: 3 files wait to go up.\nClaude's files: 1 is coming.\n", false: "The folder /mnt/big is missing.\n"} {
+	refused := "A command came that none of your computers signed. It did not run. (14:02)\n"
+	for connected, want := range map[bool]string{true: "healthy\n~/dev: 3 files wait to go up.\nClaude's files: 1 is coming.\n" + refused, false: "The folder /mnt/big is missing.\n" + refused} {
 		out.Reset()
 		spaces := `{"spaceId":"spc_1","path":"/home/luna/dev","state":"syncing","pendingUploads":3,"pendingDownloads":0}`
 		if !connected {
 			spaces += `,{"spaceId":"spc_2","path":"/mnt/big","state":"paused_root_missing","pendingUploads":0,"pendingDownloads":0}`
 		}
 		_ = os.WriteFile(filepath.Join(data, "state", "health.json"), fmt.Appendf(nil, `{"ts":%d,"state":"ready","routerConnected":%t,"agentHome":"/home/luna",
-			"sync":{"spaces":[%s],"guards":[],"warnings":[],"agentFiles":[{"namespace":"agt_claude","state":"syncing","appliedSeq":1,"pendingUploads":0,"pendingDownloads":1}]}}`,
-			time.Now().UnixMilli(), connected, spaces), 0o600)
+			"sync":{"spaces":[%s],"guards":[],"warnings":[],"agentFiles":[{"namespace":"agt_claude","state":"syncing","appliedSeq":1,"pendingUploads":0,"pendingDownloads":1}],"unsigned":[%q]}}`,
+			time.Now().UnixMilli(), connected, spaces, strings.TrimSpace(refused)), 0o600)
 		if code := Run(context.Background(), e); (code == 0) != connected || out.String() != want {
 			t.Fatalf("connected %t: %d %q, want %q", connected, code, out, want)
 		}
