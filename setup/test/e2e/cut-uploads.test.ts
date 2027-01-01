@@ -42,7 +42,7 @@ class Computer extends JoinWorld {
 const cutWords = (name: string, account = ACCOUNT_ID): string =>
   "The upload of your hub was cut. Its name can still be in your Cloudflare account. If no other computer uses it, delete it:\n" +
   "Cloudflare asks you to sign in again for it. It may warn of containers: Lunafold made none.\n" +
-  `  CLOUDFLARE_ACCOUNT_ID=${account} npx wrangler delete --name ${name}`;
+  `  CLOUDFLARE_ACCOUNT_ID=${account} \\\n    npx wrangler delete --name ${name}`;
 const typedWords = (name: string): string =>
   `The upload of your hub was cut. The name ${name} can still be in your Cloudflare account. Look at what it is before you delete it.`;
 const count = (text: string, part: string): number => text.split(part).length - 1;
@@ -77,7 +77,7 @@ describe("after a first upload that was cut", () => {
   it.each([[[]], [["--purge"]]])("this computer joins the hub that another one made, and uninstall names what is left: %j", async (args) => {
     const { w, name } = await cut();
     w.put();
-    await expect(w.init()).rejects.toMatchObject({ code: "hub_exists" });
+    await expect(w.init(["--plan", "free"])).rejects.toMatchObject({ code: "hub_exists" });
     expect(await w.join([])).toBe(0);
     const said = await w.taken(...args);
     expect(said).toContain("Your hub stays, with everything in it: this computer only joined it.");
@@ -106,7 +106,7 @@ describe("after a first upload that was cut", () => {
     await w.init();
     expect([w.hub, w.begun, (w.state() as unknown as SetupState).cloudflare?.accountId]).toEqual([there, [{ name, accountId: ACCOUNT_ID }], WORK.id]);
     const said = await w.taken();
-    expect(said).toContain(`  CLOUDFLARE_ACCOUNT_ID=${WORK.id} npx wrangler delete --name ${there}`);
+    expect(said).toContain(`  CLOUDFLARE_ACCOUNT_ID=${WORK.id} \\\n    npx wrangler delete --name ${there}`);
     expect(said).toContain(cutWords(name));
     expect(count(said, "was cut")).toBe(1);
   });

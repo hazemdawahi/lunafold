@@ -829,6 +829,7 @@ func linkFiles(t *testing.T, from, to string) {
 // Somebody restores an older version of the database in the web app: it stands beside a -wal of another one there. No device writes
 // that -wal, and it goes, so a rename of the folder cannot bring the two together.
 func TestDBRestored(t *testing.T) {
+	withoutBook(t, "a restore on the page")
 	c, a, b := two(t, nil)
 	a.putDB("shop/app.db", "1", "")
 	a.flush()
@@ -973,6 +974,7 @@ func TestDBOpenedTooEarly(t *testing.T) {
 
 // The router has a -wal and no database: somebody deleted that one alone. The -wal of a new database takes its place.
 func TestDBWalAlone(t *testing.T) {
+	withoutBook(t, "the page writes a -wal by itself")
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop)
 	c.commitAs("web", "Web", c.fileChange("app.db-wal", walText("0", "left behind"), contract.BaseAbsent()))
