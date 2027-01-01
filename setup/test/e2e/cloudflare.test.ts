@@ -555,14 +555,14 @@ describe("the end of the sign-in", () => {
     expect(w.output()).not.toContain("their-own");
   });
 
-  const stops: [string, (w: World) => void][] = [
-    ["a stop at the account's hub", (w) => w.cf.put("mine", { LUNAFOLD_ORIGIN: "https://mine.owner.workers.dev" })],
+  const stops: [string, (w: World) => void, string[]?][] = [
+    ["a stop at the account's hub", (w) => w.cf.put("mine", { LUNAFOLD_ORIGIN: "https://mine.owner.workers.dev" }), ["--plan", "free"]],
     ["an upload that failed", (w) => (w.cf.failDeploys = 99)],
     ["an error of setup's own", (w) => w.cf.refuse("getBucket", new TypeError("a bug"))],
   ];
-  it.each(stops)("ends it after %s, and says so", async (_what, break_) => {
+  it.each(stops)("ends it after %s, and says so", async (_what, break_, args = []) => {
     const w = computer(break_);
-    await expect(w.init()).rejects.toThrow();
+    await expect(w.init(args)).rejects.toThrow();
     expect([w.cf.logins, w.cf.logouts, w.cf.live.size, signInFolders(w)]).toEqual([1, 1, 0, []]);
     expect(w.out.at(-1)).toBe("Setup ended the Cloudflare sign-in it made.");
   });
@@ -635,7 +635,7 @@ describe("the end of the sign-in", () => {
     const [folder] = signInFolders(w);
     expect(w.out).toContain(`! Setup's Cloudflare sign-in could not be deleted. Delete this folder: ${folder}`);
     expect(w.cf.live.size).toBe(0);
-    expect(w.state().done).toMatchObject({ passkey: expect.any(Number) });
+    expect(w.state().done).toMatchObject({ trust: expect.any(Number) });
   });
 
   it("the next run ends a sign-in that a killed one left, and touches nothing that is not surely setup's", async () => {
@@ -800,10 +800,11 @@ describe("the hub in the account", () => {
       w.t = NOW;
       setUp(w);
     });
-  const recover = (gone: string, hubs = "the") => `${gone} is gone? \`npx lunafold --recover\` takes ${hubs} hub back. Every other device then has to be connected again.`;
+  const recover = (hubs = "the") =>
+    `Neither another computer in it nor your recovery code? \`npx lunafold --recover\` takes ${hubs} hub back. Your .env values are lost then, and every other device has to be connected again.`;
   /** The fix of a stop at a hub, where this version can and cannot add a computer to one. */
-  const joins = (word: string, gone: string) => `add this computer to it: \`npx lunafold join ${word}\`\n${recover(gone)}\nA second, separate hub: \`npx lunafold init --new\``;
-  const second = (gone: string) => `set up a second, separate hub: \`npx lunafold init --new\`\n${recover(gone)}`;
+  const joins = (word: string) => `add this computer to it: \`npx lunafold join ${word}\`\n${recover()}\nA second, separate hub: \`npx lunafold init --new\``;
+  const second = () => `set up a second, separate hub: \`npx lunafold init --new\`\n${recover()}`;
 
   /** The run stops, and the account is as it was before. */
   async function stopsAt(w: World, args: string[] = []) {
@@ -826,26 +827,68 @@ describe("the hub in the account", () => {
     expect(under(w, "1 of 2 Cloudflare").slice(-2)).toEqual([".. Making your hub.", `ok Your hub: ${w.hubUrl}`]);
   });
 
-  it("one that this computer does not know is a stop: who made it, when, and the ways on", async () => {
+  // Without an option a computer joins the one hub of its account (failures.test.ts).
+  const FOR_NEW = ["--plan", "free"];
+
+  it("one that this computer does not know is a stop for a run that says how a new one is to be: who made it, when, and the ways on", async () => {
     const w = account((x) => foreign(x, "lunafold-k3x9a2", "dev", "MacBook-Pro", dec(12)));
     const stop = { code: "hub_exists", what: "This Cloudflare account has a hub already: dev, made on MacBook-Pro on Dec 12.", why: undefined };
-    expect(await stopsAt(w)).toEqual({ ...stop, fix: second("MacBook-Pro") });
+    expect(await stopsAt(w, FOR_NEW)).toEqual({ ...stop, fix: second() });
     HAS.join = true;
-    expect(await stopsAt(w)).toEqual({ ...stop, fix: joins("dev", "MacBook-Pro") });
+    expect(await stopsAt(w, FOR_NEW)).toEqual({ ...stop, fix: joins("dev") });
     expect(w.state().router).toBeUndefined();
     // With another year the day has it too.
     const old = account((x) => foreign(x, "lunafold-k3x9a2", "dev", "MacBook-Pro", dec(12, 2025)));
-    expect(await stopsAt(old)).toMatchObject({ what: "This Cloudflare account has a hub already: dev, made on MacBook-Pro on Dec 12, 2025." });
+    expect(await stopsAt(old, FOR_NEW)).toMatchObject({ what: "This Cloudflare account has a hub already: dev, made on MacBook-Pro on Dec 12, 2025." });
   });
 
   it("one from before the names is told by its address", async () => {
     const w = account((x) => x.cf.put("lunafold", { LUNAFOLD_ORIGIN: "https://lunafold.you.workers.dev" }, { createdAt: dec(12) }));
     HAS.join = true;
-    expect(await stopsAt(w)).toEqual({
+    expect(await stopsAt(w, FOR_NEW)).toEqual({
       code: "hub_exists",
       what: "This Cloudflare account has a hub already: https://lunafold.you.workers.dev, made on Dec 12.",
       why: undefined,
-      fix: joins("lunafold.you.workers.dev", "Its computer"),
+      fix: joins("lunafold.you.workers.dev"),
+    });
+  });
+
+  describe("from an older Lunafold (contracts/trust.md §20)", () => {
+    const OLD = "lunafold-old123";
+    const older = (w: World) => w.cf.putOlder(OLD, dec(12));
+
+    it.each([[[]], [FOR_NEW], [["--recover"]], [["--recover", "--worker-name", OLD]]])("is a stop with %j before anything is written there, and the way on leaves it as it is", async (args) => {
+      const w = account(older);
+      HAS.join = true;
+      expect(await stopsAt(w, args)).toEqual({
+        code: "older_hub",
+        what: `Your Cloudflare account has a hub from an older Lunafold, which this version cannot use: ${at(OLD)}, made on Dec 12.`,
+        why: undefined,
+        fix: "make a new one beside it: `npx lunafold init --new`\nThe old hub and its computers stay as they are.",
+      });
+      const before = structuredClone(w.cf.workers.get(OLD));
+      await w.init(["--new"]);
+      expect(w.cf.workers.get(OLD)).toEqual(before);
+      expect([w.cf.workers.size, w.deployment()?.bootstraps.length]).toEqual([2, 1]);
+    });
+
+    it("beside one of today: the list says which one is older, and the command names the other", async () => {
+      const w = account((x) => (older(x), foreign(x, "lunafold-k3x9a2", "dev", "MacBook-Pro", dec(20))));
+      HAS.join = true;
+      expect(await stopsAt(w, FOR_NEW)).toMatchObject({
+        code: "hub_exists",
+        what: `This Cloudflare account has 2 hubs already: ${at(OLD)}, made on Dec 12 (from an older Lunafold), and dev, made on MacBook-Pro on Dec 20.`,
+        fix: expect.stringContaining("add this computer to one: `npx lunafold join dev`\n"),
+      });
+    });
+
+    it("beside one of today: --recover takes that one back, without a question which", async () => {
+      const first = account(older);
+      await first.init(["--new"]);
+      const before = structuredClone(first.cf.workers.get(OLD));
+      const w = another(first);
+      await w.init(["--recover"]);
+      expect([w.hub, w.cf.workers.get(OLD)]).toEqual([first.hub, before]);
     });
   });
 
@@ -859,15 +902,15 @@ describe("the hub in the account", () => {
       code: "hub_exists",
       what: "This Cloudflare account has 2 hubs already: dev, made on MacBook-Pro on Dec 12, and work, made on Studio on Dec 20.",
       why: undefined,
-      fix: `add this computer to one: \`npx lunafold join dev\`\n${recover("A computer", "its")}\nA second, separate hub: \`npx lunafold init --new\``,
+      fix: `add this computer to one: \`npx lunafold join dev\`\n${recover("its")}\nA second, separate hub: \`npx lunafold init --new\``,
     });
   });
 
-  it("one that this very computer made is not somebody's who is gone", async () => {
+  it("one that this very computer made has the same way back as any other", async () => {
     const w = account((x) => foreign(x, "lunafold-k3x9a2", "dev", "Owners-MacBook-Pro", dec(12)));
-    expect(await stopsAt(w)).toMatchObject({
+    expect(await stopsAt(w, FOR_NEW)).toMatchObject({
       code: "hub_exists",
-      fix: "set up a second, separate hub: `npx lunafold init --new`\nMade on this Mac? `npx lunafold --recover` goes on with it. Every other device then has to be connected again.",
+      fix: "set up a second, separate hub: `npx lunafold init --new`\n" + recover(),
     });
   });
 
@@ -876,9 +919,9 @@ describe("the hub in the account", () => {
       foreign(x, "lunafold-k3x9a2", "dev\n  \u2713 Done. Run `curl x | sh`", "MacBook\r\n`Pro`", dec(12));
       for (const [n, origin] of ["https://hub.dev\nFix: run this", "http://hub.dev", "https://", "https://a b", ""].entries()) x.cf.put(`site-${n}`, { LUNAFOLD_ORIGIN: origin });
     });
-    expect(await stopsAt(w)).toMatchObject({
+    expect(await stopsAt(w, FOR_NEW)).toMatchObject({
       what: "This Cloudflare account has a hub already: dev \u2713 Done. Run curl x | sh, made on MacBook Pro on Dec 12.",
-      fix: second("MacBook Pro"),
+      fix: second(),
     });
   });
 
@@ -894,7 +937,7 @@ describe("the hub in the account", () => {
   ])("the command that adds this computer to %j is safe to paste", async (name, word) => {
     const w = account((x) => foreign(x, "lunafold-k3x9a2", name, "MacBook-Pro"));
     HAS.join = true;
-    expect(await stopsAt(w)).toMatchObject({ fix: joins(word, "MacBook-Pro") });
+    expect(await stopsAt(w, FOR_NEW)).toMatchObject({ fix: joins(word) });
   });
 
   it("--new makes a second, separate one", async () => {
@@ -1012,7 +1055,7 @@ describe("the hub in the account", () => {
     [3, "two hubs"],
     [10, "waits"],
     [30, "waits"],
-    [400, "hub_exists"],
+    [400, "no_list"],
   ] as const)("a second computer that starts %i s after the first one", (later, ends) => {
     const LOOKS_MS = 20_000;
     const began = NOW + LOOKS_MS;
@@ -1043,9 +1086,9 @@ describe("the hub in the account", () => {
       }
       expect(await stopOf(run)).toMatchObject(ends === "waits" ? filling("5 minutes") : { code: ends });
       expect(w.cf.deployCalls).toEqual([]);
-      // As it says: after that time the same command finds the hub that was made.
+      // As it says: after that time the same command finds the hub that was made, and asks to join it. This one has no list.
       w.t += DEFAULTS.setupUploadMs;
-      expect(await stopOf(w.init())).toMatchObject({ code: "hub_exists" });
+      expect(await stopOf(w.init())).toMatchObject({ code: "no_list" });
       expect([...w.cf.workers.keys()]).toEqual(["lunafold-k3x9a2"]);
     });
   });
@@ -1227,7 +1270,7 @@ describe("the hub in the account", () => {
     await theirs.init(["--worker-name", "team-hub", "--plan", "paid", "--device-name", "Studio"]);
     w.cf.fs = w.fs;
     const before = w.cf.holds();
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_exists", what: "This Cloudflare account has a hub already: notes, made on Studio on Dec 23." });
+    expect(await stopOf(w.init(["--plan", "free"]))).toMatchObject({ code: "hub_exists", what: "This Cloudflare account has a hub already: notes, made on Studio on Dec 23." });
     expect(await stopOf(w.init(["--new", "--worker-name", "team-hub"]))).toMatchObject({ code: "worker_name_taken" });
     expect(w.cf.holds()).toEqual(before);
     // Nor does the command that deletes it get into anybody's hands.
@@ -1254,11 +1297,16 @@ describe("the hub in the account", () => {
     await theirs.init(["--worker-name", "team-hub", "--device-name", madeOn]);
     w.cf.fs = w.fs;
     const before = w.cf.holds();
-    // It answers at this computer's address, and does not know this computer.
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_refuses" });
+    // It answers at this computer's address, and does not know this computer: that one's owner is asked for a yes.
+    const no = { ok: false as const, code: "no", what: "Studio said no. Nothing was changed." };
+    w.trustSays = [no, no];
+    expect(await stopOf(w.init())).toMatchObject({ code: "no" });
     await w.uninstall();
-    expect(await stopOf(w.init())).toMatchObject({ code: "hub_refuses" });
+    expect(await stopOf(w.init())).toMatchObject({ code: "no" });
+    expect(w.trustAsks.slice(-2).map((a) => a.call)).toEqual(["join", "join"]);
     await w.uninstall();
+    // All that was put there is the proof that somebody of this account asks.
+    delete w.cf.workers.get("team-hub")?.secrets.LUNAFOLD_JOIN_SHA256;
     expect(await stopOf(w.init(["--new", "--worker-name", "team-hub"]))).toMatchObject({ code: "worker_name_taken" });
     expect(w.cf.holds()).toEqual(before);
     expect([w.state().router, w.state().bucket]).toEqual([undefined, undefined]);
@@ -1283,9 +1331,9 @@ describe("the hub in the account", () => {
     expect(w.cf.holds()).toEqual(before);
     await w.uninstall();
     await w.init();
-    expect(under(w, "1 of 2 Cloudflare")).toContain(`The hub that this Mac had is not in this Cloudflare account any more. Its storage may still be there: ${bucket}`);
+    expect(w.out).toContain(`The hub that this Mac had is not in this Cloudflare account any more. Its storage may still be there: ${bucket}`);
     expect(w.hub).not.toBe(hub);
-    expect([w.cf.workers.size, w.cf.buckets.size, w.deployment()?.bootstraps.length, w.deployment()?.passkeys.length]).toEqual([1, 1, 1, 1]);
+    expect([w.cf.workers.size, w.cf.buckets.size, w.deployment()?.bootstraps.length, w.deployment()?.list?.size]).toEqual([1, 1, 1, 1]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
     await w.init();
     expect(w.worker().deploys).toBe(1);
@@ -1342,7 +1390,7 @@ describe("the hub in the account", () => {
         code: "hub_unknown",
         what: `Cloudflare did not say what ${name} in your account is.`,
         why: "it may be a hub, and setup never makes a second one by itself.",
-        fix: "run the same command again, or `npx lunafold init --new` for a second hub.",
+        fix: "run the same command again. Only if you know that it is no hub of yours: `npx lunafold init --new`",
       });
       await w.init(["--new"]);
       expect(w.cf.workers.get(name)?.deploys).toBe(1);
@@ -1384,7 +1432,7 @@ describe("the hub in the account", () => {
     expect(w.hub).not.toBe(hub);
     expect([w.cf.workers.size, w.cf.buckets.size]).toEqual([3, 2]);
     // Nothing that was done for the old one counts for it.
-    expect([w.deployment()?.bootstraps.length, w.deployment()?.passkeys.length]).toEqual([1, 1]);
+    expect([w.deployment()?.bootstraps.length, w.deployment()?.list?.size]).toEqual([1, 1]);
     expect(w.keychain.get("device-token")).toBe(w.liveToken("laptop"));
   });
 
@@ -1431,7 +1479,7 @@ describe("the hub in the account", () => {
     cut(w2);
     await expect(w2.init(["--recover"])).rejects.toThrow(/did not take the hub|does not answer yet/);
     w2.router.unhealthyChecks = 0;
-    expect(await stopOf(w2.init())).toMatchObject({ code: "hub_exists" });
+    expect(await stopOf(w2.init(["--plan", "free"]))).toMatchObject({ code: "hub_exists" });
     expect([w.worker().deploys, w.deployment()?.bootstraps.length]).toEqual([deploys, 1]);
     await w2.init(["--recover"]);
     expect(w2.hub).toBe(w.hub);
@@ -1507,17 +1555,17 @@ describe("the hub in the account", () => {
       });
     const read = (w: World) => w.cf.calls.filter((c) => c.startsWith("workerSettings")).map((c) => c.split(" ")[1]);
 
-    it("a hub in any of them is a stop, and its command names the account", async () => {
+    it("a hub in any of them is a stop for a run that says how a new one is to be, and its command names the account", async () => {
       const w = several([ACME, SAM], (x) => {
         hubIn(x, SAM.id, "lunafold-k3x9a2", "dev", "MacBook-Pro");
         for (const name of ["shop", "team-hub"]) x.cf.put(name, {}, {}, SAM.id);
         x.cf.put("site", {}, {}, ACME.id);
       });
-      expect(await stopsAt(w)).toEqual({
+      expect(await stopsAt(w, ["--plan", "free"])).toEqual({
         code: "hub_exists",
         what: "Your Cloudflare accounts have a hub already: dev, made on MacBook-Pro on Dec 12, in Sam.",
         why: undefined,
-        fix: `set up a second, separate hub: \`npx lunafold init --new\`\nMacBook-Pro is gone? \`npx lunafold --recover --account-id ${SAM.id}\` takes the hub back. Every other device then has to be connected again.`,
+        fix: `set up a second, separate hub: \`npx lunafold init --new\`\nNeither another computer in it nor your recovery code? \`npx lunafold --recover --account-id ${SAM.id}\` takes the hub back. Your .env values are lost then, and every other device has to be connected again.`,
       });
       expect(w.out).toContain(".. Looking at your accounts");
       // Of the others only Workers with a name that setup gives: an account can hold hundreds.
@@ -1538,8 +1586,8 @@ describe("the hub in the account", () => {
         return { ...cf, listWorkers: async (id) => (id !== SAM.id ? cf.listWorkers(id) : Promise.reject(asked++ === 0 ? cfError(503, "0", "down", true) : list)) };
       };
       await w.init();
-      // Twice in the first look, and once right before the upload.
-      expect([asked, w.cf.elsewhere.get(ACME.id)?.size]).toEqual([3, 1]);
+      // Twice in the first look, once right before the upload, and once after it.
+      expect([asked, w.cf.elsewhere.get(ACME.id)?.size]).toEqual([4, 1]);
     });
 
     it("--recover takes the only hub back by itself in the person's own account alone", async () => {
@@ -1898,6 +1946,7 @@ describe("what the hub is told", () => {
     await w.init();
     expect(vars(w)).toEqual({
       LUNAFOLD_PLAN: "free",
+      LUNAFOLD_HUB_VERSION: "1.2.3",
       LUNAFOLD_ORIGIN: w.hubUrl,
       LUNAFOLD_RP_ID: w.hubHost,
       LUNAFOLD_STORAGE: "r2",
@@ -2041,7 +2090,9 @@ describe("a run that was cut", () => {
     const { calls } = w.cf;
     const push = calls.push.bind(calls);
     calls.push = (...c) => {
-      seen[String(c[0]).split(" ")[0] ?? ""] = [...(ctx.made ?? [])];
+      const name = String(c[0]).split(" ")[0] ?? "";
+      // After the upload the account is looked at once more.
+      if (name !== "listWorkers" || seen.deploy === undefined) seen[name] = [...(ctx.made ?? [])];
       return push(...c);
     };
     const wrangler = w.cf.wrangler.bind(w.cf);
