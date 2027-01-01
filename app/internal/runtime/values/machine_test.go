@@ -25,7 +25,9 @@ import (
 func TestAFileComesAfterTheYes(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
+	takeBack := h.allow("shop", "dev_box")
 	h.seal(t, "dev_box", fileRef("shop", ".env"), "# shop\nKEY=s3cret-1\n")
+	takeBack()
 	s.ask(t)
 	s.has(t, "before the yes", "shop/.env", "-")
 
@@ -233,7 +235,7 @@ func TestWhatAMachineDoesNotTake(t *testing.T) {
 	h.allow("shop", "dev_box")
 	ref := fileRef("shop", ".env")
 	h.seal(t, "dev_box", ref, "A=s3cret-1\n")
-	old := h.sealed[copyOf{ref, "dev_box"}]
+	old, first := h.sealed[copyOf{ref, "dev_box"}], h.texts[copyOf{ref, "dev_box"}]
 	h.seal(t, "dev_box", ref, "A=s3cret-2\n")
 	s.ask(t)
 	s.has(t, "taken", "shop/.env", "A=s3cret-2\n")
@@ -248,7 +250,7 @@ func TestWhatAMachineDoesNotTake(t *testing.T) {
 		t.Errorf("%d fetches of one copy", h.fetches)
 	}
 	// The list says that there is more, and the bytes are the old ones with their own version.
-	l, d := &lying{yeses: h.yeses, ref: ref, copy: contract.MyValuesCopy{Version: 1, Sealed: old}}, s.d
+	l, d := &lying{ref: ref, copy: contract.MyValuesCopy{Version: 99, Sealed: old, Signed: &first}}, s.d
 	d.API = l
 	m := NewMachine(d)
 	m.PublicKey()
@@ -299,7 +301,7 @@ func TestWhatAMachineDoesNotTake(t *testing.T) {
 		stays("a copy that is " + what)
 	}
 
-	// Places that are none, though a yes for everything covers them.
+	// Places that are none, though this server may have everything.
 	h.allow("*", "*")
 	for _, bad := range []contract.ValuesFileRef{fileRef("..", ".env"), fileRef("shop", "../../.env"), fileRef("/etc", ".env"), fileRef("shop", "run.sh"), fileRef("shop", ".envrc"),
 		fileRef("shop/", ".env"), fileRef("", ""), {ValuesProject: contract.ValuesProject{SpaceID: "spc_other", Root: "shop"}, Name: ".env"}} {
@@ -310,36 +312,30 @@ func TestWhatAMachineDoesNotTake(t *testing.T) {
 		s.has(t, "a place that is none", p, "-")
 	}
 
-	// A yes for another machine, key or hub, as a router that somebody took over could name them.
-	h.yeses = nil
+	// A right of another server, as a router that somebody took over could name it.
+	h.grants = nil
 	h.allow("shop", "dev_other")
 	h.seal(t, "dev_other", ref, "A=s3cret-for-other\n")
 	other.ask(t)
-	other.has(t, "the other machine's yes", "shop/.env", "A=s3cret-for-other\n")
-	if s.asksFor(t, h.yeses, ref) {
-		t.Error("another machine's yes was taken")
-	}
-	y := h.yeses[0]
-	y.Statement = strings.Replace(y.Statement, trustDep, "dep_other", 1)
-	if other.asksFor(t, []contract.ValuesYes{y}, ref) {
-		t.Error("another hub's yes was taken")
-	}
-	other.d.Check = func(contract.ValuesYes) error { return errors.New("not signed by the owner") }
-	if other.asksFor(t, h.yeses, ref) {
-		t.Error("a yes that the owner did not sign was taken")
+	other.has(t, "the other machine's right", "shop/.env", "A=s3cret-for-other\n")
+	l = &lying{ref: ref}
+	d.API = l
+	m = NewMachine(d)
+	m.PublicKey()
+	if err := m.Pass(t.Context(), true); err != nil || l.fetched > 0 {
+		t.Errorf("a file that the list gives to another server only: %d fetches, %v", l.fetched, err)
 	}
 }
 
-// lying is a router that names a file and these yeses, whatever they cover, and counts who fetches it.
+// lying is a router that names a file, whatever the list says, and counts who fetches it.
 type lying struct {
-	yeses   []contract.ValuesYes
 	ref     contract.ValuesFileRef
 	copy    contract.MyValuesCopy // the zero value: 404
 	fetched int
 }
 
 func (l *lying) MyValues(context.Context, map[string][]string) (contract.MyValuesResponse, error) {
-	return contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: l.ref, Version: 99}}, Yeses: l.yeses}, nil
+	return contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: l.ref, Version: 99}}}, nil
 }
 
 func (l *lying) MyValuesCopy(context.Context, contract.ValuesFileRef) (contract.MyValuesCopy, error) {
@@ -347,17 +343,6 @@ func (l *lying) MyValuesCopy(context.Context, contract.ValuesFileRef) (contract.
 		return l.copy, nil
 	}
 	return contract.MyValuesCopy{}, contract.NewError(contract.CodeNotFound, "")
-}
-
-// asksFor reports whether the machine would fetch the file on the word of these yeses.
-func (s *server) asksFor(t *testing.T, yeses []contract.ValuesYes, ref contract.ValuesFileRef) bool {
-	t.Helper()
-	l, d := &lying{yeses: yeses, ref: ref}, s.d
-	d.API = l
-	m := NewMachine(d)
-	m.PublicKey()
-	_ = m.Pass(t.Context(), true)
-	return l.fetched > 0
 }
 
 // Never through a link, wherever it stands, and never over a file that git tracks or that is too large (values.md §6.2).
@@ -442,25 +427,35 @@ func TestTakingTheYesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// None of these is the owner's word.
-	files := h.files
+	// None of these is the owner's word: the router says them all, and only a signed list takes something out.
+	files, all := h.files, map[copyOf]bool{}
+	for _, f := range files {
+		all[copyOf{f.ValuesFileRef, "dev_box"}] = true
+	}
 	for what, away := range map[string]error{
 		"a wrong token":                 contract.NewError(contract.CodeUnauthorized, ""),
 		"an expired token":              contract.NewError(contract.CodeUnauthorized, "").WithDetails(map[string]any{"reason": "expired"}),
 		"an older router":               contract.NewError(contract.CodeNotFound, ""),
 		"a network is away":             errors.New("no route"),
+		"a router that says removed":    contract.NewError(contract.CodeUnauthorized, "").WithDetails(map[string]any{"reason": "revoked"}),
 		"a router that lost its tables": nil,
+		"a router that says ended":      nil,
 	} {
 		if h.err = away; away == nil {
 			h.files = nil
 		}
+		if strings.HasSuffix(what, "ended") {
+			h.files, h.ended = files, all
+		}
 		_ = s.Pass(t.Context(), true)
-		if err := s.Removed(t.Context()); err != nil {
+		if err := s.Removed(); err != nil {
 			t.Errorf("%s: %v", what, err)
 		}
+		s.restart(s.d.Dir)
+		_ = s.Pass(t.Context(), true)
 		s.has(t, what, "shop/.env", "# s3cret note\nA=s3cret-1\nB=s3cret-mine\nZ=s3cret-z\n")
 		s.has(t, what, "blog/.env", "# s3cret note\nA=s3cret-1\nB=s3cret-2\n")
-		h.err, h.files = nil, files
+		h.err, h.files, h.ended = nil, files, nil
 	}
 
 	takeBack()
@@ -482,7 +477,7 @@ func TestTakingTheYesBack(t *testing.T) {
 			t.Errorf("the record of %s in %s holds %d texts, versions %v", f.Name, f.Root, len(r.Given), r.Taken)
 		}
 	}
-	s.ask(t) // the router names it as ended again and again
+	s.ask(t)
 	s.has(t, "taken back, asked again", "shop/.env", "B=s3cret-mine\nZ=s3cret-z\n")
 
 	h.allow("shop", "dev_box")
@@ -594,7 +589,7 @@ func TestAllowedAgainBeforeTheValuesAreOut(t *testing.T) {
 	}
 }
 
-// The owner removed the machine, which learns it at a start, before any welcome (values.md §6.4).
+// A signed list took the server off, which learns it at a start, before any welcome (values.md §12.5). A 401 alone says nothing.
 func TestARemovedMachineEmptiesItsFiles(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
@@ -620,13 +615,24 @@ func TestARemovedMachineEmptiesItsFiles(t *testing.T) {
 	}
 	s.put(t, "blog/.lunafold-tmp-1", "E=s3cret-5\n")
 
+	// The router's word alone does nothing.
 	h.err = contract.NewError(contract.CodeUnauthorized, "removed").WithDetails(map[string]any{"reason": "revoked"})
+	_ = s.Pass(t.Context(), true)
+	if err := s.Removed(); err != nil {
+		t.Fatal(err)
+	}
+	s.has(t, "before a list says so", "shop/.env", "A=s3cret-1\nOWN=s3cret-own\n")
+	if s.PublicKey() != key {
+		t.Error("the router's word took the key")
+	}
+	at := int64(1)
+	h.devices[slices.IndexFunc(h.devices, func(d contract.Device) bool { return d.DeviceID == "dev_box" })].RevokedAt = &at
 	if os.Getuid() != 0 { // one file cannot be written now: what is left is said, and the next start goes on
 		shop := filepath.Join(s.space, "shop")
 		if err := os.Chmod(shop, 0o500); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Removed(t.Context()); err == nil {
+		if err := s.Removed(); err == nil {
 			t.Error("nothing says that values are left")
 		}
 		if err := os.Chmod(shop, 0o700); err != nil {
@@ -635,7 +641,7 @@ func TestARemovedMachineEmptiesItsFiles(t *testing.T) {
 		s.has(t, "it could not be written", "shop/.env.local", "B=s3cret-2\n")
 	}
 	s.restart(s.d.Dir)
-	if err := s.Removed(t.Context()); err != nil {
+	if err := s.Removed(); err != nil {
 		t.Fatal(err)
 	}
 	s.has(t, "removed", "shop/.env", "OWN=s3cret-own\n")
@@ -651,65 +657,30 @@ func TestARemovedMachineEmptiesItsFiles(t *testing.T) {
 	}
 }
 
-// A machine that runs on a copy of another one's disk becomes one of its own (machine.md §1.4): the values that came with
-// the disk leave its files, and it joins with a key of its own, for which no yes for the first one counts.
+// A server that runs on a copy of another one's disk (values.md §12.5): as long as no signed list says anything of it, all stays.
+// The list that takes it in as a server of its own says what it may have, and what came with the disk goes by that list alone.
 func TestACopyOfAMachine(t *testing.T) {
 	h, ref := newHub(), fileRef("shop", ".env")
 	s := newServer(t, h, "dev_box")
 	h.allow("shop", "dev_box")
 	h.seal(t, "dev_box", ref, "A=s3cret-1\n")
 	h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-2\n")
-	h.seal(t, "dev_box", fileRef("shop", ".env.local"), "C=s3cret-3\n")
 	s.ask(t)
 	s.put(t, "shop/.env", "A=s3cret-1\nB=s3cret-2\nOWN=s3cret-own\n")
-	s.mkdir(t, "blog") // what a hub gave that the first machine had before
-	s.put(t, "blog/.env", "E=s3cret-5\n")
-	if err := (records{filepath.Join(s.d.Dir, "dep_earlier")}).save(&record{ValuesFileRef: fileRef("blog", ".env"), Taken: map[string]int64{"dev_1": 1},
-		Given: [][]byte{[]byte("E=s3cret-5\n")}, Folder: s.space}); err != nil {
-		t.Fatal(err)
-	}
-	first, local, second := s.PublicKey(), filepath.Join(s.space, "shop/.env.local"), filepath.Join(s.space, "shop/second-name")
-	if err := os.Link(local, second); err != nil { // a file with two names is left alone
-		t.Fatal(err)
-	}
 
-	s.restart(s.d.Dir) // the process on the copied disk, which has heard no welcome
-	if err := s.Copied(); err != nil {
-		t.Fatal(err)
-	}
-	s.has(t, "a copy", "shop/.env", "OWN=s3cret-own\n")
-	s.has(t, "a copy, and an earlier hub's", "blog/.env", "-")
-	s.has(t, "a copy, and in the way", "shop/.env.local", "C=s3cret-3\n")
-	if s.PublicKey() == first || s.PublicKey() == "" {
-		t.Fatal("two machines have one key")
-	}
-
-	// It joined, and the hub lists it beside the first one.
 	s.id = "dev_copy"
-	h.devices = append(h.devices, contract.Device{DeviceID: s.id, Kind: contract.DeviceMachine, Name: "box 2", SealKey: s.PublicKey()})
 	s.restart(s.d.Dir)
-	if err := os.Remove(second); err != nil {
-		t.Fatal(err)
-	}
 	s.ask(t)
-	s.has(t, "nothing in the way any more", "shop/.env.local", "-")
-	s.has(t, "the yes for the first machine", "shop/.env", "OWN=s3cret-own\n")
+	s.has(t, "a copy that no list names", "shop/.env", "A=s3cret-1\nB=s3cret-2\nOWN=s3cret-own\n")
+
+	h.devices = append(h.devices, contract.Device{DeviceID: s.id, Kind: contract.DeviceMachine, Name: "box 2", SealKey: s.PublicKey()})
+	s.ask(t)
+	s.has(t, "a list that gives it nothing", "shop/.env", "OWN=s3cret-own\n")
 
 	h.allow("shop", s.id)
-	h.seal(t, s.id, ref, "A=s3cret-9\n") // its first copy: which versions the first machine took says nothing here
+	h.seal(t, s.id, ref, "A=s3cret-9\n") // its first copy: which versions the first server took says nothing here
 	s.ask(t)
-	s.has(t, "a yes of its own", "shop/.env", "A=s3cret-9\nOWN=s3cret-own\n")
-
-	if os.Getuid() == 0 {
-		return // root deletes it all the same
-	}
-	if err := os.Chmod(s.d.Dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chmod(s.d.Dir, 0o700) }()
-	if err := s.Copied(); err == nil {
-		t.Error("nothing says that the first machine's key is still here")
-	}
+	s.has(t, "a right of its own", "shop/.env", "A=s3cret-9\nOWN=s3cret-own\n")
 }
 
 // The space moves to another folder on the machine (machine.md §1.3): the values go along and none stays behind.
@@ -725,6 +696,10 @@ func TestTheSpaceMoves(t *testing.T) {
 	s.space = filepath.Join(filepath.Dir(old), "moved")
 	s.look(t)
 	s.has(t, "the project is not there yet", "shop", "-")
+	// The router says where a space is, and could name an empty folder: until the file can stand there, it stays where it is.
+	if data, err := os.ReadFile(filepath.Join(old, "shop/.env")); err != nil || string(data) != "A=s3cret-1\nB=s3cret-mine\n" {
+		t.Errorf("in the old folder, before the project moved: %q %v", data, err)
+	}
 	s.mkdir(t, "shop")
 	s.look(t)
 	s.has(t, "in the new folder", "shop/.env", "A=s3cret-1\nB=s3cret-mine\n")
@@ -851,7 +826,7 @@ func TestOneFileIsNotHandedOver(t *testing.T) {
 	}
 }
 
-// Every question has the lists of the machine's projects as they are then, the one after a 401 too (values.md §6.1).
+// Every question has the lists of the machine's projects as they are then (values.md §6.1).
 func TestEachQuestionHasTheMachinesProjects(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
@@ -865,10 +840,10 @@ func TestEachQuestionHasTheMachinesProjects(t *testing.T) {
 	for _, now = range want[1:] {
 		s.ask(t)
 	}
-	if err := s.Removed(t.Context()); err != nil {
+	if err := s.Removed(); err != nil { // asks nothing
 		t.Fatal(err)
 	}
-	if want = append(want, now); !reflect.DeepEqual(h.lists, want) {
+	if !reflect.DeepEqual(h.lists, want) {
 		t.Errorf("asked with %q, want %q", h.lists, want)
 	}
 }
@@ -934,32 +909,6 @@ func TestTextsThatWereNeverWritten(t *testing.T) {
 		h.seal(t, "dev_box", ref, "A=s3cret-4\n")
 		s.ask(t)
 		s.has(t, "the fourth one", "shop/.env", "A=s3cret-4\n")
-	})
-	t.Run("the computer's values again", func(t *testing.T) {
-		h, s, _ := start(t)
-		h.seal(t, "dev_box", ref, "A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
-		s.ask(t)
-		s.put(t, "shop/.env", "A=s3cret-wrong\nB=s3cret-1\n")
-		s.look(t)
-		record := records{filepath.Join(s.d.Dir, trustDep)}.file(ref)
-		h.again = map[contract.ValuesFileRef]int64{ref: 100}
-		if err := os.Chmod(filepath.Join(s.space, "shop"), 0o500); err != nil {
-			t.Fatal(err)
-		}
-		s.ask(t)
-		between, err := os.ReadFile(record)
-		if err := errors.Join(err, os.Chmod(filepath.Join(s.space, "shop"), 0o700)); err != nil {
-			t.Fatal(err)
-		}
-		s.look(t)
-		s.has(t, "his values", "shop/.env", "A=s3cret-1\nB=s3cret-1\nC=s3cret-1\n")
-		s.put(t, "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
-		if err := os.WriteFile(record, between, 0o600); err != nil { // the record does not say that they were written
-			t.Fatal(err)
-		}
-		s.restart(s.d.Dir)
-		s.look(t)
-		s.has(t, "an edit after a cut", "shop/.env", "A=s3cret-1\nB=s3cret-mine\nC=s3cret-1\n")
 	})
 }
 
@@ -1084,29 +1033,24 @@ func TestAnOldCommitWithAFile(t *testing.T) {
 	}
 }
 
-// values.md §6.6: the owner asked for his values where the project's files were. A file whose first text comes later was not
-// meant: its database here has its own password.
-func TestAgainIsNotForLaterFiles(t *testing.T) {
-	h := newHub()
+// A server drops none of its own values on the router's word (values.md §12.1): "again" says nothing any more.
+func TestTheRoutersAgainDropsNothing(t *testing.T) {
+	h, ref := newHub(), fileRef("shop", ".env")
 	s := newServer(t, h, "dev_box")
 	h.allow("*", "*")
-	s.mkdir(t, "shop/api")
-	h.seal(t, "dev_box", fileRef("shop", ".env"), "A=s3cret-1\n")
+	h.seal(t, "dev_box", ref, "A=s3cret-1\n")
 	s.ask(t)
-	s.put(t, "shop/.env", "A=s3cret-mine\n")
-	s.put(t, "shop/api/.env", "DB=s3cret-here\n")
-	h.again = map[contract.ValuesFileRef]int64{fileRef("shop", ".env"): 100, fileRef("shop", "api/.env"): 100}
+	s.put(t, "shop/.env", "A=s3cret-mine\nB=s3cret-own\n")
+	h.again = map[contract.ValuesFileRef]int64{ref: 100}
 	s.ask(t)
-	s.has(t, "the file that he meant", "shop/.env", "A=s3cret-1\n")
-	h.seal(t, "dev_box", fileRef("shop", "api/.env"), "DB=s3cret-2\nNEW=s3cret-n\n")
+	s.has(t, "said again", "shop/.env", "A=s3cret-mine\nB=s3cret-own\n")
+	h.seal(t, "dev_box", ref, "A=s3cret-2\nC=s3cret-3\n")
+	h.again[ref] = 200
 	s.ask(t)
-	s.has(t, "a later one", "shop/api/.env", "DB=s3cret-here\nNEW=s3cret-n\n")
-	h.again[fileRef("shop", "api/.env")] = 200
-	s.ask(t)
-	s.has(t, "asked for once more", "shop/api/.env", "DB=s3cret-2\nNEW=s3cret-n\n")
+	s.has(t, "with a new copy", "shop/.env", "A=s3cret-mine\nC=s3cret-3\nB=s3cret-own\n")
 }
 
-// Run asks after a welcome and a change, once for many, and again by itself when the router did not answer.
+// Run asks after a change, once for many, and again by itself when the router did not answer.
 func TestRunAsks(t *testing.T) {
 	h := newHub()
 	s := newServer(t, h, "dev_box")
@@ -1114,7 +1058,9 @@ func TestRunAsks(t *testing.T) {
 	h.seal(t, "dev_box", fileRef("shop", ".env"), "A=s3cret-1\n")
 	clock := &ticks{Clock: contract.SystemClock, c: make(chan time.Time)}
 	d := s.d
-	d.Clock, d.DeploymentID, d.DeviceID = clock, "", ""
+	d.Clock = clock
+	devices := h.devices
+	h.devices = nil // nothing is on this disk that names this server yet
 	s.Machine = NewMachine(d)
 	s.PublicKey()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1131,14 +1077,18 @@ func TestRunAsks(t *testing.T) {
 			}
 		}
 	}
-	clock.tick() // before any welcome there is nothing to ask for
+	clock.tick()
+	s.Changed()
+	clock.tick()
+	clock.tick() // the look that the one before began is over now, and asks nothing of the changed hub below
 	if asks() != 0 {
-		t.Error("asked before a welcome")
+		t.Error("asked before a list names this server")
 	}
 	h.mu.Lock()
+	h.devices = devices
 	h.err = contract.NewError(contract.CodeNotFound, "an older router")
 	h.mu.Unlock()
-	s.Welcome(trustDep, "dev_box")
+	s.Changed()
 	wait("the ask after the welcome", func() bool { return asks() == 1 })
 	clock.tick()
 	clock.tick()
