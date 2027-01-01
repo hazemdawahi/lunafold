@@ -125,6 +125,12 @@ test.describe("pictures of the redone parts", () => {
         await page.goto(`/setup#code=${SETUP_CODE}`);
         await expect(setupButton(page)).toBeVisible();
         await shot(page, name("setup"));
+        await page.goto(`/setup#code=${SETUP_CODE}&has=passkey`);
+        await expect(signInButton(page)).toBeVisible();
+        await shot(page, name("setup-known"));
+        await page.goto("/setup#code=short");
+        await expect(page.getByRole("alert")).toBeVisible();
+        await shot(page, name("setup-damaged"));
 
         await mock.signIn(page.context());
         await page.goto(`/approve#${ADMIN_REQUEST_ID}`);

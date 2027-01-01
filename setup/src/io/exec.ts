@@ -94,7 +94,8 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>, 
     const letGo = opts.letGoAfterMs !== undefined;
     return new Promise((resolve) => {
       const stdinMode = opts.stdin !== undefined || opts.tied === true ? "pipe" : opts.inherit ? "inherit" : "ignore";
-      const outMode = opts.inherit ? "inherit" : letGo ? "ignore" : "pipe";
+      const errMode = opts.inherit ? "inherit" : letGo ? "ignore" : "pipe";
+      const outMode = opts.answers ? "pipe" : errMode;
       const env = clean(opts.env ?? childEnv(baseEnv));
       const program = onWindows() ? programOnWindows(cmd, env) : cmd;
       if (program === null) return resolve({ code: 127, stdout: "", stderr: `${cmd} was not found` });
@@ -104,7 +105,7 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>, 
         child = spawn(start.file, start.args, {
           env,
           cwd: opts.cwd,
-          stdio: [stdinMode, outMode, outMode],
+          stdio: [stdinMode, outMode, errMode],
           // Without the terminal it leads its own group, so that `end` reaches its children too. On Windows that would open a window.
           detached: opts.inherit !== true && !onWindows(),
           windowsVerbatimArguments: start.verbatim,
@@ -156,8 +157,9 @@ export function nodeExec(baseEnv: Readonly<Record<string, string | undefined>>, 
       }
       opts.signal?.addEventListener("abort", stop, { once: true });
       child.on("error", (e) => void finish({ code: 127, stdout, stderr: `${stderr}${e.message}` }));
-      child.on("close", (code) =>
-        void finish({ code: code ?? 1, stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(stopped ? { stopped } : {}) }),
+      // Ctrl-C can end a program before it listens for it: 130 then too, as a shell says it.
+      child.on("close", (code, signal) =>
+        void finish({ code: code ?? (signal === "SIGINT" ? 130 : 1), stdout, stderr, ...(timedOut ? { timedOut } : {}), ...(stopped ? { stopped } : {}) }),
       );
       child.stdin?.on("error", () => undefined);
       if (opts.stdin !== undefined) child.stdin?.end(opts.stdin);

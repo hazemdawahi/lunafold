@@ -62,7 +62,7 @@ const said = (page: Json): string[][] =>
 const addServer = (name: string): Promise<Json> =>
   inside((app) =>
     app.run(() => {
-      const { deviceId } = app.devices.create("machine", name, clock.t++); // the hub names the oldest first
+      const { deviceId } = app.devices.create("machine", name, clock.t++, { wholeFolder: { at: clock.t, by: "" } }); // the hub names the oldest first
       return { device: { deviceId, name }, token: app.adds.newToken(deviceId, clock.t) };
     }),
   );

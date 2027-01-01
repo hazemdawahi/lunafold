@@ -1,0 +1,19 @@
+{
+  "state": "asks",
+  "expiresAt": 1798600600000,
+  "deviceId": "dev_01kdq0000000000000000000ee",
+  "on": [
+    "MacBook Air"
+  ],
+  "icon": [
+    "MacBook Air"
+  ],
+  "steps": {
+    "commit": {
+      "name": "My-PC",
+      "day": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+      "seal": "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+      "commit": "055f8ca73c8ecf25e2fe87e75b238e5a792d29e43f383923abc2f01e925478c6"
+    }
+  }
+}
