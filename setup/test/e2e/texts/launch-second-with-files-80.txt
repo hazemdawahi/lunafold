@@ -1,0 +1,22 @@
+
+  ☾ Lunafold 0.4.0
+
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Your folder: ~/dev, 12 projects. Another folder? Press f
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there. Your browser opens
+    now: sign in or sign up, then choose Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Found dev, made on Owners-MacBook-Pro on Jan 15. This Mac
+    joins it.
+  ✓ This computer is MacBook-Air in dev.
+    ~/dev has files already, and they stay as they are. Your
+    workspace goes to ~/dev-2.
+  ✓ Your folder is ~/dev-2. Your files download in the background.
+  ✓ Lunafold runs on this computer now, and starts by itself.
+
+  ○ ◔ ◑ ●  Full moon: this computer is in dev.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev-2` and go on where you stopped.

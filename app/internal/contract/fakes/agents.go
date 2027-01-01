@@ -44,6 +44,7 @@ type Syncer struct {
 	lockChanges []contract.LockChangedMsg
 	paused      map[string]string
 	rescans     []string
+	seen        int
 	// LeaseLost records the OnLeaseLost calls (Losses), settled the SettleLoss calls (Settles). left are the losses of an
 	// earlier process (Leave).
 	LeaseLost []contract.LostLease
@@ -71,6 +72,16 @@ func (s *Syncer) Start(_ context.Context, spaces []contract.LocalSpace, profile 
 	}
 	s.started, s.Spaces, s.Profile = true, spaces, profile
 	return nil
+}
+
+// Started is the spaces of a file sync that runs; nil for one that does not.
+func (s *Syncer) Started() []contract.LocalSpace {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return nil
+	}
+	return append([]contract.LocalSpace{}, s.Spaces...)
 }
 
 // Stop stops the recorder.
@@ -268,6 +279,19 @@ func (s *Syncer) Paused(ns string) string {
 }
 
 // Rescan records the namespace.
+// Seen counts how often a person saw the status; Saw says it.
+func (s *Syncer) Seen() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seen++
+}
+
+func (s *Syncer) Saw() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen
+}
+
 func (s *Syncer) Rescan(_ context.Context, ns string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
