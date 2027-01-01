@@ -85,7 +85,11 @@ still be published by hand this way.
 1. The line "Launching early 2027." is out of README.md, site/index.html, docs/guide/README.md, docs/guide/setup.md and
    tools/docs/llms-head.md, the list `LAUNCH_AT` in tools/docs/build.mjs is empty, and `make docs` ran. The part "Until
    the launch" of AGENTS.md goes with it. The pictures of the app are of this version (AGENTS.md, "Pictures of the app").
-2. CI is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start).
+2. Each of these is green on the commit to tag, and its message has no `[skip ci]` (release.yml would not start):
+   - `ci.yml` and `windows.yml`, which run on every push.
+   - `proof.yml`, the package on machines that have nothing but Node: `gh workflow run proof.yml --ref main`.
+   - `nightly.yml`, the last night on this code, and a dry run of `release.yml` (below).
+   - For a version that other people get: one hour with real machines, [run 8](integration/real-machines.md#8-one-hour-with-a-running-command).
 3. Tag it and push the tag: `git tag v0.1.3 <commit>`, then `git push origin v0.1.3`.
 4. Wait for the release run (Actions → release) to finish, then go on to step 8 without a break: until the publish,
    the release's `lunafold setup` runs `npx lunafold@0.1.3 init`, which is not on npm yet. The run's npm publish job
@@ -96,8 +100,8 @@ still be published by hand this way.
 6. Make the machine image public (Fly cannot pull a private one; this cannot be undone): on GitHub, your package
    `lunafold-machine` → Package settings → Danger Zone → Change visibility → Public. Done for v0.1.0; it stays public.
 7. Test that file with your real accounts, as a published version can never be published again: in that folder,
-   `npx --yes --package ./lunafold-0.1.3.tgz -- lunafold init`, then use Lunafold from the phone with the real Claude
-   Code. If something fails, don't publish: delete the release and its tag
+   `npx --yes --package ./lunafold-0.1.3.tgz -- lunafold init`, then run a command on another machine from the real Claude
+   Code and from a terminal. If something fails, don't publish: delete the release and its tag
    (`gh release delete v0.1.3 -R hazemdawahi/lunafold --cleanup-tag --yes`, then `git tag -d v0.1.3`), fix it and
    release the fix as the next version: start again at step 1 with 0.1.4 in place of 0.1.3. Never tag v0.1.3 again:
    for a version it already installed, `init` keeps the laptop binary (and the router, if its configuration is
@@ -135,6 +139,49 @@ reject it, or a signature is not good, the release goes on without Windows.
 
 **A dry run** shows all of it without a tag: Actions → release → Run workflow. It builds, signs once step 4 is done, and
 packs. It makes no image, attestation, release or npm version. The files are under the run's Artifacts for 7 days.
+
+## A release on your own Mac
+
+It makes everything of a release but the server image in a registry, from a clean copy of this folder and without GitHub. It
+takes the packages from the lockfiles, so it needs npm's registry. Nothing is uploaded, tagged or published.
+
+```sh
+# the archives, their sums and the npm package, each checked for one version
+node tools/release/build.mjs --version 0.0.0-try.1 --out dist/try
+# clean Linux computers set up from it: whole, cut, over a slow line, updated, taken off and on again
+node setup/test/clean/run.mjs --release dist/try
+# from a real earlier release to this one
+node setup/test/clean/run.mjs --release dist/try --before <folder of the earlier one> --only plain-update
+```
+
+- A version that does not begin with `0.0.0-` is built only from a folder without changes: what people get is a commit.
+- **Windows:** the programs come unsigned into `dist/try/unsigned-windows/amd64/` and `arm64/`, and in no archive. Sign the four
+  files, put them into a folder with the same two names, and build again with `--windows <folder>`. The check stops when one
+  carries no signature. The release run at GitHub does this in its job `sign-windows` (above).
+- `--image` also builds the server image for this Mac's processor, as `lunafold-machine:<version>` in Docker.
+- `node tools/release/check.mjs <folder>` looks at any release: the artifacts `release-files` and `npm-package` of a dry run in one
+  folder, or what `gh release download v<version> -R hazemdawahi/lunafold -D <folder>` brought.
+
+## A version for testers
+
+Setup loads its programs from the GitHub Release of its own version, so a package alone is not enough. A tag with a `-` in it, such
+as `v<version>-rc.1`, makes a release marked as a test version, with everything in it and the server image. Do a dry run first,
+then steps 2 to 4 and 6 of "A release published by hand", and check it with `check.mjs`. It never becomes `latest`.
+
+**Without npm,** a tester types one line, and the release's page shows it. npm 12 refuses a package from an address without its flag,
+and older ones take it too:
+
+```sh
+npm install -g --allow-remote=all <address of lunafold-<version>.tgz> && npx lunafold
+```
+
+It has to be `npm install -g`: setup's screens say `npx lunafold ...`, which then starts this version. Without it npm loads 0.0.1,
+which only prints a notice. What the program itself starts, such as `lunafold add`, asks npm for this exact version and fails
+until it is there: a tester types `npx lunafold add` instead. Where `npm install -g` needs root, npm needs a folder of
+the person's own first (`npm config set prefix ~/.npm-global`, and its `bin` on the PATH).
+
+**With npm,** publish it under the word `next` (step 8 with `--tag next`). Then all of it works, and the line is
+`npx lunafold@next`.
 
 ## Before the next release
 
