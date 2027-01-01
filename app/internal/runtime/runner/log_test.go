@@ -8,19 +8,27 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The runner's whole log goes through logsafe (D-563), not only the lines of the file sync and the agent
 // state sync: a value of its own first line that could name a path is gone too.
 func TestRunKeepsPathsOutOfItsOwnLines(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
 	var out bytes.Buffer
-	o := Options{Version: "secret-project/1", Logger: slog.New(slog.NewJSONHandler(&out, nil)),
-		Env: Env{Provider: "local", Home: t.TempDir(), Data: t.TempDir()}}
-	if err := Run(t.Context(), o); err == nil {
-		t.Fatal("the runner ran without a device token")
+	log := slog.New(slog.NewJSONHandler(writer(func(line []byte) (int, error) {
+		if bytes.Contains(line, []byte("waits for its owner")) { // without a device token it goes no further
+			stop()
+		}
+		return out.Write(line)
+	}), nil))
+	o := Options{Version: "secret-project/1", Logger: log, Env: Env{Provider: "local", Home: t.TempDir(), Data: t.TempDir()}}
+	if err := Run(ctx, o); err != nil {
+		t.Fatal(err)
 	}
 	got := out.String()
-	if !strings.Contains(got, `"msg":"runner starting","provider":"local"`) || strings.Contains(got, "secret-project") {
+	if !strings.Contains(got, `"msg":"runner starting","provider":"local"`) || !strings.Contains(got, "waits for its owner") || strings.Contains(got, "secret-project") {
 		t.Errorf("no first line, or one with a path: %s", got)
 	}
 }
