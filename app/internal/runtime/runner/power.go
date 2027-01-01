@@ -125,7 +125,7 @@ func (r *runner) controlDir() string {
 // watchPower finds out what this host is, says it with the next device.status, and then looks for what an agent left
 // running. It runs beside the start and ends with ctx.
 func (r *runner) watchPower(ctx context.Context) {
-	if r.env.Provider == "fly" {
+	if r.env.Provider == "fly" || !r.o.Sleeping.Awake(contract.FeaturePower) {
 		return
 	}
 	n := r.node()
