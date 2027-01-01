@@ -63,6 +63,8 @@ export class FakeCloudflare {
   buckets = new Map<string, { managed: boolean; customDomains: string[] }>();
   /** Workers of which Cloudflare does not say how they are set up. */
   silent = new Set<string>();
+  /** Cloudflare takes no Worker away. */
+  keepsWorkers = false;
   /** false: Cloudflare does not say which bucket a Worker uses. */
   tellsBucket = true;
   /** So many calls to R2 find it turned off. */
@@ -96,12 +98,18 @@ export class FakeCloudflare {
     return this;
   }
 
-  /** A Worker that this computer did not make; `account`: in that one, a further account. */
-  put(name: string, vars: Record<string, string> = {}, more: Partial<FakeWorker> = {}, account?: string): this {
+  /** A Worker that this computer did not make; `account`: in that one, a further account. One with an address is a hub with lists. */
+  put(name: string, its: Record<string, string> = {}, more: Partial<FakeWorker> = {}, account?: string): this {
     const there = account === undefined ? this.workers : (this.elsewhere.get(account) ?? new Map<string, FakeWorker>());
+    const vars = its.LUNAFOLD_ORIGIN === undefined ? its : { LUNAFOLD_HUB_VERSION: "0.2.0", ...its };
     there.set(name, { config: { name, vars }, secrets: {}, deploys: 1, ...more });
     if (account !== undefined) this.elsewhere.set(account, there);
     return this;
+  }
+
+  /** A hub of 0.1.3, which wrote neither its version nor a name into the settings. */
+  putOlder(name: string, createdAt: number, account?: string): this {
+    return this.put(name, {}, { createdAt, config: { name, vars: { LUNAFOLD_ORIGIN: `https://${name}.owner.workers.dev` } } }, account);
   }
 
   /** All that the account holds now. */
@@ -282,6 +290,10 @@ export class FakeCloudflare {
         this.subdomain = n;
       },
       workerExists: async (a, n) => (workersOf(a).get(n)?.deploys ?? 0) > 0,
+      deleteWorker: async (a, n) => {
+        if (this.keepsWorkers) throw cfError(500, "10013", "An unknown error has occurred.");
+        workersOf(a).delete(n);
+      },
       workerStorage: async (a, n) => {
         const its = await answers.workerSettings(a, n);
         return its === null ? null : storageOf(its);
@@ -347,6 +359,8 @@ export interface FakeDevice {
   kind: "laptop" | "machine";
   name: string;
   primary: boolean;
+  /** One more computer: its program says hello too. */
+  joined?: true;
   /** null after a recovery until the device is re-tokened (auth.md §6). */
   token: string | null;
   revoked: boolean;
@@ -370,6 +384,8 @@ export interface FakeDeployment {
   /** Stays when the name changes. */
   spaceDavName: string;
   bootstraps: BootstrapRequest[];
+  /** The machines of its newest list (contracts/trust.md §3); absent before the first one. */
+  list?: Set<string>;
   /** The bucket that its files are in or went to by its own record (state.md §2.4); absent: they are in its own storage. */
   bucket?: string;
 }
@@ -416,6 +432,8 @@ export class FakeRouter {
   machineReads = 0;
   /** `POST /v1/machine/stop` answers with this error instead of draining (e.g. `409 machine_busy`). */
   stopMachineError: ApiError | null = null;
+  /** It has a list of machines and gives no enrollment code any more. */
+  noCodes = false;
   /** Every route that has no fake of its own (`RouterClient.call`). */
   onCall: (c: { url: string; method: string; path: string; token: string | null; body: unknown }) => unknown = (c) => {
     throw new Error(`fake hub: ${c.method} ${c.path} has no answer`);
@@ -487,7 +505,7 @@ export class FakeRouter {
     };
     const view = (e: FakeDevice): Device => ({
       deviceId: e.deviceId, kind: e.kind, name: e.name, primary: e.primary, createdAt: 0, lastSeenAt: null,
-      presence: e.kind === "laptop" && e.primary && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
+      presence: e.kind === "laptop" && (e.primary || e.joined === true) && this.laptopOnline() ? "online" : "offline", appVersion: e.appVersion ?? null, os: null, arch: null, agents: [], claudeCodeVersion: null, revokedAt: e.revoked ? this.now() : null,
       ...(e.addedVia && { addedVia: e.addedVia }),
     });
     const bundleVersion = () => /\/\/ router (\S+)/.exec(dep().w.bundle ?? "")?.[1] ?? "0.0.0-dev";
@@ -564,6 +582,7 @@ export class FakeRouter {
         if (req.recover) {
           if (d === undefined) throw routerErr(409, "invalid_state", { state: "not_bootstrapped" });
           if (d.usedHashes.has(hash)) throw routerErr(401, "code_invalid");
+          if (req.passkeys === "none" && d.list !== undefined) throw routerErr(409, "invalid_state", { state: "listed" });
           if (req.passkeys === "none" && d.passkeys.length > 0) throw routerErr(409, "invalid_state", { state: "passkey_exists" });
         } else if (d !== undefined) {
           throw routerErr(409, "already_bootstrapped");
@@ -638,6 +657,7 @@ export class FakeRouter {
       createEnrollmentCode: async (token, req) => {
         const { name = "", deviceId } = req as { name?: string; deviceId?: string };
         const d = admin(token);
+        if (this.noCodes) throw routerErr(403, "forbidden", { reason: "list" });
         const servers = serversOf(d);
         const its = deviceId === undefined && servers.length === 1 ? servers[0]?.deviceId : deviceId;
         const reason = its !== undefined && !servers.some((s) => s.deviceId === its) ? "unknown" : its === undefined && servers.length > 0 ? "required" : null;
