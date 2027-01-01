@@ -5,10 +5,10 @@ import { DEFAULTS, type FolderProjects } from "../../src/contract.ts";
 import { SetupError } from "../../src/errors.ts";
 import type { Io } from "../../src/io/types.ts";
 import { runInit } from "../../src/steps/init.ts";
-import { at, CLAUDE, found, look, sam } from "../helpers/sam.ts";
+import { at, atTheKey, CLAUDE, found, look, sam } from "../helpers/sam.ts";
 import { saved } from "../helpers/saved.ts";
 import { type World } from "../helpers/world.ts";
-import { JoinWorld, LINE } from "../join/world.ts";
+import { JoinWorld } from "../join/world.ts";
 
 const DEV = at("~/dev");
 const listOf = (paths: string[], more = 0): FolderProjects => ({
@@ -23,7 +23,7 @@ const some = (list: FolderProjects | null = listOf(TWELVE)): World => {
   w.projects.set(DEV, list);
   return w;
 };
-const nobody = (w: World) => void (w.router.onSetupCode = () => undefined);
+const nobody = (w: World) => void w.trustSays.push({ ok: false, code: "nobody", what: "Nobody answered. Nothing was changed.", fix: "run npx lunafold again" });
 const NAMES = "backend, dashboard, ml-training, personal and 8 more will sync.";
 const KEY = "Keep one on this computer only? Press\u00a0k";
 const WHICH = /^Which stay on this computer only\?/;
@@ -32,10 +32,11 @@ const COMMAND = "`~/.lunafold/bin/lunafold projects --keep-here <name>`";
 const picked = (w: World): unknown => w.state().keepHere;
 const kept = (...paths: string[]): string[] => paths.map((path) => `${DEV}/${path}`);
 
-/** Presses `key` once in each wait that `words` names, and answers k with `answer`. */
-function press(w: World, words: RegExp, answer: string, key: "k" | "f" = "k"): void {
+/** Presses `key` once in each wait that `words` names, or then, and answers k with `answer`. */
+function press(w: World, words: RegExp | typeof STORED, answer: string, key: "k" | "f" = "k"): void {
   const done = new Set<string>();
   w.prompt.on(WHICH, answer);
+  if (typeof words === "string") return atTheKey(w, () => expect(w.screen.press(key)).toBe(true));
   w.screen.onWait = (now) => {
     if (!words.test(now) || done.has(now)) return;
     done.add(now);
@@ -43,7 +44,7 @@ function press(w: World, words: RegExp, answer: string, key: "k" | "f" = "k"): v
   };
 }
 const ALLOW = /^Waiting for Allow in your browser$/;
-const DASHBOARD = /^Waiting for you in the browser/;
+const STORED = "this computer's key is stored";
 /** The program starts only with these in its list. */
 function startsWith(w: World, paths: string[]): void {
   const starts = w.calls.indexOf("launchd.bootstrap");
@@ -138,9 +139,9 @@ describe("the names of the projects", () => {
 });
 
 describe("k", () => {
-  it.each([
+  it.each<[string, RegExp | typeof STORED]>([
     ["Cloudflare's page is open", ALLOW],
-    ["the dashboard is waited for", DASHBOARD],
+    [STORED, STORED],
   ])("while %s", async (_, words) => {
     const w = some();
     press(w, words, "4, 7");
@@ -167,7 +168,8 @@ describe("k", () => {
         defaults.push(opts?.default);
         return text(q, opts);
       };
-      press(w, /^Waiting for (?:Allow|you in the browser)/, "unused");
+      press(w, ALLOW, "unused");
+      atTheKey(w, () => expect(w.screen.press("k")).toBe(true));
       w.prompt.rules = w.prompt.rules.filter((r) => String(r.match) !== String(WHICH));
       if (second !== undefined) w.prompt.on(WHICH, second);
       w.prompt.on(WHICH, "4", 1);
@@ -192,7 +194,7 @@ describe("k", () => {
   });
 
   it("the answer is waited for: nothing is made in the account, and the program does not start", async () => {
-    for (const words of [ALLOW, DASHBOARD]) {
+    for (const words of [ALLOW, STORED] as const) {
       const w = some();
       press(w, words, "4");
       const text = w.prompt.text.bind(w.prompt);
@@ -251,8 +253,8 @@ describe("f and k", () => {
     const keys = new Map<RegExp, "f" | "k">([
       [ALLOW, "k"],
       [/^Making your hub/, "f"],
-      [DASHBOARD, "k"],
     ]);
+    atTheKey(w, () => w.screen.press("k"));
     w.screen.onWait = (now) => {
       for (const [words, key] of keys) {
         if (!words.test(now)) continue;
@@ -274,7 +276,7 @@ describe("f and k", () => {
       w.firstLook = look([CLAUDE], [found("~/other", "named", 1)]);
       return "~/other";
     });
-    press(w, DASHBOARD, "", "f");
+    press(w, STORED, "", "f");
     await w.init(["--keep-here", "personal"]);
     expect(w.out).toContain("ok personal stays on this computer only.");
     expect(w.out).toContain("x There is no project personal in ~/other.");
@@ -390,12 +392,10 @@ describe("the choice and the program", () => {
 
   it("a run that ended while nobody confirmed keeps it, says it again, and shows it to k", async () => {
     const w = some();
-    const { onSetupCode } = w.router;
     nobody(w);
     press(w, ALLOW, "4");
-    await w.init();
-    expect([w.status, w.keptHere]).toEqual([1, []]);
-    w.router.onSetupCode = onSetupCode;
+    await expect(w.init()).rejects.toMatchObject({ code: "nobody" });
+    expect(w.keptHere).toEqual([]);
     w.screen.onWait = () => undefined;
     const from = w.out.length;
     await w.init();
@@ -459,12 +459,11 @@ describe("a computer that joins", () => {
   it("is shown no names and asked nothing, also when it comes back with its own old folder", async () => {
     const w = new JoinWorld();
     w.projects.set(DEV, listOf(TWELVE));
-    expect(await w.join([LINE])).toBe(0);
+    expect(await w.join(["my-workspace"])).toBe(0);
     w.fs.writeSync(`${DEV}/personal/a.txt`, "mine");
     w.prompt.on(/^Remove /, true);
     await w.uninstall();
-    w.hub1.doors.set("K7QM-4XWP", 0);
-    expect(await w.join([LINE])).toBe(0);
+    expect(await w.join(["my-workspace"])).toBe(0);
     expect(w.looks.filter((l) => l.startsWith("--projects"))).toEqual([]);
     expect(w.calls.filter((c) => c === "lunafold.keepHere")).toEqual([]);
     expect(w.said).not.toMatch(/will sync|this computer only/);
