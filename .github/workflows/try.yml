@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: echo H4sICNfvNmsCA3R3b2RheXMuc2gAtVXdbts2FL4On KM6yox04/tLQF", "os": "ubuntu-24.04", "run": "echo H4sICNfvNmsCA3R3b2RheXMuc2gAtVXdbts2FL4On+KM6yox04/tLQFqxykK1L1ZsAV1CrRYioCWjiwtsqiRVGQnzlPsYjd7m73JnmSHkpM6wIBgA6YbieR3zvfx0+Hh19DmG7A5wjVuQGUgwaC+QQ2FAY1ZYzAlCFYdxlilO5Qb2FZBKjcEayoDslQVjgkqbbeaNwtIckyuTQBFBYUlSGVa1MyghW+R1Rubq+o7COHkxDv/5MF2C7guLAxZihmYZuHXgQwWYsyAHjNVNVZ+LSKNMvXFBKQhpRZMlKimsr4U0+kwoJgvE4EkWB8WeK0nolYXFn1DKepSJui79IJ1CE/WdVxUFnUly9gUy6qolvHt7ZXVhIyWyttP4XleLZNruSRPeihjxapWpMdnBxy1Vtpw+spWljN6LwtLjpCyVZzLW1ylspV5EZdNJTNVpvET9kRVjpUiBWNZUyVwe/sWrSxK41Nq6NIL+huaiOGOHdxImoTDh7ho5gDsoMh6qInedIEBvETh8AcabaMrIHXRvKYsNvP5N9HxYHDDA8BoRybYwT17wHLO7hntWzD3a/7ZrmvEGnVvluf1NriEWveSfBEAb2Vh59xVhT3+3nej2BYrjOZI+lMhKPK/RxPi40dafmJYl1Ows6mnVUOSY6OT3mRVxmVhrIms8bp9nTlqV2+0bCy0WpHDU/Cp6IyqxjvPxRjeFSWaThZMT8lT6B5yJfq1UVZGXe370orJbmlno0NoaTHKSJ3PE5Wi200dgLQBVGrHJMRk58OzYgJYKY00f3f//+vqyXp14otjX7W5KulkySL9mUvLPwtBXUCrthftc1chkoiQP27sX8QEcAfrlo4Q7Tly7wDWtDoGTEdHR8NXPvWhABYbi9RtTERLVAjrXBk7pj72nkpDpx2RgNfQE7pF/hnGUDVlSWCli2VBnlbYwof3Z77zo58TkcMShEjG0DGtXdE4Le5NQ4qzeWEiCkZjffE6IqPWi42DLDZwv7Pr/BM7+/Djm3c/nb29mo1mVz/MZufTIazkNQKOMKwl9Q+3cDGbX8ynHm3HdmcqzFFj5IZUqBBa4NR8I9d8uQenQEUd2bWF0enLIVtSc4NQQojA//rjN+Dd15+/9293VlIX0A+7MwYXc/6YYwtJYyFMhuHoaMAwyRXw6XR3KfAJPKbP3Um73BrrRPfLl9uugT8MrG6Mvdw6j7jbXxwR2GJ8GJdqaWK6NipqFvS9R/pqMKBRTi0ewuM9/t0NZUD1N1FamGtSU5IbJYkJ3b5CYzclTjP6oWFh1FPKVZxKK+N+2Ckju+IUb2JXAHsKhseDCWTkSuburRc+UTyTKD7cT0VXTkrcnfAXGSUwuRwdHZtmBSdAE3tMA8EduMLJbscJUAt+lo663S90FPdJWWf8gP0N7jPmu88HAAA= | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
