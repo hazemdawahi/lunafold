@@ -180,7 +180,6 @@ export function useTypedWorld(env: HarnessEnv, binaries: Binaries | null, folder
       laptopRouterUrl: lineA.httpsUrl(),
       runnerRouterUrl: server.httpsUrl(),
       ownServer: { provider: "aws" },
-      routerVars: { LUNAFOLD_ORIGIN: "https://localhost" }, // so that another computer can join
     });
   });
   beforeAll(async () => {
