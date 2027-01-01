@@ -1,0 +1,9 @@
+{
+  "name": "lunafold-real-agents",
+  "private": true,
+  "description": "The oldest Claude Code and Codex that Lunafold names, for the nightly test of its tools (.github/workflows/agent-tools.yml)",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.327",
+    "@openai/codex": "0.171.0"
+  }
+}
