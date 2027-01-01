@@ -1,0 +1,20 @@
+{
+  "version": "0.1.3",
+  "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d",
+  "router": { "connected": true, "lastConnectedAt": 1797427805000, "lastError": null },
+  "mode": null,
+  "awake": false,
+  "spaces": [
+    {
+      "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+      "path": "/Users/sam/dev",
+      "state": "syncing",
+      "pendingUploads": 0,
+      "pendingDownloads": 1,
+      "counting": true,
+      "lastSyncAt": 1797431405000
+    }
+  ],
+  "leases": [],
+  "guards": []
+}

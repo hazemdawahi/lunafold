@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +22,10 @@ import (
 // file exactly once, with the bytes that are on the disk, and nothing else: no change waits for a version that this very
 // device made.
 func TestLookRandom(t *testing.T) {
-	for run := range 40 {
+	first, _ := strconv.ParseUint(os.Getenv("LUNAFOLD_TEST_SEED"), 10, 62) // other stories than those of every push
+	for run := first; run < first+40; run++ {
 		t.Run(fmt.Sprint(run), func(t *testing.T) {
-			rng := rand.New(rand.NewPCG(uint64(run), 1))
+			rng := rand.New(rand.NewPCG(run, 1))
 			d := newLaptop(t)
 			d.layer.packMin = 3
 			folders := []string{"data", "runs", "p/data", "p/dataset", "q/data"}

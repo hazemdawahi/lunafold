@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="still" viewBox="0 0 960 480" width="960" height="480" role="img" aria-label="One folder on a MacBook, a Desktop and a Server">
+  <title>One folder on a MacBook, a Desktop and a Server</title>
+  <!-- The machines, folders and colours are those of site/page.css. One clock of 19 seconds runs the whole story. Without
+       animation, for a person who asked for less motion, it shows the saved file on all three. Not every browser says so
+       to a picture, so README.md then asks for the file with #still behind its name. -->
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #f6f4fb; letter-spacing: -.01em }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes k0 { 0%,5.789%{opacity:0;transform:none}6.316%{opacity:1;transform:none}11.05%{opacity:1;transform:translateX(608px)}11.58%,100%{opacity:0;transform:translateX(608px)} }
+      .k0 { animation: k0 19s linear infinite }
+      @keyframes k1 { 0%,79.47%{opacity:0;transform:none}80%{opacity:1;transform:none}82.63%{opacity:1;transform:translateX(-305px)}83.16%,100%{opacity:0;transform:translateX(-305px)} }
+      .k1 { animation: k1 19s linear infinite }
+      @keyframes k2 { 0%{opacity:0}67.89%{opacity:0}68.42%{opacity:1}77.89%{opacity:1}78.42%{opacity:0}100%{opacity:0} }
+      .k2 { animation: k2 19s ease-in-out infinite }
+      @keyframes k3 { 0%,64.74%{transform:none;animation-timing-function:cubic-bezier(.5,0,.9,.6)}68.42%,77.89%{transform:scaleY(.03);animation-timing-function:cubic-bezier(.1,.4,.5,1)}81.58%,100%{transform:none} }
+      .k3 { animation: k3 19s ease-in-out infinite }
+      @keyframes k4 { 0%{opacity:1}67.89%{opacity:1}68.42%{opacity:0}77.89%{opacity:0}78.42%{opacity:1}100%{opacity:1} }
+      .k4 { animation: k4 19s ease-in-out infinite }
+      @keyframes k5 { 0%,4.211%{opacity:0;transform:translateY(10px) scale(.94)}6.316%,35.79%{opacity:1;transform:none}37.37%,100%{opacity:0;transform:none} }
+      .k5 { animation: k5 19s ease-out infinite }
+      @keyframes k6 { 0%,49.47%{opacity:0;transform:translateY(10px) scale(.94)}51.58%,77.89%{opacity:1;transform:none}79.47%,100%{opacity:0;transform:none} }
+      .k6 { animation: k6 19s ease-out infinite }
+      @keyframes k7 { 0%,82.63%{opacity:0;transform:translateY(10px) scale(.94)}84.74%,97.37%{opacity:1;transform:none}98.95%,100%{opacity:0;transform:none} }
+      .k7 { animation: k7 19s ease-out infinite }
+      @keyframes k8 { 0%{opacity:0}68.42%{opacity:0}70%{opacity:1}76.84%{opacity:1}78.42%{opacity:0}100%{opacity:0} }
+      .k8 { animation: k8 19s ease-in-out infinite }
+      @keyframes k9 { 0%{opacity:1}35.79%{opacity:1}37.37%{opacity:0}76.84%{opacity:0}78.42%{opacity:1}100%{opacity:1} }
+      .k9 { animation: k9 19s ease-in-out infinite }
+      @keyframes k10 { 0%,9.474%{opacity:0;transform:translateY(10px) scale(.94)}11.58%,35.79%{opacity:1;transform:none}37.37%,100%{opacity:0;transform:none} }
+      .k10 { animation: k10 19s ease-out infinite }
+      @keyframes k11 { 0%,77.89%{opacity:0;transform:translateY(10px) scale(.94)}80%,97.37%{opacity:1;transform:none}98.95%,100%{opacity:0;transform:none} }
+      .k11 { animation: k11 19s ease-out infinite }
+      @keyframes k12 { 0%{opacity:0}37.37%{opacity:0}38.95%{opacity:1}75.79%{opacity:1}77.37%{opacity:0}100%{opacity:0} }
+      .k12 { animation: k12 19s ease-in-out infinite }
+      @keyframes k13 { 0%,38.42%{stroke-dashoffset:1}74.21%,100%{stroke-dashoffset:0} }
+      .k13 { animation: k13 19s linear infinite }
+      @keyframes k14 { 0%{opacity:1}35.79%{opacity:1}37.37%{opacity:0}97.37%{opacity:0}98.95%{opacity:1}100%{opacity:1} }
+      .k14 { animation: k14 19s ease-in-out infinite }
+      @keyframes k15 { 0%,11.05%{opacity:0;transform:translateY(10px) scale(.94)}13.16%,35.79%{opacity:1;transform:none}37.37%,100%{opacity:0;transform:none} }
+      .k15 { animation: k15 19s ease-out infinite }
+      @keyframes k16 { 0%{opacity:0}37.37%{opacity:0}38.95%{opacity:1}97.37%{opacity:1}98.95%{opacity:0}100%{opacity:0} }
+      .k16 { animation: k16 19s ease-in-out infinite }
+      @keyframes k17 { 0%{opacity:0}37.89%{opacity:0}38.42%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}55.79%{opacity:0}56.32%{opacity:1}100%{opacity:1} }
+      .k17 { animation: k17 19s ease-in-out infinite }
+      @keyframes k18 { 0%{opacity:0}38.77%{opacity:0}39.3%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}56.67%{opacity:0}57.19%{opacity:1}100%{opacity:1} }
+      .k18 { animation: k18 19s ease-in-out infinite }
+      @keyframes k19 { 0%{opacity:0}38.77%{opacity:0}39.3%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}100%{opacity:0} }
+      .k19 { animation: k19 19s ease-in-out infinite }
+      @keyframes k20 { 0%{opacity:0}39.65%{opacity:0}40.18%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}57.54%{opacity:0}58.07%{opacity:1}100%{opacity:1} }
+      .k20 { animation: k20 19s ease-in-out infinite }
+      @keyframes k21 { 0%{opacity:0}39.65%{opacity:0}40.18%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}100%{opacity:0} }
+      .k21 { animation: k21 19s ease-in-out infinite }
+      @keyframes k22 { 0%{opacity:0}40.53%{opacity:0}41.05%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}58.42%{opacity:0}58.95%{opacity:1}100%{opacity:1} }
+      .k22 { animation: k22 19s ease-in-out infinite }
+      @keyframes k23 { 0%{opacity:0}41.4%{opacity:0}41.93%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}59.3%{opacity:0}59.82%{opacity:1}100%{opacity:1} }
+      .k23 { animation: k23 19s ease-in-out infinite }
+      @keyframes k24 { 0%{opacity:0}42.28%{opacity:0}42.81%{opacity:1}53.68%{opacity:1}54.21%{opacity:0}60.18%{opacity:0}60.7%{opacity:1}100%{opacity:1} }
+      .k24 { animation: k24 19s ease-in-out infinite }
+      @keyframes k25 { 0%{opacity:0}37.37%{opacity:0}38.42%{opacity:1}42.63%{opacity:1}43.68%{opacity:0}54.74%{opacity:0}55.79%{opacity:1}60.53%{opacity:1}61.58%{opacity:0}100%{opacity:0} }
+      .k25 { animation: k25 19s ease-in-out infinite }
+      @keyframes k26 { 0%{opacity:0}43.68%{opacity:0}44.74%{opacity:1}53.68%{opacity:1}54.74%{opacity:0}100%{opacity:0} }
+      .k26 { animation: k26 19s ease-in-out infinite }
+      @keyframes k27 { 0%{opacity:0}61.58%{opacity:0}62.63%{opacity:1}97.37%{opacity:1}98.42%{opacity:0}100%{opacity:0} }
+      .k27 { animation: k27 19s ease-in-out infinite }
+      @keyframes k28 { 0%{opacity:1}19.47%{opacity:1}21.05%{opacity:0}100%{opacity:0} }
+      .k28 { animation: k28 19s ease-in-out infinite }
+      @keyframes k29 { 0%{opacity:0}9.474%{opacity:0}11.05%{opacity:1}19.47%{opacity:1}21.05%{opacity:0}100%{opacity:0} }
+      .k29 { animation: k29 19s ease-in-out infinite }
+      @keyframes k30 { 0%{opacity:0}83.16%{opacity:0}84.74%{opacity:1}97.37%{opacity:1}98.95%{opacity:0}100%{opacity:0} }
+      .k30 { animation: k30 19s ease-in-out infinite }
+      @keyframes k31 { 0%{opacity:0}21.32%{opacity:0}22.63%{opacity:1}81.05%{opacity:1}82.37%{opacity:0}100%{opacity:0} }
+      .k31 { animation: k31 19s ease-in-out infinite }
+      @keyframes k32 { 0%,23.16%{transform:none;animation-timing-function:steps(80,end)}34.21%,100%{transform:scaleX(0)} }
+      .k32 { animation: k32 19s linear infinite }
+      @keyframes k33 { 0%,23.16%{transform:none;animation-timing-function:steps(80,end)}34.21%,100%{transform:translateX(871px)} }
+      .k33 { animation: k33 19s linear infinite }
+      @keyframes k34 { 0%{opacity:0}21.58%{opacity:0}21.68%{opacity:1}35.79%{opacity:1}35.89%{opacity:0}100%{opacity:0} }
+      .k34 { animation: k34 19s ease-in-out infinite }
+    }
+    #still:target * { animation: none }
+  </style>
+  <defs>
+    <radialGradient id="s" cx=".5" cy="0" r="1.1"><stop stop-color="#2b2158"/><stop offset=".72" stop-color="#14121f"/></radialGradient>
+    <linearGradient id="m" x2="0" y2="1"><stop stop-color="#77738a"/><stop offset=".7" stop-color="#3a3745"/></linearGradient>
+    <linearGradient id="st" x2="0" y2="1"><stop stop-color="#2b2936"/><stop offset="1" stop-color="#77738a"/></linearGradient>
+    <linearGradient id="lid" x2="0" y2="1"><stop stop-color="#8f8ba3"/><stop offset="1" stop-color="#5b5769"/></linearGradient>
+    <linearGradient id="case" x2="0" y2="1"><stop stop-color="#23212c"/><stop offset="1" stop-color="#17161d"/></linearGradient>
+    <symbol id="f" viewBox="0 0 56 46"><path fill="#6446d6" d="M0 6a6 6 0 0 1 6-6h12.6a4 4 0 0 1 3.1 1.5L25 6h25a6 6 0 0 1 6 6v20H0z"/><path fill="#8b6df5" d="M0 16.5A4.5 4.5 0 0 1 4.5 12h47a4.5 4.5 0 0 1 4.5 4.5V40a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6z"/><path fill="#a68ffb" d="M0 16.5A4.5 4.5 0 0 1 4.5 12h47a4.5 4.5 0 0 1 4.5 4.5v.8a4.5 4.5 0 0 0-4.5-3.8h-47A4.5 4.5 0 0 0 0 17.3z"/></symbol>
+    <symbol id="d" viewBox="0 0 18 22"><path fill="#fff" d="M2.5 0H11l7 7v12.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 0 19.5v-17A2.5 2.5 0 0 1 2.5 0z"/><path fill="#b9a8f5" d="M11 0l7 7h-5a2 2 0 0 1-2-2zM4 11h10v1.6H4zM4 15h7v1.6H4z"/></symbol>
+  </defs>
+  <rect x=".5" y=".5" width="959" height="479" rx="24" fill="#0b0b0e" stroke="#2a2932"/>
+  <path d="M32 318.5H928" stroke="#45424f"/>
+  <path d="M163 318.5h36" stroke="#cbb8ff" stroke-width="3" stroke-linecap="round" opacity="0" class="k0"/>
+  <path d="M468 318.5h36" stroke="#cbb8ff" stroke-width="3" stroke-linecap="round" opacity="0" class="k1"/>
+  <!-- MacBook -->
+  <g class="k2" opacity="0"><path d="M35 305v-1a7 7 0 0 1 7-7h278a7 7 0 0 1 7 7v1z" fill="url(#lid)"/></g>
+  <g class="k4"><g class="k3" style="transform-origin:181px 305px">
+  <path d="M56 305V130a15 15 0 0 1 15-15h220a15 15 0 0 1 15 15V305z" fill="#17161d" stroke="#45424f"/><rect x="64" y="123" width="234" height="178" rx="8" fill="url(#s)"/>
+  <use href="#f" x="77" y="147" width="52" height="42.714"/><text x="103" y="211.64" font-size="18" font-weight="500" text-anchor="middle">demo</text><use href="#f" x="155" y="147" width="52" height="42.714"/><text x="181" y="211.64" font-size="18" font-weight="500" text-anchor="middle">website</text><use href="#f" x="233" y="147" width="52" height="42.714"/><text x="259" y="211.64" font-size="18" font-weight="500" text-anchor="middle">model</text>
+  <g class="k5" style="transform-origin:181px 262px"><rect x="83" y="243" width="196" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="96" y="252.5" width="15.5" height="19"/><text x="120" y="268.3" font-size="18" font-weight="600" text-anchor="start">login.tsx</text><path d="M204 251.36v21.28" stroke="#fff" stroke-opacity=".35"/><text x="215" y="268.3" font-size="18" font-weight="500" text-anchor="start">Saved</text></g>
+  <g class="k6" opacity="0" style="transform-origin:181px 262px"><rect x="83" y="243" width="196" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="96" y="252.5" width="15.5" height="19"/><text x="120" y="268.3" font-size="18" font-weight="600" text-anchor="start">login.tsx</text><path d="M204 251.36v21.28" stroke="#fff" stroke-opacity=".35"/><text x="215" y="268.3" font-size="18" font-weight="500" text-anchor="start">Fixed</text></g>
+  <g class="k7" opacity="0" style="transform-origin:181px 262px"><rect x="119" y="243" width="124" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="132" y="252.5" width="15.5" height="19"/><text x="156" y="268.3" font-size="18" font-weight="600" text-anchor="start">model.pt</text></g>
+  </g></g>
+  <path d="M34 305h294v2a11 11 0 0 1-11 11h-272a11 11 0 0 1-11-11z" fill="url(#m)"/><path d="M155 305h52a5 5 0 0 1-5 5h-42a5 5 0 0 1-5-5z" fill="#2b2936"/>
+  <g class="k8" opacity="0"><text x="181" y="205" font-size="28" font-weight="700" text-anchor="middle">You can close</text><text x="181" y="238" font-size="28" font-weight="700" text-anchor="middle">your laptop.</text></g>
+  <text x="181" y="350" font-size="20" font-weight="600" text-anchor="middle">MacBook</text>
+  <!-- Desktop -->
+  <path d="M468.06 272h35.88l5 39.56h27.6l3 6.44h-107.08l3-6.44h27.6z" fill="url(#st)"/>
+  <rect x="348" y="64" width="276" height="208" rx="14" fill="#17161d" stroke="#45424f"/><rect x="355" y="71" width="262" height="194" rx="7" fill="url(#s)"/>
+  <g class="k9"><use href="#f" x="382" y="106" width="52" height="42.714"/><text x="408" y="170.64" font-size="18" font-weight="500" text-anchor="middle">demo</text><use href="#f" x="460" y="106" width="52" height="42.714"/><text x="486" y="170.64" font-size="18" font-weight="500" text-anchor="middle">website</text><use href="#f" x="538" y="106" width="52" height="42.714"/><text x="564" y="170.64" font-size="18" font-weight="500" text-anchor="middle">model</text></g>
+  <g class="k10" style="transform-origin:486px 221px"><rect x="424" y="202" width="124" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="437" y="211.5" width="15.5" height="19"/><text x="461" y="227.3" font-size="18" font-weight="600" text-anchor="start">login.tsx</text></g>
+  <g class="k11" opacity="0" style="transform-origin:486px 221px"><rect x="424" y="202" width="124" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="437" y="211.5" width="15.5" height="19"/><text x="461" y="227.3" font-size="18" font-weight="600" text-anchor="start">model.pt</text></g>
+  <g class="k12" opacity="0"><g transform="translate(391 115.92) scale(1.1585 1)"><path d="M2 4C14 40 22 30 32 42S46 40 56 48S74 46 86 53S112 52 126 56S150 56 162 58" pathLength="1" stroke-dasharray="1" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linecap="round" class="k13"/></g><text x="486" y="216" font-size="20" font-weight="600" text-anchor="middle">Training model</text></g>
+  <text x="486" y="350" font-size="20" font-weight="600" text-anchor="middle">Desktop</text>
+  <!-- Server -->
+  <path d="M664 318V63a13 13 0 0 1 13-13h224a13 13 0 0 1 13 13V318z" fill="url(#case)" stroke="#45424f"/><rect x="672" y="58" width="234" height="184" rx="7" fill="url(#s)"/>
+  <rect x="672" y="250" width="234" height="26" rx="5" fill="#0f0e15"/><circle cx="684" cy="263" r="3.2" fill="#65d6a2"/><circle cx="697" cy="263" r="3.2" fill="#a78bfa"/><path d="M718 263H896" stroke="#45424f" stroke-width="10" stroke-dasharray="3 5"/>
+  <rect x="672" y="284" width="234" height="26" rx="5" fill="#0f0e15"/><circle cx="684" cy="297" r="3.2" fill="#65d6a2"/><circle cx="697" cy="297" r="3.2" fill="#a78bfa"/><path d="M718 297H896" stroke="#45424f" stroke-width="10" stroke-dasharray="3 5"/>
+  <g class="k14"><use href="#f" x="685" y="86" width="52" height="42.714"/><text x="711" y="150.64" font-size="18" font-weight="500" text-anchor="middle">demo</text><use href="#f" x="763" y="86" width="52" height="42.714"/><text x="789" y="150.64" font-size="18" font-weight="500" text-anchor="middle">website</text><use href="#f" x="841" y="86" width="52" height="42.714"/><text x="867" y="150.64" font-size="18" font-weight="500" text-anchor="middle">model</text></g>
+  <g class="k15" style="transform-origin:789px 197px"><rect x="727" y="178" width="124" height="38" rx="10" fill="#6b4bd8"/><use href="#d" x="740" y="187.5" width="15.5" height="19"/><text x="764" y="203.3" font-size="18" font-weight="600" text-anchor="start">login.tsx</text></g>
+  <g class="k16" opacity="0"><path d="M698 112h182.1" stroke="#3a3745" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/><path d="M698 126h182.1" stroke="#3a3745" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/><path d="M698 140h182.1" stroke="#3a3745" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/><g class="k17"><path d="M698 112h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k18"><path d="M796 112h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k19" opacity="0"><path d="M838 112h0.1" stroke="#f0b866" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k20"><path d="M698 126h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k21" opacity="0"><path d="M754 126h0.1" stroke="#f0b866" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k22"><path d="M796 126h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k23"><path d="M698 140h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g><g class="k24"><path d="M796 140h84.1" stroke="#65d6a2" stroke-width="8.4" stroke-linecap="round" stroke-dasharray="0 14"/></g></g>
+  <g class="k25" opacity="0"><text x="789" y="192" font-size="20" font-weight="600" text-anchor="middle">Running tests</text></g>
+  <g class="k26" opacity="0"><text x="789" y="192" font-size="20" font-weight="600" text-anchor="middle" style="fill:#f0b866">2 tests failed</text></g>
+  <g class="k27" opacity="0"><text x="789" y="192" font-size="20" font-weight="600" text-anchor="middle">42 tests passed</text></g>
+  <text x="789" y="350" font-size="20" font-weight="600" text-anchor="middle">Server</text>
+  <!-- What happens, one line at a time. The request is typed. -->
+  <g class="k28"><text x="489" y="430" font-size="30" font-weight="700" text-anchor="end">Save it here.</text></g>
+  <g class="k29"><text x="497" y="430" font-size="30" font-weight="700" text-anchor="start">It&#39;s there.</text></g>
+  <g class="k30" opacity="0"><text x="480" y="430" font-size="30" font-weight="700" text-anchor="middle">The model is in your folder.</text></g>
+  <g class="k31" opacity="0">
+  <text x="480" y="398" font-size="18" font-weight="500" text-anchor="middle" style="fill:#c4c1cf">Ask your AI agent</text>
+  <text x="46" y="440" font-size="24" font-weight="600" text-anchor="start" textLength="868" lengthAdjust="spacingAndGlyphs">“Run the tests on my server, fix what fails, and train the model on my desktop.”</text>
+  <rect x="45" y="416" width="873" height="32.4" fill="#0b0b0e" class="k32" style="transform:scaleX(0);transform-origin:918px 0"/>
+  <g class="k34" opacity="0"><rect x="46" y="419.6" width="2.5" height="26.4" fill="#a78bfa" class="k33"/></g>
+  </g>
+</svg>
