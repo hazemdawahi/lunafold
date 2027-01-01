@@ -8,18 +8,20 @@ import config from "../../../contracts/schema/config.json";
 import dataMoves from "../../../contracts/schema/data-moves.json";
 import data from "../../../contracts/schema/data.json";
 import filesApi from "../../../contracts/schema/files-api.json";
+import jobSigned from "../../../contracts/schema/job-signed.json";
 import jobs from "../../../contracts/schema/jobs.json";
 import machine from "../../../contracts/schema/machine.json";
 import power from "../../../contracts/schema/power.json";
 import push from "../../../contracts/schema/push.json";
 import state from "../../../contracts/schema/state.json";
 import stream from "../../../contracts/schema/stream.json";
+import trust from "../../../contracts/schema/trust.json";
 import values from "../../../contracts/schema/values.json";
 import type { Json } from "./client.ts";
 
-const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "config.json": config.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "state.json": state.$defs, "stream.json": stream.$defs, "values.json": values.$defs };
+const FILES: Record<string, Json> = { "agents.json": agents.$defs, "auth.json": auth.$defs, "common.json": common.$defs, "config.json": config.$defs, "data.json": data.$defs, "data-moves.json": dataMoves.$defs, "files-api.json": filesApi.$defs, "job-signed.json": jobSigned.$defs, "jobs.json": jobs.$defs, "machine.json": machine.$defs, "power.json": power.$defs, "push.json": push.$defs, "state.json": state.$defs, "stream.json": stream.$defs, "trust.json": trust.$defs, "values.json": values.$defs };
 const KNOWN = new Set([
-  "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "not", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
+  "$ref", "description", "const", "enum", "anyOf", "oneOf", "allOf", "dependentRequired", "dependentSchemas", "not", "if", "then", "else", "type", "pattern", "minLength", "maxLength", "minimum", "maximum", "items", "minItems", "maxItems",
   "uniqueItems", "required", "properties", "propertyNames", "minProperties", "additionalProperties", "unevaluatedProperties",
 ]);
 
@@ -68,6 +70,7 @@ function problems(v: Json, s: Json, at: string, file: string): string[] {
   if (type === "object") {
     for (const k of s.required ?? []) if (!(k in v)) bad(`has no ${k}`);
     for (const [has, needs] of Object.entries<string[]>(s.dependentRequired ?? {})) for (const k of needs) if (has in v && !(k in v)) bad(`has ${has} and no ${k}`);
+    for (const [has, then] of Object.entries<Json>(s.dependentSchemas ?? {})) if (has in v) out.push(...problems(v, then, at, file));
     if (Object.keys(v).length < (s.minProperties ?? 0)) bad("is empty");
     for (const [k, x] of Object.entries(v)) {
       if (s.propertyNames !== undefined) out.push(...problems(k as unknown as Json, s.propertyNames, `${at} "${k}"`, file));
