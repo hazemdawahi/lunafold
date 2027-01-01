@@ -47,7 +47,10 @@ type ProjectOptions struct {
 
 // projects are those of this server that sessions ran in since the runner's start.
 type projects struct {
-	on        bool
+	on bool
+	// own is ~/.local/bin while contract.FeatureReady sleeps, nil else: a command finds that and the .venv of its project all
+	// the same (launch.md §1).
+	own       func() string
 	data, run string
 	log       *slog.Logger
 	clock     contract.Clock
@@ -122,12 +125,15 @@ type stamp struct {
 
 func (r *runner) makeProjects() *projects {
 	o := r.o.Project
-	p := &projects{on: o != nil || contract.ProjectReady && r.chown() && r.env.Provider != "local", data: r.data, run: filepath.Join(r.pathRoot(), runDir), log: r.log.With("component", "project"),
+	p := &projects{on: r.o.Sleeping.Awake(contract.FeatureReady) && (o != nil || contract.ProjectReady && r.chown() && r.env.Provider != "local"), data: r.data, run: filepath.Join(r.pathRoot(), runDir), log: r.log.With("component", "project"),
 		clock: r.clock, make: projectenv.Make, path: strings.TrimPrefix(os.Getenv("PATH")+":"+filepath.Join(r.data, "npm-global", "bin"), ":"),
 		spaces: r.spaces, agentsIn: func(id, folder string) []engine.AgentIn { return r.node().Engine.AgentsIn(id, folder) }, proc: "/proc",
 		here: func(id string) bool { return r.node().Syncer.AppliedSeq(id) > 0 }, arrived: r.arrived, lacks: r.lacks,
 		running: map[string]*job{}, found: map[string]*found{}, waiting: map[string]map[string]time.Time{}}
 	p.ctx, p.end = context.WithCancel(context.Background())
+	if !r.o.Sleeping.Awake(contract.FeatureReady) {
+		p.own = func() string { return filepath.Join(r.layoutNow().Profile.Home, ".local", "bin") }
+	}
 	p.machine = func() projectenv.Machine {
 		m := projectenv.Machine{Data: r.data, User: LunaUID, HTTP: &http.Client{}, Free: freeSpace, Now: r.clock.Now,
 			Run: machine.Exec(LunaUID, LunaGID, r.programEnv(p.path), filepath.Join(r.data, "logs", "project"))}
@@ -805,11 +811,19 @@ func (f *found) words(took time.Duration) engine.ReadyStep {
 	return engine.ReadyStep{Shown: true, Title: f.name() + " is ready, but for " + but, Description: string(r) + knows}
 }
 
+// search is the PATH without the places of a project.
+func (p *projects) search() string {
+	if p.own == nil {
+		return p.path
+	}
+	return p.own() + ":" + p.path
+}
+
 // agentEnv is what an agent that starts in cwd gets for its project: PATH with the places of the project's tools in front, and
 // their variables; nothing for a folder without a project that needs some, or that is not trusted: the .venv in front of the
 // PATH can be the project's own.
 func (p *projects) agentEnv(cwd string, trusted bool) []string {
-	if p == nil || !p.on || !trusted { // nil: a test without them
+	if p == nil || !p.on && p.own == nil || !trusted { // nil: a test without them
 		return nil
 	}
 	at, ok, err := p.projectOf(cwd)
@@ -821,10 +835,13 @@ func (p *projects) agentEnv(cwd string, trusted bool) []string {
 		return nil
 	}
 	dirs, env := projectenv.Places(p.data, p.run, n)
+	if !p.on { // Lunafold installs nothing here: only what the project's own commands made
+		dirs, env = slices.DeleteFunc(dirs, func(dir string) bool { return filepath.Base(filepath.Dir(dir)) != ".venv" }), nil
+	}
 	if len(dirs) == 0 {
 		return env
 	}
-	return append([]string{"PATH=" + strings.Join(append(dirs, p.path), ":")}, env...)
+	return append([]string{"PATH=" + strings.Join(append(dirs, p.search()), ":")}, env...)
 }
 
 // moreTrust is the item of group setup of the folder cwd, when making its project ready runs code of it
@@ -877,9 +894,11 @@ func origin(folder string) string {
 	return ""
 }
 
-// moreTrust is node.Config.MoreTrust: what this machine asks its owner besides the agent.
-func (r *runner) moreTrust(ctx context.Context, root, cwd string) []contract.TrustItem {
-	return append(r.projects.moreTrust(ctx, cwd), r.values.MoreTrust(ctx, root, cwd)...)
+// moreTrust is node.Config.MoreTrust: what this machine asks its owner besides the agent. Of values it asks nothing there: a signed
+// list gives them (values.md §12.5), and no page of the hub can.
+func (r *runner) moreTrust(ctx context.Context, _, cwd string) []contract.TrustItem {
+	r.values.Look()
+	return r.projects.moreTrust(ctx, cwd)
 }
 
 // leave is what the end of the databases leaves of a stop's time.
