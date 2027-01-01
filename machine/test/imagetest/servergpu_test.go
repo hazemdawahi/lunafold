@@ -209,9 +209,9 @@ func newGPUWorld(t *testing.T) *gpuWorld {
 	w.powerImage(t)
 	w.packGPU(t, firstVersion)
 
-	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.keys), "SERVERBOX_TRUSTED_CA=" + w.trusted + ca.pem}, "run", "-d", "--privileged",
+	mustDockerEnv(t, []string{"SERVERBOX_AUTHORIZED_KEY=" + strings.TrimSpace(w.keys), "SERVERBOX_TRUSTED_CA=" + w.trusted + ca.pem, boxSwitches()}, "run", "-d", "--privileged",
 		"--cgroupns=private", "--name", w.server, "--hostname", "build-box", "--network", w.network, "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
-		"-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", w.images["gpu"])
+		"-e", "SERVERBOX_AUTHORIZED_KEY", "-e", "SERVERBOX_TRUSTED_CA", "-e", "SERVERBOX_SWITCHES", w.images["gpu"])
 	if err := os.WriteFile(w.known, nil, 0o600); err != nil { // a new server has a new key
 		t.Fatal(err)
 	}
