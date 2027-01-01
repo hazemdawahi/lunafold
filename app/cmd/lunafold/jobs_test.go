@@ -21,8 +21,10 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == contract.JobShellName {
 		main()
 	}
-	if err := os.Setenv(contract.EnvSessions, "on"); err != nil { // as in the other harnesses (config.md §3)
-		panic(err)
+	for name, value := range map[string]string{contract.EnvTestHooks: "1", contract.EnvSessions: "on"} { // as in the other harnesses (config.md §3)
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
 	}
 	os.Exit(m.Run())
 }

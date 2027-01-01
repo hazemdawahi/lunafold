@@ -18,8 +18,9 @@ import (
 // time in which `run` waits for the files that are "on their way" (D-1179). From then on the copy is private: no command of it may go to
 // another machine (jobs.md §13.10), and nobody may hear its text. The real command line, daemon and file sync; only the hub is played.
 func TestRunInACopyOfAPrivateProject(t *testing.T) {
-	r, _ := realDaemon(t)
-	jobs := newJobsHub(t, r)
+	r := realRig(t)
+	jobs := newJobsHub(t, r) // its list is there before the daemon starts
+	r.startDaemon(t)
 	r.router.Handle("PUT /v1/ns/"+r.spaceID+"/keep/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(contract.KeepResponse{Rev: 1})
 	})
