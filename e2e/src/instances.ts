@@ -9,11 +9,12 @@ import { delimiter, join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { ControlClient, type DaemonStatus } from "./control.ts";
 import { homeEnv, MAX_SOCKET_PATH } from "./paths.ts";
-import { switchEnv } from "./position.ts";
+import { awakeEnv, bigFilesEnv, switchEnv } from "./position.ts";
 import type { BootstrapResult } from "./phone.ts";
 import type { Npm } from "./npm-stand-in.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { instancePath, type Stubs } from "./stubs.ts";
+import { Terminal } from "./terminal.ts";
 import { waitFor } from "./wait.ts";
 
 /**
@@ -29,8 +30,8 @@ export const LAPTOP_LOGIN = "login-of-the-e2e-laptop";
 /** The agent of a device's sessions: the fake one, or `noAgent` where Lunafold runs no sessions of its own. */
 const agentEnv = (o: { binaries: Binaries; noAgent?: string[] }): Record<string, string> =>
   o.noAgent === undefined
-    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), ...switchEnv() }
-    : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent) };
+    ? { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify([o.binaries.fakeAgent]), ...switchEnv(), ...awakeEnv() }
+    : { LUNAFOLD_ACP_AGENT_COMMAND: JSON.stringify(o.noAgent), ...bigFilesEnv(), ...awakeEnv() };
 
 /** agents.claude.acpAdapter (config.md §1): the exact pinned spec the daemon requires. */
 const ACP_ADAPTER_SPEC = "@agentclientprotocol/claude-agent-acp@0.118.1";
@@ -88,7 +89,7 @@ export class Laptop {
   }
 
   /** The program that runs in the background. */
-  protected get program(): string {
+  get program(): string {
     return this.o.binaries.lunafold;
   }
 
@@ -132,6 +133,10 @@ export class Laptop {
     writeFileSync(join(dir, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   }
 
+  get stateDir(): string {
+    return join(this.home, ".lunafold", "state");
+  }
+
   /** Runs one `lunafold` command on this laptop. */
   async cli(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return runOnce(this.o.binaries.lunafold, args, this.env(), "", this.o.dir);
@@ -146,6 +151,30 @@ export class Laptop {
   async typed(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const inTerminal = process.platform === "darwin" ? 'script -q /dev/null "$@"' : 'script -qec "$*" /dev/null';
     return runOnce("/bin/sh", ["-c", `exec ${inTerminal} < /dev/null`, "sh", this.program, ...args], this.env(), "", this.home);
+  }
+
+  /** `lunafold <args>` in a terminal where the owner sits and answers. `stop` ends it, and it ends by itself. */
+  sit(...args: string[]): { terminal: Terminal; process: ManagedProcess } {
+    const terminal = new Terminal(join(this.o.dir, "typed", args[0] ?? ""), this.o.binaries.unixProxy);
+    const process = new ManagedProcess(`lunafold ${args[0]}`, terminal.run({ command: this.program, args, env: this.env(), cwd: this.home, logFile: `${this.o.logFile}.typed` }));
+    terminal.runs = () => process.running;
+    return { terminal, process };
+  }
+
+  /** A command that asks for the owner's yes, whose question has these words: he says it, and it works. Answers his screen. */
+  async yesTo(about: RegExp | Promise<RegExp>, ...args: string[]): Promise<string> {
+    const { terminal, process } = this.sit(...args);
+    try {
+      // `lunafold yes` says first what others changed on the list of machines (trust.md §11.4). Whoever waits here for a new computer's
+      // number presses Enter there: that computer gets its answer, and so its number, only after that.
+      if (args[0] === "yes" && (await terminal.sees(/OK: press Enter |Waiting for |Let /))[0].startsWith("OK")) terminal.type("");
+      await terminal.saysYes(await about);
+      const exit = await process.waitFor(60_000);
+      if (exit?.code !== 0) throw new Error(`lunafold ${args.join(" ")} ended with ${JSON.stringify(exit)}:\n${terminal.screen}`);
+      return terminal.screen;
+    } finally {
+      await process.stop();
+    }
   }
 
   /** The same for a command that must work: what it prints on stdout. Any exit code but 0 throws. */
@@ -246,7 +275,7 @@ export interface RunnerOptions {
   routerUrl: string;
   caFile: string;
   /** LUNAFOLD_MACHINE_TOKEN (machine.md §5); the runner rotates it and keeps the new one in LUNAFOLD_DATA/state. */
-  machineToken?: string;
+  machineToken?: string | undefined;
   /** LUNAFOLD_ENROLL_CODE instead: the server comes in with the code of an add (auth.md §3.1). */
   enrollCode?: string;
   /** LUNAFOLD_IDLE_EXIT seconds (idleExitS = 600 like Fly by default). */
@@ -284,6 +313,16 @@ export class Runner {
     return join(this.home, ".claude");
   }
 
+  get stateDir(): string {
+    return join(this.data, "state");
+  }
+
+  /** The token that this server has now: one that it got itself (auth.md §11), or the one that it was started with. */
+  token(): string {
+    const own = join(this.stateDir, "device-token");
+    return existsSync(own) ? readFileSync(own, "utf8").trim() : (this.o.machineToken ?? "");
+  }
+
   /** machine.md §1.4 for a local process (start n of the provider). */
   spec(start: number): SpawnSpec {
     const env: Record<string, string> = {
@@ -292,7 +331,7 @@ export class Runner {
       PATH: instancePath(this.o.stubs),
       CLAUDE_CODE_TMPDIR: this.tmpDir,
       LUNAFOLD_ROUTER_URL: this.o.routerUrl,
-      ...(this.o.enrollCode === undefined ? { LUNAFOLD_MACHINE_TOKEN: this.o.machineToken! } : { LUNAFOLD_ENROLL_CODE: this.o.enrollCode }),
+      ...(this.o.enrollCode !== undefined ? { LUNAFOLD_ENROLL_CODE: this.o.enrollCode } : this.o.machineToken !== undefined ? { LUNAFOLD_MACHINE_TOKEN: this.o.machineToken } : {}),
       // machine.md §5: one fake agent credential. The fake ACP agent never calls a model.
       ...(this.o.credential ?? { ANTHROPIC_API_KEY: "lunafold-e2e-fake-api-key" }),
       LUNAFOLD_PROVIDER: "local",

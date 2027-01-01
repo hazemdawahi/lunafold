@@ -1,0 +1,63 @@
+diff --git a/setup/src/steps/uninstall.ts b/setup/src/steps/uninstall.ts
+index a3495fe36..15c6dffbf 100644
+--- a/setup/src/steps/uninstall.ts
++++ b/setup/src/steps/uninstall.ts
+@@ -10,7 +10,7 @@ import { knownServers } from "../lib/which-server.ts";
+ import { platformOf } from "../platform/index.ts";
+ import { FIRST_AGENT, toolLines } from "../run/agents.ts";
+ import { listed } from "../run/background.ts";
+-import { hasHub } from "../state.ts";
++import { fromBefore, hasHub } from "../state.ts";
+ import { oneLine } from "../ui/look.ts";
+ import { deletes, endLeftSignIns } from "./cloudflare.ts";
+ import { bigFilesKeysGone } from "./data-key.ts";
+@@ -252,6 +252,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
+   // The next setup would end a sign-in that a killed one left. After this there may be none.
+   await endLeftSignIns(ctx);
+   await clearLeft(ctx);
++  const before = fromBefore(state);
+   const service = await here.service(ctx);
+   const started = state.done.launchd !== undefined || state.adapterVersionsInUse !== undefined || (await service.running());
+   const keyStored = damaged || started || state.done.keychain !== undefined;
+@@ -268,6 +269,8 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
+       const notes = await io.lunafold.hooksUninstall(paths.bin);
+       if (state.done.hooks !== undefined || damaged) io.out.success(`Removed the hooks for ${FIRST_AGENT.name}.`);
+       delete state.done.hooks;
++      // A run that is cut after this has no program to ask, and would say that they stay.
++      if (state.setupVersion !== undefined) await persist(ctx);
+       for (const line of notes) io.out.warn(line);
+     } catch (e) {
+       io.out.warn(`${(e as Error).message}\n${byHand}`);
+@@ -335,7 +338,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
+     const n = serversOf(ctx).length;
+     if (n === 1) lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
+     if (n > 1) lines.push("The servers that you added here stay too. To take Lunafold off them:", ...serverSide(ctx));
+-  } else lines.push(...cloudSide(ctx), ...keys);
++  } else lines.push(...cloudSide(ctx, before), ...keys);
+   lines.push(...onServers, ...(await toolLines(ctx, "remove")));
+   if (lines.length > 0) io.out.info(lines.join("\n"));
+   if (runs !== null) {
+@@ -354,8 +357,11 @@ function cutUploads(ctx: Ctx): string[] {
+   );
+ }
+ 
+-/** How the owner deletes what lies in the cloud and on the server: only what the record says that setup made. */
+-function cloudSide(ctx: Ctx): string[] {
++/**
++ * How the owner deletes what lies in the cloud and on the server: only what the record says that setup made. `before`: the hub is
++ * from before the lists of machines, so nothing goes back into it.
++ */
++function cloudSide(ctx: Ctx, before: boolean): string[] {
+   const { state } = ctx;
+   const { bucket, cloudflare, router } = state;
+   const lines: string[] = [];
+@@ -371,7 +377,8 @@ function cloudSide(ctx: Ctx): string[] {
+     lines.push(`To delete your hub too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced ${awake ? "files and history" : older} there):`);
+   }
+   if (hub !== undefined) lines.push(...deletes(ctx, cloudflare?.accountId, hub.workerName));
+-  if (hub !== undefined && !ctx.opts.purge) lines.push("To set up in another Cloudflare account instead: `npx lunafold init --new`. `npx lunafold` alone goes back into this hub.");
++  if (hub !== undefined && before) lines.push("To set Lunafold up again: `npx lunafold init --new`. That makes a new hub, and this one keeps your older versions and deleted files until you delete it.");
++  else if (hub !== undefined && !ctx.opts.purge) lines.push("To set up in another Cloudflare account instead: `npx lunafold init --new`. `npx lunafold` alone goes back into this hub.");
+   if (hub !== undefined && cloudflare?.ownStorage) lines.push(`  That deletes the ${awake ? "files, conversations and history" : older} in it too, at once.`);
+   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
+   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);

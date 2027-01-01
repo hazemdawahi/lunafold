@@ -1,0 +1,17 @@
+diff --git a/setup/src/steps/hub-care.ts b/setup/src/steps/hub-care.ts
+index 914fa1ca0..2f04636a4 100644
+--- a/setup/src/steps/hub-care.ts
++++ b/setup/src/steps/hub-care.ts
+@@ -37,7 +37,11 @@ export async function careForHub(ctx: Ctx, status: DeploymentStatus | null): Pro
+   }
+   const { update, change } = wanted(ctx, status);
+   const from = status.routerVersion;
+-  if (opts.dev !== undefined && older(from, pkg.version)) io.out.info(`Your hub runs Lunafold ${from}, and it stays so: a build from source updates it only on the computer that made it.`);
++  if (opts.dev !== undefined && !update && older(from, pkg.version)) {
++    // Not for the sake of a flag either: every upload brings this version there.
++    io.out.info(`Your hub runs Lunafold ${from}, and it stays so: a build from source updates it only on the computer that made it.`);
++    return;
++  }
+   if (!update && !change) return;
+   const what = older(from, pkg.version)
+     ? `Your hub runs Lunafold ${from}, and this computer runs ${pkg.version}.`

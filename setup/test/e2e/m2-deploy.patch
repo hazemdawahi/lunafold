@@ -1,0 +1,29 @@
+diff --git a/setup/src/steps/deploy.ts b/setup/src/steps/deploy.ts
+index 18a5b6178..b82671d9e 100644
+--- a/setup/src/steps/deploy.ts
++++ b/setup/src/steps/deploy.ts
+@@ -57,17 +57,19 @@ async function installSha256(ctx: Ctx): Promise<string> {
+  * An older version never goes over a newer one: another computer can have updated the hub since this run looked. The same
+  * version twice is nothing. The version stands in the Worker's settings; without it the hub is from before that, and older: one
+  * that gave this computer no list is not taken over (D-1768). Only where Cloudflare gives no settings the hub's own word counts,
+- * and a silent one is not known. `--recover` asks no hub: it can be in wrong hands.
++ * and a silent one is not known. `--recover` asks no hub: it can be in wrong hands. Then the list of this computer says that the
++ * hub is one of today, and without it nobody knows.
+  */
+ async function noneNewer(ctx: Ctx, accountId: string, name: string): Promise<void> {
+   const { io, opts, paths, pkg } = ctx;
+   const its = await ask(ctx, (cf) => cf.workerSettings(accountId, name));
+   if (its !== null && isOlderHere(ctx, its)) throw olderHere();
+   let runs = its?.vars.LUNAFOLD_HUB_VERSION;
+-  if (its === null && !opts.recover) {
+-    const said = await io.look.hub(paths.bin);
+-    if (said === null || typeof said === "string" || ctx.state.done.trust === undefined) {
+-      throw new SetupError("hub_silent", "Setup does not know which version your hub runs: Cloudflare and the hub did not say it. It stays as it is.", "run the same command again.");
++  const listed = ctx.state.done.trust !== undefined;
++  if (its === null && !(opts.recover && listed)) {
++    const said = listed ? await io.look.hub(paths.bin) : null;
++    if (said === null || typeof said === "string") {
++      throw new SetupError("hub_silent", "Cloudflare did not say which version your hub runs, so it stays as it is.", "run the same command again.");
+     }
+     runs = said.routerVersion;
+   }

@@ -1,0 +1,53 @@
+diff --git a/setup/src/hand-over.ts b/setup/src/hand-over.ts
+index 1f9ef5e35..2e6db2a9e 100644
+--- a/setup/src/hand-over.ts
++++ b/setup/src/hand-over.ts
+@@ -7,12 +7,18 @@ import { report, SetupError } from "./errors.ts";
+ import { type MainDeps, packageVersion } from "./open-run.ts";
+ import { oneLine } from "./ui/look.ts";
+ 
+-/** Runs the program of this computer with the same words, in this terminal. Answers its exit status. */
+-export async function handOver(argv: readonly string[], { root, makeIo, write }: MainDeps): Promise<number> {
++/** The program of this computer by its full path, as its name alone could start this package again. undefined: none is installed. */
++export async function installed({ root, makeIo }: MainDeps): Promise<string | undefined> {
+   const { fs, sys } = makeIo(packageVersion(root), {});
+-  // By its full path: the name alone could start this package again.
+   const { bin } = pathsFor(sys.home, sys.platform);
+-  if ((await fs.stat(bin))?.isFile !== true) {
++  return (await fs.stat(bin))?.isFile === true ? bin : undefined;
++}
++
++/** Runs the program of this computer with the same words, in this terminal. Answers its exit status. */
++export async function handOver(argv: readonly string[], deps: MainDeps): Promise<number> {
++  const { write } = deps;
++  const bin = await installed(deps);
++  if (bin === undefined) {
+     report(new SetupError("usage", `Setup has no command ${oneLine(argv[0] ?? "")}, and Lunafold is not set up on this computer yet.`, "set it up first: `npx lunafold`"), write);
+     return 2;
+   }
+diff --git a/setup/src/main.ts b/setup/src/main.ts
+index d59bf4718..448e5fc8e 100644
+--- a/setup/src/main.ts
++++ b/setup/src/main.ts
+@@ -2,7 +2,7 @@ import { runAdd } from "./add/main.ts";
+ import { type Options, parseOptions, usage } from "./args.ts";
+ import { awakeOn, type Ctx, sessionsOn } from "./context.ts";
+ import { report } from "./errors.ts";
+-import { handOver } from "./hand-over.ts";
++import { handOver, installed } from "./hand-over.ts";
+ import { runJoin } from "./join/main.ts";
+ import { closeRun, type MainDeps, mainDeps, openRun, packageVersion, stopRun } from "./open-run.ts";
+ import { runAdapter, runInit } from "./steps/init.ts";
+@@ -20,8 +20,10 @@ export async function main(argv: readonly string[], given: Partial<MainDeps> = {
+   if (argv[0] === "join") return runJoin(argv.slice(1), deps);
+   // `npx lunafold user@server`: the same command as on every computer, with the server's address.
+   if (argv[0]?.includes("@") && !argv[0].startsWith("-")) return runAdd(argv, deps);
+-  // Any other word is a command of the installed program.
+-  if (/^[a-z]/i.test(argv[0] ?? "") && !["init", "uninstall", "help"].includes(argv[0]!)) return handOver(argv, deps);
++  // Any other word is a command of the installed program. So is `help` where there is one: that page has what a person types every day,
++  // and setup's own stays `--help`.
++  const theirs = /^[a-z]/i.test(argv[0] ?? "") && !["init", "uninstall"].includes(argv[0]!);
++  if (theirs && (argv[0] !== "help" || (await installed(deps)) !== undefined)) return handOver(argv, deps);
+   const sessions = sessionsOn({ io: { sys: process } });
+   let opts: Options;
+   try {
