@@ -7,12 +7,11 @@ import { addsOf, asksOwner, stoppedOnItsWay, useAdds } from "./adds.ts";
 import { app, filesChanged, whenSignedOut } from "./app.ts";
 import { openRequests } from "./details.ts";
 import { joins } from "./joins.ts";
-import { machinesOf, startWaitsFor, waitsFor, type Machine } from "./machines.ts";
-import { continueOn } from "./moves.ts";
+import { continueOn, machinesOf, startWaitsFor, waitsFor, type Machine } from "./machines.ts";
 import { turnsOn } from "./powerState.ts";
 import { pauseNeedsOwner, requestNeedsOwner, type SessionMap } from "./sessions.ts";
 import { createStore, useStore } from "./store.ts";
-import { placeWarnings, type PlacedWarning } from "./warnings.ts";
+import { diskFull, placeWarnings, type PlacedWarning } from "./warnings.ts";
 
 // What needs the owner, in one list: Home shows it, and its length is the one count of the app (contracts/DECISIONS.md
 // D-410). A session has one card however many requests it has open: the oldest is asked first, the next one comes after
@@ -139,7 +138,7 @@ export function needsOf(input: NeedsInput): Need[] {
   if (copies.length > COPIES_MAX) out.push({ key: "copies", at: 0, kind: "many_versions", copies });
   else for (const { ns, copy } of copies) out.push({ key: `copy:${ns}:${copy.path}`, at: copy.conflictOf?.at ?? copy.committedAt, kind: "two_versions", ns, copy });
   // The hub gives a warning no time: they keep its order.
-  input.warnings.forEach((warning, i) => warning.place.at === "needs" && out.push({ key: `warning:${warning.key}`, at: i, kind: "warning", warning }));
+  input.warnings.forEach((warning, i) => warning.place.at === "needs" && out.push({ key: `warning:${warning.key}`, at: diskFull(warning.seen) ? -1 : i, kind: "warning", warning }));
   return out.sort((a, b) => rankOf(a) - rankOf(b) || a.at - b.at || a.key.localeCompare(b.key));
 }
 

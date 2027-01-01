@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import type { Binaries } from "../../src/binaries.ts";
 import { harnessEnv, type HarnessEnv } from "../../src/paths.ts";
+import { isAwake } from "../../src/position.ts";
 import { CONFLICT_COPY, continueOnMachine } from "../../src/scenario.ts";
 import { scenarioGate } from "../../src/use-stack.ts";
 import { waitFor } from "../../src/wait.ts";
@@ -71,8 +72,10 @@ export async function serverTakesOver(w: World, sid: string): Promise<void> {
 
 /** The server goes off, `change` happens while it is off, and it comes back. */
 export async function restartServer(w: Devices, change: () => void): Promise<void> {
-  await w.phone.machineAction("stop", { force: true }, [200, 202, 409]);
-  await waitFor("the server is off", async () => ((await w.phone.machine()).state === "stopped" && (await presence(w, w.machineId)) === "offline" ? true : undefined), { timeoutMs: HANDOFF_MS });
+  const power = isAwake("power"); // else the hub stops no server in this version, and its owner does
+  if (power) await w.phone.machineAction("stop", { force: true }, [200, 202, 409]);
+  else await w.provider.stopRunner();
+  await waitFor("the server is off", async () => ((!power || (await w.phone.machine()).state === "stopped") && (await presence(w, w.machineId)) === "offline" ? true : undefined), { timeoutMs: HANDOFF_MS });
   change();
   await machineUp(w);
 }
