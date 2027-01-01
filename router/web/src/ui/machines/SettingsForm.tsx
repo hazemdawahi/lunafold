@@ -222,7 +222,8 @@ export function SettingsForm({ settings, storage, late = false }: { settings: Se
   const form = useSettingsEdit(settings, storage);
   const [open, setOpen] = useState(false);
   // A value in there that cannot be saved is never out of sight.
-  const advanced = advancedFields();
+  // How long a file app holds a file means nothing while file apps sleep (contracts/launch.md).
+  const advanced = advancedFields().filter((f) => f.key !== "webdavLockTimeoutDefaultS" || app.get().status?.awake?.includes("file_apps"));
   const problem = [...advanced.map((f) => f.key), "pathMode" as const].some((k) => form.errorFor(k) !== undefined);
   const changes = ownChanges(settings, advanced);
   // A server has the paths of the computer that made the hub: with a second one it is named.

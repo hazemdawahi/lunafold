@@ -384,7 +384,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 			s.keepOut(ctx, ls.CwdAbs)
 		}
 	}
-	look, stays := foldersOf(s.tok.Profile()), map[string]bool{}
+	look, stays, apart := foldersOf(s.tok.Profile()), map[string]bool{}, map[string]bool{}
 	stay := func(ls contract.LocalSession, lasting bool) {
 		unsaved[ls.SessionID], stays[ls.SessionID] = lasting, lasting
 		if err := s.staysHere(ls, lasting); err != nil {
@@ -402,6 +402,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 			continue
 		}
 		if _, _, ok := SpaceOf(s.tok.Profile(), ls.CwdAbs); !ok {
+			apart[ls.SessionID] = true
 			continue
 		}
 		welcome := s.lastWelcome().ServerTime
@@ -424,7 +425,7 @@ func (s *Sync) pass(ctx context.Context, all bool) error {
 		slices.SortFunc(older, func(a, b contract.LocalSession) int {
 			return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), cmp.Compare(a.SessionID, b.SessionID))
 		})
-		s.older.list, s.older.unsaved, s.older.stays, s.older.folders = older, unsaved, stays, nil
+		s.older.list, s.older.unsaved, s.older.stays, s.older.apart, s.older.folders = older, unsaved, stays, apart, nil
 		s.countUp()
 	}
 	if !all && ctx.Err() == nil && !s.older.runs {
