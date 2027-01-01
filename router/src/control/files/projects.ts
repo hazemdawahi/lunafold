@@ -328,6 +328,11 @@ export class ProjectList {
     for (const p of this.idle()) if (p.gone! < cutoff && !homes.has(p)) this.drop(p);
   }
 
+  /** Where the projects were before whose place now is one of `there`, and until when. */
+  before(there: (root: string) => boolean): { root: string; until: number }[] {
+    return [...this.byRoot.values()].flatMap((p) => (p.former !== undefined && there(p.root) ? p.former : []));
+  }
+
   /** Every project at or below a folder that moved goes with it. Returns those that have another place now. */
   private follow(moves: readonly Move[]): ProjectRec[] {
     if (moves.length === 0) return [];
@@ -651,6 +656,10 @@ export class Projects {
     list.commit(get, at, items, moves);
     if (this.store(ns, list, at)) this.changed.add(ns);
     this.wait(ns, list);
+  }
+
+  before(ns: string, there: (root: string) => boolean, at: number): { root: string; until: number }[] {
+    return this.stored(ns, at)?.before(there) ?? [];
   }
 
   // -- sessions (state.md §17.4) --------------------------------------------------------------------
