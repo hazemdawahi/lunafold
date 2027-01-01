@@ -63,10 +63,17 @@ func (n *Node) BigFiles() BigFiles { return n.cfg.Data }
 
 func (n *Node) handleData() {
 	d := n.cfg.Data
-	if d == nil {
+	types := []string{contract.DataMsgTransfer, contract.DataMsgCancel, contract.DataMsgChanged}
+	if d == nil { // without a handler each of them would get an ack, as if it was done (data-moves.md §2.1)
+		for _, t := range types {
+			n.WS.Handle(t, func(context.Context, contract.Message) (any, error) {
+				return nil, contract.NewError(contract.CodeNotSupported, "this device has no separate way for big files").
+					WithDetails(map[string]any{"capability": contract.CapabilityData})
+			})
+		}
 		return
 	}
-	for _, t := range []string{contract.DataMsgTransfer, contract.DataMsgCancel, contract.DataMsgChanged} {
+	for _, t := range types {
 		n.WS.Handle(t, func(_ context.Context, msg contract.Message) (any, error) { return d.Take(msg) })
 	}
 	n.WS.OnState(func(s contract.ConnState) {

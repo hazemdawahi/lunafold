@@ -8,15 +8,18 @@ import { ownerAnswers, startsIn } from "./agents.ts";
 import type { App } from "./app.ts";
 import { guardsWhileOff } from "./background.ts";
 import type { StoredDevice } from "./devices.ts";
+import { refuseSettings } from "./launch.ts";
+import { onlyByList } from "./lists.ts";
 import { asksFirst, yesCovers } from "./owner-yes.ts";
 import { forgetServer, machineStatusOf, ownServers, sendPlans, takesServers } from "./power/host.ts";
 import { startServer, stopServer } from "./power/routes.ts";
 import { withoutWords } from "./power/view.ts";
-import { currentSession, endCodesOf, findCode, mintEnrollmentCode } from "./routes-auth.ts";
+import { currentSession, endCodesOf, endPasskeysOf, endSignIns, findCode, mintEnrollmentCode } from "./routes-auth.ts";
 import { jobsSeenBy } from "./routes-jobs.ts";
 import { onDeviceRevoked } from "./sessions/device.ts";
 import { isAdded, isOwn, parseSettingsPatch } from "./settings.ts";
 import { tellValuesChanged } from "./values.ts";
+import { withoutAddresses, wholeFolderRoutes } from "./whole-folder.ts";
 import { duplicateKey } from "./ws.ts";
 
 // -- devices (files-api.md §12) ----------------------------------------------------------------------
@@ -24,11 +27,15 @@ import { duplicateKey } from "./ws.ts";
 /** Names of files go to the owner's web session and an admin token, never to a device (files-api.md §12). */
 const seesNames = (req: Req): boolean => isWeb(req.principal) || isAdmin(req.principal);
 
+const isServer = (req: Req): boolean => isDevice(req.principal) && req.principal.deviceKind === "machine";
+
 function listDevices(req: Req) {
-  return reply(200, { devices: req.app.devices.list().map((d) => req.app.deviceView(d, seesNames(req))) });
+  const devices = req.app.devices.list().map((d) => req.app.deviceView(d, seesNames(req)));
+  return reply(200, { devices: isServer(req) ? devices.map(withoutAddresses) : devices });
 }
 
 async function createDevice(req: Req) {
+  onlyByList(req.app);
   const b = bodyOf(req);
   const kind = b["kind"];
   if (kind !== "laptop" && kind !== "machine") throw invalid("kind", "enum");
@@ -78,6 +85,8 @@ export function removeDevice(app: App, d: StoredDevice, at: number): void {
     app.auth.removeDeviceCredentials(d.deviceId);
     app.adds.endCodesOf(d.deviceId, at);
     endCodesOf(app, d.deviceId);
+    endPasskeysOf(app, d.deviceId, at);
+    if (d.kind === "laptop" && app.lists.newest() !== null) endSignIns(app); // one of them can have been on it, with a copy of any passkey
     app.values.deviceRemoved(d.deviceId);
     if (d.kind === "machine") for (const { spaceId } of app.files.spaces()) app.projects.serversChanged(spaceId);
     app.computers.removed(d.deviceId);
@@ -130,6 +139,7 @@ function codeIsFor(app: App, deviceId: string | undefined): string {
 /** An admin's code gives one server a new token, or makes the first; one with `for: "new"` only makes a server (auth.md §3). */
 function enrollmentCode(req: Req) {
   const { app, at, principal: p } = req;
+  onlyByList(app);
   const b = bodyOf(req);
   if (b["for"] !== undefined) {
     if (isWeb(p)) requireStepUp(req);
@@ -152,6 +162,7 @@ function enrollmentCode(req: Req) {
  */
 function enroll(req: Req) {
   const { app, at } = req;
+  onlyByList(app);
   const b = bodyOf(req);
   // auth.md §3: wrong codes (malformed ones included) → `401 code_invalid`, counted towards codeFailuresMax.
   const code = str(b, "code", { max: 200 });
@@ -183,7 +194,8 @@ function enroll(req: Req) {
       // The computer that had it may still run a reply: a `bootId` that is no one's makes its sessions wait for that,
       // also when it never named its system (as in a recovery, modes.md §2). What it said it is made of is not true of
       // this one, and an older program never says it.
-      Object.assign(device, info, { bootId: device.bootId ?? "", report: undefined });
+      // The person said yes to that server, not to this one.
+      Object.assign(device, info, { bootId: device.bootId ?? "", report: undefined, wholeFolder: undefined });
       app.devices.save(device);
       // It moved to the computer that enrolls: the one that had it loses its connection with its token, or its sign of
       // life would make this one a copy (modes.md §2).
@@ -229,7 +241,7 @@ function dismissAdd(req: Req) {
 
 /** power.md §14: a machine's own token reads the state, not what a provider said of the owner's account. */
 function seenBy(req: Req, m: MachineStatus): MachineStatus {
-  return isDevice(req.principal) && req.principal.deviceKind === "machine" && m.power !== undefined ? { ...m, power: withoutWords(m.power) } : m;
+  return isServer(req) && m.power !== undefined ? { ...m, power: withoutWords(m.power) } : m;
 }
 
 function machineStatus(req: Req) {
@@ -311,6 +323,7 @@ function confirmHistoryLoss(req: Req, patch: SettingsPatch): void {
 }
 
 function patchSettings(req: Req) {
+  refuseSettings(bodyOf(req), req.app.awake);
   // bodyOf: malformed JSON or a wrong Content-Type is refused (400/415) instead of being read as an empty patch.
   const { agents } = req.app.settings();
   const own = req.app.devices.active().flatMap((d) => d.agents.map((a) => a.agent)).filter(isOwn);
@@ -343,10 +356,9 @@ function putMode(req: Req) {
 }
 
 function status(req: Req) {
-  const { jobs = [], machines, adds, ...all } = req.app.status(req.at, seesNames(req));
+  const { jobs = [], machines, adds, ...all } = req.app.status(req.at, seesNames(req), req.principal);
   // A server needs to know nothing of the others, nor of the addresses and the word of those that come in (files-api.md §14.1).
-  const { principal: p } = req;
-  const servers = isDevice(p) && p.deviceKind === "machine" ? {} : { ...(machines && { machines }), ...(adds && { adds }) };
+  const servers = isServer(req) ? { devices: all.devices.map(withoutAddresses) } : { ...(machines && { machines }), ...(adds && { adds }) };
   const guards = req.app.sessionsOn ? all.guards : guardsWhileOff(all.guards, req.principal);
   const seen = jobsSeenBy(req, req.app.jobs, jobs);
   return reply(200, { ...all, ...servers, guards, machine: seenBy(req, all.machine), ...(seen.length > 0 && { jobs: seen }) });
@@ -372,6 +384,7 @@ export function miscRoutes(): Route[] {
     route("PATCH", "/v1/devices/{id}", [...owner], renameDevice),
     route("DELETE", "/v1/devices/{id}", [...owner], deleteDevice),
     route("POST", "/v1/devices/{id}/rotate-token", ["admin", "laptop", "machine"], rotateToken),
+    ...wholeFolderRoutes(),
     route("POST", "/v1/enrollment-codes", ["admin", "laptop", "web"], enrollmentCode),
     route("POST", "/v1/enroll", ["none"], enroll),
     route("POST", "/v1/enroll/check", ["none"], checkCode),

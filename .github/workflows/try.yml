@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app  for i in 1 2 3 4 5 6  do go mod download   b", "os": "ubuntu-24.04", "run": "set +e; cd app; for i in 1 2 3 4 5 6; do go mod download && break; sleep 15; done\nT=internal/jobs/tools; K=\"THE ID|WHAT STAYS HERE [0-9]|NOTHING FOR|CTRL-C WITHOUT\"\nfor n in 1 2; do REVIEW49_OUT=/tmp/new$n.txt go test -count=1 -v -run \"TestReview49\" ./$T > /tmp/new$n.log 2>&1; c=$?; done\ncp $T/testdata/review49/there.go.old $T/there.go; cp $T/testdata/review49/words.go.old $T/words.go\nfor n in 1 2; do REVIEW49_OUT=/tmp/old$n.txt go test -count=1 -v -run \"TestReview49\" ./$T > /tmp/old$n.log 2>&1; done\nfor f in new1 new2 old1 old2; do echo \"=== $f: tests\"; grep -E \"^ *--- (PASS|FAIL)\" /tmp/$f.log; grep -oE \"$K\" /tmp/$f.log | sed -E 's/NOTHING FOR.*/NOTHING FOR/' | sort | uniq -c; done\necho \"=== AGENT: lines\"; for f in old1 old2 new1 new2; do grep -c \"^agent\" /tmp/$f.txt; done\nfor p in \"old1 old2\" \"new1 new2\" \"old1 new1\" \"old2 new2\"; do set -- $p; echo \"=== agent, $1 against $2\"; diff <(grep \"^agent\" /tmp/$1.txt) <(grep \"^agent\" /tmp/$2.txt) | cut -c1-300 | head -12; done; echo \"=== agent diff ends\"\ngrep \"^agent\" /tmp/new1.txt | grep -oE \"(start|output|jobs|machines):[0-9]+\" | awk -F: '{s[$1]+=$2} END {for (k in s) print \"agent, new:\", k, s[k]}'\ngrep \"^agent\" /tmp/old1.txt | grep -oE \"(start|output|jobs|machines):[0-9]+\" | awk -F: '{s[$1]+=$2} END {for (k in s) print \"agent, old:\", k, s[k]}'\necho \"=== new: the terminal of each story\"; grep -vE \"^=== |seed \" /tmp/new1.log | grep -B1 -A9 \"the terminal:\" | cut -c1-330 | head -60\necho \"RESULT $c\"; exit $c", "shell": "bash"}, {"name": "linux 2: set  e  cd app  for i in 1 2 3 4 5 6  do go mod download   b", "os": "ubuntu-24.04", "run": "set +e; cd app; for i in 1 2 3 4 5 6; do go mod download && break; sleep 15; done\nT=internal/jobs/tools; cp $T/testdata/review49/there.go.fixed $T/there.go\ngo test -count=1 -v -race -run \"TestReview49\" ./$T > /tmp/fixed.log 2>&1; c=$?\ngrep -E \"^ *--- (PASS|FAIL)|DATA RACE\" /tmp/fixed.log\necho \"=== the whole package with the candidate\"; go test -count=1 -skip TestReview49 ./$T 2>&1 | cut -c1-500 | tail -40\necho \"RESULT $c\"; exit $c", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
