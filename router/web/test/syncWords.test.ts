@@ -6,6 +6,7 @@ import { behindWords, syncAlert } from "../src/state/syncAlert.ts";
 import { heldBack, heldWords, isFileWarning, loneFiles, syncSentence } from "../src/state/syncWords.ts";
 import { placeWarnings } from "../src/state/warnings.ts";
 import { warningLine, warningWords } from "../src/state/warningWords.ts";
+import { noRoomWords, waitsForYesWords } from "../src/ui/machines/connects.ts";
 import { device, LAPTOP, NS, SERVER, serverDevice, status } from "./helpers/hub.ts";
 
 // What the pages say of a machine's files (src/state/syncWords.ts, syncAlert.ts), sentence by sentence: one and many, a
@@ -33,6 +34,7 @@ describe("how far a machine's files are", () => {
   it("never says in sync alone while a warning of that machine names what is not", () => {
     const warning = (code: WarningCode, deviceId = LAPTOP, details: object = {}): Warning => ({ code, message: "", deviceId, details: { spaceId: NS, path: "shop/a", ...details } }) as Warning;
     const own = (...list: Warning[]) => ((s) => heldBack(s.m, s.warnings))(seen({}, list));
+    for (const [reason, named] of [["unsigned", true], ["replaced", false]] as const) expect(own({ ...warning("change_not_used"), details: { reason } }), reason).toEqual({ named, noRoom: 0 });
     for (const code of ["invalid_name", "settings_contains_secret", "unsafe_path", "protected_change_pending", "git_locked", "gitdir_outside_space", "setup_held"] as const) expect(own(warning(code)), code).toEqual({ named: true, noRoom: 0 });
     // These say something else of a file: it is in sync, or it never was meant to be.
     for (const code of ["project_file_contains_secret", "delete_kept", "conflict_branch", "config_files_skipped"] as const) expect(own(warning(code)), code).toEqual({ named: false, noRoom: 0 });
@@ -110,6 +112,14 @@ describe("how far a machine's files are", () => {
     expect(stopped()).toBe("Syncing stopped there: your hub refused it. It tries again.");
   });
 
+  it("says that only what has no room waits: all else goes on", () => {
+    const waits = (files: number, errorCode: DeviceSync["errorCode"], why: "room" | "day" = "room") => say({ state: "error", up: files, spaceId: NS, errorCode, waiting: { files, bytes: 1, for: why } });
+    expect(waits(300, "insufficient_storage")).toBe("300 files wait for room in your hub.");
+    expect(waits(1, "insufficient_storage")).toBe("1 file waits for room in your hub.");
+    expect(waits(3, "unavailable")).toBe("Syncing stopped there: your hub does not answer. It tries again.");
+    expect(waits(3, "platform_quota_exceeded", "day")).toBe("Syncing stopped there: today's free limit is used up. It tries again.");
+  });
+
   it("names its own full disk, and not the hub", () => {
     const full = (patch: Partial<DeviceSync>, n: number) => say(patch, true, "en-US", n);
     expect(full({ state: "error", down: 5, errorCode: "insufficient_storage" }, 5)).toBe("Its disk is full: 5 files wait for room.");
@@ -160,6 +170,11 @@ describe("the files that are only on one machine", () => {
     expect(refused({ code: "upload_budget_exceeded", retryAt: at(9, 0, 28) })).toEqual(["data/set.bin is only on MacBook: your hub is full. It tries again on Dec 28."]);
     expect(refused({ code: "platform_quota_exceeded", retryAt: at(1, 0, 23) })).toEqual(["data/set.bin is only on MacBook: today's free limit is used up. It tries again at 1:00 AM."]);
     expect(refused({ code: "too_large", path: "video.mov" })).toEqual(["video.mov is only on MacBook: too big to sync."]);
+    const noRoom = (more: object) => lines({ state: "waiting" }, [invalid("p1/film.mp4", "no_room", { bytes: 5e9, limit: 4e9, ...more })]).files;
+    expect(noRoom({ limit: 9e9 })).toEqual(["p1/film.mp4 is only on MacBook: your hub has no room for 5 GB. It holds up to 9 GB. Make room, or leave it out with a line in .lunafoldignore."]);
+    // More than it ever holds: no room that a person makes is enough.
+    expect(noRoom({})).toEqual(["p1/film.mp4 is only on MacBook: your hub has no room for 5 GB. It holds up to 4 GB. Add a card at Cloudflare for more, or leave it out with a line in .lunafoldignore."]);
+    expect(noRoom({ path: "p1/.git", project: "p1", limit: 0 })).toEqual(["The newest commits of p1 are only on MacBook: your hub has no room for 5 GB. Make room, or leave it out with a line in .lunafoldignore."]);
     expect(refused({ code: "invalid_path", path: "a:b.txt" })).toEqual(["a:b.txt is only on MacBook: its name cannot sync. Give it another name."]);
     expect(refused({ code: "case_conflict", path: "A.txt" })).toEqual(["A.txt is only on MacBook: its name cannot sync. Give it another name."]);
     expect(refused({ code: "locked", path: "report.docx" })).toEqual(["report.docx is only on MacBook: another program has it locked."]);
@@ -194,6 +209,29 @@ describe("the files that are only on one machine", () => {
     expect(lines(undefined, [invalid("a:b.txt", "segment")]).files).toEqual(["a:b.txt is only on MacBook: its name cannot sync. Give it another name."]);
     const placed = seen(undefined, [invalid("a:b.txt", "segment"), { code: "git_locked", message: "", deviceId: LAPTOP, details: null }]).warnings;
     expect(placed.map(isFileWarning)).toEqual([true, false]);
+  });
+
+  it("says what helps with an object of git that is over the limit, and with a file that never goes up", () => {
+    const line = (path: string, rule: string, more: object = {}) => lines({}, [invalid(path, rule, more)]).files;
+    const big = { bytes: 6.2 * 1024 ** 3 };
+    expect(line("p1/.git/objects/pack/pack-1.pack", "maxFileBytes", { ...big, project: "p1" })).toEqual([
+      "The newest commits of p1 are only on MacBook, since p1/.git/objects/pack/pack-1.pack is too big to sync (6.2 GB). Run `git repack -adk --max-pack-size=4g` in p1, then its commits go. To leave them out, add its .git folder to .lunafoldignore.",
+    ]);
+    // One object is no smaller in another pack.
+    expect(line("p1/.git/objects/ab/cd", "maxFileBytes", { ...big, project: "p1" })).toEqual([
+      "The newest commits of p1 are only on MacBook, since p1/.git/objects/ab/cd is too big to sync (6.2 GB). To leave them out, add its .git folder to .lunafoldignore.",
+    ]);
+    expect(line("p1/.git/lfs/objects/ab/cd/abcd", "maxFileBytes", big)).toEqual(["p1/.git/lfs/objects/ab/cd/abcd is only on MacBook: too big to sync (6.2 GB). The commits go on without it."]);
+    expect(line("p1/run.log", "not_whole")).toEqual(["p1/run.log is only on MacBook: it changes each time that it is about to go up. Close the program that writes it, then it goes."]);
+    expect(line("p1/.git/refs/heads/main", "commits_left_out")).toEqual(["The branch main of p1 is only on MacBook: a line in .lunafoldignore leaves its commits out. Take that line away, or leave out the whole .git folder."]);
+  });
+
+  it("counts all that wait for room, and not only the ones that are named", () => {
+    const named = [invalid("p1/a", "no_room", { bytes: 3000 }), invalid("p1/b", "no_room", { bytes: 3000 })];
+    const waits = { state: "error", errorCode: "insufficient_storage", up: 300, waiting: { files: 300, bytes: 9e5, for: "room" } } as const;
+    expect(lines(waits, named).more).toBe(298);
+    expect(lines({ ...waits, waiting: { files: 1, bytes: 3000, for: "room" } }, named).more).toBe(0);
+    expect(lines(waits, [invalid("a:b.txt", "segment")]).more).toBe(0);
   });
 
   it("counts the ones that the hub does not name, and is still where nobody knows", () => {
@@ -239,10 +277,10 @@ describe("a list of machines", () => {
     expect(alert({ state: "paused", pausedReason: "user", pausedUntil: at(20) }, "de-DE")).toBe("Sync paused until 20:00");
     expect(alert({ state: "paused", pausedReason: "space_too_large", spaceId: NS })).toBe("Too big for its disk");
     expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old + 1 })] })).toBeNull();
-    expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old })] })).toBe("1 file is only there");
-    expect(alert({ state: "error", problemCount: 2, problems: [problem({ since: old }), problem({ since: old })] })).toBe("2 files are only there");
-    expect(alert({ state: "error", problemCount: 8100, problems: [problem({ since: old })] }, "de-DE")).toBe("8.100 files are only there");
-    expect(alert({ state: "error", problemCount: 9, problems: [problem({ since: old }), problem({})].map((p, i) => (i ? { ...p, since: NOW } : p)) })).toBe("1 file is only there");
+    expect(alert({ state: "error", problemCount: 1, problems: [problem({ since: old })] })).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 2, problems: [problem({ since: old }), problem({ since: old })] })).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 8100, problems: [problem({ since: old })] }, "de-DE")).toBe("Some files are only there");
+    expect(alert({ state: "error", problemCount: 9, problems: [problem({ since: old }), problem({})].map((p, i) => (i ? { ...p, since: NOW } : p)) })).toBe("Some files are only there");
   });
 
   it("says how far behind one is where the next session picks its machine", () => {
@@ -251,5 +289,17 @@ describe("a list of machines", () => {
     expect(behind({ state: "behind", down: 1 })).toBe("1 change behind");
     expect(behind({ state: "behind", down: 8100 }, "de-DE")).toBe("8.100 changes behind");
     for (const quiet of [undefined, {}, { state: "behind", up: 3 }, { state: "moving", down: 3 }] as const) expect(behind(quiet as Partial<DeviceSync>)).toBeNull();
+  });
+});
+
+describe("a server and the whole folder (whole-folder.md)", () => {
+  it("waits for the yes, with the one command that asks for it", () => {
+    expect(waitsForYesWords({ address: "sam@gpu-box" })).toBe("It waits for your yes. To give it, type on your computer: `npx lunafold add sam@gpu-box`");
+    for (const address of [undefined, "", "x; reboot", "-oProxyCommand=id"]) expect(waitsForYesWords({ address })).toBe("It waits for your yes. To give it, type on your computer, with your server's address in place of user@server: `npx lunafold add user@server`");
+    expect(syncAlert({ device: { ...seen({ state: "in_sync" }).m.device!, waitsForYes: {} } }, NOW)).toBe("Waits for your yes");
+  });
+
+  it("without room says both numbers", () => {
+    expect(noRoomWords({ spaceBytes: 2.1e9, freeBytes: 3e9 })).toBe("It has too little room: your projects are 2.1 GB, and it has 3 GB free, of which Lunafold fills at most 40 %.");
   });
 });

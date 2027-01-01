@@ -1,7 +1,7 @@
 // A server gets a project ready by itself before the agent has the first message (contracts/environment.md §10), through the
 // real hub, daemon and runner with the fake agent. The runner fetches Node from a stand-in for nodejs.org and the packages
-// from a stand-in registry (src/downloads.ts), so its real npm really installs them, as this Mac's or CI's user. One card
-// and one passkey prompt give a project its values and its packages; the chat says in two events what goes on; the agent's
+// from a stand-in registry (src/downloads.ts), so its real npm really installs them, as this Mac's or CI's user. A yes on
+// the computer gives a project its values, one card its packages; the chat says in two events what goes on; the agent's
 // first command finds the Node, the package and the value. A second session there says and fetches nothing. A session from
 // a terminal that moves between two replies asks once and then gets its packages. A reply that is cut on the computer waits
 // for them before it goes on, and where the agent itself trusts the folder nobody is asked. A Stop ends the wait and not the
@@ -162,13 +162,15 @@ describe.skipIf(gate.binaries === null)("a server gets a project ready before th
       expect(from.asked).toEqual([]);
     });
 
-    await step("a first start: one card and one passkey, the lines, and the agent finds Node, the package and the value", "group setup beside values, the gate of the engine, projectenv (environment.md §10.1 to §10.5)", async () => {
+    await step("a first start: the values allowed on the computer, one card for the packages, the lines, and the agent finds Node, the package and the value", "values.md §12.5, group setup, the gate of the engine, projectenv (environment.md §10.1 to §10.5)", async () => {
+      await laptop.yesTo(/Everything that runs on \S+ can read them\./, "values", "allow", s.machine.device.name, "shop");
+      await waitFor("the value on the server", () => (existsSync(there("shop/.env")) && readFileSync(there("shop/.env"), "utf8").includes(SECRET) ? true : undefined), { timeoutMs: SYNC_MS });
       from.hold();
       const { requestId } = await start("shop", `${says("tidy")}\nfake:quote .env`);
       const { trust } = await settled(requestId, true);
-      expect(trust!.groups).toEqual([{ group: "setup", count: 1, names: ["npm"] }, { group: "values", count: 1, names: ["1 value in 1 file"] }]);
+      expect(trust!.groups, "values ask nothing on the page (values.md §12.1)").toEqual([{ group: "setup", count: 1, names: ["npm"] }]);
       expect(from.asked, "nothing before the yes").toEqual([]);
-      await phone.trustWithValues(requestId, trust!);
+      await phone.trustRequest(requestId, trust!);
       const sessionId = await created(requestId);
       const line = await begins(sessionId, "shop");
       const events = await phone.allEvents(sessionId);
@@ -370,7 +372,7 @@ describe.skipIf(gate.binaries === null)("a server gets a project ready before th
       first.catch(() => {}); // it is awaited below
       await listed(laptop, /needs your yes for the \.env values/);
       expect(from.asked, "nothing before the yes").toEqual([]);
-      await phone.allowValues({ spaceId: s.space.spaceId, root: "shop" }, s.machine.device.deviceId);
+      await laptop.yesTo(/Everything that runs on \S+ can read them\./, "values", "allow", s.machine.device.name, "shop");
       await installs();
       expect([readFileSync(there("shop/.env"), "utf8").includes(SECRET), began("shop")], "its value came, and the command waits for the packages").toEqual([true, 0]);
       from.letGo();
