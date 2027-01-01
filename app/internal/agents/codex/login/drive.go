@@ -339,17 +339,17 @@ func show(w http.ResponseWriter, code int, line string) {
 	_ = http.NewResponseController(w).Flush() // close does not wait for more
 }
 
-// close gives every browser that waits its page and ends the listening.
+// close ends the listening and gives every browser that waits its page. In this order: whoever has read that page finds nobody here any more.
 func (c *callback) close(last string) {
 	if c == nil {
 		return
+	}
+	for _, l := range c.on { // srv knows them only once it serves
+		l.Close()
 	}
 	c.last = last
 	close(c.over)
 	c.busy.Lock()
 	c.busy.Unlock()
-	for _, l := range c.on { // srv knows them only once it serves
-		l.Close()
-	}
 	c.srv.Close()
 }
