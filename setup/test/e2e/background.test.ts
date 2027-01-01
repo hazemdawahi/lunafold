@@ -11,7 +11,7 @@ const off = <W extends World>(w: W): W => {
   delete w.env.LUNAFOLD_SESSIONS;
   return w;
 };
-const nobody = (w: World) => void (w.router.onSetupCode = () => undefined);
+const nobody = (w: World) => void w.trustSays.push({ ok: false, code: "nobody", what: "Nobody answered. Nothing was changed.", fix: "run npx lunafold again" });
 const scene = (name: string, run: (t: Terminal) => Promise<unknown>) => saved(`off-${name}`, (t) => run(off(t)));
 
 /** The hub got no sessions of our own, no agent was started, asked or installed, here or on a server, and the hooks are there all the same. */
@@ -25,11 +25,11 @@ function quiet(w: World): void {
 }
 
 describe("the first run", () => {
-  it("in this computer's browser: one Allow, one finger, and no key", () =>
+  it("one Allow and the recovery code, and no link of the hub's page", () =>
     scene("usual", async (t) => {
       expect(await t.run()).toBe(0);
       quiet(t);
-      expect(t.dashboards).toHaveLength(1);
+      expect([t.dashboards, t.codesShown]).toEqual([[], 1]);
       expect([t.screen.codes, t.screen.open]).toEqual([[], 0]);
     }));
 
@@ -55,19 +55,7 @@ describe("the first run", () => {
     expect(w.output()).not.toContain("Claude Code's part");
   });
 
-  it("with the phone: Enter", () =>
-    scene("with-the-phone", async (t) => {
-      let hub: Parameters<typeof t.router.onSetupCode>[0];
-      t.router.onSetupCode = (d) => void (hub = d);
-      t.screen.onWait = (words) => {
-        if (words.startsWith("Waiting for you in the browser")) t.screen.press("enter");
-        if (words.startsWith("Waiting for you to confirm")) t.router.register(hub, "iPhone", "Safari");
-      };
-      expect(await t.run()).toBe(0);
-      quiet(t);
-    }));
-
-  it("over SSH: the code at once", () =>
+  it("over SSH: the code comes in the terminal", () =>
     scene("ssh", async (t) => {
       new LinuxPc(t);
       t.fs.writeSync("/etc/os-release", 'PRETTY_NAME="Ubuntu 24.04.3 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\n');
@@ -78,75 +66,39 @@ describe("the first run", () => {
       expect([t.browserOpened, t.dashboards]).toEqual([[], []]);
     }));
 
-  it("a browser that does not open", () =>
-    scene("browser-does-not-open", async (t) => {
-      t.browserWorks = false;
-      expect(await t.run()).toBe(0);
-      quiet(t);
-    }));
-
-  it("the link runs out", () =>
-    scene("link-renewed", async (t) => {
-      let links = 0;
-      t.router.onSetupCode = (d) => void (++links === 2 && t.router.register(d, "iPhone", "Safari"));
-      expect(await t.run()).toBe(0);
-      quiet(t);
-      expect(t.dashboards).toHaveLength(1);
-    }));
-
-  it("without a terminal, with an option: the page and the code", () =>
+  it("without a terminal, with an option: the program finds its own screen", () =>
     scene("no-terminal", async (t) => {
       t.prompt.interactive = false;
       expect(await t.run("init", "--folder", "~/dev")).toBe(0);
       quiet(t);
     }));
 
-  it("nobody confirms, and the same command goes on from there", () =>
+  it("nobody confirms the code, and the same command goes on from there", () =>
     scene("nobody", async (t) => {
-      const { onSetupCode } = t.router;
       nobody(t);
       expect(await t.run()).toBe(1);
       expect(t.loaded.size).toBe(0);
       const { text } = t;
-      t.router.onSetupCode = onSetupCode;
       expect(await t.run()).toBe(0);
       quiet(t);
       expect([t.cf.workers.size, t.cf.buckets.size]).toEqual([1, 1]);
       t.text = text + t.text;
     }));
 
-  it("on Linux with no way to confirm", () =>
-    scene("no-way", async (t) => {
-      new LinuxPc(t);
-      t.fs.writeSync("/etc/os-release", 'PRETTY_NAME="Ubuntu 24.04.3 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\n');
-      nobody(t);
-      expect(await t.run()).toBe(1);
-      expect(t.hooksInstalled).toBe(1);
+  it("nobody can read a code here: it says where to go, and starts nothing", () =>
+    scene("no-screen", async (t) => {
+      t.codeCanShow = false;
+      expect(await t.run()).toBe(2);
+      expect([t.loaded.size, t.hooksInstalled, t.deployment()?.list]).toEqual([0, 1, undefined]);
     }));
 
-  it("Ctrl-C at the dashboard, and the same command goes on", () =>
+  it("Ctrl-C at the code, and the same command goes on", () =>
     scene("cut", async (t) => {
-      const { onSetupCode } = t.router;
-      nobody(t);
-      await t.cut(/^Waiting for you in the browser/);
+      await t.cut("at the code");
       const { text } = t;
-      t.router.onSetupCode = onSetupCode;
       expect(await t.run()).toBe(0);
       quiet(t);
       t.text = text + t.text;
-    }));
-
-  it("the page was used after the cut: the hub has a passkey, so the next run opens nothing", () =>
-    scene("confirmed-since", async (t) => {
-      nobody(t);
-      await t.cut(/^Waiting for you in the browser/);
-      const hub = t.deployment();
-      if (hub === undefined) throw new Error("no hub");
-      t.router.register(hub, "MacBook Pro", "Safari");
-      const opened = t.dashboards.length;
-      expect(await t.run()).toBe(0);
-      expect([t.dashboards.length, t.screen.codes]).toEqual([opened, []]);
-      quiet(t);
     }));
 });
 
@@ -180,13 +132,13 @@ describe("a computer that is set up", () => {
       quiet(t);
     }));
 
-  it("--recover: the dashboard again, and the old passkeys are gone", () =>
+  it("--recover: a new recovery code, and a list of this computer alone", () =>
     scene("recover", async (t) => {
       await t.run();
-      const before = t.deployment()?.passkeys.map((p) => p.passkeyId);
       expect(await t.run("init", "--recover")).toBe(0);
-      expect(t.deployment()?.passkeys).toHaveLength(1);
-      expect(t.deployment()?.passkeys.map((p) => p.passkeyId)).not.toEqual(before);
+      expect([t.codesShown, t.deployment()?.list?.size, t.trustAsks.at(-1)?.call]).toEqual([2, 1, "new"]);
+      expect(t.prompt.asked).toEqual(["I have neither. Go on?"]);
+      t.prompt.asked.length = 0;
       quiet(t);
     }));
 
@@ -242,13 +194,13 @@ describe("a line for the server, pasted there", () => {
 });
 
 describe("the words", () => {
-  it("of the dashboard are those with sessions of our own", async () => {
+  it("of the recovery code are those with sessions of our own", async () => {
     const [on, without] = [sam(), off(sam())];
     await on.init();
     await without.init();
     const step = (w: World) => {
       const lines = w.out.map((line) => line.replace(/lunafold-[a-z0-9]{6}\b/g, "lunafold-x"));
-      return lines.slice(lines.indexOf("== 2 of 2 Your dashboard"), lines.indexOf("(full) setup is done.") + 2).filter((line) => !line.includes("Claude Code's part"));
+      return lines.slice(lines.indexOf("== 2 of 2 Your recovery code"), lines.indexOf("(full) setup is done.") + 2).filter((line) => !line.includes("Claude Code's part"));
     };
     expect(step(on).length).toBeGreaterThan(5);
     expect(step(without)).toEqual(step(on));
@@ -259,12 +211,12 @@ describe("the words", () => {
 
   const dir = new URL("texts/", import.meta.url);
   const texts = readdirSync(dir).filter((name) => name.startsWith("off-"));
-  it("are saved", () => expect(texts.length).toBeGreaterThanOrEqual(30));
+  it("are saved", () => expect(texts.length).toBeGreaterThanOrEqual(22));
   it.each(texts)("%s: nothing of an agent but its hooks, no session and no reply", (name) => {
     const words = readFileSync(new URL(name, dir), "utf8").replace(/https:\/\/\S+/g, "").replace(/\s+/g, " ");
     expect(words.replaceAll("hooks for Claude Code", "hooks")).not.toMatch(/\bclaude|codex|\bagents?\b|\bsessions?\b|\breply\b|\bnpm\b/i);
-    // An account at Cloudflare is the only sign-in. Only a code names the phone, and on Linux the words about what can confirm.
+    // An account at Cloudflare is the only sign-in, and only the code of its page names the phone.
     expect(words.replace(/Your browser opens now: sign in[^.]*\.|Signed in: Sam's Account|the Cloudflare sign-in it made/g, "")).not.toMatch(/\bsign(?:ed)?[ -]in\b/i);
-    expect(words.replace(/scan (?:it|this) with your phone|Your phone is connected|every phone, browser|\ba phone, a security key/gi, "")).not.toMatch(/\bphone/i);
+    expect(words.replace(/scan it with your phone/gi, "")).not.toMatch(/\bphone/i);
   });
 });
