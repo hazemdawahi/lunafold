@@ -24,6 +24,9 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     sourcemap: false,
     reportCompressedSize: true,
+    // The start-up holds a list of the names of all files, and each file those of what it imports. Nobody asks for the file of an icon by
+    // its name, so it has its hash alone. The others keep theirs: the tests ask for them, and it says what a screen loads.
+    rolldownOptions: { output: { chunkFileNames: ({ moduleIds: ids }) => (ids.length > 0 && ids.every((id) => id.includes("/lucide-react/")) ? "assets/i-[hash].js" : "assets/[name]-[hash].js") } },
   },
   worker: { format: "es" },
   server: { fs: { allow: ["../.."] } },
