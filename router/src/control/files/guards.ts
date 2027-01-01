@@ -29,6 +29,8 @@ export interface WindowRecord {
   d: string[];
   p: string[];
   c: number;
+  /** Those of c outside a `.git`; a row from before this was counted has none. */
+  o?: number;
 }
 
 /** The files that these commits deleted: a content that they also put was moved (state.md §9, CR-35). */
