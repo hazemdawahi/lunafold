@@ -20,8 +20,12 @@ const (
 		"Press Enter to use your Claude plan: Claude's own sign-in opens at the end.\r\n" +
 		"Or paste an Anthropic API key (it stays hidden): "
 	signInScreen = "<the sign-in of Claude>"
-	// withSessions is the switch of sessions of our own. install.sh asks about an agent only with it.
+	// withSessions is the switch of sessions of our own. install.sh asks about an agent only with it and hooksOn.
 	withSessions = "LUNAFOLD_SESSIONS=on"
+	// hooksOn and allAwake wake what sleeps in this version, as in every test from before the switch (contracts/launch.md).
+	// launch_test.go runs the scripts as people get them.
+	hooksOn  = "LUNAFOLD_TEST_HOOKS=1"
+	allAwake = "LUNAFOLD_AWAKE=all"
 )
 
 // sttyStandIn goes first on PATH. It says on the terminal when install.sh calls stty, then does what was asked with
@@ -58,7 +62,7 @@ func terminalShells(t *testing.T) map[string]func(home, bin string, env []string
 	list := map[string]func(home, bin string, env []string, args ...string) *exec.Cmd{
 		"sh": func(home, bin string, env []string, args ...string) *exec.Cmd {
 			cmd := exec.Command("sh", append([]string{installScript}, args...)...)
-			cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home}, env...)
+			cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home, hooksOn}, env...)
 			return cmd
 		},
 	}
@@ -69,7 +73,7 @@ func terminalShells(t *testing.T) map[string]func(home, bin string, env []string
 			name := fmt.Sprintf("%sdash-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1))
 			argv := []string{"run", "--rm", "-i", "-t", "--name", name, "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 				"-v", deployDir + ":/deploy:ro", "-v", root + ":" + root, "-e", "HOME=" + home,
-				"-e", "PATH=" + bin + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+				"-e", "PATH=" + bin + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "-e", hooksOn}
 			for _, e := range env {
 				argv = append(argv, "-e", e)
 			}

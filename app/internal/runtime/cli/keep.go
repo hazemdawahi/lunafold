@@ -74,7 +74,7 @@ func (e *Env) keepHere(ctx context.Context, name string) error {
 
 // syncAgain is `lunafold projects --sync-again`: the way back of keep-here.md §7, after its one question.
 func (e *Env) syncAgain(ctx context.Context, name string) error {
-	if !e.Interactive {
+	if !e.Interactive && !e.asksHere() {
 		return usageError{"--sync-again asks you first, so it needs a terminal"}
 	}
 	cfg, err := e.loadConfig()
@@ -101,20 +101,16 @@ func (e *Env) syncAgain(ctx context.Context, name string) error {
 		e.printf("%s  %s\n", p.Name, statustext.Place(p)) // it syncs
 		return nil
 	}
-	answer, err := e.ask(statustext.AskAgain(p.Name, p.DeviceName) + " [y/N] ")
-	if err != nil {
-		return err
+	if !e.asksHere() {
+		answer, err := e.ask(statustext.AskAgain(p.Name, p.DeviceName) + " [y/N] ")
+		if err != nil {
+			return err
+		}
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			return nil
+		}
 	}
-	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-		return nil
-	}
-	if err := e.waits(func() error {
-		return e.client().SyncAgain(ctx, contract.LocalProjectRequest{SpaceID: p.SpaceID, Path: p.Path})
-	}); err != nil {
-		return e.noClick(err)
-	}
-	e.printf("%s\n", statustext.SyncsAgain(p.Name))
-	return nil
+	return e.noClick(e.here(ctx, contract.HereAsk{Kind: contract.HereSyncAgain, SpaceID: p.SpaceID, Path: p.Path}))
 }
 
 // waits is a click that asks the hub: a person who sees nothing for keepHereLookMs is told what it waits for.
@@ -137,7 +133,7 @@ func (e *Env) noClick(err error) error {
 	if !errors.As(err, &ce) {
 		return err
 	}
-	fmt.Fprintln(e.Stderr, ce.Message)
+	fmt.Fprintln(e.Stderr, statustext.Safe(ce.Message))
 	if ce.Code == contract.CodeInvalidRequest { // it can never stay here alone: setup lets such a choice go
 		return exitStatus(exitUsage)
 	}
