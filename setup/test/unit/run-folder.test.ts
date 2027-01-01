@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Ctx } from "../../src/context.ts";
 import { AGENT_PROFILES, type FirstLook, type FolderRefusal, type FolderSize, type FolderWhy, type LookFolder } from "../../src/contract.ts";
-import { type Chosen, chooseFolder, countFolders, firstLook, makeFolder, otherFolder } from "../../src/run/folder.ts";
+import { type Chosen, chooseFolder, countFolders, firstLook, makeFolder, otherFolder, sayMacAsks } from "../../src/run/folder.ts";
 import { HOME, World } from "../helpers/world.ts";
 
 /** `~/dev` in the fake home. */
@@ -37,9 +37,9 @@ const before = (ctx: Ctx, path: string, more: Partial<NonNullable<Ctx["state"]["
 const hubIsThere = (ctx: Ctx) =>
   void (ctx.state.bootstrap = { deploymentId: "dep_1", laptopDeviceId: "dev_1", machineDeviceId: null, spaceId: "spc_1", spaceName: "dev", at: 1 });
 /** From then on the program can have sent files of it. */
-const phoneIsThere = (ctx: Ctx) => {
+const listIsThere = (ctx: Ctx) => {
   hubIsThere(ctx);
-  ctx.state.done.passkey = 1;
+  ctx.state.done.trust = 1;
 };
 /** What the stop says, a line each. They fit the screen. */
 async function stopOf(work: Promise<unknown>): Promise<string[]> {
@@ -74,7 +74,7 @@ describe("the folder that is linked, and its line", () => {
     ["at home, a used folder with one project in it", "~", answer([found("~/dev", "most_used", 1, "~/dev/app"), NEW], refused("home", "~")), "Your folder: ~/dev, 1 project. You work there most."],
     ["at home, a project with more of them in it", "~", answer([found("~/dev", "most_used", 12, "~/dev"), NEW], refused("home", "~")), "Your folder: ~/dev, 12 projects. You work there most."],
     ["at home, found by its name", "~", answer([found("~/code", "usual_name", 5), NEW], refused("home", "~")), "Your folder: ~/code, 5 projects."],
-    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
+    ["at home, nothing", "~", answer([NEW], refused("home", "~")), "Your folder: ~/my-workspace, a new folder, unless you have a workspace already. Put your projects in it."],
     ...(["home", "agent_settings", "hidden", "library", "whole", "temporary", "disk", "not_yours"] as const).map(
       (why): [string, string, FirstLook, string] => [`in one that may not be linked: ${why}`, "/x", answer([MOST, NEW], refused(why, "/x")), "Your folder: ~/dev, 2 projects. You work there most."],
     ),
@@ -119,7 +119,7 @@ describe("a folder in iCloud Drive", () => {
   it.each<[string, FirstLook, string, string]>([
     ["the next one", answer([here, found("~/dev", "most_used", 12, "~/dev/app"), NEW]), "~/dev", `Your folder: ~/dev, 12 projects. ${CLOUD}`],
     ["the next one that is not there", answer([here, found("~/Documents/site", "most_used", 1), found("~/code", "usual_name", 5), NEW]), "~/code", `Your folder: ~/code, 5 projects. ${CLOUD}`],
-    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Your folder: ~/my-workspace, a new folder. ${CLOUD}`],
+    ["a new one, when there is no other", answer([here, NEW]), "~/my-workspace", `Your folder: ~/my-workspace, a new folder, unless you have a workspace already. ${CLOUD}`],
   ])("is not taken by itself: %s", async (_, look, path, line) => {
     const { w, ctx } = await run("~/Documents/app");
     w.icloud = [at("~/Documents")];
@@ -187,7 +187,7 @@ const REFUSED: [FolderRefusal, string, string[]][] = [
   ["home", "~/x", ["Your home folder cannot be a workspace.", "Why: it holds your keys and sign-ins, and a workspace goes to every device.", "Fix: name a folder in it, such as ~/dev."]],
   ["home", "/Users", ["/Users holds your home folder, so it cannot be a workspace."]],
   ["home", "/", ["/ holds your home folder, so it cannot be a workspace."]],
-  ["agent_settings", "~/.claude", ["~/.claude holds an agent's settings, so it cannot be a workspace.", "Why: Lunafold syncs what belongs to your sessions by itself."]],
+  ["agent_settings", "~/.claude", ["~/.claude holds an agent's settings, so it cannot be a workspace.", "Why: an agent's settings and sign-ins stay on each computer."]],
   ["hidden", "~/.config", ["~/.config is a hidden folder of your home folder, so it cannot be a workspace.", "Why: such folders hold keys and the settings of programs."]],
   ["library", "~/Library/Mail", ["~/Library/Mail belongs to macOS and your apps, so it cannot be a workspace."]],
   ["whole", "~/Documents", ["~/Documents as a whole cannot be a workspace. A folder in it can."]],
@@ -255,10 +255,10 @@ describe("f", () => {
 });
 
 describe("the folder of a run before", () => {
-  it("stays when somebody has a passkey of its hub, and no other one can be named with f", async () => {
+  it("stays when this computer is in the list of its hub, and no other one can be named with f", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     ctx.state.done.config = 1;
     w.firstLook = answer([found("~/dev", "named", 12)]);
     expect(await chooseFolder(ctx, await firstLook(ctx))).toMatchObject({ path: at("~/dev"), why: "named" });
@@ -273,7 +273,7 @@ describe("the folder of a run before", () => {
   ])("stays also when %s", async (_, look) => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     ctx.state.done.config = 1;
     if (look !== null) await w.fs.remove(at("~/dev"));
     expect(await chooseFolder(ctx, look)).toMatchObject({ path: at("~/dev"), why: "named" });
@@ -283,7 +283,7 @@ describe("the folder of a run before", () => {
   it("is still to be made when the run stopped before the settings", async () => {
     const { w, ctx } = await run("~/play");
     before(ctx, "~/my-workspace");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     const folder = await chooseFolder(ctx, answer([], refused("missing", "~/my-workspace")));
     expect(folder).toMatchObject({ path: at("~/my-workspace"), why: "new" });
     expect(w.out).toEqual(["ok Your folder: ~/my-workspace, a new folder. Put your projects in it."]);
@@ -291,17 +291,17 @@ describe("the folder of a run before", () => {
     expect((await w.fs.stat(at("~/my-workspace")))?.isDirectory).toBe(true);
   });
 
-  it("does not change for another --folder once somebody has a passkey of its hub", async () => {
+  it("does not change for another --folder once this computer is in the list of its hub", async () => {
     const { w, ctx } = await run("~", ["--folder", "~/play"]);
     before(ctx, "~/dev");
-    phoneIsThere(ctx);
+    listIsThere(ctx);
     expect(await stopOf(chooseFolder(ctx, null))).toEqual([
       "This computer's workspace is ~/dev, and it stays there.",
       "Fix: leave `--folder` out.\nAnother folder gets a hub of its own: `npx lunafold uninstall`, then `npx lunafold init --new --folder ~/play`",
     ]);
     const same = await run("~", ["--folder", "~/dev"]);
     before(same.ctx, "~/dev");
-    phoneIsThere(same.ctx);
+    listIsThere(same.ctx);
     expect((await chooseFolder(same.ctx, null)).path).toBe(at("~/dev"));
     expect([w.out, same.w.out]).toEqual([[], ["ok Your folder: ~/dev."]]);
   });
@@ -350,7 +350,7 @@ describe("without an answer of the first look", () => {
     ["the folder you are in", "~/dev", "Your folder: ~/dev."],
     ["a folder in Documents", "~/Documents/app", "Your folder: ~/Documents/app."],
     ...["~", "/", "/Users", "/srv/app", "~/.ssh", "~/.config/nvim", "~/.lunafold", "~/Library/Mail", "~/Documents", "~/Desktop", "~/Downloads", "~/apq"].map(
-      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Your folder: ~/my-workspace, a new folder. Put your projects in it."],
+      (cwd): [string, string, string] => ["not one that must never be linked", cwd, "Your folder: ~/my-workspace, a new folder, unless you have a workspace already. Put your projects in it."],
     ),
   ])("%s: %s", async (_, cwd, line) => {
     const { w, ctx } = await run(cwd);
@@ -432,5 +432,23 @@ describe("a new folder", () => {
     ctx.io.fs.mkdir = () => Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }));
     expect(await stopOf(makeFolder(ctx, folder))).toEqual(["The folder ~/my-workspace could not be made.", NAME_IT]);
     expect([ctx.made?.size, ctx.state.folder?.made]).toEqual([0, undefined]);
+  });
+});
+
+describe("the question of macOS", () => {
+  it.each([
+    ["~/Documents", "darwin", "Documents"],
+    ["~/Documents/code/app", "darwin", "Documents"],
+    ["~/Desktop/dev", "darwin", "Desktop"],
+    ["~/Downloads/dev", "darwin", "Downloads"],
+    ["~/dev", "darwin", null],
+    ["~/dev/Documents", "darwin", null],
+    ["~/Documents-old", "darwin", null],
+    ["~/Documents/code", "linux", null],
+  ] as const)("%s on %s: %s", async (path, platform, name) => {
+    const { w, ctx } = await run("~/dev");
+    ctx.io.sys = { ...ctx.io.sys, platform };
+    sayMacAsks(ctx, at(path));
+    expect(w.out).toEqual(name === null ? [] : [`macOS asks now if Lunafold may open your ${name} folder. Choose Allow, or nothing syncs.`]);
   });
 });

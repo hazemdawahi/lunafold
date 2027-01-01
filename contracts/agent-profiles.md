@@ -43,6 +43,7 @@ owns the work, and the agent is interchangeable. How a workspace gets one and wh
 | `install.laptop` | the maker's own install command per system, and his page. Lunafold shows the command and runs it only on the owner's Enter in his terminal; `null`: only the page. `archives`: the pinned copy for the systems that `install.machine` has none for, such as `darwin-arm64`. A computer without the agent gets that copy once the owner added it (agents.md §3.12) |
 | `install.machine` | the pinned copy: an npm package with its integrity hash, installed from a committed lockfile with `npm ci --ignore-scripts` and without optional packages, unless the program itself is one; or an archive per processor with its SHA-256, checked before it is unpacked. `version: primary_laptop` takes the version of the primary laptop first (agents.md §3.8) |
 | `signIn` | §2.1 |
+| `toolServer` | optional: how the agent's own command takes a tool server (`add`) and gives it back (`remove`), as the words between its command and the server's name. A person types that line, Lunafold never does (config.md §7, D-1498) |
 | `home` | the agent's own folder, the variable that moves it, and the files that hold credentials: never synced, never copied to another device |
 | `settings`, `modes`, `phone` | §4 |
 | `sessions` | one file per session or a database; `portable`: Lunafold moves these files (`full` only) |
