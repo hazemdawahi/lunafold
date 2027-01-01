@@ -92,6 +92,9 @@ from before stays there. A lease that this device has of it goes back with a `le
 | `sessions` | the private sessions of §2, rule 2, and the plans and task lists that they name: `plans/<file>`, `tasks/<listId>` |
 | `was` | optional: the other places of the folder since the click, relative to the linked one. Each path that it had on this disk, and each worktree that was seen beside it. All of them are kept like `path`, until "Sync again" there |
 | `by` | `null`: the owner clicked on this computer. Else `{deviceId, name}` of the computer that keeps the folder: the entry came with the router's list (§6). This device's own id: the owner said "Sync again" here, and the folder is on its way back (§7) |
+| `at` | optional, with `by`: when this device wrote the entry, by its own clock. Only what a computer signed later ends it (§10) |
+| `clicked` | optional, with `by`: the owner said "Sync again" on this computer, which signs that itself (§10) |
+| `accepted` | optional, with `by`: this device found the signature that ends the entry, and has not finished (§10) |
 
 One process writes the list: the daemon or the runner, or a command while neither runs. Every other command leaves out what the
 daemon leaves out, and only reads it.
@@ -148,7 +151,8 @@ folder that is on this disk can be kept. For another one the answer is `not_foun
 3. **The router has nothing of it:** `kept`, `since` 0, `hubPath` empty. The router was asked nothing. When the click came in the
    middle of a first upload, contents that went before their commit lie there without a name, until `gcGraceDays` are over.
 4. **The router has something of it:** once nothing of the folder is on its way here any more, the computer asks the router to
-   close it (§5). What cannot come is not waited for: a name that this disk cannot hold, a big file of which the router
+   close it (§5). A named result (jobs.md §13.12) that waits to be written here counts as on its way: because a program has its
+   file open, a command runs in the folder or the disk is full. Those that came meanwhile are written first. What cannot come is not waited for: a name that this disk cannot hold, a big file of which the router
    has only the record, a conversation older than what the agent keeps. With the router's yes: `kept`.
 5. Not at its end after `keepHereWaitMs`: the person reads that the rest follows by itself, and the computer tries again every
    `keepHereAgainMs` and at each new connection.
@@ -164,6 +168,8 @@ the computer that was clicked refuses nothing.
 
 A row for each closed folder: `KeptFolder { id, spaceId, path, name, deviceId, deviceName, since }`. `name` is the last part
 of the path, `since` when it was closed. The routes are in files-api.md §6.2.
+After a recovery the new computer has the id of the one of before (auth.md §6), and these folders are not on it: their `deviceId` is then one that
+no device has, and `deviceName` stays (D-1716).
 
 - **`PUT /v1/ns/{ns}/keep/{id}`** closes it. `seenSeq` is the position of the namespace that this computer has seen: when
   anything at or below the path is newer the answer is `409 conflict`, and the computer pulls again. It refuses with
@@ -180,9 +186,36 @@ of the path, `since` when it was closed. The routes are in files-api.md §6.2.
   of a folder above it that would take it along, from a device, a page or WebDAV, is `423 locked` with a `Lock` made from the
   row (state.md §11.3). There is no error code of its own: a device keeps back what is below the path and sends the rest.
   A device makes no conflict copy for such an answer.
+- **A folder inside a closed one** that somebody closes too gets a row of its own, after the same checks: whichever opens first, the other one stays closed. The
+  same folder has one row, and the one that came first stays (§7).
 - **Everything else stays as it was:** the files with their versions, the conversations, the memory, the names and sealed
-  values of environment files, the records of big files. All of it can be read as before. No big file at or below the path is
-  counted, moved or fetched. The project is not in the list of projects (§6).
+  values of environment files, the records of big files. A computer and a page read all of it as before. No big file at or below
+  the path is counted, moved or fetched. The project is not in the list of projects (§6).
+- **For a server nothing is there.** Whatever a device of kind `machine` asks, a path at or below a closed folder gets the answer
+  of a path that never was, whether the server heard of the folder before or was added later:
+
+  | Asked | What a server gets |
+  |---|---|
+  | index, feed, listing, conflicts, locks, list of deleted paths, guards | the same answer without these paths. A copy elsewhere names no original in there, also one that is deleted, and a move out of there no place that it came from. The message of a commit that is shown in part is left out, in the history of a path elsewhere too |
+  | one entry, a file, a zip, a version, the history | `404 not_found`, for the history an empty page |
+  | a restore, or a lock on such a path | `404 not_found`, `409 parent_missing`, as for a path that never was |
+  | a commit into it, or a move or a copy out of it | `423 locked`, as above: the lock names the closed folder and nothing below it |
+  | names and sealed values of its environment files | left out; `404` for a copy |
+  | nothing: what its WebSocket brings | no `lock.changed` about a path in there. `sync.head` comes, which is a number |
+
+  One question of the router decides this for each path and each caller, so that no door has a rule of its own.
+- **Nor under a name from before.** When a project in a closed folder had another place once, its files from that time are not there for a server either: not in the
+  feed, the history, the list of deleted paths, nor for `atSeq`. The router knows the former places of a project (state.md §17.2), as many as it keeps. That these paths were
+  deleted stays in the feed and in `gone` of the index: without it, a server that was off would send the old folder up again. What is at such a place today is another project, and stays.
+  **Not covered:** a folder that is no project (§17.1 there), and a single file that was moved in from another project. Their versions from before stay readable for a server under the old name,
+  for as long as older versions are kept.
+- **Its name stays known.** A server hears the path of each closed folder in `kept` of its `welcome`, in `folder.kept` and in `GET
+  /v1/projects` (§6). It needs that: what is not shown is not deleted.
+- **What a server keeps:** its own copy of the files from before, which stops syncing (§6), and what it read before the click. The
+  router takes nothing back.
+- **What still counts it:** the position of the namespace, and `usedBytes` of the router's whole storage. `trackedFiles` and `totalBytes` of a space and a
+  namespace are for a server the sums of what it may see, in `GET /v1/status`, `GET /v1/spaces` and its `welcome`. The signed lists of machines (trust.md) are texts that nobody can cut: a list can name the root of a project
+  whose values a server gets, never a file.
 - **`DELETE /v1/ns/{ns}/keep/{id}`** opens it, for any computer. Without such a row the answer is the same.
 
 Conversations, memory and environment values are not looked at by the router: a device holds them back itself, and it sends
@@ -196,7 +229,8 @@ nothing else. Of one that it has: the row, until "Sync again".
 A device with the capability `keep_here` gets **the whole list** of the closed folders of its spaces, as `kept: { rev, folders:
 [KeptFolder] }` in each `welcome` and in `folder.kept` each time it changes (stream.md §5.2). It answers nothing, and the router
 waits for nobody: a device that was off hears the list when it connects, before it sends anything. `rev` only grows; a list
-that is older than one that the device has heard since its program started changes nothing.
+that is older than one that the device has heard since its program started changes nothing. One case is different: the list of a `welcome` has a lower `rev` than the
+device knew before its `hello`. Then the router's storage went back to an older state, `rev` with it, and the device goes by this list and the ones after it.
 
 - **New in the list:** the device writes an entry with the same id, `state` `kept`, the time of the click and the computer that
   keeps it, and the mark in the folder. A device without the folder writes the entry alone, makes nothing and fetches nothing.
@@ -204,6 +238,13 @@ that is older than one that the device has heard since its program started chang
 - **A folder of that name that another computer keeps** and one that this computer's owner keeps are two entries.
 - **Gone from the list:** an entry with `by` ends, however old it is (§7). One without `by` never ends that way: only its
   `hubPath` becomes empty, and that path goes into `was`.
+
+**What is not shown is not deleted.** `kept` of an index page and of a feed page names, for a server alone, the closed folders of the
+space (files-api.md §7.1, §8.2), since the answer leaves out what is in them. A server uses such a page only when it has an entry
+for each of these folders. Without one, because the list of this section is still on its way or its disk takes no new entry, it
+drops the page: it deletes nothing, writes nothing, keeps its position, and asks again. So no position passes a change
+that the server was not shown, and no missing path is taken for a delete. The list comes on the same connection within a moment, or
+in the next `welcome`.
 
 A device without `keep_here` is sent nothing of this. It cannot be asked to keep a folder: a page says that its Lunafold has to
 be updated.
@@ -213,7 +254,8 @@ closed folder in `projects`.
 
 ## 7. Sync again
 
-On any computer, never on a page or a phone. It asks one question, because the folder goes up.
+On any computer, never on a page or a phone. It asks one question, because the folder goes up. **Its answer is the owner's yes, with
+his finger or his password** (trust.md §5.1, `here`): the background program opens nothing without it, whoever asks.
 
 - A folder that the router never had: the marks and the entry go, and it goes up like a new one.
 - Else the router is asked to open it first. Without its yes nothing changes. After it the project is open for all.
@@ -237,6 +279,12 @@ record there with a version of the router.
 | Nothing left at the router once another computer had opened the folder | The folder of the computer that keeps it goes up like a new one |
 | Gone here, in the folder that this very "Sync again" opened, or in a worktree that stands beside it | The owner's own delete or move: it goes up |
 | Gone here in any other case: on another device, when another computer opened the folder before, after a restart, at an old place, or with the whole folder | The record goes, and the file comes again |
+
+**A server has the whole project after it,** whatever it saw before: the comparison reads the index of the folder from its
+beginning and never counts on the feed, whose position went past the folder while it was closed. That goes for a server that was on,
+for one that was off, for one that was added meanwhile and never saw an entry of it, and for one with an old copy. A page
+of this comparison whose `kept` names the folder again, or one above it, ends it: somebody closed the folder once more, and
+the entry stays.
 
 So **taking the rule away is no delete**: a file goes from a disk only when somebody deleted or moved it on another device. What
 another entry keeps too stays as it is. An edit made while the folder was kept is a plain edit.
@@ -279,7 +327,7 @@ opens a second time, for `trayProjectsOrderMs` at most.
 A page can ask a computer to keep a project (`POST /v1/projects/{id}/keep`, files-api.md §6.2): the router asks that computer with
 `folder.keep` (stream.md §5.2) and passes its answer on. After `stopping` the page that asked says that answer in the project's row,
 in place of where it is, and offers no second click, until the router has closed the folder or the page is loaded again. Nobody can
-order a kept folder up from a page.
+order a kept folder up from a page. With a list of machines a page only shows, and asks nothing (§10).
 
 ## 9. Before the first upload
 
@@ -292,4 +340,32 @@ or the names have not come, nothing says that they are all. The key `k` opens a 
 What the person picks there, or names with `--keep-here <project>`, is written into the list of §3 before the background program
 starts. When that fails, setup ends there: nothing goes up that he chose to keep. A folder that cannot be kept alone (§1) ends
 setup with the name of its repository, and that choice is forgotten. A computer that joins has an empty folder, or its own old
-one with its list and marks, and is asked nothing.
+one with its list and marks, and is asked nothing here; `join --keep-here <project>` writes into that list too. When not everything
+has room at the router, setup asks once more, with the largest projects by name (state.md §2.6).
+
+## 10. With signed changes (D-1239)
+
+**State: built.** Where §1 to §9 say something else about who is believed, trust.md, state.md §18 and this section
+count. The question is the same as everywhere: what may the hub's word do alone? **It may stop the sync of a folder. It may
+never start it again.**
+
+- **The computer that keeps a folder** (an entry without `by`) goes by its own list and marks alone. It sends nothing of the folder, and it takes no
+  change at or below it, whoever signed it and whatever the hub says. That goes for a change of a server and of another computer alike.
+- **On every other machine** an entry comes with the hub's list (§6). It needs no signature, since it only stops the sync there. An invented
+  one is a nuisance: the folder says `Only on MacBook Air`, and "Sync again" ends it.
+- **Such an entry ends only when a computer signed it.** "Gone from the list" (§6) alone is not enough: else a hub could have a machine send up what its
+  person wrote there since the click. The entry ends when the hub's list does not have it any more, **and** the folder's own entry at `hubPath` checks out
+  (state.md §18.4), is of a computer, and its `stamp` is above this device's `K` and above the time, by this device's clock, at which it wrote the entry.
+  A signed delete of the folder by a computer, as new, ends it too: it was opened, and then it went. An entry for a copy of the folder goes by the folder itself.
+- **Found once, it holds for that entry.** The device writes `accepted` into the entry before it takes anything of the folder. A full disk, a cut line or a restart can stop it
+  in the middle, and by then its own `K` is that `stamp`: the next try goes on, and does not ask for a later one. A new closing is a new entry, without it.
+- **"Sync again" makes that signature:** right after the hub opened the folder, the computer sends a `mkdir` of it, with the `version` of its entry as `base` and
+  as `before` its own `K`, or the stamp of that entry when it checks out and is higher: a folder has no text that somebody could lose.
+- **Until then** the folder stays as it is there, with the line `Your hub says that work/shop syncs again, but no computer of yours signed that. Its files here
+  stay here.` The same line comes when the clock of the other computer is behind. "Sync again" on this computer ends it.
+- **The comparison of §7** goes by signed deletes and not by `deletedSeq`: a file goes from this disk only for a `gone` that checks out (state.md §18.6).
+- **The page only shows.** It asks no computer to keep a folder: `folder.keep` and `POST /v1/projects/{id}/keep` are not in this version, and a computer
+  refuses the message (trust.md §6.1).
+
+A tester tries: a server's signed change in a kept folder; an empty list of closed folders, on the computer that keeps one and on another one with an edit
+made since the click; an old signed `mkdir` of the folder beside that empty list; an invented row. No file leaves a machine, and none changes.
