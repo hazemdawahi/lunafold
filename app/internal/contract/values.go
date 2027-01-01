@@ -56,18 +56,45 @@ func EnvSealContext(deploymentID, deviceID string, f ValuesFileRef, version int6
 	return SealContext{Kind: SealKindEnv, DeploymentID: deploymentID, To: deviceID, SpaceID: f.SpaceID, Root: f.Root, Name: f.Name, Version: version}
 }
 
-// SealedCopy is an environment file sealed for one holder of a key: a machine, a computer (values.md §10) or an owner's key
-// (§11).
+// SealedCopy is an environment file sealed for one holder of a key. A computer sends Signed and Replaces, and the router reads
+// the rest out of the signed text (values.md §12.2). The other fields are the form of before the list of machines.
 type SealedCopy struct {
 	// To is a device, or the passkey whose owner's key it is.
-	To string `json:"to"`
+	To string `json:"to,omitempty"`
 	// SealKey is the public key it is sealed for.
-	SealKey string `json:"sealKey"`
+	SealKey string `json:"sealKey,omitempty"`
 	// Version is above the version that the copy replaces; it is part of the seal.
-	Version int64 `json:"version"`
+	Version int64 `json:"version,omitempty"`
 	// Replaces is the version of the router's copy that it replaces, 0 for none: any other one held answers stale.
 	Replaces int64  `json:"replaces"`
-	Sealed   string `json:"sealed"`
+	Sealed   string `json:"sealed,omitempty"`
+	// Signed has a ValuesText, with PurposeValues.
+	Signed *Signed `json:"signed,omitempty"`
+}
+
+// ToRecovery is whom a copy is for that only the recovery code opens (values.md §12.3).
+const ToRecovery = "recovery"
+
+// ValuesText is the text of a Signed with PurposeValues: one sealed copy, by the computer that sealed it (values.md §12.2).
+type ValuesText struct {
+	To string `json:"to"` // a machine of the list, or ToRecovery
+	ValuesFileRef
+	Version int64 `json:"version"`
+	Edited  int64 `json:"edited"`
+	// Out are the names that the file had there and that were taken out. Only these leave a file that came from other
+	// computers: the router's word takes no name out.
+	Out []string `json:"out,omitempty"`
+	// Found: the signer found this text and saw no edit of it. One from after the copy that is there was sealed never goes over that.
+	Found bool `json:"found,omitempty"`
+	// Was is the computer that sealed it, when that one is about to be removed and another one signs its copy again.
+	Was    string `json:"was,omitempty"`
+	Sealed string `json:"sealed"`
+}
+
+// RecoveryCopies is GET /v1/values/recovery: one copy of each file, for the recovery code. Next asks for the ones after it.
+type RecoveryCopies struct {
+	Copies []Signed `json:"copies"`
+	Next   string   `json:"next,omitempty"`
 }
 
 // PutValuesFileRequest is PUT /v1/values/files: the names of a file's values and a sealed copy per machine (none: only
@@ -118,6 +145,8 @@ type ValuesCopy struct {
 	At      int64   `json:"at"`
 	// Edited is that of the request that brought it; nil from an older router or computer.
 	Edited *int64 `json:"edited,omitempty"`
+	// Was is the computer that made it, of a copy for the recovery code that another one signed again (values.md §12.6).
+	Was string `json:"was,omitempty"`
 }
 
 // ValuesFile is what the router knows of an environment file. By is the computer whose names these are; without names no
@@ -424,8 +453,10 @@ type ValuesAgainRequest struct {
 // MyValuesCopy is GET /v1/values/mine/copy?spaceId&root&name: the bytes. The reader opens them with the place it asked
 // for, never with one from an answer.
 type MyValuesCopy struct {
-	Version int64  `json:"version"`
-	Sealed  string `json:"sealed"`
+	Version int64  `json:"version,omitempty"`
+	Sealed  string `json:"sealed,omitempty"`
+	// Signed is the copy as its computer signed it, a ValuesText. A device takes no other one (values.md §12.2).
+	Signed *Signed `json:"signed,omitempty"`
 }
 
 // ValuesYesOptionsRequest is POST /v1/values/yes/options. A nil Project means every project, a nil DeviceID every machine,
