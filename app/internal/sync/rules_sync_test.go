@@ -7,7 +7,10 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
 
-func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
+func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) { asThePage(t, testSyncIgnoreRulesAndNeverSynced) }
+
+func testSyncIgnoreRulesAndNeverSynced(t *testing.T, web string) {
+	agentFilesAwake(t)
 	c := newCluster(t)
 	a := c.device("Alpha", contract.DeviceLaptop, withOverrides(".env"))
 
@@ -67,7 +70,7 @@ func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
 	c.noEntry("id_rsa")
 
 	// Remote entries the local rules exclude are recorded, not materialized.
-	c.commitAs("wss_web", "Web", c.fileChange("private/remote.txt", "from the web", contract.BaseAbsent()),
+	c.commitAs(web, "Web", c.fileChange("private/remote.txt", "from the web", contract.BaseAbsent()),
 		c.fileChange("build/remote.o", "obj", contract.BaseAbsent()))
 	b.apply()
 	if b.exists("private/remote.txt") || b.exists("build/remote.o") {
@@ -81,6 +84,10 @@ func TestSyncIgnoreRulesAndNeverSynced(t *testing.T) {
 }
 
 func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
+	asThePage(t, testSyncProtectedChangesNeedReviewOnLaptops)
+}
+
+func testSyncProtectedChangesNeedReviewOnLaptops(t *testing.T, web string) {
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	l2 := c.device("Laptop2", contract.DeviceLaptop)
@@ -116,9 +123,32 @@ func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
 	if got := c.remoteContent(".vscode/tasks.json"); got != `{"tasks":[]}` {
 		t.Fatalf("a held path was committed: %q", got)
 	}
+	// He sees what it does before he says yes: the text here, and the one that waits.
+	if ch, err := l.s.ReviewChange(testCtx(t), testNS, ".vscode/tasks.json"); err != nil || string(ch.Old) != `{"local":true}` || string(ch.New) != `{"tasks":[]}` || !ch.Whole ||
+		ch.Writer != "dev_mach" || ch.ContentID() != l.s.Reviews(testNS)[1].ContentID() {
+		t.Fatalf("the change is shown as %+v, %v", ch, err)
+	}
+	if ch, err := l.s.ReviewChange(testCtx(t), testNS, ".claude/settings.json"); err != nil || ch.Old != nil || string(ch.New) != `{"model":"x"}` {
+		t.Fatalf("the new file is shown as %+v, %v", ch, err)
+	}
+	if _, err := l.s.ReviewChange(testCtx(t), testNS, "src/a.go"); !contract.IsCode(err, contract.CodeNotFound) {
+		t.Fatalf("a file that waits for nothing: %v", err)
+	}
 	l.remove(".vscode")
 
-	if err := l.s.AcceptReview(testCtx(t), testNS, ".vscode/tasks.json"); err != nil {
+	// The person said yes to what he saw, and another change of the same file waits by now.
+	seen := l.s.Reviews(testNS)[1]
+	m.write(".vscode/tasks.json", `{"tasks":["another"]}`)
+	m.flush()
+	l.apply()
+	if err := l.s.AcceptReviewOf(testCtx(t), seen); !contract.IsCode(err, contract.CodeConflict) || l.exists(".vscode/tasks.json") {
+		t.Fatalf("a yes to the change of before: %v", err)
+	}
+	m.write(".vscode/tasks.json", `{"tasks":[]}`)
+	m.flush()
+	l.apply()
+
+	if err := l.s.AcceptReviewOf(testCtx(t), l.s.Reviews(testNS)[1]); err != nil {
 		t.Fatal(err)
 	}
 	l.mustRead(".vscode/tasks.json", `{"tasks":[]}`)
@@ -136,7 +166,7 @@ func TestSyncProtectedChangesNeedReviewOnLaptops(t *testing.T) {
 	// Laptop and web (owner) changes to protected paths apply directly; machines apply everything.
 	l2.write(".vscode/settings.json", `{"editor":1}`)
 	l2.flush()
-	c.commitAs("wss_web", "Web", c.fileChange(".envrc.d/README", "x", contract.BaseAbsent()),
+	c.commitAs(web, "Web", c.fileChange(".envrc.d/README", "x", contract.BaseAbsent()),
 		c.fileChange(".idea/workspace.xml", "<x/>", contract.BaseAbsent()))
 	l.apply()
 	m.apply()
