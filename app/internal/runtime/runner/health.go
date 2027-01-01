@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -58,6 +59,7 @@ func readHealth(path string) (Health, error) {
 // locks), so set never waits for another write's probe.
 type healthFile struct {
 	path    string
+	open    string // StatusFile, "": none
 	version string
 	clock   contract.Clock
 	probe   func() (connected bool, leases int, agentHome string)
@@ -95,7 +97,14 @@ func (h *healthFile) write() {
 	data, _ := json.Marshal(Health{TS: h.clock.Now().UnixMilli(), State: h.state, RouterConnected: connected, Leases: leases, Version: h.version, AgentHome: home,
 		Quiet: quiet && h.state == StateReady, Sync: sync})
 	_ = config.WriteFileAtomic(h.path, data, 0o600)
+	if h.open != "" {
+		data, _ = json.Marshal(Health{TS: h.clock.Now().UnixMilli(), RouterConnected: connected, AgentHome: home, Sync: sync})
+		_ = config.WriteFileAtomic(h.open, data, 0o644)
+	}
 }
+
+// StatusFile is what a command on the server may read of its health, in the runner's folder data (machine.md §1.8).
+func StatusFile(data string) string { return filepath.Join(data, "status.json") }
 
 // StatusNow is what the runner at path said of its sync within 3 intervals, as a computer's daemon says it; false: nothing.
 func StatusNow(path string, now time.Time) (contract.DaemonStatus, string, bool) {
@@ -104,7 +113,7 @@ func StatusNow(path string, now time.Time) (contract.DaemonStatus, string, bool)
 		return contract.DaemonStatus{}, "", false
 	}
 	return contract.DaemonStatus{Router: contract.DaemonRouterStatus{Connected: h.RouterConnected}, Spaces: h.Sync.Spaces, Guards: h.Sync.Guards,
-		Warnings: h.Sync.Warnings, AgentFiles: h.Sync.AgentFiles}, h.AgentHome, true
+		Warnings: h.Sync.Warnings, AgentFiles: h.Sync.AgentFiles, Unsigned: h.Sync.Unsigned}, h.AgentHome, true
 }
 
 // CheckHealth is `lunafold runner health`: nil when ts is within 3 intervals and the router is

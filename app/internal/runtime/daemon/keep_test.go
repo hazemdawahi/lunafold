@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -303,4 +304,92 @@ func TestTheComputersListNamesNoKeptProject(t *testing.T) {
 	listed("secret", "shop")
 	w.pass()
 	listed("secret", "shop")
+}
+
+// What was edited while a project was private goes at once when it syncs again, without a new connection. Nothing of it goes before.
+func TestTheValuesOfAProjectThatSyncsAgain(t *testing.T) {
+	e := newEnv(t)
+	work := filepath.Join(filepath.Dir(e.paths.Root), "work")
+	for _, p := range []string{"app/.git", "secret/.git"} {
+		if err := os.MkdirAll(filepath.Join(work, filepath.FromSlash(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(contract.ValuesView{}) })
+	e.router.Handle("GET /v1/data", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(contract.DataView{}) })
+	w, _ := e.onList(t, contract.KindComputer, contract.KindComputer)
+	e.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) {
+		return &unitSyncer{Syncer: e.syncer, units: []lfsync.Unit{{Path: "app"}, {Path: "secret"}}}, nil
+	}
+	var listed atomic.Bool // the hub has the project again
+	e.router.Handle("GET /v1/projects", func(w http.ResponseWriter, _ *http.Request) {
+		answer := contract.ProjectsResponse{}
+		for _, root := range []string{"app", "secret"} {
+			if root == "secret" && !listed.Load() {
+				continue
+			}
+			answer.Projects = append(answer.Projects, contract.Project{SpaceID: e.spaceID, Root: root, Kind: contract.ProjectRepository, State: contract.ProjectPresent})
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	})
+	puts := make(chan string, 20)
+	e.router.Handle("PUT /v1/values/files", func(rw http.ResponseWriter, r *http.Request) {
+		var req contract.PutValuesFileRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(rw).Encode(contract.PutValuesFileResponse{Copies: []contract.CopyResult{}})
+		puts <- req.Root + "/" + req.Name
+	})
+	write := func(rel string) {
+		t.Helper()
+		file, old := filepath.Join(work, filepath.FromSlash(rel)), time.Now().Add(-time.Hour)
+		if err := os.WriteFile(file, []byte("KEY=s3cret-value\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func(what, want string) {
+		t.Helper()
+		for {
+			select {
+			case got := <-puts:
+				if got == want {
+					return
+				}
+				if strings.HasPrefix(got, "secret/") {
+					t.Fatalf("%s: %s went", what, got)
+				}
+			case <-time.After(10 * time.Second): // less than a tick
+				t.Fatalf("%s: %s did not go", what, want)
+			}
+		}
+	}
+	write("app/.env")
+	c, _ := e.start(t)
+	next("at the welcome", "app/.env")
+	r := contract.LocalProjectRequest{SpaceID: e.spaceID, Path: "secret"}
+	if a, err := c.KeepProject(t.Context(), r); err != nil || a.State != contract.KeepKept {
+		t.Fatalf("kept: %+v %v", a, err)
+	}
+	write("secret/.env")
+	write("app/.env.local")
+	if err := e.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	next("while it is private", "app/.env.local")
+	text, err := c.AskHere(t.Context(), contract.HereAsk{Kind: contract.HereSyncAgain, SpaceID: e.spaceID, Path: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, err := w.Sign(0, contract.PurposeHere, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Yes = &yes
+	listed.Store(true)
+	if err := c.SyncAgain(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	next("it syncs again", "secret/.env")
 }

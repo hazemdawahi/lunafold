@@ -47,8 +47,9 @@ var ErrLeftOut = errors.New("the file sync leaves this folder out (.gitignore or
 
 // Find looks through the project at root, a folder of the space, for its environment files (values.md §4.1): upper
 // folders first, at most ValueScanEntriesMax files and folders; cut says that there were more. It enters no folder that
-// the file sync leaves out, no symlink and no project inside this one: inner are those, as folders of the space. Names are
-// spelled as the disk spells them, in NFC.
+// the file sync leaves out, no symlink and no project inside this one: inner are those, as folders of the space. Of the space's own
+// folder it takes only what lies right in it, unless that is a repository: each folder below is a place of its own (Places). Names
+// are spelled as the disk spells them, in NFC.
 func Find(ctx context.Context, space *os.Root, root string) (found []Found, left []Left, inner []string, cut bool, err error) {
 	disk, err := onDisk(space, root)
 	if err != nil {
@@ -76,13 +77,15 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 			continue // gone, or a link by now
 		}
 		// Asked by its name: a list that is cut short may lack it, and then another project's files would be this one's.
-		if _, err := dir.Lstat(".git"); f.disk != disk && !errors.Is(err, fs.ErrNotExist) {
+		_, err = dir.Lstat(".git")
+		if f.disk != disk && !errors.Is(err, fs.ErrNotExist) {
 			dir.Close()
 			if err == nil {
 				inner = append(inner, nfc(f.disk))
 			}
 			continue
 		}
+		flat := f.disk == "" && errors.Is(err, fs.ErrNotExist)
 		entries, more := list(dir, room)
 		room, cut = room-len(entries), more
 		in, err := rulesIn(f.rules, dir, nfc(f.disk))
@@ -94,7 +97,7 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 			at := join(f.disk, e.Name())
 			p := nfc(at)
 			if e.IsDir() {
-				if e.Name() != ".git" && !in.LeavesOut(p) {
+				if !flat && e.Name() != ".git" && !in.LeavesOut(p) {
 					queue = append(queue, folder{at, in})
 				}
 				continue
@@ -116,6 +119,57 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 		dir.Close()
 	}
 	return found, left, inner, cut, nil
+}
+
+// Places are the folders of the space that hold an environment file and lie in no repository, upper ones first: one of them goes with
+// all that is below it, so nothing further down is another place (values.md §4.5). Only the space's own folder stands for itself alone.
+// It goes by the same rules as Find, enters no folder that known names, and looks at no more than ValueScanEntriesMax files and folders,
+// in one folder at half of what is left, so that a large one does not hide the others; cut says that there were more.
+func Places(ctx context.Context, space *os.Root, known func(folder string) bool) (places []string, cut bool, err error) {
+	type folder struct {
+		disk  string
+		rules lfsync.FolderRules // of the folder above
+	}
+	room, queue := scanMax, []folder{{"", lfsync.NewFolderRules()}}
+	for ; len(queue) > 0 && room > 0; queue = queue[1:] {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		f := queue[0]
+		if f.disk != "" && known(nfc(f.disk)) {
+			continue
+		}
+		dir, derr := openPath(space, f.disk)
+		if derr != nil {
+			continue // gone, or a link by now
+		}
+		if _, gerr := dir.Lstat(".git"); !errors.Is(gerr, fs.ErrNotExist) {
+			dir.Close()
+			continue
+		}
+		entries, more := list(dir, (room+1)/2)
+		room, cut = room-len(entries), cut || more
+		in, unread := rulesIn(f.rules, dir, nfc(f.disk))
+		dir.Close()
+		if unread != nil { // what may go from there is not known now
+			err = errors.Join(err, unread)
+			continue
+		}
+		if slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+			p := nfc(join(f.disk, e.Name()))
+			return !e.IsDir() && contract.IsValuesFile(p) && !in.Names(p)
+		}) && !known(nfc(f.disk)) {
+			if places = append(places, nfc(f.disk)); f.disk != "" {
+				continue
+			}
+		}
+		for _, e := range entries {
+			if at := join(f.disk, e.Name()); e.IsDir() && !in.LeavesOut(nfc(at)) {
+				queue = append(queue, folder{at, in})
+			}
+		}
+	}
+	return places, cut || len(queue) > 0, err
 }
 
 // whyNot says why a file that can be read is left out all the same, "" when it is not. found is how many there are by now.

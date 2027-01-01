@@ -66,7 +66,7 @@ func TestDoctorOnAPC(t *testing.T) {
 		{Code: contract.WarnGitLocked, Details: map[string]any{"path": "web/.git"}}})
 	in := DoctorInput{Secrets: fakes.NewSecrets(), PC: &PCFacts{NoGit: true, NoTask: true, Names: names, Scripts: []string{"web/run.sh"}}}
 	got := checksByID(Doctor(context.Background(), in))
-	for id, want := range map[string]string{"git": "Git for Windows", "startup": "scheduled task is missing", "names": "src/aux.c (and 1 more) cannot be on this PC", "line_ends": "web/run.sh has Windows line ends"} {
+	for id, want := range map[string]string{"git": "Git for Windows", "startup": "scheduled task is missing", "names": "src/aux.c and a:b.txt cannot be on this PC", "line_ends": "web/run.sh has Windows line ends"} {
 		if c := got[id]; c.OK || c.Severity != "warn" || c.Fix == nil || *c.Fix == "" || !strings.Contains(c.Message, want) || strings.Contains(c.Message+*c.Fix, "\n") {
 			t.Errorf("%s: %+v", id, c)
 		}

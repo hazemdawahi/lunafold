@@ -8,6 +8,7 @@ import { unlockName } from "../../auth/unlock.ts";
 import { serverClock } from "../../lib/clock.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
 import { noteStepUp } from "../../state/app.ts";
+import { useHasList } from "../../state/list.ts";
 import { useMachines, type Machine } from "../../state/machines.ts";
 import { ActionButton, Button, reportError } from "../kit.tsx";
 import { Question } from "../machines/questions.ts";
@@ -42,6 +43,7 @@ function useLooks(c: ValuesComputer | undefined, view: ValuesView | null, reload
 
 export function ComputerValues({ m, view, reload }: { m: Machine; view: ValuesView | null; reload: () => void }) {
   const machines = useMachines();
+  const listed = useHasList();
   const c = view?.computers?.find((x) => x.deviceId === m.id);
   useLooks(c, view, reload);
   const waited = useWaited(c);
@@ -52,7 +54,8 @@ export function ComputerValues({ m, view, reload }: { m: Machine; view: ValuesVi
   return (
     <Section title="Values" slot="machine-values">
       <div className="flex min-w-0 flex-col items-start gap-2.5">
-        <Waits c={c} m={m} nameOf={nameOf} waited={waited} reload={reload} />
+        {/* With a list of machines each of its computers has a right to all of them: nothing here is asked (contracts/values.md §12.1). */}
+        {listed ? <Lines>{countLines(c, nameOf)}</Lines> : <Waits c={c} m={m} nameOf={nameOf} waited={waited} reload={reload} />}
       </div>
     </Section>
   );

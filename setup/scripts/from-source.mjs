@@ -3,11 +3,12 @@
 // nothing. One line that is the same on every system (docs/guide/early-version.md): a PC has no make, and its shells read
 // quotes in their own way.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sourceVersion } from "./source-version.mjs";
 
 const root = join(import.meta.dirname, "../..");
-const { version } = JSON.parse(readFileSync(join(root, "setup/package.json"), "utf8"));
+const version = sourceVersion(root);
 
 function run(folder, command, args = [], options = {}) {
   const env = { ...process.env, WRANGLER_SEND_METRICS: "false" };
@@ -27,3 +28,5 @@ run("router", process.execPath, [tool, "deploy", "--dry-run", "--outdir", "dist"
 npm("setup", "ci --ignore-scripts");
 npm("setup", "run build");
 npm("setup", "run package-assets");
+// What setup calls itself (src/open-run.ts). It is not in git and not in the package, so neither a pull nor a release meets it.
+writeFileSync(join(root, "setup/source-version"), `${version}\n`);
