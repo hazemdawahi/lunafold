@@ -1,13 +1,14 @@
 // `POST /v1/bootstrap` (auth.md §6, files-api.md §15) and recovery: `--recover`, or without a word when the one-time
 // tokens of a first setup that was cut are gone.
 import { type Ctx, persist } from "../context.ts";
-import { type BootstrapResponse, DEFAULTS, type PasskeyNote } from "../contract.ts";
+import { type BootstrapResponse, DEFAULTS } from "../contract.ts";
 import { ApiError, SetupError } from "../errors.ts";
 import { backoffMs, isRetryable, withRetry } from "../lib/retry.ts";
 import { newBootstrapToken } from "../lib/tokens.ts";
 import { platformOf } from "../platform/index.ts";
 import { hubHere, hubRefuses } from "./again.ts";
 import { laptopInfo, need, routerFor, wranglerFor } from "./common.ts";
+import { HubThere } from "./router-host.ts";
 
 const refused = (e: unknown, code: string): e is ApiError => e instanceof ApiError && e.service === "router" && e.code === code;
 /** The Worker may answer with the previous secret for a moment after it changed. */
@@ -45,38 +46,37 @@ export const serverPending = ({ state }: Ctx): boolean =>
   state.bootstrap !== undefined && state.machine !== undefined && state.machine.provider !== "none" && state.done.machineSecrets === undefined;
 
 /**
- * Gives this run what it needs of the hub: its first tokens, or new ones where those of a run that was cut are gone and
- * nobody has a passkey (D-644). Where somebody has one, the answer is the newest: this run then holds no admin token.
+ * Gives this run what it needs of the hub: its first tokens, or new ones where those of a run that was cut are gone
+ * (D-644). Where this computer's own key is kept, the run goes on with that one and holds no admin token.
  */
-export async function bootstrapOrRecover(ctx: Ctx): Promise<PasskeyNote | null> {
+export async function bootstrapOrRecover(ctx: Ctx): Promise<void> {
   const { io, state, session, opts } = ctx;
   if (opts.recover) return recoverDeployment(ctx, "delete");
   if (state.bootstrap === undefined) return firstTokens(ctx);
-  if (session.adminToken !== undefined) return null;
-  const newest = (await newestPasskey(ctx)) ?? (await recoverDeployment(ctx, "none"));
-  if (newest === null || !serverPending(ctx)) return newest;
-  const all = "An earlier run stopped before your server was installed. To go on, every phone, browser and other device has to be connected again. Go on?";
+  if (session.adminToken !== undefined) return;
+  if (!(await keyWorks(ctx))) return recoverDeployment(ctx, "none");
+  if (!serverPending(ctx)) return;
+  const all = "An earlier run stopped before your server was installed. To go on, every other computer, server and browser has to be connected again. Go on?";
   if (!(await io.prompt.confirm(all, true))) throw new SetupError("aborted", "Your server is not installed.", "run the same command again.");
   return recoverDeployment(ctx, "delete");
 }
 
-/** null: nobody has a passkey, so all that a recovery ends was made by the run that was cut. */
-async function newestPasskey(ctx: Ctx): Promise<PasskeyNote | null> {
+/** false: this computer never kept its key, so all that a recovery ends was made by the run that was cut. */
+async function keyWorks(ctx: Ctx): Promise<boolean> {
   const { io, state } = ctx;
-  // No code is shown before this computer's token is stored.
-  if (state.done.passkey === undefined && (state.done.keychain === undefined || ctx.dryRun)) return null;
+  if (state.done.keychain === undefined || ctx.dryRun) return false;
   const until = io.clock.now() + DEFAULTS.setupRouterHealthWaitMs;
   for (let n = 1; ; n++) {
-    // It stops the run when the hub does not know this computer, or when a passkey of the record is gone.
+    // It stops the run when the hub does not know this computer.
     const { status } = await hubHere(ctx);
-    if (status?.passkeys !== undefined) return status.passkeys.newest;
+    if (status?.passkeys !== undefined) return true;
     // The version that was there before may answer for a moment.
     if (io.clock.now() >= until) throw new SetupError("router_unreachable", `Your hub does not answer ${platformOf(io).thisComputer}.`, "run the same command again.");
     await io.clock.sleep(backoffMs(n));
   }
 }
 
-async function firstTokens(ctx: Ctx): Promise<PasskeyNote | null> {
+async function firstTokens(ctx: Ctx): Promise<void> {
   const { io, session, state } = ctx;
   const token = need(session.bootstrapToken, "bootstrap token");
   const folder = need(state.folder, "folder");
@@ -101,7 +101,6 @@ async function firstTokens(ctx: Ctx): Promise<PasskeyNote | null> {
   delete session.bootstrapToken;
   applyBootstrap(ctx, res);
   await persist(ctx);
-  return null;
 }
 
 /** A new one-time secret in the hub, with Fly's new token where this run has one. */
@@ -131,7 +130,7 @@ async function newSecret(ctx: Ctx): Promise<ReturnType<typeof newBootstrapToken>
  * (`--recover`): every passkey goes with it. `none`, without a word: only while nobody has one. Where somebody has, this
  * run goes on with that passkey if the hub still answers this computer's key, and stops if it does not (D-644).
  */
-export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): Promise<PasskeyNote | null> {
+export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): Promise<void> {
   const { io, state, session } = ctx;
   const client = routerFor(ctx);
   const newFlyToken = session.flyDeployToken !== undefined;
@@ -139,7 +138,7 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
   const recover = async (): Promise<BootstrapResponse> => {
     // The call ends this computer's key, also when its answer gets lost.
     delete state.done.keychain;
-    delete state.done.passkey;
+    delete state.done.trust;
     await persist(ctx);
     return withRetry(io.clock, () => client.bootstrap(token.token, { laptop: laptopInfo(ctx), recover: true, passkeys }), { retryIf: retryBootstrap });
   };
@@ -153,11 +152,14 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
     });
   } catch (e) {
     const its = refused(e, "invalid_state") ? e.details.state : undefined;
+    // Its machines have a list, and this computer holds no key of it: it joins (contracts/trust.md §15).
+    if (its === "listed") throw new HubThere();
     if (its === "passkey_exists") {
       // This computer never had a key of a hub that never answered it.
       if (state.bootstrap === undefined) throw hubRefuses(ctx, false);
       state.done.keychain = io.clock.now();
-      return newestPasskey(ctx);
+      await keyWorks(ctx);
+      return;
     }
     if (its !== "not_bootstrapped") throw e;
     // A run that was cut has uploaded this hub, and nobody has set it up.
@@ -166,6 +168,7 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
   }
   applyBootstrap(ctx, res);
   session.recovered = true;
+  if (passkeys === "delete") state.listAnew = true;
   delete need(state.router, "router host").recovering;
   // The hub that was taken back keeps its workspace's name, whatever this computer's folder is called.
   if (passkeys === "delete" && state.folder !== undefined) state.folder.name = res.space.name;
@@ -198,5 +201,4 @@ export async function recoverDeployment(ctx: Ctx, passkeys: "none" | "delete"): 
       ].join("\n"),
     );
   }
-  return null;
 }

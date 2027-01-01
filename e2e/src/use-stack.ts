@@ -22,8 +22,8 @@ export async function scenarioGate(env: HarnessEnv): Promise<ScenarioGate> {
 }
 
 /**
- * One stack per test file: started in beforeAll, torn down in afterAll (also after a failed start). A failing test
- * keeps the run directory for its logs. The getter throws until the stack is up.
+ * One stack per test file: started in beforeAll, torn down in afterAll (also after a failed start). A failing test or
+ * hook keeps the run directory for its logs. The getter throws until the stack is up.
  */
 export function useStack(start: () => Promise<Stack>): () => Stack {
   let stack: Stack | null = null;
@@ -33,7 +33,8 @@ export function useStack(start: () => Promise<Stack>): () => Stack {
   beforeEach((ctx) => {
     ctx.onTestFailed(() => stack?.markFailed());
   });
-  afterAll(async () => {
+  afterAll(async ({}, suite) => {
+    if (suite.result?.state === "fail") stack?.markFailed(); // a beforeAll of the file: its tests are skipped, none of them fails
     await stack?.stop();
   });
   return () => {
