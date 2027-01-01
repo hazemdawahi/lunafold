@@ -8,6 +8,7 @@ import { contentIdOf, crc32, crc32Hex } from "../../contracts/ts/src/files-servi
 import { FakeMachineProvider } from "../../contracts/ts/src/machine-provider.ts";
 import type { App } from "../src/control/app.ts";
 import type { Control } from "../src/control/control.ts";
+import { WITH_LIST } from "../src/control/doors.ts";
 import { setProviderFactory } from "../src/control/provider.ts";
 import { setClock } from "../src/lib/clock.ts";
 import { sha256Hex } from "../src/lib/crypto.ts";
@@ -15,6 +16,7 @@ import { newId } from "../src/lib/ids.ts";
 import { bootstrap, call, device, fails, key, ok, received, stepUp, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { GB, put as big, report } from "./helpers/data.ts";
 import { joinComputer } from "./helpers/join.ts";
+import { answer, order, said as saidIn } from "./helpers/orders.ts";
 import { expectFits } from "./helpers/schema.ts";
 
 const MIN = 60_000;
@@ -53,6 +55,10 @@ async function leaves(p: Peer, deviceId: string): Promise<void> {
   p.close();
   await vi.waitFor(() => withApp((app) => expect(app.hub.connected(deviceId)).toBe(false)), { interval: 5, timeout: 20_000 });
 }
+/** A computer asks the server for a command, and what the server says to it. */
+const starts = (who: "mac" | "air", cwd: string, jobId: string) =>
+  call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as(who), order(id[who], id.gpu, jobId, clock.t, { spaceId: space, cwd, command: "npm test", seq: 1 }));
+const takes = (asked: Json, result: Json) => gpu.send({ type: "ack", replyTo: asked.id, result: answer(id.gpu, asked, "start", clock.t, result) });
 /** The hub sleeps, and wakes for the next request. */
 const sleeps = () => evictDurableObject(stub());
 
@@ -376,9 +382,9 @@ describe("while a folder is closed", () => {
     await shut(async () => commit(as("air"), [await file("shop/a.md", "new")], {}, spaceId), "shop", "shop/a.md", spaceId);
   });
 
-  it("reads it as before", async () => {
+  it("reads it as before on a computer and on a page", async () => {
     await closes("shop");
-    for (const who of [as("air"), as("gpu"), owner()]) {
+    for (const who of [as("air"), as("mac"), owner()]) {
       const entry = await ok(call("GET", `/v1/ns/${space}/entry?path=shop/notes.md`, who));
       expect(entry.path ?? entry.entry.path).toBe("shop/notes.md");
       const res = await call("GET", `/v1/ns/${space}/file?path=shop/notes.md`, who);
@@ -387,6 +393,204 @@ describe("while a folder is closed", () => {
     }
     const index = await ok(call("GET", `/v1/ns/${space}/index`, as("air")));
     expect(index.entries).toContainEqual(files("shop/notes.md"));
+    expect(index).not.toHaveProperty("kept");
+  });
+});
+
+describe("a server and a folder that is kept on one computer", () => {
+  /** The doors of a server that take or give no path of a file, and why. */
+  const NO_PATH: Record<string, string> = {
+    "GET /v1/health": "nothing", "GET /v1/settings": "the hub's own", "GET /v1/mode": "the hub's own", "GET /v1/devices": "machines", "GET /v1/machine": "a machine",
+    "GET /v1/trust": "signed texts", "GET /v1/blobs/{sha256}": "a hash", "POST /v1/blobs/batch-get": "hashes", "PUT /v1/blobs/{sha256}": "a hash", "POST /v1/blobs/batch": "hashes",
+    "POST /v1/blobs/missing": "hashes", "GET /v1/devices/{deviceId}/jobs/{jobId}/output": "a job of its own",
+    "GET /v1/data/missing": "its own copies, sleeps", "POST /v1/data/bring": "sleeps",
+  };
+  /** In these tests a server may restore and lock too: the doors that a list of machines closes. */
+  const ns = "/v1/ns/{ns}";
+  const ONE = ["entry?path=", "entry?chunks=1&path=", "entry?atSeq=2&path=", "file?path=", "file?atSeq=2&path=", "zip?path=", "entries?path=", "history?path="];
+  const MANY = [
+    `${ns}/index`, `${ns}/index?prefix=shop`, `${ns}/index?within=["shop","blog"]`, `${ns}/changes?since=0`, `${ns}/changes?since=0&compact=1`, `${ns}/changes?since=0&within=["shop"]`,
+    `${ns}/entries?path=`, `${ns}/zip?path=`, `${ns}/deleted`, `${ns}/deleted?prefix=shop&chunks=1`, `${ns}/locks`, `${ns}/locks?prefix=shop`, `${ns}/conflicts`,
+  ];
+  const ALSO = ["/v1/status", "/v1/spaces", "/v1/projects", "/v1/guards", "/v1/jobs", "/v1/values/mine"];
+  const at = (path: string) => path.replace("{ns}", space).replace(/=(\[.*\])/, (_, l: string) => `=${encodeURIComponent(l)}`);
+  /** The whole answer as text, a zip too, without the names of the closed folders that everybody hears. */
+  async function get(who: Who, path: string): Promise<[number, string]> {
+    const res = await call("GET", at(path), who);
+    const text = new TextDecoder("latin1").decode(await res.arrayBuffer());
+    if (!text.startsWith("{")) return [res.status, text];
+    const { kept: _names, ...rest } = JSON.parse(text) as Json;
+    return [res.status, JSON.stringify(rest)];
+  }
+  const hidden = /shop(?!-old)/i;
+
+  /** A folder with all that a door could show: versions, a delete, a move out of it, a copy elsewhere, a lock and a delete that waits. */
+  async function full(): Promise<Json> {
+    await ok(commit(as("air"), [await file("shop/notes.md", "second"), await file("shop/old.md"), await file("shop/gone.md", "it moved out"), await file("blog/copy.md")]));
+    await ok(commit(as("mac"), [remove("shop/old.md"), { op: "move", from: "shop/gone.md", to: "blog/came.md", base: { any: true } }], { message: "out of shop" }));
+    const of = { path: "shop/notes.md", deviceName: "Air", at: clock.t };
+    const { seq } = await ok(commit(as("air"), [{ ...(await file("blog/a copy.md")), conflictOf: of }, { ...(await file("shop/a copy.md")), conflictOf: of }]));
+    expect(seq).toBe(await head());
+    const lock = await ok(call("POST", `/v1/ns/${space}/locks`, as("mac"), { path: "shop/notes.md", reason: "user" }), 201);
+    await ok(commit(as("gpu"), await Promise.all(Array.from({ length: DEFAULTS.massDeleteMinFiles + 1 }, (_, i) => file(`shop/many/${i}.txt`)))));
+    await fails(commit(as("mac"), [remove("shop/many")]), 409, "mass_delete_guard");
+    return lock;
+  }
+
+  it("gets the answer of a path that never was, at every door", async () => {
+    await full();
+    const paths = ["shop", "shop/notes.md", "shop/src", "shop/old.md", "shop/gone.md", "SHOP/notes.md", "shop/many/1.txt"];
+    const open = new Map(await Promise.all(MANY.map(async (p) => [p, await get(as("gpu"), p)] as const)));
+    for (const [p, [status, text]] of open) expect([p, status, hidden.test(text)], "or this door proves nothing").toEqual([p, 200, true]);
+    await closes("shop");
+    for (const p of paths) {
+      for (const door of ONE) {
+        const [seen, never] = [await get(as("gpu"), `${ns}/${door}${p}`), await get(as("gpu"), `${ns}/${door}${p.replace(/shop/i, "never")}`)];
+        expect([door, p, ...seen]).toEqual([door, p, never[0], never[1].replaceAll("never", p.slice(0, 4))]);
+        expect(await get(as("air"), `${ns}/${door}${p}`), "a computer reads it").toEqual(await get(owner(), `${ns}/${door}${p}`));
+      }
+    }
+    for (const p of [...MANY, ...ALSO]) {
+      const [status, text] = await get(as("gpu"), p);
+      expect([p, status, hidden.test(text)]).toEqual([p, 200, false]);
+      if (MANY.includes(p)) expect([p, hidden.test((await get(as("air"), p))[1])], "a computer reads it").toEqual([p, true]);
+    }
+    // Every door of a server stands in one of the lists above, so that a new one is looked at.
+    const walked = [...ONE.map((d) => `${ns}/${d}`), ...MANY, ...ALSO].map((p) => `GET ${p.split("?")[0]}`);
+    const doors = [...WITH_LIST].filter(([, by]) => by.includes("server")).map(([name]) => name);
+    expect(doors.filter((d) => !walked.includes(d) && NO_PATH[d] === undefined)).toEqual(["POST /v1/ns/{ns}/commit", "GET /v1/values/mine/copy"]);
+  });
+
+  it("names the closed folders beside what it leaves out, and to nobody else", async () => {
+    const at = await head();
+    await closes("shop");
+    await closes("blog");
+    for (const p of ["index", "index?prefix=shop", "index?limit=1", "changes?since=0", `changes?since=${at}`, "changes?since=0&limit=1"]) {
+      const page = await ok(call("GET", `/v1/ns/${space}/${p}`, as("gpu")));
+      expectFits(page, p.startsWith("index") ? "IndexPage" : "ChangesPage", p.startsWith("index") ? "files-api.json" : "state.json");
+      expect([p, page.kept.toSorted()]).toEqual([p, ["blog", "shop"]]);
+      for (const who of [as("air"), ...(p.startsWith("index") ? [] : [owner()])]) expect(await ok(call("GET", `/v1/ns/${space}/${p}`, who))).not.toHaveProperty("kept");
+    }
+    // The position goes on, so that a server does not ask for the same for ever.
+    const page = await ok(call("GET", `/v1/ns/${space}/changes?since=0`, as("gpu")));
+    expect([page.nextSince, page.hasMore, page.head]).toEqual([at, false, at]);
+  });
+
+  it("neither writes into it nor takes anything out of it", async () => {
+    await full();
+    await closes("shop");
+    await shut(async () => commit(as("gpu"), [await file("shop/notes.md", "mine")]), "shop", "shop/notes.md");
+    await shut(async () => commit(as("gpu"), [remove("shop")]), "shop");
+    for (const op of ["copy", "move"]) {
+      const lock = await shut(() => commit(as("gpu"), [{ op, from: "shop/notes.md", to: "blog/taken.md", base: { any: true } }]), "shop");
+      expect(JSON.stringify(lock)).not.toContain("notes");
+    }
+    const same = async (ask: (path: string) => Promise<Response>) => {
+      const [seen, never] = [await ask("shop/notes.md"), await ask("never/notes.md")];
+      expect([seen.status, (await seen.text()).replaceAll("shop", "never")]).toEqual([never.status, await never.text()]);
+      expect(seen.status).toBeGreaterThanOrEqual(400);
+    };
+    await same((path) => call("POST", `/v1/ns/${space}/restore`, as("gpu"), { idempotencyKey: key(++n), path, seq: 1, to: "blog/taken.md" }));
+    await same((path) => call("POST", `/v1/ns/${space}/restore`, as("gpu"), { idempotencyKey: key(++n), path, seq: 1, to: "blog/taken", recursive: true }));
+    await same((path) => call("POST", `/v1/ns/${space}/locks`, as("gpu"), { path, reason: "user" }));
+  });
+
+  it("hears its name and no path in it, also one that is added while it is closed", async () => {
+    const lock = await full();
+    for (const p of [air, gpu]) {
+      await received(p, "none");
+      p.messages.splice(0);
+    }
+    await closes("shop");
+    await ok(call("DELETE", `/v1/ns/${space}/locks/${lock.lockId}`, as("mac")), 204);
+    expect(await received(air, "lock.changed")).toMatchObject([{ path: "shop/notes.md", lock: null }]);
+    await received(gpu, "none");
+    const heard = JSON.stringify(gpu.messages);
+    expect(heard).toContain('"path":"shop"');
+    expect(heard).not.toMatch(/shop\//);
+    await leaves(gpu, id.gpu);
+    const { peer, welcome } = await connectGpu();
+    gpu = peer;
+    expect(welcome.kept.folders.map((k: Json) => k.path)).toEqual(["shop"]);
+    expect(JSON.stringify(welcome)).not.toMatch(/shop\//);
+  });
+
+  it("gets no older text of it by a name that it had before, and still hears what went from there", async () => {
+    const secret = { shop: "shop/notes.md", atelier: "written in the atelier" };
+    const hashes = await Promise.all(Object.values(secret).map((text) => sha256Hex(enc.encode(text))));
+    clock.t += MIN;
+    await ok(commit(as("mac"), [{ op: "move", from: "shop", to: "atelier", base: { any: true } }], { message: "a better name" }));
+    clock.t += MIN;
+    const { seq } = await ok(commit(as("mac"), [await file("atelier/notes.md", secret.atelier)]));
+    // The second time as a computer says it: the folder first, and its files after it.
+    clock.t += MIN;
+    const { version } = await ok(call("GET", `/v1/ns/${space}/entry?path=atelier`, as("mac")));
+    await ok(commit(as("mac"), [{ ...mkdir("studio"), base: { absent: true }, movedFrom: "atelier", movedFromVersion: version }]));
+    clock.t += MIN;
+    await ok(commit(as("mac"), [await file("studio/.git/HEAD"), await file("studio/notes.md", secret.atelier), remove("atelier")]));
+    clock.t += MIN;
+    await ok(commit(as("mac"), [await file("shop/.git/HEAD", "another project"), await file("shop/notes.md", "nothing to hide")]));
+    await ok(commit(as("air"), [await file("shop/notes.md", "nothing to hide, twice")]));
+    const doors = ["shop", "atelier"].flatMap((p) => [`${ns}/deleted?chunks=1&prefix=${p}`, `${ns}/history?path=${p}/notes.md`, `${ns}/entry?chunks=1&atSeq=${seq}&path=${p}/notes.md`,
+      `${ns}/entry?chunks=1&atSeq=1&path=${p}/notes.md`, `${ns}/file?atSeq=${seq}&path=${p}/notes.md`, `${ns}/file?atSeq=1&path=${p}/notes.md`]);
+    const all = [...doors, `${ns}/changes?since=0`, `${ns}/index`, `${ns}/deleted?chunks=1`];
+    const texts = async (who: Who) => Promise.all(all.map((p) => get(who, p)));
+    const shows = (seen: [number, string][]) => [...hashes, ...Object.values(secret)].some((text) => seen.some(([status, answer]) => status === 200 && (/^[0-9a-f]{64}$/.test(text) ? answer.includes(text) : answer === text)));
+    const before = await texts(as("gpu"));
+    expect(shows(before), "or this proves nothing").toBe(true);
+    const keptId = await closes("studio");
+    expect(shows(await texts(as("gpu")))).toBe(false);
+    expect(await texts(as("air")), "a computer reads it").toEqual(before);
+    for (const p of ["shop", "atelier"]) expect((await get(as("gpu"), `${ns}/file?atSeq=1&path=${p}/notes.md`))[0]).toBe(404);
+    // A server that was off has to hear that the old files went, and it gets the project that is there now with its versions.
+    const went = (await ok(call("GET", `/v1/ns/${space}/changes?since=0`, as("gpu")))).changes.flatMap((c: Json) => c.items).filter((i: Json) => i.op === "delete").map((i: Json) => i.path);
+    expect(went).toEqual(expect.arrayContaining(["shop/notes.md", "shop/src/a.ts", "atelier/notes.md"]));
+    expect((await get(as("gpu"), `${ns}/file?path=shop/notes.md`))[1]).toBe("nothing to hide, twice");
+    expect((await ok(call("GET", `/v1/ns/${space}/history?path=shop/notes.md`, as("gpu")))).versions.filter((v: Json) => v.entry !== null)).toHaveLength(2);
+    await ok(again(as("mac"), keptId));
+    expect(await texts(as("gpu"))).toEqual(before);
+  });
+
+  it("hears of no original in it by a copy that went, nor the message of a change there", async () => {
+    const of = { path: "shop/notes.md", deviceName: "Air", at: clock.t };
+    await ok(commit(as("air"), [{ ...(await file("blog/a copy.md")), conflictOf: of }]));
+    await ok(commit(as("air"), [await file("shop/x.md"), await file("blog/both.md")], { message: "see shop/x.md" }));
+    await ok(commit(as("air"), [await file("blog/both.md", "again")], { message: "only the blog" }));
+    await ok(commit(as("air"), [remove("blog/a copy.md")]));
+    const doors = [`${ns}/history?path=blog/a copy.md`, `${ns}/history?path=blog/both.md`, `${ns}/deleted`];
+    for (const p of doors) expect([p, hidden.test((await get(as("gpu"), p))[1])], "or this proves nothing").toEqual([p, true]);
+    await closes("shop");
+    for (const p of doors) expect([p, hidden.test((await get(as("gpu"), p))[1]), hidden.test((await get(as("air"), p))[1])]).toEqual([p, false, true]);
+    expect((await ok(call("GET", `/v1/ns/${space}/history?path=blog/both.md`, as("gpu")))).versions.map((v: Json) => v.message)).toEqual(["only the blog", null]);
+  });
+
+  it("counts only what it may see", async () => {
+    await full();
+    const sums = async (who: Who) => {
+      const { spaces, sync } = await ok(call("GET", "/v1/status", who));
+      const [same] = (await ok(call("GET", "/v1/spaces", who))).spaces;
+      return [spaces[0], sync.namespaces.find((s: Json) => s.namespace === space), same].map((s: Json) => [s.trackedFiles, s.totalBytes]);
+    };
+    const whole = await sums(as("gpu"));
+    await closes("shop/src");
+    await closes("shop");
+    const seen = (await ok(call("GET", `/v1/ns/${space}/index`, as("gpu")))).entries.filter((e: Json) => e.kind !== "dir");
+    const now = [seen.length, seen.reduce((sum: number, e: Json) => sum + e.size, 0)];
+    expect(await sums(as("gpu"))).toEqual([now, now, now]);
+    expect(await sums(as("air"))).toEqual(whole);
+    await leaves(gpu, id.gpu);
+    const { peer, welcome } = await connectGpu();
+    gpu = peer;
+    expect([welcome.spaces[0].trackedFiles, welcome.spaces[0].totalBytes]).toEqual(now);
+  });
+
+  it("gets the whole project once it syncs again", async () => {
+    await full();
+    const before = await Promise.all(MANY.map((p) => get(as("gpu"), p)));
+    const keptId = await closes("shop");
+    await ok(again(as("mac"), keptId));
+    expect(await Promise.all(MANY.map((p) => get(as("gpu"), p)))).toEqual(before);
+    expect(await ok(call("GET", `/v1/ns/${space}/index`, as("gpu")))).not.toHaveProperty("kept");
   });
 });
 
@@ -406,10 +610,21 @@ describe("two folders, and two spaces", () => {
     await ok(commit(as("air"), [await file("shop/src/a.ts", "new")]));
   });
 
-  it("makes no second row for a folder inside a closed one", async () => {
-    await closes("shop");
-    expect(await ok(keep(as("air"), "shop/src"))).toEqual({ rev: 1 });
-    expect(await list()).toEqual({ rev: 1, paths: ["shop"] });
+  it("keeps a folder closed that another computer closed inside a closed one, whichever opens first", async () => {
+    const reads = async () => Promise.all(["shop/notes.md", "shop/src/a.ts"].map(async (p) => (await call("GET", `/v1/ns/${space}/file?path=${p}`, as("gpu"))).status));
+    for (const first of ["outer", "inner"]) {
+      const [outer, inner] = [await closes("shop"), kept()];
+      await fails(keep(as("air"), "shop/src", kept(), 0), 409, "conflict");
+      const answer = await ok(keep(as("air"), "shop/src", inner));
+      expect(await ok(keep(as("air"), "shop/src", inner)), "the same click again").toEqual(answer);
+      expect(await list()).toEqual({ rev: answer.rev, paths: ["shop", "shop/src"] });
+      expect(await reads()).toEqual([404, 404]);
+      await ok(again(as("mac"), first === "outer" ? outer : inner));
+      expect(await reads()).toEqual(first === "outer" ? [200, 404] : [404, 404]);
+      await fails(commit(as("gpu"), [await file("shop/src/a.ts", "mine")]), 423, "locked");
+      await ok(again(as("mac"), first === "outer" ? inner : outer));
+      expect(await reads()).toEqual([200, 200]);
+    }
   });
 
   it("closes a folder in one space and not the one of that name in another", async () => {
@@ -571,8 +786,8 @@ describe("what refuses to close a folder", () => {
     const refused = async () => (await fails(keep(as("mac"), "shop"), 409, "invalid_state")).details;
     // Who asked for a command counts only when the question went through this router (jobs.md §10).
     const jobId = newId("job_");
-    const said = call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as("mac"), { spaceId: space, cwd: "shop/src", command: "npm test", seq: 1 });
-    gpu.send({ type: "ack", replyTo: (await gpu.next("job.start")).id, result: { state: "runs", jobId, startedAt: clock.t } });
+    const said = starts("mac", "shop/src", jobId);
+    takes(await gpu.next("job.start"), { state: "runs", jobId, startedAt: clock.t });
     await ok(said);
     await status(gpu, { jobs: [job({ jobId, cwd: "shop/src" })] });
     expect(await refused()).toEqual({ state: "command", deviceName: name });
@@ -602,18 +817,18 @@ describe("what refuses to close a folder", () => {
   });
 
   it("a command that a device was just asked for, until it says no or its list shows what became of it", async () => {
-    const start = (jobId: string) => call("PUT", `/v1/devices/${id.gpu}/jobs/${jobId}`, as("air"), { spaceId: space, cwd: "shop", command: "npm test", seq: 1 });
+    const start = (jobId: string) => starts("air", "shop", jobId);
     const refusal = async () => (await fails(keep(as("mac"), "shop"), 409, "invalid_state")).details.state;
     const [first, second] = [newId("job_"), newId("job_")];
     let said = start(first);
     let asked = await gpu.next("job.start");
     expect(await refusal()).toBe("command");
-    gpu.send({ type: "ack", replyTo: asked.id, result: { state: "refused", jobId: first, why: "full" } });
-    expect((await ok(said)).state).toBe("refused");
+    takes(asked, { state: "refused", jobId: first, why: "full" });
+    expect(saidIn(await ok(said)).result.state).toBe("refused");
     await ok(again(as("mac"), await closes("shop")));
     said = start(second);
     asked = await gpu.next("job.start");
-    gpu.send({ type: "ack", replyTo: asked.id, result: { state: "runs", jobId: second, startedAt: clock.t } });
+    takes(asked, { state: "runs", jobId: second, startedAt: clock.t });
     await ok(said);
     expect(await refusal()).toBe("command");
     await status(gpu, { jobs: [job({ jobId: second, endedAt: clock.t, endSeq: await head() })] });
@@ -639,7 +854,7 @@ describe("what refuses to close a folder", () => {
 describe("a command in a closed folder", () => {
   it("is not started by a computer, and nobody is asked", async () => {
     await closes("shop");
-    const start = (cwd: string) => call("PUT", `/v1/devices/${id.gpu}/jobs/${newId("job_")}`, as("air"), { spaceId: space, cwd, command: "npm test", seq: 1 });
+    const start = (cwd: string) => starts("air", cwd, newId("job_"));
     await shut(() => start("shop/src"), "shop", "shop/src");
     expect(await received(gpu, "job.start")).toEqual([]);
   });
