@@ -1,0 +1,13 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index e6f5d8e4f..0952f9479 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -902,6 +902,8 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer, it.entry))
+ 			if old.refetch {
+ 				again = append(again, it)
++			} else { // the feed brings what came now once more, and this one no more: where the way to it began would be forgotten (shownFrom)
++				again = append(again, old)
+ 			}
+ 		}
+ 		delete(e.meta.Passed, it.path)

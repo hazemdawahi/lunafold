@@ -1,0 +1,45 @@
+diff --git a/app/internal/sync/signed_ahead.go b/app/internal/sync/signed_ahead.go
+index 75eafd709..83df7fc2a 100644
+--- a/app/internal/sync/signed_ahead.go
++++ b/app/internal/sync/signed_ahead.go
+@@ -43,7 +43,7 @@ func (e *engine) loadAhead() map[string]passedAhead {
+ 
+ // shownFrom is where the way to a change begins that was shown here in an earlier pull, when it or the one in front of it waits here since then
+ // (state.md §18.5). Each of them was checked when it came. 0: neither waits.
+-func (e *engine) shownFrom(it applyItem, c checked, sum string) int64 {
++func (e *engine) shownFrom(it applyItem, c checked, sum string, here known) int64 {
+ 	if it.from > 0 {
+ 		return it.from
+ 	}
+@@ -61,6 +61,9 @@ func (e *engine) shownFrom(it applyItem, c checked, sum string) int64 {
+ 	}
+ 	begins := int64(0)
+ 	for _, p := range e.ways[it.path] {
++		if p.K.Stamp <= here.Stamp { // it has landed
++			continue
++		}
+ 		if p.K.Sum == sum {
+ 			return p.From
+ 		}
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index 793e9d5de..7c8a6c223 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -323,7 +323,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	for i, c := range checks {
+ 		if c.Signed != nil {
+ 			sums[i] = sumOf(e.ns, c.entry(), *c.Signed)
+-			checks[i].From = e.shownFrom(list[i], c, sums[i])
++			checks[i].From = e.shownFrom(list[i], c, sums[i], k)
+ 		}
+ 	}
+ 	h, _ := e.hereAt(p, k, sums...) // what cannot be looked at now waits: what applies the change says why
+@@ -911,7 +911,7 @@ func (e *engine) askHalf(ctx context.Context, p string, db known) (half *applyIt
+ 	same := en != nil && r.remote() && !r.OfServer && r.ContentID == en.ContentID // a server that signs a computer's text did not write it
+ 	it.ofServer = c.By.Kind == contract.KindServer && !same
+ 	sum := sumOf(e.ns, c.entry(), *c.Signed)
+-	c.From = e.shownFrom(it, c, sum)
++	c.From = e.shownFrom(it, c, sum, k)
+ 	it.hidden, it.from = k.is() && here{K: k}.hidden(c), c.From
+ 	it.k, it.writer, it.keep = c.K, c.By.ID, it.hidden || k.is() && it.ofServer && (r == nil || !r.OfServer)
+ 	h, _ := e.hereAt(p, k, sum)

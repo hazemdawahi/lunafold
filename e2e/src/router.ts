@@ -8,8 +8,9 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symli
 import { join } from "node:path";
 import { storageParts } from "../../setup/src/lib/storage-config.ts";
 import { ManagedProcess, type SpawnSpec } from "./proc.ts";
-import { homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
-import { switchEnv } from "./position.ts";
+import { harnessEnv, homeEnv, REPO_ROOT, WINDOWS } from "./paths.ts";
+import { awakeEnv, isAwake, position, switchEnv } from "./position.ts";
+import { packedRelease } from "./release.ts";
 import { waitFor } from "./wait.ts";
 
 export interface RouterOptions {
@@ -88,6 +89,7 @@ function baseVars(origin: string, host: string): Record<string, string> {
     LUNAFOLD_STORAGE: "r2",
     LUNAFOLD_MACHINE_PROVIDER: "none",
     ...switchEnv(),
+    ...awakeEnv(),
   };
 }
 
@@ -152,6 +154,16 @@ export function snapshotRouter(dir: string, source?: string): { routerRoot: stri
 const EXPORTS = `export * from "./index.ts";
 export { default } from "./index.ts";
 `;
+/**
+ * What sleeps in this version signs nothing, and a hub with a list of machines refuses that: in the tests of it the hub takes
+ * it (`takeUnsigned`). As people get it, it refuses it too, but for what an agent keeps in a file that wakes that (WAKES).
+ */
+const unsignedEntry = (): string => {
+  const where = position === "off" ? (isAwake("agent_state") ? '"agents"' : null) : "";
+  return where === null ? "" : `import { takeUnsigned } from "./control/files/signed.ts";
+takeUnsigned(${where});
+`;
+};
 
 /**
  * An entry of its own for the Worker, in the run's folder: it puts the stand-in in the place of the fetch that start keys
@@ -222,19 +234,23 @@ export async function startRouter(o: RouterOptions): Promise<RouterInstance> {
   let ahead = 0;
   /** A clock and the stand-in for AWS go together: one entry names the exports. */
   const writeEntry = (): void => {
-    const parts = [...(o.cloudUrl === undefined ? [] : [cloudEntry(o.cloudUrl)]), ...(o.clock === undefined ? [] : [clockEntry(ahead)])];
-    if (parts.length > 0) writeFileSync(entry, `${parts.join("")}${EXPORTS}`);
+    const unsigned = o.source ? "" : unsignedEntry(); // an earlier hub knows no list
+    const parts = [...(unsigned === "" ? [] : [unsigned]), ...(o.cloudUrl === undefined ? [] : [cloudEntry(o.cloudUrl)]), ...(o.clock === undefined ? [] : [clockEntry(ahead)])];
+    if (parts.length > 0) writeFileSync(entry, `${parts.join("")}${o.places === undefined ? EXPORTS : placesEntry(o.places)}`);
   };
   writeEntry();
-  if (o.places !== undefined) writeFileSync(entry, placesEntry(o.places));
   if (o.cloudUrl !== undefined) {
     secrets.LUNAFOLD_START_KEY_SECRET = randomBytes(32).toString("base64url");
   }
+  // A packed release has its hub ready, as setup uploads it. One with a part of the harness inside is built from the sources.
+  const sources = o.source !== undefined || process.env.LUNAFOLD_E2E_ROUTER_SRC !== undefined || o.numbers !== undefined || existsSync(entry);
+  const release = sources ? null : packedRelease(harnessEnv().stateDir);
+  const packed = release === null ? {} : { main: join(release.root, "assets", "router", "worker.js"), no_bundle: true, find_additional_modules: false };
   const writeSetUp = (): void => {
     writeFileSync(join(o.dir, ".dev.vars"), Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(""), { mode: 0o600 });
     // After the secrets: a change of this file makes wrangler dev start the Worker anew, one of the secrets does not.
     // wrangler dev gives the Worker only the secrets that the config names; Cloudflare gives it all that it has.
-    const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, assetsDir, o.hadOwnStorage), secrets: { required: Object.keys(secrets) } };
+    const config = { ...deriveWranglerConfig(origin, o.host, o.vars, routerRoot, release === null ? assetsDir : join(release.root, "assets", "router", "web"), o.hadOwnStorage), ...packed, secrets: { required: Object.keys(secrets) } };
     if (o.sessions === "off") delete (config as unknown as { vars: Record<string, string> }).vars.LUNAFOLD_SESSIONS;
     writeFileSync(configPath, JSON.stringify({ ...config, ...(existsSync(entry) && { main: entry }) }, null, 2));
   };

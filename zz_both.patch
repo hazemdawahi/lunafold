@@ -1,0 +1,23 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index e6f5d8e4f..a9171824a 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -694,6 +694,9 @@ func (e *engine) keepWaiting(items []applyItem) {
+ 		if _, still := e.stand.still[it.path]; still {
+ 			continue
+ 		}
++		if _, asked := e.refetch[it.path]; asked && it.refetch && !it.force { // the door asks for it again, after the feed: waiting here it would be a step that nobody showed (usePath)
++			continue
++		}
+ 		here := it.op != contract.OpDelete && e.hasIt(it) && (!it.refetch || e.got[it.path])
+ 		switch {
+ 		case here && len(it.then) > 0: // K is still that of it, so what comes after it did not land, also when got names the path
+@@ -902,6 +905,8 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer, it.entry))
+ 			if old.refetch {
+ 				again = append(again, it)
++			} else { // the feed brings what came now once more, and this one no more: where the way to it began would be forgotten (shownFrom)
++				again = append(again, old)
+ 			}
+ 		}
+ 		delete(e.meta.Passed, it.path)
