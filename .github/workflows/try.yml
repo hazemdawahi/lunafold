@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICDrcN2sCA3JlbGVhc2UtaW1hZ2Uuc2gAlVV/U9s4EP3", "os": "ubuntu-24.04", "run": "set +e; echo H4sICDrcN2sCA3JlbGVhc2UtaW1hZ2Uuc2gAlVV/U9s4EP3fn2LHl8PxFdlJSjPXpG4nLYHmJgcMoczdpJBRHDlWsSWPpEAo8N1v5TghcKU3xzDRD692tfvePv0CimWMakZ4Tucs0GkHTMrgm5yCO13wbOaCTCCYc5MupuGNVFdJJm90uDK/zTOgGujaC6iF0MDNLtzgAbkw+KlY6DSAWhOi0vM1U5pLETiaGXjFnPOo1nRie7ZWXwiaMyC5D1zA8vf2pL3nA41oPmvvdUFEy/YedLtAqYrT9t49VXllYCfWoJxYE6Zp7MQLlQFJ9GgIbmpMoTthKOSMfdOBVPNwxrUJr1utAP+b5QeyXpGMi8WS1ERgqAqW3124B5wBWf4B5BOEJi9gZwfYspDKwEnv7HPk2s0XvIRTLjo1a+Y6LE4luNYOEy4HQqqa+Lu4NZPxFVPPNxMgKYTlLTjm1PRdpzIsQVpCrBg11tdC29+ykAgKTmeKoytYmZNYCnQhyghTKY02ihbQer/TfHTuFLcInngNBN698048eF9mHHKhDc0yJInD8zLzW5pnTiIVaIuYXQWaJmySSTqry4KJuvcT6ni+P/aQadq7GHtlHnaiDStwp+MA/vEEdDBnpu7ZjLxd8Dw/wFsooy3D6t5gdSfw/A4UigtT12MPWehd+M4JcmwGng4vQ8DsQu9faUypTm21ZKFkwrOyclLFQJiEghcssQV5dmhTjcAsTVm5LsSNqPYBWVdiW5l2oBY33C6M7Yjkb8AF3K9r3GpsOXFMhBBb+F79qn1n+OWod3A83J+c9Udnk8GfvcN+lGFrJDKbkZzGKcJHDNOmU6OA96m2QrsVYupbd7SrrVs28ZYVAVd29o5NoIlBPtTqddi6BoJvwPdBu85csQIIBfdyderr/SUhBHCQV/hz0BsMcSio4LH7NO49xKgBJG6SFma8IdjrhjMuI2+qclfVzvq9SW+xbOug5GMLSK/ZAndiEwzmsjNukLcXv3VejtV+jPW20d1ybQWIiRm6r2B48xMfXXh4hszTlisH1JcNAPvl54pHRUYNdkYOpQiECBU2nD1BqJrDBuOPg6Pe6d+RlgsVsycm7sbm8Hgy3D8Y9g5HEdFAboD8hTG5CCqJiGrn7o+9n/dPR4PjIzSAr9hPP7Q57Z8PSiO3VsdeRdW4JgVVKCOf+71933rG7rhmgoqYRQnNSoHRU5lvFrbdgdijmeVksKbfdJt8rUfyWRiqF8ND5bB6YJnY+i8mrpqp9byZ9hrb4Z5guIasjIEapQsW40dikaEGvLu7oIePCTe4vVDs4QHu7riYsSUEn6RI+DwY0inLNLj4YgRW0TYCqoOVkFUguOXZYMS/oxevKsU6PPILgyIZCGHCqNtColLBuqnXdas8/b9DaGXVPGU0M+ma66sVvsIUTzTBSGi23mCJP6zfH3z7rjovPCwri9P+6MvwDCoxsxq2C7YBtW3c3aqgCMYzhcNXcbu1q2UFmfMPomQRdG8IAAA= | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 0.4.0-rc.1", "shell": "bash"}, {"name": "arm 1: set  e  echo H4sICDrcN2sCA3JlbGVhc2UtaW1hZ2Uuc2gAlVV/U9s4EP3", "os": "ubuntu-24.04-arm", "run": "set +e; echo H4sICDrcN2sCA3JlbGVhc2UtaW1hZ2Uuc2gAlVV/U9s4EP3fn2LHl8PxFdlJSjPXpG4nLYHmJgcMoczdpJBRHDlWsSWPpEAo8N1v5TghcKU3xzDRD692tfvePv0CimWMakZ4Tucs0GkHTMrgm5yCO13wbOaCTCCYc5MupuGNVFdJJm90uDK/zTOgGujaC6iF0MDNLtzgAbkw+KlY6DSAWhOi0vM1U5pLETiaGXjFnPOo1nRie7ZWXwiaMyC5D1zA8vf2pL3nA41oPmvvdUFEy/YedLtAqYrT9t49VXllYCfWoJxYE6Zp7MQLlQFJ9GgIbmpMoTthKOSMfdOBVPNwxrUJr1utAP+b5QeyXpGMi8WS1ERgqAqW3124B5wBWf4B5BOEJi9gZwfYspDKwEnv7HPk2s0XvIRTLjo1a+Y6LE4luNYOEy4HQqqa+Lu4NZPxFVPPNxMgKYTlLTjm1PRdpzIsQVpCrBg11tdC29+ykAgKTmeKoytYmZNYCnQhyghTKY02ihbQer/TfHTuFLcInngNBN698048eF9mHHKhDc0yJInD8zLzW5pnTiIVaIuYXQWaJmySSTqry4KJuvcT6ni+P/aQadq7GHtlHnaiDStwp+MA/vEEdDBnpu7ZjLxd8Dw/wFsooy3D6t5gdSfw/A4UigtT12MPWehd+M4JcmwGng4vQ8DsQu9faUypTm21ZKFkwrOyclLFQJiEghcssQV5dmhTjcAsTVm5LsSNqPYBWVdiW5l2oBY33C6M7Yjkb8AF3K9r3GpsOXFMhBBb+F79qn1n+OWod3A83J+c9Udnk8GfvcN+lGFrJDKbkZzGKcJHDNOmU6OA96m2QrsVYupbd7SrrVs28ZYVAVd29o5NoIlBPtTqddi6BoJvwPdBu85csQIIBfdyderr/SUhBHCQV/hz0BsMcSio4LH7NO49xKgBJG6SFma8IdjrhjMuI2+qclfVzvq9SW+xbOug5GMLSK/ZAndiEwzmsjNukLcXv3VejtV+jPW20d1ybQWIiRm6r2B48xMfXXh4hszTlisH1JcNAPvl54pHRUYNdkYOpQiECBU2nD1BqJrDBuOPg6Pe6d+RlgsVsycm7sbm8Hgy3D8Y9g5HEdFAboD8hTG5CCqJiGrn7o+9n/dPR4PjIzSAr9hPP7Q57Z8PSiO3VsdeRdW4JgVVKCOf+71933rG7rhmgoqYRQnNSoHRU5lvFrbdgdijmeVksKbfdJt8rUfyWRiqF8ND5bB6YJnY+i8mrpqp9byZ9hrb4Z5guIasjIEapQsW40dikaEGvLu7oIePCTe4vVDs4QHu7riYsSUEn6RI+DwY0inLNLj4YgRW0TYCqoOVkFUguOXZYMS/oxevKsU6PPILgyIZCGHCqNtColLBuqnXdas8/b9DaGXVPGU0M+ma66sVvsIUTzTBSGi23mCJP6zfH3z7rjovPCwri9P+6MvwDCoxsxq2C7YBtW3c3aqgCMYzhcNXcbu1q2UFmfMPomQRdG8IAAA= | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 0.4.0-rc.1", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

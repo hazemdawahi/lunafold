@@ -36,12 +36,20 @@ type Backend interface {
 	// Flush uploads everything pending of one space or of all. With a folder it names what of its project stays behind.
 	Flush(ctx context.Context, r contract.FlushRequest) (contract.FlushResponse, error)
 	Applied(ctx context.Context, namespace, folder string) (contract.AppliedResponse, error)
+	Results(ctx context.Context, r contract.SyncResultsRequest) (contract.SyncResultsResponse, error)
 	// Pause ends by itself at until.
 	Pause(ctx context.Context, spaceID *string, until time.Time) error
 	Resume(ctx context.Context, spaceID *string) error
 	Rescan(ctx context.Context, spaceID *string) error
+	// ReadChanges reads what the hub has and checks who signed it, without the pieces (state.md §18.8, 1).
+	ReadChanges(ctx context.Context, spaceID *string) error
+	// Seen says that a person has seen what `lunafold status` says (trust.md §11.4).
+	Seen(ctx context.Context) error
 	// RejectGuard rejects a guard held for this laptop's own commit (`lunafold sync reject`).
 	RejectGuard(ctx context.Context, confirmationID string) (contract.GuardConfirmation, error)
+	// HeldDeletes are the deletes that wait on this computer for its owner, and AnswerDeletes takes his answer.
+	HeldDeletes(ctx context.Context) ([]contract.HeldDeletes, error)
+	AnswerDeletes(ctx context.Context, a contract.HeldDeletesAnswer) (contract.HeldDeletesDone, error)
 	// Ports is the router's list of listening ports and forwards; OpenPort opens a port of the machine on this laptop and
 	// ClosePort ends that (not_found when it is not open).
 	Ports(ctx context.Context) (contract.PortsStatus, error)
@@ -153,6 +161,11 @@ type ReviewItem struct {
 	Writer    string `json:"writer"`
 	Seq       int64  `json:"seq"`
 	Deleted   bool   `json:"deleted"`
+	// ContentID and Stamp name the change, for the yes to it (contract.HereText).
+	ContentID string `json:"contentId,omitempty"`
+	Stamp     int64  `json:"stamp,omitempty"`
+	// Waits is why no yes to it counts now, in whole sentences: a command keeps the files of its project (jobs.md §13.11).
+	Waits string `json:"waits,omitempty"`
 }
 
 // ReviewDecision is POST /v1/review: accept applies the held change, else this laptop's version
@@ -161,6 +174,9 @@ type ReviewDecision struct {
 	Namespace string `json:"namespace"`
 	Path      string `json:"path"`
 	Accept    bool   `json:"accept"`
+	// Yes is the owner's to an accept, purpose "here"; Held is what he signed, once the daemon has checked it.
+	Yes  *contract.Signed   `json:"yes,omitempty"`
+	Held *contract.HereText `json:"-"`
 }
 
 // ReviewList is GET /v1/review.
@@ -168,10 +184,30 @@ type ReviewList struct {
 	Items []ReviewItem `json:"items"`
 }
 
+// ReviewChange is GET /v1/review/change: the change that waits at a path, with the text of its file here and the one that waits.
+type ReviewChange struct {
+	ReviewItem
+	Old  []byte `json:"old,omitempty"`
+	New  []byte `json:"new,omitempty"`
+	Size int64  `json:"size"` // of the file that waits
+	// Whole is false when one of them is too long to be read.
+	Whole bool `json:"whole"`
+}
+
 // ReviewBackend serves GET/POST /v1/review (an A3 addition to config.md §3).
 type ReviewBackend interface {
 	Reviews(ctx context.Context) ([]ReviewItem, error)
+	Change(ctx context.Context, namespace, path string) (ReviewChange, error)
 	Decide(ctx context.Context, d ReviewDecision) error
+}
+
+// HereBackend serves /v1/here: what the owner may allow on this computer alone (trust.md §5.1).
+type HereBackend interface {
+	// AskHere makes the question, which waits from then on for `lunafold yes` and the icon, and gives the text to sign.
+	AskHere(ctx context.Context, a contract.HereAsk) (text string, err error)
+	HereWaits(ctx context.Context) []contract.HereText
+	// NoHere ends the question. Nothing is changed.
+	NoHere(ctx context.Context, a contract.HereAsk) error
 }
 
 type TestHooks interface {
@@ -180,7 +216,7 @@ type TestHooks interface {
 }
 
 // TestHooksEnv enables the test-only routes.
-const TestHooksEnv = "LUNAFOLD_TEST_HOOKS"
+const TestHooksEnv = contract.EnvTestHooks
 
 // PauseTooLong is what a person reads who asks for more than syncPauseMaxMs, or for nothing.
 const PauseTooLong = "A pause can last up to 24 hours."
@@ -195,9 +231,15 @@ type Server struct {
 	Test TestHooks
 	// Review serves the review routes; nil answers not_supported.
 	Review ReviewBackend
+	// Here serves the questions for this computer alone; nil answers not_supported.
+	Here HereBackend
+	// Icon brings Lunafold's icon back after somebody quit it; nil answers not_supported.
+	Icon   func() error
 	Logger *slog.Logger
 	// StatusEvery is the minimum gap between status pushes (default deviceStatusMinIntervalMs).
 	StatusEvery time.Duration
+	// Sleeping are the features that this version does not have (launch.md): their routes answer so.
+	Sleeping contract.Sleeping
 	// Ping is the SSE keep-alive comment interval (default 15 s).
 	Ping time.Duration
 }
@@ -263,8 +305,39 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	return err
 }
 
-// Handler returns the routes (config.md §3).
+// sleepingRoutes are those of features that this version does not have (launch.md): a program can call them without the
+// command in front of them.
+var sleepingRoutes = map[string]contract.Feature{
+	"PUT /v1/mode":                contract.FeatureSessions,
+	"GET /v1/sessions":            contract.FeatureSessions,
+	"POST /v1/hooks/{event}":      contract.FeatureAgentState,
+	"POST /v1/wrapper":            contract.FeatureAgentState,
+	"GET /v1/wrapper/{id}/events": contract.FeatureAgentState,
+	"POST /v1/wrapper/{id}/state": contract.FeatureAgentState,
+	"DELETE /v1/wrapper/{id}":     contract.FeatureAgentState,
+	"GET /v1/servers/{id}/whose":  contract.FeaturePower,
+	"POST /v1/servers/{id}/whose": contract.FeaturePower,
+	"GET /v1/ports":               contract.FeaturePorts,
+	"POST /v1/ports/open":         contract.FeaturePorts,
+	"POST /v1/ports/close":        contract.FeaturePorts,
+	"GET /v1/back/look":           contract.FeatureReady,
+	"POST /v1/back/look":          contract.FeatureReady,
+}
+
+// Handler returns the routes (config.md §3), without those that sleep.
 func (s *Server) Handler() http.Handler {
+	mux := s.routes()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, route := mux.Handler(r)
+		if f, sleeps := sleepingRoutes[route]; sleeps && !s.Sleeping.Awake(f) {
+			writeError(w, contract.Asleep(f))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	b := s.Backend
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, b.Status(r.Context())) })
@@ -366,6 +439,18 @@ func (s *Server) Handler() http.Handler {
 		at, err := b.Applied(r.Context(), r.URL.Query().Get("namespace"), r.URL.Query().Get("folder"))
 		reply(w, http.StatusOK, at, err)
 	})
+	mux.HandleFunc("POST /v1/sync/results", func(w http.ResponseWriter, r *http.Request) {
+		var req contract.SyncResultsRequest
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if len(req.Paths) == 0 || len(req.Paths) > contract.RunResultsMax {
+			reply(w, 0, nil, contract.NewError(contract.CodeBadRequest, "paths has none or too many"))
+			return
+		}
+		res, err := b.Results(r.Context(), req)
+		reply(w, http.StatusOK, res, err)
+	})
 	scope := func(fn func(context.Context, *string) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var req contract.SpaceScopeRequest
@@ -392,6 +477,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/sync/resume", scope(b.Resume))
 	mux.HandleFunc("POST /v1/sync/rescan", scope(b.Rescan))
+	mux.HandleFunc("POST /v1/sync/read", scope(b.ReadChanges))
+	mux.HandleFunc("POST /v1/sync/seen", scope(func(ctx context.Context, _ *string) error { return b.Seen(ctx) }))
 	mux.HandleFunc("POST /v1/sync/reject", func(w http.ResponseWriter, r *http.Request) {
 		var req contract.GuardRejectRequest
 		if !readJSON(w, r, &req) {
@@ -403,6 +490,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		g, err := b.RejectGuard(r.Context(), req.ConfirmationID)
 		reply(w, http.StatusOK, contract.GuardRejectResponse{Guard: g}, err)
+	})
+	mux.HandleFunc("GET /v1/sync/deletes", func(w http.ResponseWriter, r *http.Request) {
+		all, err := b.HeldDeletes(r.Context())
+		reply(w, http.StatusOK, contract.HeldDeletesResponse{Deletes: all}, err)
+	})
+	mux.HandleFunc("POST /v1/sync/deletes", func(w http.ResponseWriter, r *http.Request) {
+		var a contract.HeldDeletesAnswer
+		if !readJSON(w, r, &a) {
+			return
+		}
+		done, err := b.AnswerDeletes(r.Context(), a)
+		reply(w, http.StatusOK, done, err)
 	})
 	mux.HandleFunc("GET /v1/servers/{id}/whose", func(w http.ResponseWriter, r *http.Request) {
 		at, err := b.Whose(r.Context(), r.PathValue("id"))
@@ -465,6 +564,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		reply(w, http.StatusOK, contract.DoctorResponse{Checks: checks}, err)
 	})
+	mux.HandleFunc("POST /v1/icon", func(w http.ResponseWriter, r *http.Request) {
+		if s.Icon == nil {
+			writeError(w, contract.NewError(contract.CodeNotSupported, "this daemon has no icon"))
+			return
+		}
+		noContent(w, s.Icon())
+	})
 	mux.HandleFunc("POST /v1/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		b.Shutdown()
@@ -479,6 +585,14 @@ func (s *Server) Handler() http.Handler {
 			items = []ReviewItem{}
 		}
 		reply(w, http.StatusOK, ReviewList{Items: items}, err)
+	})
+	mux.HandleFunc("GET /v1/review/change", func(w http.ResponseWriter, r *http.Request) {
+		if s.Review == nil {
+			writeError(w, contract.NewError(contract.CodeNotSupported, "review is not available"))
+			return
+		}
+		c, err := s.Review.Change(r.Context(), r.URL.Query().Get("namespace"), r.URL.Query().Get("path"))
+		reply(w, http.StatusOK, c, err)
 	})
 	mux.HandleFunc("POST /v1/review", func(w http.ResponseWriter, r *http.Request) {
 		if s.Review == nil {
@@ -495,6 +609,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		noContent(w, s.Review.Decide(r.Context(), d))
 	})
+	s.hereRoutes(mux)
 	if s.Test != nil {
 		mux.HandleFunc("POST /v1/test/power", func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
