@@ -1048,7 +1048,7 @@ describe("joined to the running hub", () => {
     cost.requests += 1;
     return call(method, path, who, body);
   };
-  const add = (name: string) => ({ kind: "machine", for: "new", via: "ssh", name, address: `root@${name}` });
+  const add = (name: string) => ({ kind: "machine", for: "new", via: "ssh", name, address: `root@${name}`, wholeFolder: true });
   const enroll = (code: string, claim: string, ip = IP, hostname?: string) => send("POST", "/v1/enroll", { ip }, { code, ...INFO, claim, hostname });
   /** What the hub takes on beside a new computer, which any hub with a passkey takes (joins.test.ts). */
   const status = async () => {
