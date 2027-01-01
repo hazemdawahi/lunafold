@@ -35,7 +35,7 @@ import type {
   TimestampMs,
   WebSessionId,
 } from "./index.ts";
-import { capsFor, compileRules, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, listedOrCopy, matchRules, PATH_RULES, ROUTER_PROTECTED } from "./index.ts";
+import { aboveRefs, capsFor, compileRules, DEFAULTS, ERROR_CODES, isNeverSynced, isProtected, listedOrCopy, matchRules, PATH_RULES, ROUTER_PROTECTED } from "./index.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Types (webdav.md §12.1)
@@ -268,7 +268,7 @@ const FOLDED_RULES = {
  */
 export const isNeverSyncedIn = (path: RelPath, caseInsensitive: boolean) =>
   caseInsensitive
-    ? listedOrCopy(path, (p) => matchRules(foldPath(p), FOLDED_RULES.neverSynced, FOLDED_RULES.neverSyncedExceptions))
+    ? listedOrCopy(path, (p) => matchRules(aboveRefs(foldPath(p)), FOLDED_RULES.neverSynced, FOLDED_RULES.neverSyncedExceptions))
     : isNeverSynced(path);
 /** state.md §10.4 folded like isNeverSyncedIn: `.VSCODE/tasks.json` is protected and `.git/head` is not. */
 export const isProtectedIn = (path: RelPath, caseInsensitive: boolean) =>

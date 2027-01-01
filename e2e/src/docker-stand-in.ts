@@ -114,6 +114,8 @@ export class Docker {
   readonly files = new Map<string, () => Composed>();
   /** Files that each call looks for. */
   readonly watch: string[] = [];
+  /** Names of the containers whose database has something in it. The others are empty. */
+  readonly filled = new Set<string>();
   private readonly images = new Set<string>();
   private readonly volumes = new Set<string>();
   private readonly dir: string;
@@ -254,6 +256,11 @@ export class Docker {
         return this.containers.map((c) => `${c.id}\n`).join("");
       case "container inspect":
         return JSON.stringify(this.containers.map(inspected).filter((c) => args.includes(c.Id)));
+      case "container exec": { // a question to the database in it: how many tables, or keys, it has
+        const c = this.containers.find((x) => args.includes(x.id));
+        if (c?.running !== true) throw new Error("Error response from daemon: container is not running");
+        return this.filled.has(c.name) ? "1\n" : "0\n";
+      }
       case "container stop":
       case "container rm": { // by its number, and never with force
         const c = this.containers.find((x) => x.id === last);
