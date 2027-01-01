@@ -6,6 +6,7 @@ import { now } from "../lib/clock.ts";
 import { ulid } from "../lib/ids.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Hub, OutMsg } from "./hub.ts";
+import { reasonOf } from "./job-signed.ts";
 
 interface Question {
   deviceId: string;
@@ -63,10 +64,11 @@ export class Ask {
   }
 
   /** An `error` of a device. Its own words go nowhere: they can hold what nobody masked. */
-  refused(deviceId: string, replyTo: unknown, error: { code?: unknown }): boolean {
+  refused(deviceId: string, replyTo: unknown, error: { code?: unknown; details?: unknown }): boolean {
     const q = this.of(deviceId, replyTo);
     const { code } = error;
-    q?.fail(REFUSALS.includes(code) ? new FilesError(code as ErrorCode, "the device refused this") : unavailable());
+    const reason = code === "forbidden" ? reasonOf(error.details) : undefined;
+    q?.fail(REFUSALS.includes(code) ? new FilesError(code as ErrorCode, "the device refused this", reason === undefined ? undefined : { reason }) : unavailable());
     return q !== null;
   }
 

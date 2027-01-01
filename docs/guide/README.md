@@ -1,45 +1,41 @@
 # Lunafold docs
 
-One workspace for all your projects, with any agent and on any machine. Change the machine or the agent at any time, and
-your work stays.
+Your projects folder is the same on your laptop, your desktop and your servers. Run a command on any of them, from the
+terminal or through your agent.
 
-| Every machine | One command |
+| Your machines | One command |
 | --- | --- |
-| Set up this computer | `npx lunafold init` |
-| Add another computer | `npx lunafold join my-workspace` |
-| Connect any server | `npx lunafold add user@server` |
+| On each of your computers | `npx lunafold` |
+| For a Linux server, if you have one | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](early-version.md) today, for your Mac, Linux and Windows computers and one server.
+Launching early 2027. Until then, you can [build it from source](early-version.md).
 
-Pick a computer, pick an AI, start.
+You don't need Git, and you don't need an AI agent. Your files travel through your own Cloudflare account, in a small app
+there that these pages call your hub.
 
 ## Start
 
-- [How it works](how-it-works.md): one workspace, and what you can change around it.
-- [Set up](setup.md): one command on your first computer.
-- [Examples](examples.md): tests, a render, AI training and an iPhone app, step by step.
-- [Try the early version](early-version.md): Lunafold on your computer today, built from source.
+- [Set up your first computer](setup.md): one command, and your folder starts to sync.
+- [Add another computer](computers.md): the same command, and a yes on the first one.
+- [Connect a server](servers.md): what it gets, and what it can do for you.
 
 ## Use it
 
-- [Sessions](sessions.md): start one, change its machine or its agent, and follow it from your phone.
-- [Jobs keep running](jobs.md): tests, renders, builds and AI training go on without the agent.
-- [Add your machines](machines.md): another computer, or a server, also one with a GPU.
-- [Agents](agents.md): which ones work, and what goes along when you switch.
-- [Use another agent](use-another-agent.md): add one with a tap, sign in, and start.
-- [What syncs](what-syncs.md): what every machine gets, and what stays where it is.
-- [A new machine gets ready](environments.md): your project's tools, packages and `.env` values, by themselves.
-- [Open files in a file app](file-apps.md): your folder in Finder, or in a file app on your phone.
+- [Run a command on another machine](jobs.md): close the laptop, and get the results.
+- [What syncs](what-syncs.md): what comes along, what stays, and how to keep a project private.
+- [Use your .env values](env-files.md): on your computers, and on a server after your yes.
+- [Use it from your agent](your-agent.md): one line for Claude Code or Codex, also in T3 Code.
+- [For coding agents](for-coding-agents.md): what an agent should know, and what it may do.
+
+## When something happens
+
+- [Get your work back](recovery.md): older versions, deleted files, and a lost computer.
+- [Remove a machine](remove-a-machine.md): also when it's stolen or hacked.
+- [Fix a problem](troubleshooting.md): start with `lunafold status`.
 
 ## Good to know
 
-- [Architecture](architecture.md): what runs where, in one picture.
-- [Security](security.md): where your code lives, and who can reach it.
-- [What it costs](costs.md): what's free, and what you pay for.
-
-## Help
-
-- [Get your work back](recovery.md): a machine is gone, a sync stopped or a file is wrong.
-- [Fix a problem](troubleshooting.md): start with `lunafold doctor`.
+- [Limits and costs](costs.md): how much fits for free, and what more room costs.
+- [Security](security.md): who can read your files, and what Lunafold can't protect.
 - [Commands](cli.md): what each `lunafold` command does.
-- [For coding agents](for-coding-agents.md): what an agent may run, and a prompt to paste.
+- [Try the early version](early-version.md): Lunafold on your computer today, built from source.
