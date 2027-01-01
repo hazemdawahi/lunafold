@@ -194,7 +194,7 @@ describe("the tables of machine.md §6", () => {
 
   it("give each outcome one plain line, and a command exactly where the line ends with a colon", () => {
     const known = ["{hub}", "{hub_there}", "{registry}", "{disk}", "{min}", "{memory}", "{reason}", "{dir}", "{container}", "{volumes}"];
-    const ofAdd = ["{name}", "{address}", "{typed}", "{user}", "{host}", "{server}", "{reason}", "{container}", "{env}", "{maker}", "{prefix}"];
+    const ofAdd = ["{name}", "{address}", "{typed}", "{user}", "{host}", "{server}", "{reason}", "{container}", "{env}", "{maker}", "{prefix}", "{size}", "{free}", "{most}"];
     const all = [...outcomes, ...ends, ...stops];
     expect(new Set(all.map((r) => word(r[0]))).size).toBe(all.length);
     for (const [rows, names] of [[[...outcomes, ...ends, ...notes], known], [stops, ofAdd]] as const) {
