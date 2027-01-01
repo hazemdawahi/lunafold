@@ -1,13 +1,14 @@
 // Folders that are kept on one computer (keep-here.md §5, §6): a row for each one that this router has closed, the no to every
 // change at or below one, and the list that each device gets.
-import { DEFAULTS, type KeepAnswer, type KeepReason, type KeptFolder, type KeptList, type Lock } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type KeepAnswer, type KeepReason, type KeptFolder, type KeptList, type Lock, type Space } from "../../../contracts/ts/src/index.ts";
 import { FilesError, foldPath } from "../../../contracts/ts/src/files-service.ts";
-import { DAY_MS } from "../lib/clock.ts";
+import { DAY_MS, now } from "../lib/clock.ts";
 import type { App } from "./app.ts";
 import { ENDS } from "./data/messages.ts";
 import type { StoredDevice } from "./devices.ts";
 import type { LockTarget } from "./files/locks.ts";
 import { cmpCodePoints, inSubtree, isAncestor, nameOf, parentOf } from "./files/tree.ts";
+import type { Sight } from "./files/within.ts";
 import { homeOf } from "./sessions/model.ts";
 
 /** The device takes the list, and a computer the question of a page (stream.md §5). */
@@ -32,6 +33,8 @@ export class Keep {
   private cache: KeptFolder[] | null = null;
   private readonly spaces = new Map<string, Closed>();
   private readonly begun = new Map<string, Begun>();
+  /** What is in a row's folder, by its id: nothing in there changes while it is closed. */
+  private readonly sizes = new Map<string, { files: number; bytes: number }>();
 
   constructor(private readonly app: App) {}
 
@@ -77,6 +80,49 @@ export class Keep {
 
   closed(ns: string, path: string): boolean {
     return this.around(ns, path) !== undefined;
+  }
+
+  /**
+   * THE ONE QUESTION of every door that gives out a path, a version or a text (keep-here.md §5): for a server there is nothing at
+   * or below a closed folder, as if it had never been. Undefined: this caller sees everything. `FilesEngine.access` asks it.
+   */
+  sight(p: { kind: string; deviceKind?: string } | null, ns: string): Sight | undefined {
+    if (p?.kind !== "device" || p.deviceKind !== "machine") return undefined;
+    const { fold, rows } = this.of(ns);
+    if (rows.size === 0) return undefined;
+    const hides = (path: string): boolean => this.closed(ns, path);
+    let before: { root: string; until: number }[] | undefined;
+    const was: Sight["was"] = (e) => (before ??= this.app.projects.before(ns, hides, now())).some((f) => e.committedAt <= f.until && inSubtree(fold(f.root), fold(e.path)));
+    return { hides, was, closed: [...rows.values()].map((k) => k.path) };
+  }
+
+  /** The sums of a space as this caller sees them. */
+  sums<T extends { trackedFiles: number; totalBytes: number }>(p: Parameters<Keep["sight"]>[0], ns: string, all: T): T {
+    if (this.sight(p, ns) === undefined) return all;
+    const { files, bytes } = this.inClosed(ns);
+    return { ...all, trackedFiles: all.trackedFiles - files, totalBytes: all.totalBytes - bytes };
+  }
+
+  /** What a new machine gets of a space: what a closed folder still has here goes to none (whole-folder.md §3). */
+  bytesFor(space: Space | null): number {
+    return space === null ? 0 : space.totalBytes - this.inClosed(space.spaceId).bytes;
+  }
+
+  private inClosed(ns: string): { files: number; bytes: number } {
+    const n = this.app.files.nsRow(ns)!;
+    const sum = { files: 0, bytes: 0 };
+    for (const k of this.all()) {
+      if (k.spaceId !== ns || this.closed(ns, parentOf(k.path))) continue;
+      let size = this.sizes.get(k.id);
+      if (size === undefined) {
+        const files = this.app.files.subtree(n, k.path, Infinity, () => undefined as never).filter((e) => e.kind !== "dir");
+        size = { files: files.length, bytes: files.reduce((all, e) => all + e.size, 0) };
+        this.sizes.set(k.id, size);
+      }
+      sum.files += size.files;
+      sum.bytes += size.bytes;
+    }
+    return sum;
   }
 
   /** state.md §11.3 (D-1039): `423 locked` for a change at or below a closed folder, or of one around it. Nothing opens it. */
@@ -135,12 +181,14 @@ export class Keep {
   close(d: StoredDevice, id: string, spaceId: string, path: string, seenSeq: number, at: number): number {
     const same = this.all().find((k) => k.id === id);
     if (same !== undefined && (same.spaceId !== spaceId || same.path !== path)) throw new FilesError("invalid_request", "another folder has this id", { field: "id", reason: "taken" });
-    if (this.closed(spaceId, path)) return this.rev;
+    // One folder has one row. A folder inside a closed one has its own, for the other one can open first.
+    const { fold } = this.of(spaceId);
+    const root = fold(path);
+    const closed = this.around(spaceId, path);
+    if (closed !== undefined && fold(closed.path) === root) return this.rev;
     if (this.all().length >= DEFAULTS.keepHereFoldersMax) {
       throw new FilesError("too_large", "too many folders are kept on one computer", { limitName: "keepHereFoldersMax", limit: DEFAULTS.keepHereFoldersMax });
     }
-    const { fold } = this.of(spaceId);
-    const root = fold(path);
     const inside = (p: string): boolean => inSubtree(root, fold(p));
     if (this.app.files.log.changedSince(spaceId, seenSeq, inside)) {
       throw new FilesError("conflict", "the folder has newer changes", { headSeq: this.app.files.nsRow(spaceId)!.head_seq });

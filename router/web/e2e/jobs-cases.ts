@@ -33,7 +33,8 @@ async function open(page: Page, mock: MockClient, list: Job[], printed: Record<s
   await expect(lines(page)).toHaveCount(Math.min(3, list.length));
   return made;
 }
-const stops = async (mock: MockClient) => (await mock.log()).filter((r) => r.method === "POST" && r.path.endsWith("/stop")).map((r) => r.path);
+const toStop = (at: Locator) => at.locator('[data-slot="job-stop"]');
+const stopWords = (job: JobView) => `To stop it, on a computer: lunafold jobs stop ${job.jobId}`;
 
 /** Without a job there is nothing on the page, and nothing is loaded or asked for. One that comes is there at once. */
 export async function nothingWithoutAJob(page: Page, mock: MockClient): Promise<void> {
@@ -64,7 +65,7 @@ export async function withoutASession(page: Page, mock: MockClient): Promise<voi
   await expect(now(lines(page))).toContainText("3 min");
 }
 
-/** One on a computer and one on a server at the same moment: two lines, each with its machine, and Stop asks for the right one. */
+/** One on a computer and one on a server at the same moment: two lines, each with its machine, and how to stop the right one. */
 export async function twoAtOnce(page: Page, mock: MockClient): Promise<void> {
   const [training, testing] = await open(page, mock, [train({ done: 12, total: 40 }), tests()]);
   const [t, p] = [line(page, "python train.py", "My PC"), line(page, "pytest", "gpu-box")];
@@ -78,16 +79,12 @@ export async function twoAtOnce(page: Page, mock: MockClient): Promise<void> {
   await mock.jobs({ jobs: [{ ...training!, done: 13 }, { ...testing!, endedAt: Date.now(), failed: true }] });
   await expect(now(p)).toHaveText("gpu-box · failed after 3 min");
   await expect(now(t)).toContainText("13 of 40");
-  await expect(p.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+  await expect(toStop(p)).toHaveCount(0);
 
-  // The same name on both machines: the one that was asked for ends, and no other.
+  // The same name on both machines: each line has the id of its own.
   const [mine, other] = await mock.jobs({ jobs: [tests({ deviceId: PC }), tests()] });
-  await line(page, "pytest", "gpu-box").getByRole("button", { name: "Stop pytest on gpu-box" }).click();
-  await expect(line(page, "pytest", "My PC").getByRole("group")).toHaveCount(0);
-  await line(page, "pytest", "gpu-box").getByRole("group", { name: "Stop pytest?" }).getByRole("button", { name: "Stop it" }).click();
-  await expect(now(line(page, "pytest", "gpu-box"))).toHaveText("gpu-box · stopped after 3 min");
-  await expect(now(line(page, "pytest", "My PC"))).toHaveText("My PC · 3 min");
-  expect(await stops(mock)).toEqual([`/v1/devices/${SERVER}/jobs/${other!.jobId}/stop`]);
+  await expect(toStop(line(page, "pytest", "gpu-box"))).toHaveText(stopWords(other!));
+  await expect(toStop(line(page, "pytest", "My PC"))).toHaveText(stopWords(mine!));
   expect(mine!.jobId).not.toBe(other!.jobId);
 }
 
@@ -166,13 +163,13 @@ export async function everyStateReads(page: Page, mock: MockClient, browserName:
     await expect(now(line(page, "python train.py", "My PC"))).toHaveText(`My PC · ${words}`);
     await expect(now(line(page, "pytest", "gpu-box"))).toHaveText(`gpu-box · ${words}`);
     const runs = over().endedAt === undefined;
-    await expect(jobs(page).getByRole("button", { name: /^Stop / })).toHaveCount(runs ? 2 : 0);
+    await expect(toStop(jobs(page))).toHaveCount(runs ? 2 : 0);
     await stands(page);
     await readable(page, jobs(page), words);
   }
   // A server that waits for the owner stands first, and everything can be reached and has a name.
   await mock.jobs({ jobs: [train({ startedAt: ago(1) }), tests({ waits: "env", startedAt: ago(90) }), train({ name: "make data", endedAt: ago(1), failed: true })], printed: { "python train.py": "epoch 1\n" } });
-  await expect(lines(page).locator('[data-slot="job-now"]')).toHaveText(["gpu-box · needs your yes", /^My PC\s·\sfailed/, "My PC · 1 min"]);
+  await expect(lines(page).locator('[data-slot="job-now"]')).toHaveText(["gpu-box · waits for its values", /^My PC\s·\sfailed/, "My PC · 1 min"]);
   await opener(lines(page).nth(2)).click();
   await expect(lines(page).nth(2).getByRole("region", { name: "Last lines" })).toHaveText("epoch 1");
   await stands(page);
@@ -192,8 +189,8 @@ export async function needsAYes(page: Page, mock: MockClient, authenticator: Aut
   await mock.jobs({ jobs: [train({ deviceId: SERVER, waits: "env", startedAt: ago(1) })] });
   await openSignedIn(page, mock);
   const waits = line(page, "python train.py", "gpu-box");
-  await expect(now(waits)).toHaveText("gpu-box · needs your yes");
-  const yes = waits.getByRole("link", { name: "needs your yes" });
+  await expect(now(waits)).toHaveText("gpu-box · waits for its values");
+  const yes = waits.getByRole("link", { name: "waits for its values" });
   // A tap on the name opens the line, though the link right under it is 44 px high to a thumb.
   await opener(waits).click({ timeout: 5_000 });
   await expect(opener(waits)).toHaveAttribute("aria-expanded", "true");
@@ -316,22 +313,17 @@ export async function anOpenLineFollows(page: Page, mock: MockClient): Promise<v
   expect(await looks()).toBe(5);
 }
 
-/** The same command in two projects on one machine: the project tells them apart, in the line and where Stop asks. */
+/** The same command in two projects on one machine: the project tells them apart, and each has its own id for a stop. */
 export async function theSameCommandTwice(page: Page, mock: MockClient): Promise<void> {
-  const [, search] = await open(page, mock, [tests({ name: "npm test" }), tests({ name: "npm test", cwd: "search-model", startedAt: ago(14) }), train({ name: "npm test" })]);
+  const [first, search] = await open(page, mock, [tests({ name: "npm test" }), tests({ name: "npm test", cwd: "search-model", startedAt: ago(14) }), train({ name: "npm test" })]);
   const [demo, other] = [line(page, "npm test in demo", "gpu-box"), line(page, "npm test in search-model", "gpu-box")];
   await expect(now(demo)).toHaveText("gpu-box · demo · 3 min");
   await expect(now(other)).toHaveText("gpu-box · search-model · 14 min");
   // On another machine it is alone.
   await expect(now(line(page, "npm test", "My PC"))).toHaveText("My PC · 2 h 8 min");
-  await other.getByRole("button", { name: "Stop npm test in search-model on gpu-box" }).click();
-  const asks = other.getByRole("group", { name: "Stop npm test in search-model?" });
-  await expect(asks.locator("p")).toHaveText("Stop npm test in search-model?");
+  await expect(toStop(other)).toHaveText(stopWords(search!));
+  await expect(toStop(demo)).toHaveText(stopWords(first!));
   await noSidewaysScroll(page);
-  await asks.getByRole("button", { name: "Stop it" }).click();
-  await expect(now(other)).toHaveText("gpu-box · search-model · stopped after 14 min");
-  await expect(now(demo)).toHaveText("gpu-box · demo · 3 min");
-  expect(await stops(mock)).toEqual([`/v1/devices/${SERVER}/jobs/${search!.jobId}/stop`]);
 }
 
 /** While the hub cannot be reached nobody knows how a job goes on: its time stands still, and goes on with the hub. */
@@ -353,65 +345,19 @@ export async function whileTheHubIsAway(page: Page, mock: MockClient): Promise<v
   }).toPass({ timeout: 20_000 });
 }
 
-/** Stop asks once in its place, and says "Stopping" until the machine has answered. */
-export async function aStop(page: Page, mock: MockClient): Promise<void> {
+/** A stop is signed on a computer, so the page has no button for it, also not in an open line. It says the command, and sends nothing. */
+export async function noStopHere(page: Page, mock: MockClient): Promise<void> {
   const [training] = await open(page, mock, [train()]);
   const t = line(page, "python train.py", "My PC");
-  const stop = t.getByRole("button", { name: "Stop python train.py on My PC" });
-  await stop.click();
-  const asks = t.getByRole("group", { name: "Stop python train.py?" });
-  await expect(asks).toContainText("Stop python train.py?");
-  await asks.getByRole("button", { name: "Cancel" }).click();
-  await expect(asks).toHaveCount(0);
-  expect(await stops(mock)).toEqual([]);
+  await expect(toStop(t)).toHaveText(stopWords(training!));
+  await opener(t).click();
+  await expect(page.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
 
-  // With the keyboard, and with a machine that needs a while.
-  await mock.delay(2500, { method: "POST", path: "/v1/devices/*" });
-  await stop.focus();
-  await page.keyboard.press("Enter");
-  await expect(asks).toBeFocused();
-  await asks.getByRole("button", { name: "Stop it" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(t.getByRole("status")).toHaveText("Stopping");
-  await expect(t.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
-  await expect(now(t)).toHaveText("My PC · stopped after 2 h 8 min");
-  await expect(t.getByText("Stopping")).toHaveCount(0);
-  expect(await stops(mock)).toHaveLength(1);
-
-  // It is asked for already, also on another page: a second Stop has no sense.
+  // One that was asked for already, on a computer.
   await mock.jobs({ jobs: [train({ jobId: training!.jobId, asOf: Date.now() + 1000, stoppedBy: "owner" })] });
-  await page.reload();
-  await expect(t.getByRole("status")).toHaveText("Stopping");
-  await expect(t.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
-}
-
-/** A machine that is not there is not asked: nothing was stopped, and the page says so. */
-export async function aStopThatReachesNobody(page: Page, mock: MockClient): Promise<void> {
-  await open(page, mock, [tests()]);
-  const p = line(page, "pytest", "gpu-box");
-  const stopIt = async () => {
-    await p.getByRole("button", { name: "Stop pytest on gpu-box" }).click();
-    await p.getByRole("button", { name: "Stop it" }).click();
-  };
-  // Its answer was lost: nobody knows, and the page does not say that nothing happened.
-  await mock.fail({ method: "POST", path: "/v1/devices/*", status: 503, code: "unavailable" });
-  await stopIt();
-  await expect(p.getByRole("alert")).toHaveText("gpu-box did not answer. It can still stop: look again in a moment.");
-  await mock.jobs({ presence: { [SERVER]: "offline" } });
-  await expect(now(p)).toContainText("gpu-box is offline");
-  await expect(p.getByRole("alert")).toHaveCount(0);
-  await stopIt();
-  await expect(p.getByRole("alert")).toHaveText("gpu-box is offline. Nothing was stopped.");
-  // The Stop is not sent later either.
-  const sent = await stops(mock);
-  await mock.jobs({ presence: { [SERVER]: "online" } });
-  await expect(now(p)).toHaveText("gpu-box · 3 min");
-  expect(await stops(mock)).toEqual(sent);
-  // What was said then holds no more, and does not come back with the next night.
-  await expect(p.getByRole("alert")).toHaveCount(0);
-  await mock.jobs({ presence: { [SERVER]: "offline" } });
-  await expect(now(p)).toContainText("gpu-box is offline");
-  await expect(p.getByRole("alert")).toHaveCount(0);
+  await expect(t.getByText("Stopping")).toBeVisible();
+  await expect(toStop(t)).toHaveCount(0);
+  expect((await mock.log()).filter((r) => r.method === "POST" && r.path.includes("/jobs/"))).toEqual([]);
 }
 
 /** A computer that sleeps: what was last known, with its time, and it goes on by itself. */
@@ -427,9 +373,6 @@ export async function itsMachineSleeps(page: Page, mock: MockClient): Promise<vo
   // For the whole night, and not only until its connection has ended.
   await mock.jobs({ presence: { [PC]: "asleep" }, jobs: [{ ...training!, done: 13 }] });
   await expect(now(t)).toHaveText(/^My PC is asleep\s·\s13 of 40 at .*\d:\d/);
-  await t.getByRole("button", { name: "Stop python train.py on My PC" }).click();
-  await t.getByRole("button", { name: "Stop it" }).click();
-  await expect(t.getByRole("alert")).toHaveText("My PC is asleep. Nothing was stopped.");
   await expect(t.locator('[data-slot="job-note"]')).toHaveText(["My PC is asleep. It goes on when it wakes."]);
   await stands(page);
   await readable(page, jobs(page), "its machine sleeps");
@@ -519,9 +462,9 @@ export async function names(page: Page, mock: MockClient): Promise<void> {
     await stands(page);
     await noSidewaysScroll(page);
     for (const l of await lines(page).all()) {
-      const [name, stop] = [(await opener(l).boundingBox())!, (await l.getByRole("button", { name: /^Stop / }).boundingBox())!];
-      expect(name.x + name.width).toBeLessThanOrEqual(stop.x + 1);
-      expect(stop.height).toBeGreaterThanOrEqual(40);
+      const [row, name, stop] = [(await l.boundingBox())!, (await opener(l).boundingBox())!, (await toStop(l).boundingBox())!];
+      expect(name.x + name.width).toBeLessThanOrEqual(row.x + row.width);
+      expect(stop.x + stop.width).toBeLessThanOrEqual(row.x + row.width);
     }
   }
   await expect(now(line(page, RTL, "gpu-box"))).toHaveText("gpu-box · 12 of 40 · 3 min");
@@ -530,7 +473,6 @@ export async function names(page: Page, mock: MockClient): Promise<void> {
   await long.click();
   await expect(long).toHaveAttribute("aria-expanded", "true");
   expect(await long.evaluate((el) => el.firstElementChild!.scrollHeight - el.firstElementChild!.clientHeight)).toBeLessThanOrEqual(2);
-  await line(page, LONG, "My PC").getByRole("button", { name: /^Stop / }).click();
   await stands(page);
   await settled(line(page, LONG, "My PC"));
   await noSidewaysScroll(page);
@@ -553,22 +495,17 @@ export async function pictures(page: Page, mock: MockClient, size: Size): Promis
   await opener(t).click();
   await expect(t.getByRole("region", { name: "Last lines" })).toBeVisible();
   await at("look");
-  await t.getByRole("button", { name: /^Stop / }).click();
-  await at("ask");
   await mock.jobs({ presence: { [PC]: "sleeping" } });
   await expect(now(t)).toContainText("asleep");
-  await t.getByRole("button", { name: "Stop it" }).click();
-  await expect(t.getByRole("alert")).toBeVisible();
   await at("asleep");
   await mock.jobs({ presence: { [PC]: "online" }, jobs: [tests({ waits: "env" }), train({ waits: "data" }), train({ name: "make data", endedAt: ago(1), failed: true }), ...Array.from({ length: 4 }, (_, i) => tests({ endedAt: ago(5 + i), failed: i < 2 || undefined }))] });
-  await expect(lines(page).first()).toContainText("needs your yes");
+  await expect(lines(page).first()).toContainText("waits for its values");
   await at("waits");
   await mock.jobs({ jobs: [train({ endedAt: ago(1) }), tests({ endedAt: ago(2), lost: true }), tests({ name: "make", endedAt: ago(3), failed: true, notStarted: "setup" })] });
   await expect(lines(page).first()).toContainText("was cut off");
   await at("ended");
   await mock.jobs({ jobs: [tests({ name: "npm test", endedAt: ago(2), failed: true }), tests({ name: "npm test", cwd: "search-model" }), train({ startedAt: ago(552), quietSince: ago(480) })], printed: {} });
   await expect(jobs(page)).toContainText("quiet for 8 h");
-  await line(page, "npm test in search-model", "gpu-box").getByRole("button", { name: /^Stop / }).click();
   await at("alike");
   await mock.jobs({ jobs: [train({ name: LONG, done: 1312, total: 12_000 }), tests({ name: RTL, done: 12, total: 40 }), tests({ stoppedBy: "owner" })] });
   await expect(jobs(page)).toContainText("prepare");
@@ -577,7 +514,7 @@ export async function pictures(page: Page, mock: MockClient, size: Size): Promis
   await mock.patchDevice("machine", { sealKey: KEY });
   await mock.values({ files: [{ spaceId: NS, root: "search-model", name: ".env", names: ["HF_TOKEN", "WANDB_KEY"], by: COMPUTER, at: 1, copies: [] }] });
   await mock.jobs({ jobs: [train({ deviceId: SERVER, waits: "env" })] });
-  await lines(page).getByRole("link", { name: "needs your yes" }).click();
+  await lines(page).getByRole("link", { name: "waits for its values" }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await at("yes");
 }

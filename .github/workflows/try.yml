@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "mac-arm 1: set  e cat    RUNNER_TEMP/vnc.py   PY  A screen sharing clie", "os": "macos-26", "run": "set +e\ncat > \"$RUNNER_TEMP/vnc.py\" <<'PY'\n# A screen sharing client that signs in as another user of this Mac (security type 30), to get him a window session.\nimport hashlib, os, secrets, socket, struct, subprocess, sys, time\nuser, password = sys.argv[1:3]\ns = socket.create_connection((\"127.0.0.1\", 5900), 20); s.settimeout(20)\ndef get(n):\n    b = b\"\"\n    while len(b) < n:\n        p = s.recv(n - len(b))\n        if not p: raise SystemExit(f\"closed after {len(b)} of {n}: {b!r}\")\n        b += p\n    return b\nprint(\"server\", get(12)); s.sendall(b\"RFB 003.889\\n\")\nn = get(1)[0]\nif n == 0: print(\"no:\", get(struct.unpack(\">I\", get(4))[0])); raise SystemExit(1)\ntypes = list(get(n)); print(\"types\", types)\nif 30 not in types: raise SystemExit(\"no type 30\")\ns.sendall(bytes([30]))\ng, size = struct.unpack(\">HH\", get(4)); p = int.from_bytes(get(size), \"big\"); theirs = int.from_bytes(get(size), \"big\")\nmine = secrets.randbits(size * 8 - 1)\nkey = hashlib.md5(pow(theirs, mine, p).to_bytes(size, \"big\")).digest()\ntext = (user.encode() + b\"\\0\").ljust(64, b\"x\") + (password.encode() + b\"\\0\").ljust(64, b\"x\")\nbox = subprocess.run([\"openssl\", \"enc\", \"-aes-128-ecb\", \"-nopad\", \"-K\", key.hex()], input=text, capture_output=True).stdout\ns.sendall(box + pow(g, mine, p).to_bytes(size, \"big\"))\nprint(\"result\", struct.unpack(\">I\", get(4))[0])\ns.sendall(bytes([1]))\nw, h = struct.unpack(\">HH\", get(4)); get(16); name = get(struct.unpack(\">I\", get(4))[0]); print(\"screen\", w, h, name)\ndef key_(k):\n    for down in (1, 0): s.sendall(struct.pack(\">BBHI\", 4, down, 0, k)); time.sleep(0.03)\ndef ask(): s.sendall(struct.pack(\">BBHHHH\", 3, 0, 0, 0, w, h))\nask(); s.setblocking(False)\nend = time.time() + float(sys.argv[3]); typed = 0; t0 = time.time(); last = 0\nwhile time.time() < end:\n    try:\n        while s.recv(1 << 20): pass\n    except BlockingIOError: pass\n    except OSError as e: print(\"gone\", e); break\n    if time.time() - last > 2: ask(); last = time.time()\n    if typed < 2 and time.time() - t0 > 12 + 15 * typed:\n        typed += 1\n        for c in password: key_(ord(c))\n        key_(0xff0d); print(\"typed\", flush=True)\n    time.sleep(0.1)\nPY\nsw_vers; csrutil status\nsudo sysadminctl -addUser two -fullName \"Two\" -password \"Four-words-9\" -home /Users/two 2>&1 | tail -3\nsudo sysadminctl -addUser three -fullName \"Three\" -password \"\" -home /Users/three 2>&1 | tail -3\nsudo createhomedir -c -u two; sudo createhomedir -c -u three; id two; id three; ls -lde /Users/*\nU2=$(id -u two); U3=$(id -u three)\n# the questions of a first login\nfor u in two three; do sudo -u $u defaults write com.apple.SetupAssistant DidSeeCloudSetup -bool true; for k in DidSeePrivacy DidSeeSiriSetup DidSeeTouchIDSetup DidSeeScreenTime DidSeeAppearanceSetup DidSeeAccessibility DidSeeTrueTone SkipFirstLoginOptimization; do sudo -u $u defaults write com.apple.SetupAssistant $k -bool true; done; done\necho \"== before\"; launchctl print gui/$U2 2>&1 | head -2; who\necho \"== exports\"; dyld_info -exports /System/Library/PrivateFrameworks/login.framework/Versions/A/login 2>&1 | grep -i -E \"SAC|session|switch\" | head -60\necho \"== screen sharing\"\nsudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -allowAccessFor -allUsers -restart -agent 2>&1 | tail -4\nsudo launchctl enable system/com.apple.screensharing; sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>&1 | tail -1\nsleep 3; nc -z 127.0.0.1 5900; echo \"port 5900: $?\"\n/usr/bin/python3 \"$RUNNER_TEMP/vnc.py\" two Four-words-9 60 > \"$RUNNER_TEMP/vnc.log\" 2>&1 &\nfor i in 1 2 3 4 5 6; do sleep 10; echo \"-- $((i*10)) s\"; launchctl print gui/$U2 2>&1 | grep -E \"^\\s*(type|creator|handle|session) =|Could not|not find|not support\" | head -4; who | tr '\\n' ';'; ps -axo user,command | grep -E \"^two \" | grep -v -E \"sudo|grep\" | wc -l; done\ncat \"$RUNNER_TEMP/vnc.log\"\nps -axo user,command | grep -E \"^two \" | cut -c1-110 | head -15\necho \"== switch to a user without a password\"\ncat > \"$RUNNER_TEMP/sac.py\" <<'PY'\nimport ctypes, sys\nf = ctypes.CDLL(\"/System/Library/PrivateFrameworks/login.framework/Versions/A/login\")\nfor name in (\"SACSwitchToUser\", \"SACStartSessionForUser\"):\n    try: fn = getattr(f, name)\n    except AttributeError: print(\"no\", name); continue\n    fn.argtypes = [ctypes.c_uint32]; fn.restype = ctypes.c_int; print(name, fn(int(sys.argv[1]))); break\nPY\n/usr/bin/python3 \"$RUNNER_TEMP/sac.py\" $U3; echo \"exit $?\"\nfor i in 1 2 3; do sleep 8; launchctl print gui/$U3 2>&1 | grep -E \"^\\s*(type|creator|handle|session) =|Could not|not find|not support\" | head -4; who | tr '\\n' ';'; echo; done\necho \"== the gui of the first\"; launchctl print gui/$(id -u) 2>&1 | grep -E \"^\\s*(type|creator) =\" | head -3\nexit 0", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
