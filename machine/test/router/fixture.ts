@@ -13,11 +13,15 @@
 // stdout, one JSON line each: {"ready": Info} once, then {"id", "result"} or {"id", "error"} per command
 // {"id", "op", "args"}. The router logs to <state dir>/router.log. Every token here belongs to this throwaway router.
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DEFAULTS, type Device, type JobStartResult, type Signed } from "../../../contracts/ts/src/index.ts";
 import { adoptingLaptop, deviceHello } from "../../../e2e/src/device-probe.ts";
+import { Elsewhere } from "../../../e2e/src/elsewhere.ts";
 import { requestJson } from "../../../e2e/src/http.ts";
+import { OwnerList } from "../../../e2e/src/owner-list.ts";
 import { newBootstrapToken, Phone, type BootstrapResult } from "../../../e2e/src/phone.ts";
 import { startRouter, type RouterInstance } from "../../../e2e/src/router.ts";
 import { trustCa } from "../../../e2e/src/tls.ts";
@@ -33,6 +37,8 @@ const CONTAINER_HOST = "host.docker.internal";
 const SERVER_HOST = "router.lunafold.test";
 /** The name of somebody else's hub, for a server that belongs to another one. */
 const OTHER_HUB_HOST = "other-hub.lunafold.test";
+/** The linked folder of the computer that made the hub (imagetest's laptopSpace). */
+const LAPTOP_SPACE = "/Users/alice/Demo";
 
 interface Info {
   url: string;
@@ -85,12 +91,44 @@ class Fixture {
   readonly caPem: string;
   private adopts = false;
   private dav: DavClient | null = null;
+  private readonly dir: string;
+  /** The state folder of the computer that made this hub: its keys. */
+  private computer: string;
+  /** Null: nobody began a list. */
+  private list: OwnerList | null = null;
+  /** The server that `letIn` put on the list last. */
+  private server = "";
+  private readonly starts = new Map<string, Signed>();
+  private servers = 0;
+  private yes: NodeJS.Timeout | null = null;
 
-  constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string) {
+  constructor(router: RouterInstance, phone: Phone, boot: BootstrapResult, caPem: string, dir: string) {
     this.router = router;
     this.phone = phone;
     this.boot = boot;
     this.caPem = caPem;
+    this.dir = dir;
+    this.computer = join(dir, "computer");
+  }
+
+  /** The next look comes soon, so an answer that failed is only told: a hub that restarts, or one that has ended. */
+  private async saysYes(): Promise<void> {
+    try {
+      const { body } = await this.phone.bearer<{ devices: Device[] }>(this.boot.laptop.token, "GET", "/v1/devices");
+      for (const d of body.devices) {
+        if (d.waitsForYes !== undefined) await this.phone.bearer(this.boot.laptop.token, "POST", `/v1/devices/${d.deviceId}/whole-folder`, {}, [204]);
+      }
+    } catch (err) {
+      process.stderr.write(`fixture: the yes to a server: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }
+
+  /** What signs in the owner's place (app/cmd/fake-owner). */
+  private owner(): Promise<OwnerList> {
+    const { router, boot, dir } = this;
+    return OwnerList.make(join(dir, "bin"),
+      { hub: router.url, caFile: join(dir, "tls", "ca.pem"), workspace: boot.deploymentId, space: { id: boot.space.spaceId, name: boot.space.name } },
+      () => boot.laptop.token);
   }
 
   async run(op: string, args: Args): Promise<unknown> {
@@ -107,6 +145,48 @@ class Fixture {
           body: { code, appVersion: "0.0.0", os: "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
         });
         return { token: res.body.token };
+      }
+      case "saysYes":
+        // From here on every server that comes in gets the owner's yes to the whole folder from his computer, as a hub without a
+        // list of machines takes it (whole-folder.md §1). Without it a server gets no file and no command.
+        this.yes ??= setInterval(() => void this.saysYes(), 300);
+        this.yes.unref();
+        return {};
+      case "beginsList": {
+        // From here on the hub is one as people have it: its computer began the signed list of machines (trust.md §3), only what is on
+        // the list comes in, and that computer signs each file that `putFile` saves and each command that `start` asks for.
+        this.list = await this.owner();
+        await this.list.add({ id: this.boot.laptop.device.deviceId, name: "image-laptop", kind: "computer", state: this.computer, folder: LAPTOP_SPACE });
+        return {};
+      }
+      case "usesList":
+        // `lunafold trust first` began the list on the test's own computer, whose state folder is `state`: from here on `putFile` and
+        // `start` sign with its keys. Who comes in and who goes is for that computer alone.
+        this.computer = str(args, "state");
+        this.list = await this.owner();
+        return {};
+      case "letIn": {
+        // The owner's yes to a server and to the whole folder on it: `state` becomes what its state folder has then. Tests run
+        // side by side, and a name stands on the list once. `machine`
+        // is about this one from here on.
+        const list = this.list!;
+        const state = str(args, "state");
+        const { id, token } = (await list.add({ name: `image-machine-${++this.servers}`, kind: "server", state, files: true }))[0]!;
+        writeFileSync(join(state, "device-token"), `${token}\n`, { mode: 0o600 });
+        this.server = id;
+        return { deviceId: id };
+      }
+      case "start": {
+        // A command for a server, as `lunafold run` on the computer sends it (jobs.md §15.1): signed once, and the same text again
+        // when the same job is asked for again. The answer is the server's own, which the hub passes on.
+        const [job, to] = [str(args, "job"), str(args, "to")];
+        const at = Date.now();
+        const text = { ...args, spaceId: this.boot.space.spaceId, at, until: at + DEFAULTS.orderValidMs };
+        const signed = this.starts.get(job) ?? (await this.list!.signed(this.computer, "start", text));
+        this.starts.set(job, signed);
+        const { body } = await p.bearer<{ answer: Signed }>(this.boot.laptop.token, "PUT", `/v1/devices/${to}/jobs/${job}`,
+          { signed, ask: randomBytes(16).toString("base64url") });
+        return (JSON.parse(body.answer.text) as { result: JobStartResult }).result;
       }
       case "setMode": {
         const mode = str(args, "mode");
@@ -126,7 +206,7 @@ class Fixture {
       }
       case "laptopAdopts":
         // A laptop that stays connected and has adopted every server with a plan (power.md §13), so a stop is offered.
-        if (!this.adopts) await adoptingLaptop(this.router.url, this.boot.laptop.token, this.caPem, { [this.boot.space.spaceId]: "/Users/alice/Demo" });
+        if (!this.adopts) await adoptingLaptop(this.router.url, this.boot.laptop.token, this.caPem, { [this.boot.space.spaceId]: LAPTOP_SPACE });
         this.adopts = true;
         return {};
       case "stopServer": {
@@ -144,7 +224,7 @@ class Fixture {
         return { agents: await p.removeAgent(str(args, "kind")) };
       case "createSession":
         return p.createSession(this.boot.space.spaceId, str(args, "prompt"), args.cwd === undefined ? "" : str(args, "cwd"), undefined,
-          args.deviceId === undefined ? undefined : str(args, "deviceId"));
+          args.deviceId === undefined ? this.server || undefined : str(args, "deviceId")); // one that ended stays on the list until its test ends
       case "sessionRequest":
         return p.sessionRequest(str(args, "requestId"));
       case "trustRequest": {
@@ -159,8 +239,10 @@ class Fixture {
         return p.session(str(args, "sessionId"));
       case "events":
         return p.allEvents(str(args, "sessionId"));
-      case "machine":
-        return p.machine();
+      case "machine": {
+        const { machines } = (await p.status()) as { machines?: { deviceId: string | null }[] };
+        return machines?.find((m) => m.deviceId === this.server) ?? p.machine();
+      }
       case "status":
         // GET /v1/status: the devices' warnings and the namespaces' head seqs.
         return p.status();
@@ -178,7 +260,13 @@ class Fixture {
         // One more prompt for a session that exists (files-api.md §10.6).
         return p.prompt(str(args, "sessionId"), str(args, "text"));
       case "putFile": {
-        // A file of the space, as an app of the phone saves it (webdav.md).
+        // A file of the space, as the computer of the list sends it, or as an app of the phone saves it (webdav.md). `computer`: as the
+        // computer sends it while there is no list.
+        if (this.list !== null || args.computer === true) {
+          const computer = new Elsewhere({ phone: p, spaceNs: this.boot.space.spaceId, list: this.list }, this.computer, this.boot.laptop.token);
+          await computer.saves(str(args, "path"), str(args, "text"));
+          return {};
+        }
         if (this.dav === null) {
           const { password } = await p.createAppPassword("image test files");
           this.dav = new DavClient(this.router.url, this.boot.space.davName, password);
@@ -214,6 +302,11 @@ class Fixture {
         await p.web("POST", `/v1/adds/${str(args, "addId")}/answer`, { yes: args.yes === true });
         return {};
       case "removeDevice":
+        // `lunafold remove` with a list, else a tap on the page.
+        if (this.list !== null) {
+          await this.list.remove(str(args, "deviceId"));
+          return {};
+        }
         await p.stepUp();
         await p.web("DELETE", `/v1/devices/${str(args, "deviceId")}`);
         return {};
@@ -262,7 +355,7 @@ async function main(): Promise<void> {
       machine: none ? { provider: "none", name: "" } : { provider: "own", name: "image-machine" },
     });
     await phone.registerPasskey((await phone.mintSetupCode(boot.admin.token)).code, "image test phone");
-    const fx = new Fixture(router, phone, boot, certs.caPem);
+    const fx = new Fixture(router, phone, boot, certs.caPem, dir);
     const info: Info = {
       url: router.url, containerUrl: router.url.replace("//localhost:", `//${CONTAINER_HOST}:`), serverUrl: `https://${SERVER_HOST}`,
       caFile: certs.caFile,

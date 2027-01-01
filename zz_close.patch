@@ -1,0 +1,108 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 4b31c8d32..975120c6e 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -942,6 +942,7 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 			e.askNoMore(ctx, parentOf(it.path))
+ 		}
+ 	}
++	e.giveMoved()
+ 	e.giveLinks()
+ 	e.endWarnings()
+ 	if full {
+diff --git a/app/internal/sync/engine.go b/app/internal/sync/engine.go
+index b1436989a..2363eaa1c 100644
+--- a/app/internal/sync/engine.go
++++ b/app/internal/sync/engine.go
+@@ -248,6 +248,7 @@ type engine struct {
+ 	// Files that git tracks under a never-synced name: what the indexes say now, and what this device wrote (gitnames.go).
+ 	inGitNow inGitNow
+ 	gave     map[string]gaveText
++	moved    []applyItem // what git says of a linked worktree whose folder has another place now (giveMoved)
+ 	// theirDBs are the open databases for which another device's version waits: those of dbs.waits, for Syncer.InUseIn.
+ 	theirDBs map[string]bool
+ 	back     backCounts // restore.go
+diff --git a/app/internal/sync/gitkeep.go b/app/internal/sync/gitkeep.go
+index a6aef74b2..0ff6e906d 100644
+--- a/app/internal/sync/gitkeep.go
++++ b/app/internal/sync/gitkeep.go
+@@ -486,6 +486,9 @@ func (e *engine) beforeGit(ctx context.Context, j *dlJob) error {
+ 			return err
+ 		}
+ 	}
++	if baseOf(inner) == "gitdir" && j.expect.Kind == kindFile {
++		e.moved = append(e.moved, j.it)
++	}
+ 	switch {
+ 	case e.isShallow(j.it.path):
+ 		w := &gitWalk{e: e, git: parentOf(j.it.path)}
+diff --git a/app/internal/sync/gitnames.go b/app/internal/sync/gitnames.go
+index 5303790d5..16e841d22 100644
+--- a/app/internal/sync/gitnames.go
++++ b/app/internal/sync/gitnames.go
+@@ -83,6 +83,21 @@ func (e *engine) giveListed(j *dlJob, old []byte) error {
+ 	return nil
+ }
+ 
++// giveMoved is giveListed for the linked worktrees that were just told of another folder: `git worktree move` changes no index, so none lands.
++func (e *engine) giveMoved() {
++	for _, it := range e.moved {
++		index := joinPath(parentOf(it.path), "index")
++		data, err := e.fs.readFile(e.localPath(index), maxIndexBytes)
++		if err == nil {
++			err = e.giveListed(&dlJob{it: applyItem{path: index, ofServer: it.ofServer}, data: data}, nil)
++		}
++		if err != nil && !isNotExist(err) {
++			e.log.Warn("files that git tracks are missing in a worktree that was moved", "index", index, "err", err)
++		}
++	}
++	e.moved = nil
++}
++
+ // workTreeOf is the folder whose files the index in part is about: a .git, the repository of a submodule or what git keeps about a linked
+ // worktree. ok is false where that is not certain.
+ func (e *engine) workTreeOf(part string) (top string, ok bool) {
+diff --git a/app/internal/sync/gitreach.go b/app/internal/sync/gitreach.go
+index 3debc8b65..92ed87d80 100644
+--- a/app/internal/sync/gitreach.go
++++ b/app/internal/sync/gitreach.go
+@@ -236,7 +236,7 @@ func (e *engine) objectsOfWhoLeft(out *scanOut) {
+ 		return
+ 	}
+ 	for p, r := range e.recs {
+-		if !r.remote() || !r.observed() || r.Alone || !holdsObjects(p) {
++		if !r.remote() || !r.observed() || r.Alone || !holdsObjects(p) || e.keptPath(p) { // what stays on this computer keeps its records (takeKept)
+ 			continue
+ 		}
+ 		if _, asked := gone[r.Writer]; !asked {
+diff --git a/app/internal/sync/signed_ahead.go b/app/internal/sync/signed_ahead.go
+index 0df20bea5..5b47c3723 100644
+--- a/app/internal/sync/signed_ahead.go
++++ b/app/internal/sync/signed_ahead.go
+@@ -52,6 +52,14 @@ func (e *engine) cameBefore(in incoming) (passedAhead, bool) {
+ 	return p, ok && p.K.Sum != "" && p.Path == in.Path
+ }
+ 
++// tookObject reports whether in is the very object that this device took from its writer and has no more: git here threw it away before the branch
++// came that leads to it, and it is fetched again (pruned). Its writer can have left the list in between (D-1737).
++func (e *engine) tookObject(in incoming) bool {
++	r := e.recs[in.Path]
++	return in.Entry != nil && namedByContent(in.Path) && r.remote() && !r.observed() && r.Version == in.Entry.Version &&
++		r.ContentID == in.Entry.ContentID && r.Writer == in.Signed.By && e.book.Ever(e.ns, *in.Entry, *in.Signed)
++}
++
+ // checkIn is signedRules.check for the engine, which knows what checked out before its writer left, and who was lost.
+ func (e *engine) checkIn(in incoming) checked {
+ 	c := e.signed.check(in)
+@@ -63,6 +71,11 @@ func (e *engine) checkIn(in incoming) checked {
+ 			}
+ 		} else if of, ok := e.checkLost(in); ok {
+ 			c = of
++		} else if e.tookObject(in) {
++			c.Why, c.By, c.K, c.Saw = "", contract.Machine{ID: in.Signed.By, Name: goneName, Kind: contract.KindComputer}, knownOf(e.ns, in.entry(), *in.Signed), in.Signed.Before
++			if serverThatLeft(e.book, c.By.ID) {
++				c.By.Kind = contract.KindServer
++			}
+ 		}
+ 	}
+ 	return c
