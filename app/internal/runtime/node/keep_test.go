@@ -145,9 +145,11 @@ func (h *keepHome) start() (*Node, *parts, *keephere.Store, func() error) {
 	handle("GET /v1/data", func(string, []byte) (int, any) { return 200, contract.DataView{} })
 	handle("GET /v1/devices", func(string, []byte) (int, any) {
 		server := contract.Device{DeviceID: "dev_server", Name: "gpu-box", Kind: contract.DeviceMachine}
+		h.mu.Lock()
 		if seen := int64(1); !h.adding {
 			server.LastSeenAt = &seen
 		}
+		h.mu.Unlock()
 		return 200, map[string]any{"devices": []contract.Device{server}}
 	})
 	handle("PUT /v1/ns/spc_1/keep/{id}", func(id string, body []byte) (int, any) {
@@ -480,6 +482,9 @@ func TestTheRoutersList(t *testing.T) {
 	if h.marked("ml") || !slices.Contains(p.syncer.KeepCalls(), "lift ml") {
 		t.Errorf("not lifted: %q", p.syncer.KeepCalls())
 	}
+	if l := lastLift(t, p.syncer); l.Opened != "ml" || time.Since(time.UnixMilli(l.Theirs)).Abs() > time.Hour {
+		t.Errorf("the hub alone opens it: %+v", l) // keep-here.md §10
+	}
 }
 
 // An entry that was clicked here ends only here: when its row is gone, the project is open for all and stays private.
@@ -527,6 +532,14 @@ func TestSyncAgain(t *testing.T) {
 	}
 	if !slices.Contains(p.syncer.KeepCalls(), "lift ml") || !slices.Contains(p.syncer.KeepCalls(), "lift theirs") {
 		t.Errorf("the file sync was asked %q", p.syncer.KeepCalls())
+	}
+	for _, l := range p.syncer.Lifts() {
+		if l.Opened != l.Path || l.Path == "ml" && l.Theirs != 0 {
+			t.Errorf("this click does not sign that it syncs again: %+v", l)
+		}
+	}
+	if l := lastLift(t, p.syncer); l.Path != "theirs" || l.Theirs != 0 {
+		t.Errorf("the owner said it here: %+v", l)
 	}
 	if err := n.Keeps().SyncAgain(t.Context(), "spc_1", "ml"); !contract.IsCode(err, contract.CodeNotFound) {
 		t.Errorf("a project that syncs: %v", err)

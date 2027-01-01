@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh || exit 1; echo H4sICMwEN2sCA2Jyay5weQC1VmFv2kgQ/Z5fMefkiq0D0+j6CUSkREmkU5tEOtqrqiRCi3cMLmbX2l1DKeK/39s1BBL1op50lw8m9szsm3nzZuxiXmnjyK7skeScbD2OK+GmbdKlbJPiJS6D06R3RPizNCBdsQouSWpYyDgJFmEt+2PSTNfKxQhOaDAg1abD4w7NTdzTaW2KllGSLk3hOLY4uipFxvEuC7hfAHx9RMckCFgLNjRhZ8lNmfKiZEvLwk117WBfse1TpudzoaQlYZgM57VliTxpzLk2fESR0vCLelSK+ViKHsXIyNcfGZzCpmtN1s20ckaX3eVUl9zJkQ6b1NmoTS3+FpiDh3W0FIWz19p8Yc9RLHs0dECRl7woMk56NNY4QCganJFMZ4WSoGdA0Vxk00JxRG/e4HlAuQ4gwVwr9ARm2W+1A130AhYdKMvVZw/+v8A+qNeqHL2Kl4vScr+VtF+h9ased6wTxm05LRo1rp8hbSg3et46NB/WjZb+wDvxuMdUOJoxV5a8p9MzViRyZAGRGJ7rhSghhPD8R0IQVdUtFNyVKLsGyi3m7H8VynCmti6daKQdPbgR+HCp9WSkl1wyRJy5b20KhYrMpe95lU1FoRqmPnrE5EH54GjP0Gt4ocb/Bq+hxg/OtB7TRIM1rcL47GfLTYXvN0gTnjSd5yDKu2r1kyMTHtnOvLDZtrthUVRVCtQ0K7XlJrlYpjL88wdm/d27t6dIslaixjSb4jvLKIEOW8+Z+gGeD9jJKMcshCOxSBaoXZ47+sXvo7osE9Rm9JIOIXBg4wes1guOhJRkxcp6bhVnzm8RFyyMcdJ5kBZWWMEq4zYtQRw3DDb8+lhw9xR9QF8oxbKrq1AJkHy3D4pQyPNsQJdX1+efPnwcpsH3bqlumvm9UyWuN3ZXkpsWNj2GKqoY282NdLCHmnbr41+dut6dKFZxJDWOatPw/MswfSom6WOOXG0UYR64T5tWQ5ygUuuZJ+q5oopDGsPkN6Ppmwi1+sGc4Bd8hd+XXEm8FvQKM4LQskzt1Ava15VD8yNoAkufB08IXvDbwl/18rYyH4V8WA5OYtxInc2Qzj4xgFbwpw5eA2aOWlrrdTp06La/+sBzt9m0qISw/Iuis12yfuwOk0AH7ukkjk9iiVj67VcQ3aH9HXUkPUQn+3weoEa4TBz9/pYe+15YivYZGg5+1An2l+h0Rl2MQtcrv48XJZLZS7syftvI/asSu3vBwbTQZT3nZin4+xljAuATbsLCRI8sZ+j+PwvaOqzebq12/WqEvc17i2Dm1MnpZH33+Xb0192HTzdXo9vzm6th+lUXKo4oSjatnw+ypV8op8lhNOrdHKFnpARCC+U/dlJhJov7095j82Fzce9tj9uPmUBLHF38eff+6hYZe1ty9DejyjN3KgkAAA== | base64 -d | gunzip > /tmp/brk.py; python3 /tmp/brk.py noyes || exit 1; GOFLAGS='-skip=^TestOwnServer$/^(d:|g:|f:|a_server|init_puts|no_Docker|the_pasted|a_key|init_over_SSH,_on_a_new_hub_without_a_list,)|^TestOwnServerLatePaths$|^TestAddServer$' make machine-server-test; r=$?; echo RESULT $r; exit $r", "shell": "bash"}, {"name": "linux 2: set  e  echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh || exit 1; GOFLAGS='-skip=^Test(OwnServerLatePaths|AddServer)$' make machine-server-test; r=$?; echo RESULT $r; exit $r", "shell": "bash"}, {"name": "linux 3: set  e  echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh || exit 1; LUNAFOLD_TEST_OWN_SERVER=0 make machine image; r=$?; echo RESULT $r; exit $r", "shell": "bash"}, {"name": "linux 4: set  e  echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJ", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN8EN2sCA2JveC5zaABNUstS20AQvOsruhSCIMlKvEJVcDnJAZwc8qgCciKmapFGaLG0a3ZHOMT2v2ckOcBlJc10z3T36hUuK8Kpy2fk4UpofDH8tb1Bo/PKWMLCcAUWTO4sa6n4AqbRt4TAztM76IDcpI9NnYQn0p3rBswowLAgbNFP6GlBXjXDtV6aATetqeXLppHML8cZcZ4VvZqs0NRI4y44O0Leek+Wx8lynUSmRGgLB6bAUAHxVkeOR90W+wSNt3Z6VC7rNohdwZQmmntjuUTyOvy2SdcbGDFWuLtHkpakufUU0vjZtApWz0PlmMnHGIN9S4kQNkLo/wp8zAp6yGxb11HfC4+Bqcm5hkxk7RmDv2h4wNjSQanS+UaEJstlZxjpqTcP5C9YlIT1utt062kONYFx6bOs9IUsrFZYgvLKIT4/u/j17RLWvbwscU9/DGN/hHU0jKvcGZLryfnP79hRal5r7oSMr64xfYvdT1da/Z12RzZ9c9IXP4dKH7w/PrnaUx+0KqfL4yNRt7n4bPiRSlOTCNaLmfjpw8bWj0lvIjgJQLVYRcCi6nCedAHlB50jCQeiQOJ9lGSwjwMc4qgvb/KaS7JQ95J3z4ixvY0bGTIbIdQkng73Oril4Yz+ASygv/TiAgAA | base64 -d | gunzip > /tmp/box.sh; bash /tmp/box.sh || exit 1; for d in router router/web setup e2e contracts; do [ -f $d/package-lock.json ] && (cd $d && npm ci >/dev/null 2>&1); done; (cd e2e && npx tsc -p tsconfig.json && npx tsc -p tsconfig.setup.json); a=$?; make contracts; b=$?; cd app; go vet ./internal/runtime/runner && GOOS=windows go vet ./internal/runtime/runner && GOOS=darwin go vet ./internal/runtime/runner; c=$?; go test -race -count=1 ./internal/runtime/runner ./internal/signing; d=$?; cd ..; make docs-check; f=$?; echo RESULT types $a contracts $b vet $c go $d docs $f; exit $((a+b+c+d+f))", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
