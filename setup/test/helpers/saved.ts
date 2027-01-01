@@ -126,11 +126,20 @@ export class Terminal extends World {
     }
   }
 
-  /** Ctrl-C when the wait `words` stands there: the run stands still, and setup ends. The process itself: main.test.ts. */
-  async cut(words: RegExp, ...args: string[]): Promise<void> {
+  /**
+   * Ctrl-C when the wait `words` stands there, or while the person reads the recovery code: the run stands still, and setup
+   * ends. The process itself: main.test.ts.
+   */
+  async cut(words: RegExp | "at the code", ...args: string[]): Promise<void> {
     await new Promise<void>((resolve) => {
+      this.onCode = () => {
+        if (words !== "at the code") return;
+        this.signal.came = true;
+        resolve();
+        throw new Error("the program was cut too");
+      };
       this.screen.onWait = (now) => {
-        if (!words.test(now)) return;
+        if (words === "at the code" || !words.test(now)) return;
         this.signal.came = true;
         resolve();
       };
@@ -141,6 +150,7 @@ export class Terminal extends World {
     sayCut(ctx.io, ctx, this);
     await ending(async () => ctx.exit?.run());
     this.screen.onWait = () => undefined;
+    this.onCode = () => undefined;
   }
 }
 
