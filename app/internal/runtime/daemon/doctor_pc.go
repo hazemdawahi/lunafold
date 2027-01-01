@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/winstart"
 )
 
@@ -72,7 +73,11 @@ func (f *PCFacts) checks() []contract.DoctorCheck {
 		warn("startup", "Lunafold's scheduled task is missing: started from a terminal, Lunafold can end with that terminal", "run lunafold startup add. Where this PC allows no tasks, Lunafold still starts when you sign in")
 	}
 	if len(f.Names) > 0 {
-		warn("names", andMore(f.Names)+" cannot be on this PC, since Windows takes no such name. A git commit of everything here takes it out of the repository", "give it another name on the computer or server that has it")
+		it := "it"
+		if len(f.Names) > 1 {
+			it = "them"
+		}
+		warn("names", statustext.List(f.Names)+" cannot be on this PC, since Windows takes no such name. A git commit of everything here takes "+it+" out of the repository", "rename "+it+" on the computer or server that has "+it)
 	}
 	if len(f.Scripts) > 0 {
 		warn("line_ends", andMore(f.Scripts)+" has Windows line ends (CRLF) and does not run on Linux", "save it with LF line ends")

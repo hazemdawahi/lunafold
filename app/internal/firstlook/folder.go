@@ -39,6 +39,8 @@ type Options struct {
 	// SignedIn asks the agent at program whether it is signed in. It may take longer than the look, which does not wait then.
 	// nil: no agent is asked.
 	SignedIn func(p contract.AgentProfile, program string) (bool, error)
+	// NoSessions: no file of an agent's sessions is opened, so nothing says which folders the person uses most.
+	NoSessions bool
 	// Disk reports whether the folder is on a disk that cannot hold a workspace (D-190).
 	Disk func(folder string) bool
 }
@@ -249,7 +251,9 @@ func (f *finder) personal() (dirs []string) {
 
 // find answers for the folders.
 func (f *finder) find(ctx context.Context) contract.FirstLook {
-	f.sessions(ctx)
+	if !f.o.NoSessions {
+		f.sessions(ctx)
+	}
 	if f.mine != nil {
 		f.saw(*f.mine)
 	}
