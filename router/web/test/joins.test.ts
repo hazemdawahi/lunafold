@@ -223,7 +223,7 @@ describe("words", () => {
     expect(line("Hazem's dev")).toBe("npx lunafold join lunafold.example.com");
     expect(line("my projects")).toBe('npx lunafold join "my projects"');
     expect(line("مشاريع")).toBe('npx lunafold join "مشاريع"');
-    for (const name of ["", "-x", 'a"b', "$HOME", "a`id`", "a\\b", "a!b", "a/b", "a\nb"]) expect(line(name), name).toBe("npx lunafold join lunafold.example.com");
+    for (const name of ["", "-x", 'a"b', "$HOME", "a`id`", "a\\b", "a!b", "a/b", "a\nb", "%PATH%", "a“b", "a”b", "a„b"]) expect(line(name), name).toBe("npx lunafold join lunafold.example.com");
   });
 
   it("the row and the sheet name what the hub takes", () => {
