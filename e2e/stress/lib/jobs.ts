@@ -22,6 +22,7 @@ while [ "$n" -lt "$2" ]; do
 done
 echo "the result of $1" > "jobs/$1/.lunafold-tmp-result"
 mv "jobs/$1/.lunafold-tmp-result" "jobs/$1/result.txt"
+echo "$1 over" >> "$3"
 `;
 
 export interface Target {
@@ -87,9 +88,14 @@ export class Jobs {
     return (await this.phone.web<JobsResponse>("GET", "/v1/jobs")).body.jobs;
   }
 
-  /** How often its script began. */
-  began(s: Start): number {
-    return existsSync(this.log) ? readFileSync(this.log, "utf8").split("\n").filter((l) => l === s.tag).length : 0;
+  /** How often its script began, or came to its end. */
+  began(s: Start, line = s.tag): number {
+    return existsSync(this.log) ? readFileSync(this.log, "utf8").split("\n").filter((l) => l === line).length : 0;
+  }
+
+  /** Its script began, and is neither over nor cut off by a restart of its machine. */
+  runs(s: Start): boolean {
+    return this.began(s) > this.began(s, `${s.tag} over`) && !s.on.restarts.some((t) => t >= s.at);
   }
 
   static idOf(s: Start): string | null {

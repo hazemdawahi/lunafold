@@ -71,8 +71,6 @@ func ValuesLines(view contract.ValuesView, me string, devices []contract.Device,
 		return []string{"Managed by a company, so values stay away. To bring them, run there:", "lunafold values bring"}, false
 	case missing > 0 && c.Apart == contract.ValuesShared:
 		return []string{"Another person has admin rights here, so values stay away. To bring them, run there:", "lunafold values bring"}, false
-	case missing > 0 && (c.Yes == nil || len(c.RefusedBy) > 0):
-		return []string{count(missing) + verb(missing == 1, " project has", " projects have") + " values on your other computers."}, false
 	case missing > 0 && c.HeldUntil != nil && time.UnixMilli(*c.HeldUntil).After(now):
 		here := computer(me, "")
 		if !word.MatchString(here) {
