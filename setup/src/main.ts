@@ -1,7 +1,8 @@
 import { runAdd } from "./add/main.ts";
 import { type Options, parseOptions, usage } from "./args.ts";
-import { type Ctx, sessionsOn } from "./context.ts";
+import { awakeOn, type Ctx, sessionsOn } from "./context.ts";
 import { report } from "./errors.ts";
+import { handOver } from "./hand-over.ts";
 import { runJoin } from "./join/main.ts";
 import { closeRun, type MainDeps, mainDeps, openRun, packageVersion, stopRun } from "./open-run.ts";
 import { runAdapter, runInit } from "./steps/init.ts";
@@ -17,10 +18,14 @@ export async function main(argv: readonly string[], given: Partial<MainDeps> = {
   // Commands with options of their own.
   if (argv[0] === "add") return runAdd(argv.slice(1), deps);
   if (argv[0] === "join") return runJoin(argv.slice(1), deps);
+  // `npx lunafold user@server`: the same command as on every computer, with the server's address.
+  if (argv[0]?.includes("@") && !argv[0].startsWith("-")) return runAdd(argv, deps);
+  // Any other word is a command of the installed program.
+  if (/^[a-z]/i.test(argv[0] ?? "") && !["init", "uninstall", "help"].includes(argv[0]!)) return handOver(argv, deps);
   const sessions = sessionsOn({ io: { sys: process } });
   let opts: Options;
   try {
-    opts = parseOptions(argv, sessions);
+    opts = parseOptions(argv, sessions, awakeOn({ io: { sys: process } }));
   } catch (e) {
     report(e, deps.write);
     return 2;

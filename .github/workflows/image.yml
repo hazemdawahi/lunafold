@@ -97,11 +97,13 @@ jobs:
         with:
           node-version: 22.22.1
 
-      # The image tests' router: wrangler (router/) and the e2e harness library (e2e/), from their lockfiles.
-      - name: Install the router and the e2e harness
+      # The image tests' router: wrangler (router/), the e2e harness library (e2e/) and setup's own code (setup/), from their
+      # lockfiles.
+      - name: Install what the image tests need
         run: |
           (cd router && npm ci --no-audit --no-fund)
           (cd e2e && npm ci --no-audit --no-fund)
+          (cd setup && npm ci --ignore-scripts --no-audit --no-fund)
 
       - name: Test the image with the real runner
         env:
@@ -229,7 +231,7 @@ jobs:
           done
           docker buildx imagetools create \
             --annotation "index:org.opencontainers.image.source=https://github.com/hazemdawahi/lunafold" \
-            --annotation "index:org.opencontainers.image.description=Lunafold cloud machine: lunafold runner and document tools; it installs Claude Code and the ACP adapter from npm at its first start" \
+            --annotation "index:org.opencontainers.image.description=Lunafold for your own server: it keeps your folder in sync and runs the commands you send from your computers" \
             --annotation "index:org.opencontainers.image.version=$VERSION" \
             --annotation "index:org.opencontainers.image.revision=$REVISION" \
             --tag "$IMAGE:$VERSION" \

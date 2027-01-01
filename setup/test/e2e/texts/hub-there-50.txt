@@ -11,17 +11,13 @@
     Your browser opens now: sign in or sign up,
     then choose Allow.
   ✓ Signed in: Sam's Account.
-  × This Cloudflare account has a hub already:
-    dev, made on MacBook-Pro on Dec 12, 2026.
-    Fix: add this computer to it:
-    `npx lunafold join dev`
-    MacBook-Pro is gone?
-    `npx lunafold --recover` takes the hub back.
-    Every other device then has to be connected
-    again.
-    A second, separate hub:
-    `npx lunafold init --new`
-    Setup ended the Cloudflare sign-in it made.
+  ✓ Found dev, made on MacBook-Pro on Dec 12,
+    2026. This Mac joins it.
+  × Setup of your other computer is not finished
+    yet.
+    Fix: finish it there, then run npx lunafold
+    here again. Is nothing open there? Run npx
+    lunafold there first
   What exists now: Lunafold's program in
   ~/.lunafold. To take it off this computer:
   `npx lunafold uninstall`
