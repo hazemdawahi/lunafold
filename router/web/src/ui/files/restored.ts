@@ -5,6 +5,9 @@ import type { CommitResult } from "../../contract.ts";
 
 const count = (n: number, one: string, many: string) => (n === 0 ? "" : `${n} ${n === 1 ? one : many}`);
 
+/** While the page changes no file (contracts/launch.md): a computer brings one back, and this stands before the command for it. */
+export const BRING_BACK = "To bring one back, type in your synced folder on a computer: ";
+
 /** "Restored notes.md.", "Restored src with 2 files.", "Restored the empty folder src." */
 export function restoredText(path: string, result: Pick<CommitResult, "results">): string {
   const back = result.results.filter((r) => r.entry !== null);

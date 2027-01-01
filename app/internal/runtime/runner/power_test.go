@@ -41,7 +41,10 @@ type slowHub struct {
 func (h *slowHub) Devices(context.Context) ([]contract.Device, error) { return nil, nil }
 
 func (h *slowHub) ListSessions(context.Context) ([]contract.SessionSummary, error) { return nil, nil }
-func (h *slowHub) Hold() *pace.Hold                                                { return h.hold }
+func (h *slowHub) Compare(context.Context, string, contract.CompareRequest) (contract.Signed, error) {
+	return contract.Signed{}, nil
+}
+func (h *slowHub) Hold() *pace.Hold { return h.hold }
 
 func (h *slowHub) PutBlobs(ctx context.Context, blobs []contract.BlobSource) error {
 	for _, b := range blobs {
@@ -403,6 +406,7 @@ func TestAStopLeavesOutNoFiles(t *testing.T) {
 func TestAStopWithoutSessionsAsksNoAgent(t *testing.T) {
 	p := newPowerRig(t)
 	p.opts.BackgroundOnly = true
+	p.onList(t)
 	p.agent.refused.Store(true) // one that is asked would hold the stop up
 	stop := p.start()
 	p.write(3)
@@ -641,7 +645,10 @@ func TestAStopSignalInTheMiddleOfASave(t *testing.T) {
 	const files = 150
 	p.write(files)
 	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny})
-	eventually(t, "the save on its way", func() bool { return p.hub.puts.Load() > 0 && len(p.missing(files)) > 0 })
+	// The sync sends files before the order is there too, and only a server that is being stopped saves the rest at a stop signal.
+	eventually(t, "the save on its way", func() bool {
+		return len(p.states(0)) > 0 && p.hub.puts.Load() > 0 && len(p.missing(files)) > 0
+	})
 	stop()
 	if left := p.missing(files); len(left) > 0 {
 		t.Fatalf("%d files were not saved", len(left))

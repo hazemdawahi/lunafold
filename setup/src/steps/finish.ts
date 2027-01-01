@@ -1,6 +1,6 @@
 // The end of a run: the `lunafold` command on PATH, the last lines, and whether what they say is true.
 import { DASHBOARD } from "../constants.ts";
-import { type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl, sessionsOn } from "../context.ts";
 import { DEFAULTS, type FirstLook, type LookAgent } from "../contract.ts";
 import { restsUntil } from "../errors.ts";
 import { pathOf } from "../lib/clean-path.ts";
@@ -18,7 +18,7 @@ import {
   writeProfile,
 } from "../lib/shell-path.ts";
 import { platformOf } from "../platform/index.ts";
-import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf } from "../run/agents.ts";
+import { agentStart, FIRST_AGENT, FIRST_COMMAND, signInOf, toolLines } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { within } from "../run/folder.ts";
 import { need, ours, routerFor } from "./common.ts";
@@ -87,8 +87,8 @@ export interface LastFacts {
   adapter: boolean | "no npm";
   hooks: boolean;
   online: Online;
-  /** The linked folder is where it was. */
-  folder: boolean;
+  /** The linked folder is where it was; "no right": the program says that it may not read it. */
+  folder: boolean | "no right";
   /** The project that the person starts in when he stands outside the linked folder. */
   here: string;
   /** The agents that have Lunafold's tools. */
@@ -117,6 +117,13 @@ export function unseen(ctx: Ctx, online: Online): Missing | null {
   if (online === true) return null;
   if (online !== false) return { what: "your hub rests: Cloudflare's limit for today is reached.", next: `wait until ${online.until}. It goes on by itself then.` };
   return { what: `your hub does not see ${platformOf(ctx.io).thisComputer} yet.`, next: `run ${ours(ctx, "doctor")}. It says what is wrong.` };
+}
+
+/** The program runs, and the system gives it nothing of the folder: then nothing syncs, whatever else is well. */
+export function noRight({ io, state }: Ctx): Missing {
+  const it = tilde(io.sys.home, state.folder?.path ?? "");
+  if (platformOf(io).os !== "darwin") return { what: `Lunafold may not read your folder ${it}.`, next: "give your user the right to read and change it. Until then nothing syncs, and then it goes on by itself." };
+  return { what: `macOS does not let Lunafold read your folder ${it}.`, next: "allow it: System Settings, Privacy & Security, Files and Folders. Until then nothing syncs, and then it goes on by itself." };
 }
 
 /** What sessions of our own need of the agent here. */
@@ -148,8 +155,12 @@ export function missingOf(ctx: Ctx, facts: Omit<LastFacts, "here" | "tools" | "c
   const { io, state } = ctx;
   const { hooks, online } = facts;
   if (!facts.folder) return { what: `your folder ${tilde(io.sys.home, state.folder?.path ?? "")} is gone.`, next: "put it back. Until then nothing syncs." };
+  if (facts.folder === "no right") return noRight(ctx);
   const agent = agentMissing(ctx, facts);
   if (agent !== null) return agent;
+  if (!hooks && !awakeOn(ctx)("agent_state")) {
+    return { what: `the hooks for ${FIRST_AGENT.name} of an earlier version are still there.`, next: `run ${ours(ctx, "hooks uninstall")}. It says what is in the way.` };
+  }
   if (!hooks) {
     return { what: `the hooks for ${FIRST_AGENT.name} are missing.`, next: `run ${ours(ctx, "hooks install")}. It says what is in the way.` };
   }
@@ -182,6 +193,11 @@ export function sayTools(ctx: Ctx, on: boolean | null): void {
   if (on === false) io.out.info(`Your other computers cannot run commands here. To allow it: ${ours(ctx, "jobs on")}`);
 }
 
+/** The window that ran setup read its PATH before the line was there. */
+export function newWindow({ io, paths, state }: Ctx): void {
+  if (state.noModifyPath !== true && !onPath(pathOf(io.sys.env), paths.binDir)) io.out.info("In a new terminal window: `lunafold status`");
+}
+
 /** What to do now that all is there: work as always, or the first message of sessions of our own. */
 async function firstStep(ctx: Ctx, facts: LastFacts): Promise<string> {
   const { io, state } = ctx;
@@ -206,6 +222,9 @@ async function lastLines(ctx: Ctx, facts: LastFacts): Promise<void> {
   if (added.length > 0) io.out.info(`Added here: ${listed(added)}. \`npx lunafold uninstall\` removes ${one ? "it" : "them"}.`);
 
   sayTools(ctx, facts.commands);
+  for (const line of await toolLines(ctx, "add", facts.tools)) io.out.info(line);
+  newWindow(ctx);
+  if (missing === null && ctx.opts.recover) io.out.info("Your files download in the background.");
   if (missing === null) io.out.info(`Next: ${await firstStep(ctx, facts)}`);
   else io.out.info(`Next: ${missing.next}${missing.reply ? ` Then ${await firstStep(ctx, facts)}` : ""}`);
   if (state.cloudflare?.plan === "paid") io.out.info(`Workers Paid bills by use. Set a limit for it:\n${DASHBOARD.spendLimitsGuide}`);
@@ -223,8 +242,13 @@ export async function endOfSetup(ctx: Ctx, facts: Omit<LastFacts, "folder" | "he
   await platformOf(io).lastWords(ctx);
 }
 
-export const folderThere = async ({ dryRun, io, state }: Ctx): Promise<boolean> =>
-  dryRun || (await io.fs.stat(need(state.folder, "folder").path))?.isDirectory === true;
+/** The program is asked too: macOS gives a folder to this window and not to a program in the background. */
+export async function folderThere({ dryRun, io, paths, state }: Ctx): Promise<LastFacts["folder"]> {
+  const { path } = need(state.folder, "folder");
+  if (dryRun) return true;
+  if (await io.lunafold.mayNotRead(paths.bin, path)) return "no right";
+  return (await io.fs.stat(path))?.isDirectory === true;
+}
 
 /** What an answer of the hub says of this computer. null: there was none, and no used-up day is why. */
 export async function onlineIn(ctx: Ctx, status: Awaited<ReturnType<Ctx["io"]["look"]["hub"]>>): Promise<Online | null> {
