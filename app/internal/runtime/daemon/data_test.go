@@ -99,11 +99,24 @@ func TestADaemonWithBigFiles(t *testing.T) {
 		return len(said) > 0 && said[0].Changes[0].Path == "data/secret-name.bin"
 	})
 
-	// Another token: the connection is a new one, and the router hears again what is here. Nothing is opened anew.
-	again := func(what string) {
+	// Another token: the connection is a new one, and the router hears again what is here. Nothing is opened anew. What ends the
+	// one before is done in here: the next one can stand, and its report be there, before that has returned.
+	again := func(what string, end func()) {
 		t.Helper()
-		n := len(reports())
-		waitFor(t, func() bool { return len(reports()) > n })
+		n := len(e.router.Hellos())
+		end()
+		waitFor(t, func() bool {
+			hellos := 0
+			return slices.ContainsFunc(e.router.Received(), func(m contract.Message) bool {
+				switch m.(type) {
+				case *contract.DeviceHelloMsg:
+					hellos++
+				case *contract.DataReportMsg:
+					return hellos > n
+				}
+				return false
+			})
+		})
 		if got := strings.Count(logs.String(), "big files work on this device"); got != 1 {
 			t.Errorf("%s: the records were opened %d times", what, got)
 		}
@@ -111,17 +124,21 @@ func TestADaemonWithBigFiles(t *testing.T) {
 	if err := e.secrets.Set(t.Context(), contract.KeychainDeviceToken, "lfd_FAKE-other"); err != nil {
 		t.Fatal(err)
 	}
-	e.router.Drop(websocket.StatusCode(4401))
-	again("another token")
+	old := e.router.Tokens()
+	again("another token", func() {
+		e.router.End(old[len(old)-1]) // as at the hub: a PC loses the code of a close now and then, and then the next 401 says it
+		e.router.Drop(websocket.StatusCode(4401))
+	})
 	if tokens := e.router.Tokens(); tokens[len(tokens)-1] != "lfd_FAKE-other" {
 		t.Error("it came back with the old token")
 	}
-	for _, kind := range []contract.PowerEventKind{contract.PowerWillSleep, contract.PowerDidWake} {
-		if err := c.TestPower(t.Context(), kind); err != nil {
-			t.Fatal(err)
+	again("a sleep", func() {
+		for _, kind := range []contract.PowerEventKind{contract.PowerWillSleep, contract.PowerDidWake} {
+			if err := c.TestPower(t.Context(), kind); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	again("a sleep")
+	})
 
 	// The owner removes the server: its key goes, and nothing is asked of it any more.
 	gone.Store(true)
@@ -129,8 +146,7 @@ func TestADaemonWithBigFiles(t *testing.T) {
 		if tries == 20 {
 			t.Fatal("it still reaches the server")
 		}
-		e.router.Drop(websocket.StatusGoingAway)
-		again("a removed server")
+		again("a removed server", func() { e.router.Drop(websocket.StatusGoingAway) })
 	}
 	if _, err := os.Lstat(key); !onPC && !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the key is still there: %v", err)
@@ -149,8 +165,7 @@ func TestADaemonWithBigFiles(t *testing.T) {
 	if err := config.Save(e.paths.ConfigFile, cfg); err != nil {
 		t.Fatal(err)
 	}
-	e.router.Drop(websocket.StatusGoingAway)
-	again("another workspace")
+	again("another workspace", func() { e.router.Drop(websocket.StatusGoingAway) })
 	if s := logs.String(); strings.Contains(s, "secret-name") || strings.Contains(s, "component=data level=WARN") {
 		t.Errorf("it logs %s", s)
 	}

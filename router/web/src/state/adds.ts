@@ -3,6 +3,7 @@ import { D, type DeploymentStatus, type EnrollmentCodeResponse, type ServerAdd }
 import { isApiError } from "../api/errors.ts";
 import { addsApi } from "../api/routes.ts";
 import { app, whenSignedOut } from "./app.ts";
+import { hasList } from "./list.ts";
 import type { Machine } from "./machines.ts";
 import { optimistic } from "./optimistic.ts";
 import { createStore, useStore } from "./store.ts";
@@ -23,10 +24,10 @@ function tell(addId: string, what: Told[string]): () => void {
 
 const NONE: readonly ServerAdd[] = [];
 
-/** The adds as this page shows them, the newest first. A hub from before has none. */
+/** The adds as this page shows them, the newest first. A hub from before has none, and one with a list of machines neither. */
 export function addsOf(status: DeploymentStatus | null, said: Told = told.get().byId): readonly ServerAdd[] {
   const adds = status?.adds;
-  if (!Array.isArray(adds) || adds.length === 0) return NONE;
+  if (hasList(status) || !Array.isArray(adds) || adds.length === 0) return NONE;
   return adds.flatMap((a) => (said[a.addId] === "gone" ? [] : said[a.addId] === "let_in" && a.state === "asks" ? [{ ...a, state: "waiting" as const, word: undefined }] : [a]));
 }
 
