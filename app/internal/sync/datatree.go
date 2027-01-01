@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path"
@@ -80,6 +81,8 @@ type DataTreeOptions struct {
 	// Waits reports a path in a folder that a program took to such a place (contract.SyncerData). A walk leaves out what is there
 	// by now, and no file of it is gone. nil: nothing waits.
 	Waits func(path string) bool
+	// fold is how the disk compares names. nil: a file that is made in the root for a moment tells it.
+	fold func() contract.RuleFold
 }
 
 func (o DataTreeOptions) elsewhere(p string, dir bool) bool {
@@ -122,7 +125,9 @@ func OpenDataTree(o DataTreeOptions) (*DataTree, error) {
 		return nil, err
 	}
 	t := &DataTree{o: o, fs: fs, dev: root.Dev, left: map[string][]string{}}
-	if detectFold(fs.root) {
+	if o.fold != nil {
+		t.disk = o.fold()
+	} else if detectFold(fs.root) {
 		t.disk = contract.FoldWide
 		if volumeType(fs.root) == "apfs" {
 			t.disk = contract.FoldAPFS
@@ -773,8 +778,11 @@ func (w *dataWalk) isPointer(name string, size int64) bool {
 		return false
 	}
 	b, err := w.t.fs.readFile(name, 1024)
-	return err == nil && (strings.HasPrefix(string(b), "version https://git-lfs.github.com/spec/") ||
-		strings.HasPrefix(string(b), "version https://hawser.github.com/spec/"))
+	return err == nil && lfsPointer(b)
+}
+
+func lfsPointer(b []byte) bool {
+	return bytes.HasPrefix(b, []byte("version https://git-lfs.github.com/spec/")) || bytes.HasPrefix(b, []byte("version https://hawser.github.com/spec/"))
 }
 
 // git is how git knows the file with this key in repository r. A file that a repository around r tracks stays git's as well.
