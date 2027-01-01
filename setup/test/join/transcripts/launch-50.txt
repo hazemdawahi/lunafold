@@ -1,0 +1,523 @@
+== by the workspace's name
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== alone: the account has one hub
+$ npx lunafold join
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== a name in other capitals and with a space
+$ npx lunafold join "My Workspace"
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== one agent is signed out
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== no agent
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== a second computer with one name
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Pro 2 in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== ~/dev has files
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+    ~/dev has files already, and they stay as
+    they are. Your workspace goes to ~/dev-2.
+  ✓ Your folder is ~/dev-2. Your files download
+    in the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev-2 is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev-2` and go on where you
+  stopped.
+(0)
+
+== a folder of its own
+$ npx lunafold join my-workspace --folder "~/My work"
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/My work. Your files
+    download in the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/My work is still downloading (1.3 GB). It
+  goes on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/'My work'` and go on where you
+  stopped.
+(0)
+
+== the agent's part does not install
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== the line in zsh is the person's own
+$ npx lunafold join my-workspace --no-modify-path
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    To use the `lunafold` command, add this line
+    to ~/.zprofile:
+      export PATH="$HOME/.lunafold/bin:$PATH"
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== the hub does not see the computer
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ◕  Almost done: your hub does not see this
+       Mac yet.
+  Next: run `~/.lunafold/bin/lunafold doctor`.
+  It says what is wrong.
+(0)
+
+== the hub does not see it, and there is much to download
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in dev.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ◕  Almost done: your hub does not see this
+       Mac yet.
+  Next: run `~/.lunafold/bin/lunafold doctor`.
+  It says what is wrong.
+(0)
+
+== the day ends before the hub sees it
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ◕  Almost done: your hub rests: Cloudflare's
+       limit for today is reached.
+  Next: wait until 00:00 tomorrow. It goes on by
+  itself then.
+(0)
+
+== the person says no
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  × MacBook-Pro said no. Nothing was changed.
+    Fix: run the same command again. It goes on
+    from here.
+(1)
+
+== nobody says yes
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  × Nobody said yes in time, or your cloud
+    account did not pass it on. Nothing was
+    changed.
+    Fix: run npx lunafold again
+(1)
+
+== the background program does not start
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  × Lunafold did not start in the background.
+    Why: Bootstrap failed: 5: Input/output error
+    Fix: run the same command again. It goes on
+    from here.
+  What exists now: the new folder ~/dev,
+  Lunafold's program and settings in
+  ~/.lunafold, this computer's key in the
+  Keychain and the program in the background. To
+  take it off this computer:
+  `npx lunafold uninstall`
+(1)
+
+== it is in
+$ npx lunafold join my-workspace
+    Asking your hub
+  ✓ This computer is in my-workspace already.
+    Nothing to do.
+(0)
+
+== a run that was killed before the yes
+$ npx lunafold join my-workspace
+    Getting Cloudflare's sign-in ready (17 MB)
+    Cloudflare opens in your browser. Sign in
+    with the account your hub is in.
+    Waiting for Allow in your browser
+    Waiting for Allow in your browser.
+    Page closed? Press Enter
+    Looking at your account
+    Looking for your hub
+  ✓ Found my-workspace, made on MacBook-Pro on
+    Dec 12. This Mac joins it.
+    Looking for your hub
+    Asking your hub
+  ✓ This computer is MacBook-Air in
+    my-workspace.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  ~/dev is still downloading (1.3 GB). It goes
+  on by itself.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
+== a run that was killed after it
+$ npx lunafold join my-workspace
+    Asking your hub
+    Going on where the last run stopped.
+  ✓ Your folder is ~/dev. Your files download in
+    the background.
+  ✓ Lunafold runs on this computer now, and
+    starts by itself.
+    Waiting for your hub to see this Mac
+
+  ○ ●  Full moon: this computer is in
+       my-workspace.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Next: `cd ~/dev` and go on where you stopped.
+(0)
+
