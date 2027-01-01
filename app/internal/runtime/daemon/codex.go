@@ -38,7 +38,7 @@ type foundAgent struct {
 // makeFound makes Codex's adapter while there are no sessions of our own. followFound has its conversations sync, and
 // keepOut its sign-in stay here, whatever codexConversations says: any agent can print that file.
 func (d *Daemon) makeFound(clock contract.Clock) {
-	if !d.opts.BackgroundOnly {
+	if !d.opts.BackgroundOnly || !d.opts.Sleeping.Awake(contract.FeatureAgentState) {
 		return
 	}
 	env := func(name string) string { return valueOf(d.env(), name) }

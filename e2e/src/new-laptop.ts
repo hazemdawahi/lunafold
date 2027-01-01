@@ -7,7 +7,7 @@ import { BackWatch, here, untrue, type HasTools, type Wanted } from "./coming-ba
 import { NPM, type Downloads } from "./downloads.ts";
 import type { Homebrew } from "./homebrew-stand-in.ts";
 import { runOnce, type Laptop } from "./instances.ts";
-import type { NewComputer } from "./new-computer.ts";
+import type { JoinRun, NewComputer } from "./new-computer.ts";
 import { PublicRegistry, type Npm } from "./npm-stand-in.ts";
 import { KEPT_DAYS, makeProjects, makeSessions, makeSetup, SETUP_ENTRIES, work, type OldSession } from "./old-laptop.ts";
 import { port } from "./paths.ts";
@@ -126,17 +126,11 @@ export class Hub {
     await old.control.flush();
   }
 
-  /**
-   * `npx lunafold join` on that computer with the phone's one yes, which `letIn` gives. `lunafold back` watches from the first
-   * moment.
-   */
-  async join(c: NewComputer, npm: HasTools | null, want: Wanted, letIn: (requestId: string, number: string) => Promise<unknown> = (id, n) => this.s.phone.letIn(id, n)): Promise<{ screen: Promise<string>; back: BackWatch }> {
-    const { phone, logsDir } = this.s;
-    const line = await phone.addComputer();
-    const run = c.join(line.command.replace("npx lunafold join ", ""));
-    const number = await run.number();
-    const asks = await waitFor("the card on the phone", async () => (await phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    await letIn(asks.requestId, number);
+  /** `npx lunafold join` on that computer with the yes of the first one, or the recovery code while that is off. `lunafold back` watches from the first moment. */
+  async join(c: NewComputer, npm: HasTools | null, want: Wanted): Promise<{ run: JoinRun; screen: Promise<string>; back: BackWatch }> {
+    const { laptop, list, logsDir } = this.s;
+    const run = c.join();
+    await run.letIn(laptop!, list);
     // It ends only when everything is back or somebody leaves its screen.
     const screen = run.end(600_000).then((code) => {
       if (code !== 0) throw new Error(`join ended with ${code}:\n${run.screen}`);
@@ -146,7 +140,7 @@ export class Hub {
     await waitFor("the new computer's daemon answers", async () => c.control.status().then(() => true, () => (run.process.running ? undefined : Promise.reject(new Error(`join ended:\n${run.screen}`)))), { timeoutMs: SYNC_MS });
     const back = new BackWatch(c, npm, want, { program: c.lunafold, logFile: join(logsDir, `back-${c.o.deviceName}.log`) });
     onTestFinished(async () => void (await back.process.stop()));
-    return { screen, back };
+    return { run, screen, back };
   }
 }
 
