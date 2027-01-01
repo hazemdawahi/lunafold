@@ -104,7 +104,11 @@ func TestAServerWithoutSessionsHasNothingOfAnAgent(t *testing.T) {
 			} {
 				commitFile(t, p.hub.Storage, ns, file, text)
 			}
-			commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main")
+			if off {
+				commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main", p.onList(t).M[0])
+			} else {
+				commitFile(t, p.hub.Storage, "spc_1", "main.go", "package main")
+			}
 
 			quit, ended := make(chan struct{}), make(chan struct{})
 			t.Cleanup(func() { close(quit); <-ended })
@@ -236,6 +240,7 @@ func TestAStopInTheFirstSecondWithoutSessions(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			p := newPowerRig(t)
 			p.opts.BackgroundOnly = true
+			p.onList(t)
 			p.opts.StopBudget = 15 * time.Second
 			p.agent.refused.Store(true)
 			const files = 100
@@ -277,6 +282,25 @@ func TestAStopInTheFirstSecondWithoutSessions(t *testing.T) {
 			}
 			if got := p.agent.Calls(); len(got) > 0 || p.agent.flushed.Load() > 0 {
 				t.Errorf("the agent state was asked: %+v", got)
+			}
+		})
+	}
+}
+
+// Without anything of an agent (launch.md) the server gets no folder of one either, not even an empty one.
+func TestAServerGetsNoFolderOfAnAgent(t *testing.T) {
+	for name, sleeping := range map[string]contract.Sleeping{"asleep": contract.SleepingIn(nil), "awake": nil} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, func(e *Env) { e.Provider = "own" })
+			g.opts.BackgroundOnly, g.opts.Sleeping = true, sleeping
+			g.run(t)
+			eventually(t, "ready", func() bool { return g.health(t).State == StateReady })
+			home := filepath.Join(g.root, "home", "luna")
+			if _, err := os.Lstat(home); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".claude")); (err == nil) != (sleeping == nil) {
+				t.Errorf("~/.claude: %v", err)
 			}
 		})
 	}

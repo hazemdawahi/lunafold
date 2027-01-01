@@ -11,6 +11,12 @@ if [ "$1" = is-active ]; then
   echo inactive
   exit 3
 fi
+if [ "$1" = is-enabled ]; then
+  state docker/at_boot
+  echo "${text:-enabled}"
+  [ "$text" != disabled ]
+  exit
+fi
 if ! is_root; then
   echo 'Failed to start docker.service: Interactive authentication required.' >&2
   exit 1
