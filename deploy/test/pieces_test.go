@@ -156,14 +156,14 @@ func (s *pieceServer) command(script string, args ...string) *exec.Cmd {
 	if strings.Contains(s.shell, ":") {
 		argv := []string{"run", "--quiet", "--rm", "-i", "--name", fmt.Sprintf("%spiece-%d-%d", namePrefix(), os.Getpid(), dashRuns.Add(1)),
 			"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--network", "none", "-v", s.root + ":" + s.root,
-			"-e", "HOME=" + s.at("home"), "-e", "PATH=" + s.at("bin") + ":/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+			"-e", "HOME=" + s.at("home"), "-e", "PATH=" + s.at("bin") + ":/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "-e", hooksOn, "-e", allAwake}
 		for _, e := range s.env {
 			argv = append(argv, "-e", e)
 		}
 		cmd = exec.Command("docker", append(append(argv, "--entrypoint", "sh", s.shell, file), args...)...)
 	} else {
 		cmd = exec.Command(s.shell, append([]string{file}, args...)...)
-		cmd.Env = append([]string{"PATH=" + s.at("bin") + ":" + os.Getenv("PATH"), "HOME=" + s.at("home")}, s.env...)
+		cmd.Env = append([]string{"PATH=" + s.at("bin") + ":" + os.Getenv("PATH"), "HOME=" + s.at("home"), hooksOn, allAwake}, s.env...)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no terminal, and a process group of its own
 	return cmd

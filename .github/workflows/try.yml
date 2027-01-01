@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go test -count 1 -v -run  TestResultDatabaseWritten", "os": "ubuntu-24.04", "run": "cd app && go test -count=1 -v -run '^(TestResultDatabaseWrittenWhileALargeResultGoes|TestAKillWhileADatabaseMakesRoom|TestResultsAndAHubThatGoesBack|TestTwoComputersCloseOneDatabase)$' ./internal/sync", "shell": "bash"}, {"name": "linux 2: cd app/internal/sync   python3 zz_trace.py   cd ../..   go t", "os": "ubuntu-24.04", "run": "cd app/internal/sync && python3 zz_trace.py && cd ../.. && go test -c -o /tmp/x.test ./internal/sync && cd internal/sync && LUNAFOLD_TRACE=1 /tmp/x.test -test.v -test.run '^TestTwoComputersCloseOneDatabase$' > /tmp/h.log 2>&1; grep -a 'FAIL\\|no rest\\|asks again' /tmp/h.log; grep -a TRACE /tmp/h.log | tail -40; for s in 600140 600224 600285 600253 600522 400170 400518 400470 400946 401670 100496 100304 401838; do LUNAFOLD_TRACE=1 LUNAFOLD_TEST_SEED=$s LUNAFOLD_TEST_SEEDS=1 /tmp/x.test -test.v -test.run '^TestStoryData$' > /tmp/s.log 2>&1; echo PLAYED $s; grep -a 'BUSY: \\|SENDS: \\|SAID: \\|LOST: \\|BROKEN' /tmp/s.log | cut -c1-900; if grep -aq 'BUSY: ' /tmp/s.log; then grep -a 'TRACE' /tmp/s.log | tail -45 | cut -c1-420; fi; done; true", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
