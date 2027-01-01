@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   echo cGFja2FnZSBqb2luaW5nCgppbXBvcnQgKAoJImNvbnRleH", "os": "ubuntu-24.04", "run": "cd app && echo cGFja2FnZSBqb2luaW5nCgppbXBvcnQgKAoJImNvbnRleHQiCgkic3RyaW5ncyIKCSJ0ZXN0aW5nIgoJInRpbWUiCgoJImdpdGh1Yi5jb20vaGF6ZW1kYXdhaGkvbHVuYWZvbGQvYXBwL2ludGVybmFsL2NvbnRyYWN0IgopCgovLyBBIHRyeSB0aGF0IGVuZGVkIHdpdGggIk5vdCB0aGUgc2FtZSIgYWZ0ZXIgdGhlIHllcyBvbiB0aGUgb3RoZXIgY29tcHV0ZXI6IHRoZSBzY3JlZW4gc2F5cyB0byByZW1vdmUgdGhlIG5ldyBvbmUgdGhlcmUgYW5kIHRvCi8vIHJ1biB0aGUgc2FtZSBjb21tYW5kIGFnYWluLiBUaGF0IHJ1biBoYXMgdG8gYnJpbmcgaXQgaW4uCmZ1bmMgVGVzdFpOb3RUaGVTYW1lVGhlblJlbW92ZWRUaGVuQWdhaW4odCAqdGVzdGluZy5UKSB7CglwIDo9IG5ld1BhaXIodCkKCXAubmV3UC5sYXRlID0gZnVuYyhjdHggY29udGV4dC5Db250ZXh0KSBib29sIHsKCQlmb3IgY3R4LkVycigpID09IG5pbCAmJiAhcC5odWIuaGFzKDIpIHsKCQkJdGltZS5TbGVlcCh0aW1lLk1pbGxpc2Vjb25kKQoJCX0KCQlyZXR1cm4gZmFsc2UgLy8gIk5vdCB0aGUgc2FtZSIKCX0KCV8sIG5ld0Vyciwgb25FcnIgOj0gcC5ydW4oZmFsc2UpCglzdG9wSXModCwgbmV3RXJyLCBDb2RlTm8sICJUaGVuIHJlbW92ZSBNeS1QQyB0aGVyZSIpCgl0LkxvZ2YoImZpcnN0IHJ1bjogbmV3ICV2LCBvbiAldiIsIG5ld0Vyciwgb25FcnIpCglpZiBlcnIgOj0gcC5vbi5SZW1vdmUodC5Db250ZXh0KCksICJNeS1QQyIsIFJlbW92YWx7fSk7IGVyciAhPSBuaWwgewoJCXQuRmF0YWwoZXJyKQoJfQoJcC5uZXdQLmxhdGUgPSBuaWwKCXAubmV3LmNsb2NrID0gZmFzdCgxKQoJZm9yIHRyeSA6PSAxOyB0cnkgPD0gMjsgdHJ5KysgewoJCXAuYWdhaW4oKQoJCV8sIG5ld0Vyciwgb25FcnIgPSBwLnJ1bihmYWxzZSkKCQluLCBsYXN0IDo9IGxlbihwLm9uLkRpc2suTGlzdCgpLk1hY2hpbmVzKSwgcC5vblAubGFzdCgpCgkJdC5Mb2dmKCJ0cnkgJWQ6IG5ldyAldiwgb24gJXYsICVkIG1hY2hpbmVzLCB0aGUgb3RoZXIgY29tcHV0ZXIgZW5kcyB3aXRoICVxIiwgdHJ5LCBuZXdFcnIsIG9uRXJyLCBuLCBsYXN0KQoJCWlmIG5ld0VyciA9PSBuaWwgJiYgb25FcnIgPT0gbmlsICYmIG4gPT0gMiB7CgkJCXJldHVybgoJCX0KCQlpZiBzdHJpbmdzLkNvbnRhaW5zKGxhc3QsICJNeS1QQyBpcyBpbi4iKSAmJiBuID09IDEgewoJCQl0LkVycm9yZigidHJ5ICVkOiB0aGUgb3RoZXIgY29tcHV0ZXIgc2F5cyB0aGF0IGl0IGlzIGluLCBhbmQgdGhlIGxpc3QgZG9lcyBub3QgbmFtZSBpdCIsIHRyeSkKCQl9Cgl9Cgl0LkVycm9yKCJpdCBuZXZlciBjb21lcyBpbiIpCn0KCi8vIFRoZSBzYW1lIGFmdGVyIGEgcnVuIHRoYXQgd2FzIGN1dCBiZWhpbmQgdGhlIHllczogdGhlIHBlcnNvbiBzZWVzIHRoZSBoYWxmIG9uZSBvbiB0aGUgb3RoZXIgY29tcHV0ZXIsIHJlbW92ZXMgaXQgYW5kIGJlZ2lucyBhZ2Fpbi4KZnVuYyBUZXN0WkN1dFRoZW5SZW1vdmVkVGhlbkFnYWluKHQgKnRlc3RpbmcuVCkgewoJcCA6PSBuZXdQYWlyKHQpCglwLmh1Yi5hZnRlciA9IGZ1bmMoc2lkZSBzdHJpbmcsIGwgW11jb250cmFjdC5TaWduZWQpIFtdY29udHJhY3QuU2lnbmVkIHsKCQlpZiBzaWRlID09ICJuZXciIHsKCQkJcmV0dXJuIG5pbAoJCX0KCQlyZXR1cm4gbAoJfQoJaWYgXywgbmV3RXJyLCBvbkVyciA6PSBwLnJ1bihmYWxzZSk7IG5ld0VyciA9PSBuaWwgfHwgb25FcnIgIT0gbmlsIHsKCQl0LkZhdGFsZigibmV3OiAldiwgb246ICV2IiwgbmV3RXJyLCBvbkVycikKCX0KCXAuaHViLmFmdGVyID0gbmlsCglpZiBlcnIgOj0gcC5vbi5SZW1vdmUodC5Db250ZXh0KCksICJNeS1QQyIsIFJlbW92YWx7fSk7IGVyciAhPSBuaWwgewoJCXQuRmF0YWwoZXJyKQoJfQoJcC5hZ2FpbigpCglwLm5ldy5jbG9jayA9IGZhc3QoMSkKCV8sIG5ld0Vyciwgb25FcnIgOj0gcC5ydW4oZmFsc2UpCglpZiBuIDo9IGxlbihwLm9uLkRpc2suTGlzdCgpLk1hY2hpbmVzKTsgbmV3RXJyICE9IG5pbCB8fCBvbkVyciAhPSBuaWwgfHwgbiAhPSAyIHsKCQl0LkVycm9yZigibmV3ICV2LCBvbiAldiwgJWQgbWFjaGluZXM7IHRoZSBvdGhlciBjb21wdXRlciBlbmRzIHdpdGggJXEiLCBuZXdFcnIsIG9uRXJyLCBuLCBwLm9uUC5sYXN0KCkpCgl9Cn0KCi8vIEEgY29tcHV0ZXIgdGhhdCB3YXMgdGFrZW4gb2ZmIHdvcmtzcGFjZSBBIGJlZ2lucyBhIHdvcmtzcGFjZSBvZiBpdHMgb3duLCB3aXRoIGEgaHViIHRoYXQgaGFzIG5vIGxpc3QgeWV0LgpmdW5jIFRlc3RaUmVtb3ZlZFRoZXJlRmlyc3RIZXJlKHQgKnRlc3RpbmcuVCkgewoJYywgcCwgaCwgdyA6PSBoZXJlKHQsIGNvbnRyYWN0LktpbmRDb21wdXRlciwgY29udHJhY3QuS2luZENvbXB1dGVyKQoJXyA9IGgKCWdvbmUgOj0gdy5NWzFdCgl3LkNoYW5nZSgwLCB3aXRob3V0KGdvbmUuSUQpKQoJaWYgIWdvbmUuRGlzay5SZW1vdmVkKCkgewoJCXQuRmF0YWwoIml0IGRvZXMgbm90IGtub3cgdGhhdCBpdCB3YXMgcmVtb3ZlZCIpCgl9CgloMiA6PSBuZXdIdWIodCkKCWdvbmUuRGlzay5IdWIgPSBoMi5jbGllbnQoImZpcnN0IikKCWMgPSAmQ29tcHV0ZXJ7QVBJOiBoMi5jbGllbnQoImZpcnN0IiksIERpcjogZ29uZS5EaXIsIERpc2s6IGdvbmUuRGlzaywgQXNrOiBwLCBTYXk6IGZ1bmMoc3RyaW5nKSB7fSwgY2xvY2s6IGZhc3QoMCl9CgllcnIgOj0gYy5GaXJzdCh0LkNvbnRleHQoKSwgQmVnaW5uaW5ne1dvcmtzcGFjZTogImRlcF8wMWtkcTAwMDAwMDAwMDAwMDAwMDAwMDBiYiIsIERldmljZUlEOiAiZGV2XzAxa2RxMDAwMDAwMDAwMDAwMDAwMDAwZnN0IiwgTmFtZTogIk1hY0Jvb2sgQWlyIiwKCQlTcGFjZXM6IFtdY29udHJhY3QuTGlzdFNwYWNle3tJRDogInNwY18wMWtkcTAwMDAwMDAwMDAwMDAwMDAwMDBiYiIsIE5hbWU6ICJkZXYifX0sIEZvbGRlcnM6IG1hcFtzdHJpbmddc3RyaW5neyJzcGNfMDFrZHEwMDAwMDAwMDAwMDAwMDAwMDAwYmIiOiAiL1VzZXJzL2FuYS9kZXYifX0pCglpZiBlcnIgIT0gbmlsIHsKCQl0LkVycm9yZigidGhlIGZpcnN0IGNvbXB1dGVyIG9mIGEgbmV3IHdvcmtzcGFjZTogJXYiLCBlcnIpCgl9CglpZiBsZW4oaDIubGlzdHMpICE9IDEgewoJCXQuRXJyb3JmKCJ0aGUgbmV3IGh1YiBoYXMgJWQgbGlzdHMiLCBsZW4oaDIubGlzdHMpKQoJfQp9Cg== | base64 -d > internal/runtime/joining/zz_setup_test.go && go test -count=1 -v -run '^TestZ' ./internal/runtime/joining/ 2>&1 | tail -60; sed -i 's/^\\tif c.Disk.Removed() {$/\\tif c.Disk.Removed() \\&\\& c.Disk.Workspace() == b.Workspace {/' internal/runtime/joining/first.go && git diff --stat; go test -count=1 -v -run '^TestZRemovedThere' ./internal/runtime/joining/ 2>&1 | tail -20; go test -count=1 ./internal/runtime/joining/ 2>&1 | grep -v '^    ' | tail -20; exit 1", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
