@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -59,19 +61,21 @@ type scanOut struct {
 	gone     map[string]bool       // directories found missing
 	dirs     map[string]bool
 	trees    map[string]bool
-	owners   map[string]string     // office owner file path → path of the document it locks
-	moved    map[string]origin     // folders that moved on this disk → where they were (findMoved)
-	ends     map[string]bool       // both places of each of them
-	left     map[string]bool       // places that another folder has now, which the router has to hear of (replaced)
-	unclear  map[string]bool       // places where one end of a move may be missing
-	torn     []string              // those of them that wait for the next scan (scan)
-	copies   []string              // new folders of torn that can be copies of a kept one (halfCopies)
-	alone    []string              // folders the scan leaves alone (lostRoots)
-	peek     bool                  // of a scan after which nothing is sent: no record goes to what is there (diff)
-	late     []*localItem          // what is recorded after the upload (diff)
-	kept     []string              // the kept folders that the walk met (settleKept)
-	never    []contract.UnsentFile // what does not sync for its name or its size, and the folders of database servers
-	strays   []*stray              // what is no part of a server's projects (beside)
+	owners   map[string]string           // office owner file path → path of the document it locks
+	moved    map[string]origin           // folders that moved on this disk → where they were (findMoved)
+	ends     map[string]bool             // both places of each of them
+	left     map[string]bool             // places that another folder has now, which the router has to hear of (replaced)
+	unclear  map[string]bool             // places where one end of a move may be missing
+	torn     []string                    // those of them that wait for the next scan (scan)
+	copies   []string                    // new folders of torn that can be copies of a kept one (halfCopies)
+	alone    []string                    // folders the scan leaves alone (lostRoots)
+	peek     bool                        // of a scan after which nothing is sent: no record goes to what is there (diff)
+	late     []*localItem                // what is recorded after the upload (diff)
+	kept     []string                    // the kept folders that the walk met (settleKept)
+	over     map[string]bool             // files over maxFileBytes: the record stays, since what comes next there is done to its version
+	never    []contract.UnsentFile       // what does not sync for its name or its size, and the folders of database servers
+	strays   []*stray                    // what is no part of a server's projects (beside)
+	home     map[string]contract.HomeWhy // what the rules or the disk keep here for good (atHome)
 	rootSeen bool
 	rootLen  int
 	git      *gitIndexes // on a Windows PC
@@ -80,11 +84,11 @@ type scanOut struct {
 func newScanOut(full bool) *scanOut {
 	return &scanOut{full: full, items: map[string]*localItem{}, excluded: map[string]bool{}, ruledOut: map[string]bool{}, big: map[string]*localItem{}, unseen: map[string]bool{}, gone: map[string]bool{},
 		dirs: map[string]bool{}, trees: map[string]bool{}, owners: map[string]string{}, moved: map[string]origin{},
-		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}}
+		ends: map[string]bool{}, left: map[string]bool{}, unclear: map[string]bool{}, over: map[string]bool{}, home: map[string]contract.HomeWhy{}}
 }
 
 // covers reports whether the scan saw p's state: it looked at p's parent directory, walked a tree
-// above p, or found a directory above p missing from its listed parent, which takes its whole
+// above p, or found a directory above p missing from its listed parent, or something else in its place, which takes its whole
 // recorded subtree with it, as a full scan sees it (dir_not_empty and a restore otherwise). An empty
 // root listing is left to the full scan, which pauses a suddenly empty root (state.md §9). A folder
 // left alone, and one above it, is covered by no scan, nor is what is in a directory it left out (unseen).
@@ -107,7 +111,8 @@ func (o *scanOut) covers(p string) bool {
 		if q == "" {
 			return false
 		}
-		if a := parentOf(q); o.dirs[a] && o.items[q] == nil && !o.excluded[q] && (a != "" || o.rootLen > 0) {
+		it := o.items[q]
+		if a := parentOf(q); o.dirs[a] && (it == nil && !o.excluded[q] || it != nil && it.st.Kind != kindDir) && (a != "" || o.rootLen > 0) {
 			return true
 		}
 	}
@@ -383,7 +388,7 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		it.st.BirthNs = madeAt(fd, "")
 	}
 	if e.serverFolder(dir, present) {
-		out.excluded[dir] = true
+		out.excluded[dir], out.home[dir+"/"] = true, contract.HomeServer
 		out.never = append(out.never, contract.UnsentFile{Path: dir + "/", Held: true, Database: true})
 		delete(out.items, dir)
 		return nil
@@ -399,11 +404,13 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 	e.noteLFS(dir, dirName, present)
 	// stat is what the entry p is. On a Windows PC the list has to do for what the rules leave out: to ask such a file itself is to
 	// open it, and a training that saves over it at that moment would fail (state.md §8.1). A temp file is asked all the same, since
-	// it may be an old one of ours (dropStaleTemp).
+	// it may be an old one of ours (dropStaleTemp), and so is an object of git, for its size: git never saves over one.
 	stat := func(p, rel string) (localStat, error) {
-		if k := kinds[baseOf(rel)]; k != kindNone && !strings.HasPrefix(baseOf(rel), tmpPrefix) && e.decideFor(fr, p, k).excluded {
-			e.notSyncable(p, false) // a file kept in the cloud can look plain in the list
-			return localStat{Kind: k}, nil
+		if k := kinds[baseOf(rel)]; k != kindNone && !strings.HasPrefix(baseOf(rel), tmpPrefix) {
+			if d := e.decideFor(fr, p, k); d.excluded && !leavesObject(d, p, k) {
+				e.notSyncable(p, false) // a file kept in the cloud can look plain in the list
+				return localStat{Kind: k}, nil
+			}
 		}
 		return e.fs.statIn(fd, rel)
 	}
@@ -423,6 +430,12 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		}
 		st, err := stat(p, rel)
 		if err == nil && st.Kind == kindNone {
+			if r := e.recs[p]; r.observed() {
+				// The list named it a moment ago, and a save on a Windows PC can leave a name without a file until the new one is there. So
+				// it is not known now, and it is a delete once the list does not name it any more (D-1200).
+				out.items[p] = &localItem{path: p, name: rel, st: r.Local, unstable: true, unknown: true, held: true}
+				out.unseen[p] = true
+			}
 			continue
 		}
 		if dir != "" && !e.fs.windows && errors.Is(err, fs.ErrPermission) {
@@ -447,11 +460,17 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 		if err != nil || !st.Kind.syncs() {
 			// It stands there and cannot be synced: like an ignored path, and no delete (D-422).
 			e.notSyncable(p, !d.excluded && (e.recs[p].remote() || st.Kind == kindReparse))
+			out.atHome(p, st.Kind, d)
 			out.excluded[p] = true
+			continue
+		}
+		if leavesObject(d, p, st.Kind) && st.Size > maxFileBytes {
+			e.overLimit(p, st, out)
 			continue
 		}
 		if d.excluded {
 			out.excluded[p] = true
+			out.atHome(p, st.Kind, d)
 			if w := walOf(p); e.recs[w].observed() && e.isDB(p) {
 				out.excluded[w] = true // it stays here with its database, so it is no delete when it is gone (dbFile)
 			}
@@ -508,11 +527,8 @@ func (e *engine) walk(dir, dirName string, parent *frame, recursive bool, out *s
 				out.big[p] = it
 				continue
 			}
-			if st.Size > contract.MaxFileBytes {
-				e.warn(contract.WarnInvalidName, p, "the file is larger than maxFileBytes and is not synced",
-					map[string]any{"path": p, "rule": "maxFileBytes", "bytes": st.Size})
-				out.excluded[p] = true
-				out.stays(p, st)
+			if st.Size > maxFileBytes {
+				e.overLimit(p, st, out)
 				continue
 			}
 			e.clearWarn(contract.WarnInvalidName, p)
@@ -683,15 +699,29 @@ func (e *engine) notSyncable(p string, due bool) {
 	}
 }
 
+// ruleTwin is the invalid_name rule of an entry that stays here since it shares its name with another one of its folder, and
+// normalizeNames may not rename it.
+const ruleTwin = "name_collision"
+
 // dropStaleTemp removes a temp file (state.md §5.4) an earlier process left when it died between
 // writing and renaming it: one last modified before this syncer was made. This process's own temps
-// are newer (agent state) or exist only while a download runs, never during a scan.
+// are newer (agent state) or exist only while a download runs, never during a scan. What a cut download left stays for
+// downloadPartKeepS, whoever left it. The folder of a restore (Past.Folder) goes once its process is dead.
 func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
 	if isAside(name) || e.dropDeadLock(fd, name, rel, st) {
 		return // settleAsides has the first
 	}
-	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() {
+	if st.Kind == kindDir && rel == name && deadStage(name) {
+		if err := os.RemoveAll(filepath.Join(e.fs.root, name)); err != nil {
+			e.log.Warn("removing what a killed restore left", "path", rel, "err", err)
+		}
 		return
+	}
+	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() && !isPart(name) {
+		return
+	}
+	if isPart(name) && e.clock().Now().UnixNano()-st.MtimeNs < contract.DownloadPartKeepS*int64(time.Second) {
+		return // the next download goes on in it (state.md §5.5)
 	}
 	if err := removeAt(fd, name, false); err != nil && !isNotExist(err) {
 		e.log.Warn("removing a stale temp file", "path", rel, "err", err)
@@ -703,11 +733,12 @@ func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
 // renamed locally to conflict-copy names (state.md §5.2, §5.3) and synced under those names. One
 // that stays on this device (keptLocal: ignored, never synced, a settings file with a secret or a
 // typo, a folder holding such an entry) is left as it is and not synced: a conflict-copy name would
-// take it out of the rule that keeps it local (D-113). walk's frame for dir is set.
+// take it out of the rule that keeps it local (D-113). Inside a .git both of two cases stay, and the router takes one (D-1621).
+// walk's frame for dir is set.
 func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry {
 	entries := make([]dirEntry, 0, len(names))
 	byKey := map[string][]int{}
-	foldCase := e.s.id.caseInsensitive(e.ns) && !e.foldFS
+	foldCase := e.s.id.caseInsensitive(e.ns) && !e.foldFS && !inGit(joinPath(dir, "x"))
 	for _, n := range names {
 		de := dirEntry{name: n, nfc: nfc(n)}
 		key := de.nfc
@@ -721,7 +752,7 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 	for _, de := range entries {
 		taken[de.nfc] = true
 	}
-	drop := map[int]bool{}
+	drop, twins := map[int]bool{}, map[string]bool{}
 	for _, idx := range byKey {
 		if len(idx) < 2 {
 			continue
@@ -762,10 +793,12 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 				entries[i].kept = true
 				continue
 			}
-			newName := conflictName(from.nfc, e.deviceName(), e.s.id.now(), func(n string) bool { return taken[n] || e.recs[joinPath(dir, n)] != nil })
+			newName := conflictName(entries[keep].nfc, e.deviceName(), e.s.id.now(), func(n string) bool { return taken[n] || e.recs[joinPath(dir, n)] != nil })
 			if err := e.fs.rename(joinPath(dirName, from.name), joinPath(dirName, newName)); err != nil {
 				e.log.Warn("renaming a colliding name", "path", joinPath(dir, from.nfc), "err", err)
-				drop[i] = true
+				drop[i], twins[joinPath(dirName, from.name)] = true, true
+				e.warn(contract.WarnInvalidName, joinPath(dirName, from.name), "another entry beside this one has the same name on other machines, and neither can be renamed here",
+					map[string]any{"path": joinPath(dirName, from.name), "rule": ruleTwin, "existing": joinPath(dirName, entries[keep].name)})
 				continue
 			}
 			taken[newName] = true
@@ -773,6 +806,15 @@ func (e *engine) normalizeNames(dir, dirName string, names []string) []dirEntry 
 			entries[i] = dirEntry{name: newName, nfc: newName}
 		}
 	}
+	for p := range e.oneName {
+		if parentOf(p) == dirName && !twins[p] {
+			delete(e.oneName, p)
+			if e.warnRule(contract.WarnInvalidName, p) == ruleTwin {
+				e.dropWarn(contract.WarnInvalidName, p)
+			}
+		}
+	}
+	maps.Copy(e.oneName, twins)
 	out := entries[:0]
 	for i, de := range entries {
 		if !drop[i] {
@@ -827,6 +869,7 @@ func (e *engine) holdBack(out *scanOut) {
 			delete(e.inUse, p)
 			e.ownWent(p)
 			e.notSyncable(p, false) // it could not be looked at (walk)
+			e.readsAgain(p)
 			free()
 		}
 	}
@@ -834,9 +877,7 @@ func (e *engine) holdBack(out *scanOut) {
 	for dir := range e.shut {
 		if out.covers(dir) && !out.unseen[dir] && !out.passedBy(dir) {
 			delete(e.shut, dir)
-			if e.warnRule(contract.WarnInvalidName, dir) == ruleUnreadable {
-				e.dropWarn(contract.WarnInvalidName, dir)
-			}
+			e.readsAgain(dir)
 			free()
 			opened = true
 		}
@@ -850,9 +891,46 @@ func (e *engine) holdBack(out *scanOut) {
 			e.ownWaits(p)
 		case it.held:
 			e.noteHeld(p)
+			e.warnHeld(p, it.unread)
 		case it.denied() && it.st.Kind == kindFile:
 			e.warnUnreadable(p)
 		}
+	}
+	for _, p := range e.unreadRules {
+		if e.noteHeld(p); e.inUse[p].tries >= applyTriesMax {
+			_, _, err := e.readRule(p)
+			e.warnHeld(p, err)
+		}
+	}
+	for p, l := range e.ruleLooks {
+		if string(l.now) != unknownRules || e.fs.windows {
+			continue
+		}
+		if _, _, err := e.readRule(p); errors.Is(err, fs.ErrPermission) { // so nothing new leaves its folder (steady)
+			e.warnUnreadable(p)
+		}
+	}
+}
+
+// ruleInUse is the invalid_name rule of a file that has to go up from a Windows PC, and that a program keeps from being read.
+const ruleInUse = "in_use"
+
+// warnHeld names a file that still cannot be read after applyTriesMax looks: until then a program may just be saving it.
+func (e *engine) warnHeld(p string, err error) {
+	switch {
+	case err == nil || e.inUse[p].tries < applyTriesMax || e.unsafeRule(p) != "": // or it has its warning
+	case e.fs.runs != nil && e.fs.runs(p): // it waits for a command here, which is nothing to repair
+	case errors.Is(err, fs.ErrPermission):
+		e.warnUnreadable(p)
+	default:
+		e.warn(contract.WarnInvalidName, p, p+" is open in another program and cannot be read; it goes up once that program closes it", map[string]any{"path": p, "rule": ruleInUse})
+	}
+}
+
+// readsAgain ends the warning of warnHeld or warnUnreadable at p.
+func (e *engine) readsAgain(p string) {
+	if rule := e.warnRule(contract.WarnInvalidName, p); rule == ruleUnreadable || rule == ruleInUse {
+		e.dropWarn(contract.WarnInvalidName, p)
 	}
 }
 

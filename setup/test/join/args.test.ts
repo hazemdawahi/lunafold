@@ -5,10 +5,11 @@ import { folded } from "../../src/join/lookup.ts";
 import { safePlace } from "../../src/join/place.ts";
 
 const read = (...argv: string[]) => {
-  const { word, door, text } = parseJoinArgs(argv) as Partial<JoinArgs> & { text?: string };
-  return door ?? word ?? text;
+  const { word, text } = parseJoinArgs(argv) as Partial<JoinArgs> & { text?: string };
+  return word ?? text;
 };
-const DOOR = { host: "lunafold-k3x9a2.sam.workers.dev", code: "K7QM-4XWP" };
+const HOST = "lunafold-k3x9a2.sam.workers.dev";
+const NO_LINE = "A line with a code adds no computer any more. Run this alone: npx lunafold\n";
 
 describe("the words of a join", () => {
   it.each([
@@ -16,17 +17,23 @@ describe("the words of a join", () => {
     "https://lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP",
     "Lunafold-K3X9A2.sam.workers.dev/k7qm4xwp",
     " lunafold-k3x9a2.sam.workers.dev/K7QM-4XWP\n",
-  ])("reads the page's line from %j", (line) => {
-    expect(read(line)).toEqual(DOOR);
+  ])("takes no line of a page, %j, and does not say its code", (line) => {
+    expect(parseJoinArgs([line])).toEqual({ status: 2, text: NO_LINE });
   });
   it("reads a whole command that was pasted after the command", () => {
-    expect(read("npx", "lunafold", "join", `${DOOR.host}/${DOOR.code}`)).toEqual(DOOR);
+    expect(read("npx", "lunafold", "join", "my-workspace")).toBe("my-workspace");
   });
   it("takes a name with spaces, an address, and nothing", () => {
     expect(read("my-workspace")).toBe("my-workspace");
     expect(read("My", "Workspace")).toBe("My Workspace");
-    expect(read(DOOR.host)).toBe(DOOR.host);
+    expect(read(HOST)).toBe(HOST);
+    expect(read(`https://${HOST}/`)).toBe(HOST);
     expect(read()).toBeUndefined();
+  });
+  it("takes what stays here, and the word to send what fits", () => {
+    expect((parseJoinArgs(["dev"]) as JoinArgs).opts).toMatchObject({ sendWhatFits: false });
+    const { word, opts } = parseJoinArgs(["dev", "--keep-here", "video", "--keep-here", "shop/site", "--send-what-fits"]) as JoinArgs;
+    expect([word, opts.keepHere, opts.sendWhatFits]).toEqual(["dev", ["video", "shop/site"], true]);
   });
   it("tells an option that it does not have from the others", () => {
     expect(parseJoinArgs(["--force"])).toMatchObject({ status: 2 });

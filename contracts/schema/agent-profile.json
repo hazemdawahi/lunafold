@@ -236,6 +236,13 @@
           },
           "unevaluatedProperties": false
         },
+        "toolServer": {
+          "description": "how the agent's own command takes a tool server and gives it back: what stands between its command and the server's name; absent: Lunafold says no such line",
+          "type": "object",
+          "required": ["add", "remove"],
+          "properties": { "add": { "$ref": "#/$defs/Args" }, "remove": { "$ref": "#/$defs/Args" } },
+          "unevaluatedProperties": false
+        },
         "home": {
           "type": "object",
           "required": ["dir", "credentialFiles"],
@@ -300,7 +307,7 @@
           "type": "object",
           "required": ["forceInclude", "protect"],
           "properties": {
-            "forceInclude": { "$ref": "#/$defs/Patterns", "description": "synced even when git ignores them (state.md §10.1)" },
+            "forceInclude": { "$ref": "#/$defs/Patterns", "description": "synced even when git ignores them, while agent_state is awake (state.md §10.1)" },
             "protect": { "$ref": "#/$defs/Patterns", "description": "protected paths (state.md §10.4)" }
           },
           "unevaluatedProperties": false
