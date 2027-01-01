@@ -56,8 +56,10 @@ type Keeper struct {
 	opened map[string]bool
 	// over is closed, and made anew, each time a folder syncs again.
 	over chan struct{}
-	// rev is the highest one that this process has seen, rows the folders of the list that had it; heard: there was one.
+	// rev is the highest one that this process has seen, rows the folders of the list that had it; heard: there was one. before is rev
+	// when the last hello left.
 	rev    int64
+	before int64
 	heard  bool
 	rows   map[string]contract.KeptFolder
 	clicks map[string]*click
@@ -370,10 +372,21 @@ func (k *Keeper) answer(f keephere.Folder) contract.KeepAnswer {
 	return contract.KeepAnswer{State: contract.KeepKept, HubCopy: f.HubPath != "", Others: k.others()}
 }
 
-// others reports whether the owner has another device than this one.
+// others reports whether the owner has another device than this one. The hub says nothing when one comes, so while none is
+// known it is asked, for at most hookFastPathMs.
 func (k *Keeper) others() bool {
 	me := k.n.DeviceID()
-	return slices.ContainsFunc(k.machines(), func(d contract.Device) bool { return d.DeviceID != me })
+	known := func() bool {
+		return slices.ContainsFunc(k.machines(), func(d contract.Device) bool { return d.DeviceID != me })
+	}
+	if known() {
+		return true
+	}
+	select {
+	case <-k.n.askDevices():
+	case <-time.After(contract.HookFastPathMs * time.Millisecond):
+	}
+	return known()
 }
 
 // ends gives the person who waits for an entry its end.
@@ -421,7 +434,9 @@ func (k *Keeper) pass(ctx context.Context) (next time.Duration) {
 	if heard && unnamed {
 		k.n.Devices(ctx) // for the names of the servers, and for whether there is another machine at all
 	}
-	for _, f := range k.Store.List() {
+	all := k.Store.List() // the copies of a folder first: they go by its entry
+	slices.SortStableFunc(all, func(a, b keephere.Folder) int { return min(len(a.HubPath), 1) - min(len(b.HubPath), 1) })
+	for _, f := range all {
 		if ctx.Err() != nil {
 			return next
 		}
@@ -712,6 +727,23 @@ func (k *Keeper) SyncAgain(ctx context.Context, spaceID, at string) error {
 	}
 }
 
+// Private is the folder that "Sync again" at a path is about, by its path in the linked folder, and the other computer that keeps
+// it; "" for this one. A question changes nothing, so a folder that is only held back until the marks were read is none: find would
+// write it down as one that stays here.
+func (k *Keeper) Private(spaceID, at string) (folder, by string, err error) {
+	if in, ok := k.at(spaceID, at); ok && in.ID == "" {
+		return "", "", contract.NewError(contract.CodeUnavailable, "Lunafold still looks which projects stay on one computer. Try again in a moment.")
+	}
+	f, old, ok := k.find(spaceID, at)
+	if !ok || k.Goes(f) {
+		return "", "", contract.NewError(contract.CodeNotFound, "This project is not kept on one computer.")
+	}
+	if f.By != nil {
+		by = f.By.DeviceID
+	}
+	return cmp.Or(old, f.Path), by, nil
+}
+
 // open has the router open the folder at a path and writes down that it goes back: from then on the worker brings it to its end,
 // also after a restart. It returns the entry that ends.
 func (k *Keeper) open(ctx context.Context, spaceID, at string) (keephere.Folder, error) {
@@ -743,8 +775,11 @@ func (k *Keeper) open(ctx context.Context, spaceID, at string) (keephere.Folder,
 		delete(k.rows, f.ID)
 		k.mu.Unlock()
 	}
-	if f.By != nil {
-		return f, nil // it goes since the router no longer has it in its list
+	if f.By != nil { // it goes since the router no longer has it in its list
+		if _, err := k.Store.Change(f.ID, f.Path, func(f *keephere.Folder) { f.Clicked = true }); err != nil && !contract.IsCode(err, contract.CodeNotFound) {
+			return f, err
+		}
+		return f, nil
 	}
 	root, ok := k.root(f.SpaceID)
 	if !ok {
@@ -851,7 +886,24 @@ func (k *Keeper) takeAway(ctx context.Context, f keephere.Folder, own bool) erro
 		return contract.NewError(contract.CodeNotFound, "the workspace is not on this device")
 	}
 	was := slices.DeleteFunc(OldPlaces(f), func(p string) bool { return p == f.HubPath })
+	opened, theirs := f.HubPath, int64(0)
+	if f.By == nil { // a click that is taken back: the router never closed the folder
+		opened = ""
+	} else if f.By.DeviceID != k.n.DeviceID() && !(f.Clicked && k.n.cfg.Role == contract.DeviceLaptop) {
+		theirs = max(f.At, 1)
+		for _, g := range k.Store.List() {
+			if g.ID == f.ID && opened == "" { // a copy of the folder goes by the folder itself
+				opened = g.HubPath
+			}
+		}
+		opened = cmp.Or(opened, f.Path)
+	}
 	return k.n.Syncer.Lift(ctx, f.SpaceID, contract.Lift{Path: f.Path, HubPath: f.HubPath, Was: was, Own: own, Still: k.still(f),
+		Opened: opened, Theirs: theirs, Accepted: f.Accepted,
+		Accept: func() error {
+			_, err := k.Store.Change(f.ID, f.Path, func(f *keephere.Folder) { f.Accepted = true })
+			return err
+		},
 		Drop: func() error {
 			k.mu.Lock() // else a list of the router that comes now writes the entry or its mark once more
 			defer k.mu.Unlock()
@@ -926,6 +978,24 @@ func (k *Keeper) list() contract.KeptList {
 	return l
 }
 
+// hello is called before each hello.
+func (k *Keeper) hello() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.before = k.rev
+}
+
+// welcome is hear for the list of a welcome, which the router makes after the hello. A number below the one from before it says that the
+// router's storage is an older one now: its lists count from there. Else nothing that it closes would be known here until a restart.
+func (k *Keeper) welcome(ctx context.Context, l contract.KeptList) {
+	k.mu.Lock()
+	if l.Rev < k.before {
+		k.rev = l.Rev
+	}
+	k.mu.Unlock()
+	k.hear(ctx, l)
+}
+
 // hear takes a list of the router (keep-here.md §6). A rule that is new in it holds when hear returns; one that is gone from it
 // ends in the background.
 func (k *Keeper) hear(ctx context.Context, l contract.KeptList) {
@@ -973,7 +1043,7 @@ func (k *Keeper) take(ctx context.Context, l contract.KeptList) {
 		if len(list) == 0 { // new, or this computer's own whose list and marks were lost
 			f := keephere.Folder{ID: r.ID, SpaceID: r.SpaceID, Path: r.Path, HubPath: r.Path, Since: r.Since, State: contract.KeepKept}
 			if r.DeviceID != me {
-				f.By = &keephere.Holder{DeviceID: r.DeviceID, Name: r.DeviceName}
+				f.By, f.At = &keephere.Holder{DeviceID: r.DeviceID, Name: r.DeviceName}, k.n.clockNow().UnixMilli()
 			}
 			if f, err := k.Store.Keep(root, f); f.ID != "" { // else only its mark is missing
 				hold = append(hold, f)
@@ -1074,8 +1144,8 @@ func (n *Node) handleKept() {
 		if !ok {
 			return nil, contract.NewError(contract.CodeInvalidMessage, "unexpected message shape")
 		}
-		if n.cfg.Role != contract.DeviceLaptop {
-			return nil, contract.NewError(contract.CodeNotSupported, "only a computer keeps a project")
+		if n.cfg.Role != contract.DeviceLaptop || n.cfg.Book != nil { // with signed changes only a command there does it (trust.md §6.1)
+			return nil, contract.NewError(contract.CodeNotSupported, "a project is kept with a command on that computer")
 		}
 		d := wsclient.NewDeferred()
 		go func() {

@@ -1,0 +1,36 @@
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index 5a13a5e9c..a741a9dbc 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -186,7 +186,11 @@ func (e *engine) onePathEach(batch []change) []change {
+ 				if err != nil || st.Kind != kindDir {
+ 					break // it went meanwhile: the hub says so
+ 				}
+-				if d, ok := e.createChange(&localItem{path: p, name: name, st: st}, contract.BaseAbsent()); ok {
++				base := contract.BaseAbsent()
++				if there, again := e.onTop[p]; again && (there.kind == "" || there.kind == contract.EntryDir) { // the hub has one that nobody here knows, such as that of a server which left (takeCurrent)
++					base = there.base
++				}
++				if d, ok := e.createChange(&localItem{path: p, name: name, st: st}, base); ok {
+ 					d.phase, d.turn = c.phase, c.turn
+ 					if comes {
+ 						d.keeps = c.keeps
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -770,11 +770,14 @@
+ 		r := e.recs[ci.Path]
+ 		if e.signs() && !(ci.Current != nil && ci.Current.Kind != contract.EntryDir && e.isKnown(ci.Current) && (r == nil || !r.had())) {
+ 			i := slices.IndexFunc(batch, func(c change) bool { return c.path == ci.Path })
+-			if i < 0 { // a folder above them: nothing of the hub's word counts before the door saw it
++			sent := change{path: ci.Path, name: e.localPath(ci.Path), op: contract.OpMkdir, kind: contract.EntryDir} // a folder above them
++			if i >= 0 {
++				sent = batch[i]
++			} else if ci.Current == nil || ci.Current.Kind != contract.EntryDir { // nothing of the hub's word counts before the door saw it
+ 				e.askFor(ci.Path)
+ 				continue
+ 			}
+-			c, do, _, err := e.signedConflict(ctx, batch[i], &ci)
++			c, do, _, err := e.signedConflict(ctx, sent, &ci)
+ 			if err != nil {
+ 				return false, err
+ 			}
