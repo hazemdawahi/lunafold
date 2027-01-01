@@ -102,7 +102,7 @@ wt         ~/work/wt        worktree, 1 day ago
 		t.Errorf("none used: %d %q", code, out)
 	}
 	list = top
-	if code, out, _ := run(); code != 0 || !strings.HasPrefix(out, "no projects yet") {
+	if code, out, _ := run(); code != 0 || !strings.HasPrefix(out, "No projects yet. ") {
 		t.Errorf("no projects: %d %q", code, out)
 	}
 	router = http.StatusNotFound
