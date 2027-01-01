@@ -82,7 +82,8 @@ func TestAComputerStartsACommandOnAServer(t *testing.T) {
 	r := testRouter(t)
 	withPackages := os.Getenv("LUNAFOLD_TEST_READY_PROJECTS") == "1" // Python and the package come from the public registries
 	s := asComputer(t, r)
-	// What git ignores in results goes from device to device. Another file of that size is an ordinary one, which the hub carries (data.md §2.1).
+	// What git ignores in results stays there, and with LUNAFOLD_TEST_BIG_FILES=on it goes from device to device. Another file of that size
+	// is an ordinary one, which the hub carries (data.md §2.1).
 	files := map[string]string{"started/check.sh": startedScript, "started/.gitignore": "results/\n"}
 	if withPackages {
 		files["started/pyproject.toml"], files["started/uv.lock"] = startedProject, startedLock
@@ -206,6 +207,9 @@ func (s *startServer) once(t *testing.T, job string) {
 		}
 		busy := s.busy(t)
 		last = fmt.Sprintf("status %d, programs %+v, data %q, busy %q", jobs, m.Power.Programs, data, busy)
+		if !bigFilesOn { // what git ignores stays here, and nobody hears of it
+			return jobs == 1 && len(m.Power.Programs) == 1 && len(data) == 0 && len(busy) == 0, nil
+		}
 		return jobs == 1 && len(m.Power.Programs) == 1 && slices.Equal(data, []string{"started/results/big.bin " + s.id}) && slices.Equal(busy, []string{"started"}), nil
 	})
 }

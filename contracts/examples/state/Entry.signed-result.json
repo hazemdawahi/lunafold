@@ -1,0 +1,32 @@
+{
+  "path": "work/shop/out/model.txt",
+  "kind": "file",
+  "version": 44,
+  "size": 12,
+  "mtimeMs": 1797431400000,
+  "exec": false,
+  "chunks": [
+    {
+      "sha256": "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+      "size": 12
+    }
+  ],
+  "crc32": "af083b2d",
+  "contentId": "975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075",
+  "etag": "\"975a5942c66d362ee6e0203f053b726fb268a9fb800ab9f236a1467a0a2a0075\"",
+  "deviceId": "dev_01kdq0000000000000000000cc",
+  "deviceName": "gpu-box",
+  "committedAt": 1798600005000,
+  "conflictOf": null,
+  "result": true,
+  "signed": {
+    "format": 1,
+    "key": 0,
+    "by": "dev_01kdq0000000000000000000cc",
+    "list": 7,
+    "chain": "1d3f9479e0934b37",
+    "before": 0,
+    "stamp": 1798600004000,
+    "sig": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"
+  }
+}

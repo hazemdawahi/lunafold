@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e python3 -  PYEND import re p app/internal/runtime/cli", "os": "ubuntu-24.04", "run": "set +e\npython3 - <<'PYEND'\nimport re\np=\"app/internal/runtime/cli/asked.go\"; s=open(p).read()\na=s.index(\"func (c *caller) noteAsked(\"); b=s.index(\"// askValues asks\")\nf=s[a:b]; n=[0]\ndef r(m): n[0]+=1; return f'println(\"WHY return\", {n[0]}); return\\n'\nf=re.sub(r'return\\n', r, f)\nf=f.replace(\"\tvar t contract.StartText\\n\", '\tprintln(\"WHY noteAsked\")\\n\tvar t contract.StartText\\n',1)\nf=f.replace(\"\t_ = started.Keep(\", '\tprintln(\"WHY keep\", t.Job, t.At)\\n\t_ = started.Keep(')\nf=f.replace(\"\tif err != nil || !started.Needs\", '\tif err != nil { println(\"WHY project\", err.Error()) }\\n\tif err != nil || !started.Needs')\nopen(p,\"w\").write(s[:a]+f+s[b:])\np=\"app/internal/runtime/asked/asked.go\"; s=open(p).read()\ns=s.replace(\"\tfor _, s := range starts {\\n\t\t_ = os.Remove\", '\tfor _, s := range starts {\\n\t\tprintln(\"WHY forget\", s.JobID)\\n\t\tdebug.PrintStack()\\n\t\t_ = os.Remove')\ns=s.replace('\t\"path/filepath\"\\n','\t\"path/filepath\"\\n\t\"runtime/debug\"\\n',1)\ns=s.replace(\"\twaits, over []Start) {\\n\",\"\twaits, over []Start) {\\n\")\nopen(p,\"w\").write(s)\np=\"app/internal/runtime/cli/asked_test.go\"; s=open(p).read()\ns=s.replace(\"\t\tif code, out, errOut := r.run(t, \\\"\\\", append([]string{\\\"run\\\"}, args...)...); code != 0 {\", \"\t\tbegan := time.Now()\\n\t\tcode, out, errOut := r.run(t, \\\"\\\", append([]string{\\\"run\\\"}, args...)...)\\n\t\tt.Logf(\\\"WHY run %q took %v: %q %q\\\", args, time.Since(began), out, errOut)\\n\t\tif code != 0 {\",1)\nopen(p,\"w\").write(s)\nPYEND\n(cd app && go test -count=1 -v -run '^TestYesAsksForTheValuesOfAJob$' ./internal/runtime/cli) 2>&1 | grep -v \"^go: down\" | grep -vE '^time=.*level=(INFO|DEBUG)' | cut -c1-400 | head -90", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
