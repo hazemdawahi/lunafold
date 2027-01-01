@@ -53,9 +53,13 @@ func (s *Sync) tellBack(ctx context.Context, now bool) {
 	if fresh {
 		return
 	}
-	b := Back{Listed: true, Stored: map[string]bool{}, Cannot: s.older.cannot}
-	alone, waits, coming := 0, 0, int64(0)
+	b := Back{Listed: true, Stored: map[string]bool{}, Cannot: slices.Clone(s.older.cannot)}
+	alone, waits, apart, coming := 0, 0, 0, int64(0)
 	for _, x := range s.comes(ctx) {
+		if !x.Here && s.older.apart[x.ID] {
+			apart++
+			continue
+		}
 		if (!x.Here || x.LeftRest > 0) && s.placeIsHere(x) {
 			coming++
 		}
@@ -68,6 +72,11 @@ func (s *Sync) tellBack(ctx context.Context, now bool) {
 		b.Sessions = append(b.Sessions, x)
 	}
 	slices.SortFunc(b.Sessions, func(a, b restore.Session) int { return b.Active.Compare(a.Active) })
+	if apart == 1 {
+		b.Cannot = append(b.Cannot, restore.Cannot{What: "1 session", Why: "it is here already, for a folder outside the linked one"})
+	} else if apart > 1 {
+		b.Cannot = append(b.Cannot, restore.Cannot{What: fmt.Sprintf("%d sessions", apart), Why: "they are here already, for a folder outside the linked one"})
+	}
 	n, fix := alone, "lunafold doctor"
 	if s.older.full {
 		n, fix = waits, "make room on this disk"
