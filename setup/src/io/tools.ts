@@ -27,6 +27,7 @@ import type {
   LunafoldCli,
   Npm,
   Ssh,
+  TrustAnswer,
 } from "./types.ts";
 
 export const tail = (r: ExecResult) => `${r.stderr}\n${r.stdout}`.trim().split("\n").slice(-8).join("\n");
@@ -43,18 +44,18 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
       if (onWindows()) started(r);
       if (r.code !== 0) throw new SetupError("keychain_failed", "This computer's key could not be stored.", AT_IT, { why: saidBy("lunafold keychain set", r) });
     },
-    async joinCheck(bin, yes) {
-      const r = await exec.run(bin, ["join-check"], { stdin: JSON.stringify(yes), timeoutMs: DEFAULTS.setupHttpTimeoutMs });
-      let result: unknown;
-      let oldTokenSha256: unknown;
-      try {
-        ({ result, oldTokenSha256 } = asObject(JSON.parse(r.stdout)));
-      } catch {
-        // The program itself failed: that says nothing about the yes.
-      }
-      if (r.code === 0 && result === "ok") return { result, ...(typeof oldTokenSha256 === "string" ? { oldTokenSha256 } : {}) };
-      if (result === "wrong_number" || result === "false") return { result };
-      throw new SetupError("join_check_failed", "Lunafold's program could not check the answer of your hub.", "run the same command again.", { why: lastUsefulLine(r.stderr) ?? undefined });
+    async trust(bin, call, asks) {
+      // No limit of time: a person reads, writes a code down and answers.
+      const r = await exec.run(bin, ["trust", call], { stdin: JSON.stringify(asks), inherit: true, answers: true });
+      const answer = trustAnswer(r);
+      // Ctrl-C there: the program took back what it had asked for, and has no answer.
+      if (answer === null && r.code === 130) throw new SetupError("stopped", "You stopped it.", "run the same command again.");
+      if (answer === null) throw new SetupError("trust_failed", "Lunafold's program could not go on.", "run the same command again.");
+      return answer;
+    },
+    async waiting(bin) {
+      // Whatever comes of it, this run is over and well.
+      await exec.run(bin, ["yes", "--waiting"], { inherit: true }).catch(() => undefined);
     },
     async keepHere(bin, path) {
       const r = await exec.run(bin, ["projects", "--keep-here", path], { timeoutMs: DEFAULTS.setupHttpTimeoutMs });
@@ -82,13 +83,18 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
         return []; // a program that is broken holds nothing up
       }
     },
+    async mayNotRead(bin, folder) {
+      try {
+        const r = await exec.run(bin, ["status", "--json"], { timeoutMs: DEFAULTS.setupHttpTimeoutMs, reads: true });
+        const { spaces } = asObject(JSON.parse(r.code === 0 && r.timedOut !== true ? r.stdout : "{}"));
+        const all = Array.isArray(spaces) ? (spaces.map(Object) as { path?: unknown; state?: unknown; lastError?: { code?: unknown } | null }[]) : [];
+        return all.some((s) => s.path === folder && s.state === "paused_root_missing" && s.lastError?.code === "forbidden");
+      } catch {
+        return false;
+      }
+    },
     async agentLogin(bin, host, ifNeeded) {
       return (await exec.run(bin, ["agent", "login", "claude", "--on", host, ...(ifNeeded ? ["--if-needed"] : [])], { inherit: true })).code === 0;
-    },
-    async valuesTrust(bin, host) {
-      // One SSH connection and one question to the router.
-      const r = await exec.run(bin, ["values", "trust", "--ssh", host], { timeoutMs: 2 * DEFAULTS.setupHttpTimeoutMs });
-      return r.code === 0 && r.timedOut !== true;
     },
     atHome: (bin, ip, gateway) => atHome(exec.run, bin, ip, gateway),
     openDataWay: (bin, script, server) => openDataWay(exec.run, bin, script, server),
@@ -96,11 +102,30 @@ export function lunafoldCli(exec: Exec): LunafoldCli {
   };
 }
 
+/** One JSON object, whose `ok` says the same as the status. null: the program itself failed, and that is no answer. */
+export function trustAnswer(r: Pick<ExecResult, "code" | "stdout">): TrustAnswer | null {
+  let o: Record<string, unknown>;
+  try {
+    o = asObject(JSON.parse(r.stdout));
+  } catch {
+    return null;
+  }
+  if (o.ok === true && r.code === 0) return { ...o, ok: true };
+  if (o.ok !== false || typeof o.code !== "string" || typeof o.what !== "string") return null;
+  return { ok: false, code: o.code, what: o.what, ...(typeof o.fix === "string" ? { fix: o.fix } : {}) };
+}
+
 export function launchd(exec: Exec, uid: number, clock: Clock): Launchd {
   const domain = `gui/${uid}`;
-  const isLoaded = async (label: string) => (await exec.run("/bin/launchctl", ["print", `${domain}/${label}`])).code === 0;
+  const print = (label: string) => exec.run("/bin/launchctl", ["print", `${domain}/${label}`]);
+  const isLoaded = async (label: string) => (await print(label)).code === 0;
   return {
     isLoaded,
+    // One that ended by itself stays loaded and has no number of a process.
+    async runs(label) {
+      const { code, stdout } = await print(label);
+      return code === 0 && /^\s*pid = \d+$/m.test(stdout);
+    },
     async bootout(label) {
       if (!(await isLoaded(label))) return;
       const r = await exec.run("/bin/launchctl", ["bootout", `${domain}/${label}`]);
@@ -387,10 +412,19 @@ export function look(exec: Exec): Look {
         ({ projects, more }) =>
           typeof more === "number" && Array.isArray(projects) && projects.every((p: Record<string, unknown> | null) => typeof p?.path === "string" && typeof p.name === "string"),
       ),
+    room: (bin, folder) =>
+      ask(
+        bin,
+        ["--room", folder],
+        DEFAULTS.setupRoomCheckMs,
+        (o) => typeof o.fits === "boolean" && [o.files, o.bytes, o.more, o.waitingMore, o.tooLargeMore, o.leftMore].every((n) => typeof n === "number") && [o.projects, o.waiting, o.tooLarge, o.left].every(Array.isArray),
+      ),
     async hub(bin) {
       const r = await run(bin, ["--hub"], DEFAULTS.setupHttpTimeoutMs);
       if (r.code === 3) return "refused";
       if (r.code === 4) return "no_key";
+      if (r.code === 5) return "copied";
+      if (r.code === 6) return "gone";
       return read(r, (o) => typeof o.deploymentId === "string" && Array.isArray(o.devices) && Array.isArray(o.spaces));
     },
   };
