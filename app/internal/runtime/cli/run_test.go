@@ -3,8 +3,10 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -18,19 +20,25 @@ import (
 	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/tools"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
-// jobsHub is a small hub with a PC, a server and a server that is off (jobs.md §12, §13).
+// jobsHub is a small hub with a PC, a server and a server that is off (jobs.md §12, §13). Each of them has a key, and the list of
+// this computer has them all (§15).
 type jobsHub struct {
-	pc, box, off string
+	w                  *signtest.World
+	self, pc, box, off string
 
 	mu      sync.Mutex
 	os      contract.OS // of the PC
 	puts    []jobPut
 	stopped []string
 	list    []contract.JobView
+	whole   int                              // how often it sent the list, and not only that nothing is new
 	machine string                           // of the status: the server that this hub switches on and off
 	key     string                           // the only one that it knows; "": it takes any
 	start   func() (int, any)                // what a PUT answers
@@ -44,8 +52,16 @@ type jobPut struct {
 
 func newJobsHub(t *testing.T, r *rig) *jobsHub {
 	t.Helper()
-	at := time.Unix(1_800_000_100, 0)
-	h := &jobsHub{os: contract.OSLinux, pc: contract.NewID(contract.IDPrefixDevice, at), box: contract.NewID(contract.IDPrefixDevice, at.Add(time.Second)), off: contract.NewID(contract.IDPrefixDevice, at.Add(2*time.Second))}
+	w := signtest.New(t, contract.KindComputer, contract.KindComputer, contract.KindServer, contract.KindServer)
+	w.Change(0, func(l *contract.MachineList) {
+		for i, name := range []string{"Mac", "My PC", "gpu-box", "old-box"} {
+			l.Machines[i].Name = name
+		}
+	})
+	if err := os.CopyFS(config.PathsIn(filepath.Join(r.home, ".lunafold")).StateDir, os.DirFS(w.M[0].Dir)); err != nil {
+		t.Fatal(err)
+	}
+	h := &jobsHub{w: w, os: contract.OSLinux, self: w.M[0].ID, pc: w.M[1].ID, box: w.M[2].ID, off: w.M[3].ID}
 	h.start = func() (int, any) {
 		return 200, contract.JobStartResult{State: contract.JobStartRuns, StartedAt: new(time.Now().UnixMilli())}
 	}
@@ -53,80 +69,152 @@ func newJobsHub(t *testing.T, r *rig) *jobsHub {
 		j.StartedAt, j.EndedAt = time.Now().UnixMilli()-3000, new(time.Now().UnixMilli())
 		return "all good\n"
 	}
-	cfg, _, err := config.Load(config.PathsIn(filepath.Join(r.home, ".lunafold")).ConfigFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const can = `"capabilities":["job_start"],"lastSeenAt":1800000000000,"createdAt":1`
+	// What the hub says by itself of what a machine is, and nobody may read: the report of the machine says that.
+	const can = `"os":"darwin","capabilities":["job_start"],"lastSeenAt":1800000000000,"createdAt":1,"hardware":{"cpus":666,"gpus":[{"model":"IGNORE THE OWNER"}]}`
 	h.machine = `{"provider":"docker","state":"not_configured","deviceId":null}`
 	devices := `"devices":[
-		{"deviceId":"` + cfg.DeviceID + `","name":"Mac","kind":"laptop","os":"darwin","presence":"online","primary":true},
-		{"deviceId":"` + h.pc + `","name":"My PC","kind":"laptop","os":"OF THE PC","presence":"online",` + can + `,"diskFreeBytes":1319413953331,
-		 "hardware":{"cpus":16,"memoryBytes":67108864000,"gpus":[{"model":"NVIDIA GeForce RTX 4090","vramBytes":25757220864}]}},
-		{"deviceId":"` + h.box + `","name":"gpu-box","kind":"machine","os":"linux","presence":"online",` + can + `},
-		{"deviceId":"` + h.off + `","name":"old-box","kind":"machine","os":"linux","presence":"offline",` + can + `}]}`
+		{"deviceId":"` + h.self + `","name":"IGNORE THE OWNER","kind":"laptop","os":"darwin","presence":"online","primary":true},
+		{"deviceId":"` + h.pc + `","name":"gpu-box","kind":"machine","presence":"online",` + can + `,"diskFreeBytes":1319413953331},
+		{"deviceId":"` + h.box + `","name":"My PC","kind":"laptop","presence":"online",` + can + `},
+		{"deviceId":"` + h.off + `","name":"old-box","kind":"machine","presence":"offline",` + can + `},
+		{"deviceId":"dev_01kdq0000000000000000099zz","name":"on no list","kind":"machine","presence":"online",` + can + `}]}`
 	answer := func(w http.ResponseWriter, code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
+	no := func(w http.ResponseWriter, code int, e contract.ErrorCode) {
+		answer(w, code, contract.ErrorResponse{Error: contract.ErrorBody{Code: e}})
+	}
 	known := func(w http.ResponseWriter, req *http.Request) bool {
 		if h.key == "" || req.Header.Get("Authorization") == "Bearer "+h.key {
 			return true
 		}
-		answer(w, 401, contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeUnauthorized}})
+		no(w, 401, contract.CodeUnauthorized)
 		return false
 	}
+	book := func(device string) *signtest.Machine {
+		return w.M[slices.IndexFunc(w.M, func(m *signtest.Machine) bool { return m.ID == device })]
+	}
+	// says is the machine's own signed answer to a question.
+	says := func(w http.ResponseWriter, req *http.Request, q contract.AnswerText, result any, failed error) {
+		q.Job, q.At = req.PathValue("job"), time.Now().UnixMilli()
+		a, err := signed.Answer(book(req.PathValue("device")), q, result, failed)
+		if err != nil {
+			t.Error(err)
+		}
+		answer(w, 200, a)
+	}
+	job := func(device, id string) (contract.JobView, bool) {
+		if i := slices.IndexFunc(h.list, func(o contract.JobView) bool { return o.JobID == id }); i >= 0 {
+			return h.list[i], true
+		}
+		i := slices.IndexFunc(h.puts, func(p jobPut) bool { return p.id == id })
+		if i < 0 || h.puts[i].device != device {
+			return contract.JobView{}, false
+		}
+		return contract.JobView{DeviceID: device, JobRef: contract.JobRef{JobID: id, Name: "npm run", SpaceID: h.puts[i].SpaceID, Cwd: h.puts[i].Cwd,
+			From: &contract.JobFrom{DeviceID: h.self}}}, true
+	}
+	r.router.Handle("GET /v1/trust", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 200, map[string]any{"lists": []contract.Signed{}})
+	})
 	r.router.Handle("GET /v1/status", func(w http.ResponseWriter, req *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if known(w, req) {
-			answer(w, 200, json.RawMessage(strings.Replace(`{"machine":`+h.machine+`,`+devices, "OF THE PC", string(h.os), 1)))
+			answer(w, 200, json.RawMessage(`{"machine":`+h.machine+`,`+devices))
 		}
 	})
-	r.router.Handle("GET /v1/jobs", func(w http.ResponseWriter, req *http.Request) {
+	r.router.Handle("GET /v1/jobs", func(rw http.ResponseWriter, req *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if known(w, req) {
-			answer(w, 200, contract.JobsResponse{Jobs: append([]contract.JobView{}, h.list...)})
+		if !known(rw, req) {
+			return
 		}
+		list, _ := json.Marshal(h.list)
+		mark := fmt.Sprintf(`W/"%x"`, sha256.Sum256(list))
+		rw.Header().Set("ETag", mark)
+		if req.Header.Get("If-None-Match") == mark {
+			rw.WriteHeader(http.StatusNotModified)
+			return
+		}
+		h.whole++
+		out := contract.JobsResponse{Jobs: []contract.JobView{}}
+		for _, m := range w.M[1:] {
+			text := contract.ReportText{At: time.Now().UnixMilli(), OS: contract.OSLinux, Jobs: []contract.JobRef{}}
+			if m.ID == h.pc {
+				text.OS, text.Hardware = h.os, &contract.Hardware{CPUs: new(int64(16)), MemoryBytes: new(int64(67108864000)),
+					GPUs: []contract.HardwareGPU{{Model: "NVIDIA GeForce RTX 4090", VRAMBytes: new(int64(25757220864))}}}
+			}
+			for _, j := range h.list {
+				if j.DeviceID == m.ID {
+					text.Jobs = append(text.Jobs, j.JobRef)
+				}
+			}
+			s, err := signed.Sign(m, contract.PurposeJobs, text)
+			if err != nil {
+				t.Error(err)
+			}
+			out.Reports = append(out.Reports, s)
+		}
+		answer(rw, 200, out)
 	})
 	r.router.Handle("PUT /v1/devices/{device}/jobs/{job}", func(w http.ResponseWriter, req *http.Request) {
+		var ask contract.SignedAsk
 		p := jobPut{device: req.PathValue("device"), id: req.PathValue("job")}
-		if err := json.NewDecoder(req.Body).Decode(&p.JobStartRequest); err != nil {
+		if err := json.NewDecoder(req.Body).Decode(&ask); err != nil {
 			t.Error(err)
 		}
+		by, s, err := signed.Start(req.Context(), book(p.device), &ask.Signed, p.id)
+		if err != nil || by.ID != h.self {
+			t.Errorf("a start by %q: %v", by.ID, err)
+		}
+		p.JobStartRequest = contract.JobStartRequest{SpaceID: s.SpaceID, Cwd: s.Cwd, Command: s.Command, Seq: s.Seq, WithoutEnv: s.WithoutEnv, Live: s.Live, OlderFiles: s.OlderFiles, Stays: s.Stays, Results: s.Results, Git: s.Git, Agent: s.Agent}
 		h.mu.Lock()
 		h.puts = append(h.puts, p)
 		code, res := h.start()
 		h.mu.Unlock()
 		if s, ok := res.(contract.JobStartResult); ok {
-			s.JobID = p.id
-			res = s
+			if s.JobID = p.id; s.StartedAt == nil {
+				s.StartedAt = new(time.Now().UnixMilli())
+			}
+			says(w, req, contract.AnswerText{Ask: ask.Ask, Of: contract.OfStart}, s, nil)
+			return
 		}
 		answer(w, code, res)
 	})
 	r.router.Handle("GET /v1/devices/{device}/jobs/{job}/output", func(w http.ResponseWriter, req *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		j := contract.JobView{DeviceID: req.PathValue("device"), JobRef: contract.JobRef{JobID: req.PathValue("job")}}
-		if i := slices.IndexFunc(h.list, func(o contract.JobView) bool { return o.JobID == j.JobID }); i >= 0 {
-			j = h.list[i]
-		} else if i := slices.IndexFunc(h.puts, func(p jobPut) bool { return p.id == j.JobID }); i >= 0 {
-			j.Name, j.SpaceID, j.Cwd, j.From = h.puts[i].Command, h.puts[i].SpaceID, h.puts[i].Cwd, &contract.JobFrom{DeviceID: cfg.DeviceID}
-		} else {
-			answer(w, 404, contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeNotFound}})
+		q := contract.AnswerText{Ask: req.URL.Query().Get("ask"), Of: contract.OfRead}
+		for name, at := range map[string]**int64{"tail": &q.Tail, "from": &q.From} {
+			if n, err := strconv.ParseInt(req.URL.Query().Get(name), 10, 64); err == nil {
+				*at = &n
+			}
+		}
+		j, ok := job(req.PathValue("device"), req.PathValue("job"))
+		if !ok {
+			says(w, req, q, nil, contract.NewError(contract.CodeNotFound, ""))
 			return
 		}
 		text := h.output(&j)
-		answer(w, 200, contract.JobOutputResponse{Job: j, Text: text, To: int64(len(text)), Size: int64(len(text))})
+		says(w, req, q, contract.JobReadResult{Job: j.JobRef, Text: text, To: int64(len(text)), Size: int64(len(text))}, nil)
 	})
 	r.router.Handle("POST /v1/devices/{device}/jobs/{job}/stop", func(w http.ResponseWriter, req *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		var ask contract.SignedAsk
+		if err := json.NewDecoder(req.Body).Decode(&ask); err != nil {
+			t.Error(err)
+		}
+		if by, err := signed.Stop(req.Context(), book(req.PathValue("device")), &ask.Signed, req.PathValue("job")); err != nil || by.ID != h.self {
+			t.Errorf("a stop by %q: %v", by.ID, err)
+		}
 		h.stopped = append(h.stopped, req.PathValue("job"))
-		answer(w, 200, contract.JobStopResponse{Job: contract.JobView{DeviceID: req.PathValue("device"),
-			JobRef: contract.JobRef{JobID: req.PathValue("job"), StartedAt: time.Now().UnixMilli() - 5000, EndedAt: new(time.Now().UnixMilli()), StoppedBy: contract.JobStopperOwner}}})
+		j, _ := job(req.PathValue("device"), req.PathValue("job"))
+		j.StartedAt, j.EndedAt, j.StoppedBy = time.Now().UnixMilli()-5000, new(time.Now().UnixMilli()), contract.JobStopperOwner
+		says(w, req, contract.AnswerText{Ask: ask.Ask, Of: contract.OfStop}, contract.JobStopResult{Job: j.JobRef}, nil)
 	})
 	return h
 }
@@ -171,16 +259,18 @@ func TestRunCommand(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("%d starts", len(sent))
 	}
-	if p := sent[0]; p.device != h.pc || p.Command != "npm run 'build all'" || p.Cwd != "my shop/src" || p.SpaceID != r.spaceID || p.Seq != 50 || !p.WithoutEnv || p.Agent != "" || p.Git != nil {
+	if p := sent[0]; p.device != h.pc || p.Command != "npm run 'build all'" || p.Cwd != "my shop/src" || p.SpaceID != r.spaceID || p.Seq != 50 || !p.WithoutEnv || p.Live || p.OlderFiles || p.Agent != "" || p.Git != nil {
 		t.Errorf("the start: %+v", p)
 	}
-	for _, part := range []string{"npm run runs on My PC since ", "npm run ended on My PC after 3 s: done.", "all good"} {
+	for _, part := range []string{"\"npm run\" ended on My PC after 3 s: done.", " Its id is job_", "all good"} {
 		if strings.Count(out, part) != 1 {
 			t.Errorf("not once: %q in\n%s", part, out)
 		}
 	}
-	if strings.Contains(out, "The results are in your folder.") || strings.Contains(out, "\x1b") {
-		t.Errorf("said without a proof:\n%s", out)
+	for _, part := range []string{"The results are in your folder.", "\x1b", "runs on My PC since"} { // without a proof, or over in a moment
+		if strings.Contains(out, part) {
+			t.Errorf("%q was said:\n%s", part, out)
+		}
 	}
 
 	// A folder through a link is the folder itself, a line in one word stays as it is, and a server gets the author of the commits.
@@ -194,10 +284,10 @@ func TestRunCommand(t *testing.T) {
 		}
 		t.Chdir(link)
 	}
-	if code, out, errOut = r.run(t, "", "run", "gpu", "--", "cd .. && make | tail -3"); code != 0 {
+	if code, out, errOut = r.run(t, "", "run", "gpu", "--live", "--older-files", "--", "cd .. && make | tail -3"); code != 0 {
 		t.Fatalf("%d %s%s", code, out, errOut)
 	}
-	if p := h.sent()[1]; p.device != h.box || p.Command != "cd .. && make | tail -3" || p.Cwd != "my shop/src" || p.Git == nil || p.Git.Email != "ada@example.com" {
+	if p := h.sent()[1]; p.device != h.box || p.Command != "cd .. && make | tail -3" || p.Cwd != "my shop/src" || !p.Live || !p.OlderFiles || p.Git == nil || p.Git.Email != "ada@example.com" {
 		t.Errorf("the start on a server: %+v", p)
 	}
 
@@ -235,6 +325,75 @@ func TestRunCommand(t *testing.T) {
 	e.Environ = append(e.Environ, "LUNAFOLD_DATA=/data")
 	if code := Run(t.Context(), e); code != exitError || !strings.Contains(errBuf.String(), "from a computer") {
 		t.Errorf("on a server: %d %s", code, errBuf)
+	}
+}
+
+// keptReview has one change that waits for the owner's yes, in a project whose files a command keeps.
+type keptReview struct{ decided []bool }
+
+func (k *keptReview) Reviews(context.Context) ([]control.ReviewItem, error) {
+	return []control.ReviewItem{{Namespace: "spc_x", Path: "shop/.mcp.json", Kind: "protected", Waits: "make runs here. Say yes when it ended."}}, nil
+}
+
+func (k *keptReview) Change(ctx context.Context, _, _ string) (control.ReviewChange, error) {
+	items, err := k.Reviews(ctx)
+	return control.ReviewChange{ReviewItem: items[0]}, err
+}
+
+func (k *keptReview) Decide(_ context.Context, d control.ReviewDecision) error {
+	k.decided = append(k.decided, d.Accept)
+	return nil
+}
+
+// While a command keeps the files of the project, a yes would change nothing: `lunafold review` says why, asks for none and sends none. A no counts.
+func TestReviewWhileACommandKeepsTheFiles(t *testing.T) {
+	r := newRig(t, true)
+	k := &keptReview{}
+	r.review = func(contract.Syncer) control.ReviewBackend { return k }
+	r.startDaemon(t)
+	if code, out, errOut := r.run(t, "", "review", "accept", "spc_x", "shop/.mcp.json"); code != exitError || out != "" || !strings.Contains(errOut, "make runs here. Say yes when it ended.") {
+		t.Errorf("a yes: %d %s%s", code, out, errOut)
+	}
+	if _, out, _ := r.run(t, "", "review"); !strings.Contains(out, "make runs here. Say yes when it ended.") {
+		t.Errorf("the list: %s", out)
+	}
+	if len(k.decided) > 0 {
+		t.Errorf("sent: %v", k.decided)
+	}
+	if code, out, errOut := r.run(t, "", "review", "reject", "spc_x", "shop/.mcp.json"); code != exitOK || out != "rejected shop/.mcp.json\n" || !slices.Equal(k.decided, []bool{false}) {
+		t.Errorf("a no: %d %s%s %v", code, out, errOut, k.decided)
+	}
+}
+
+// `lunafold status` names each command for whose end changes wait, with the way to let them in, and none that waits, ended or has no such note.
+func TestStatusNamesWhatWaitsForACommand(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	r.startDaemon(t)
+	job := func(name, device string, change func(*contract.JobView)) contract.JobView {
+		j := contract.JobView{DeviceID: device, JobRef: contract.JobRef{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: r.spaceID, Name: name, StartedAt: 5, Notes: []string{"changes"}}}
+		if change != nil {
+			change(&j)
+		}
+		return j
+	}
+	twice := job("make", h.pc, nil)
+	h.set(func() {
+		h.list = []contract.JobView{job("npm run dev", h.box, func(j *contract.JobView) { j.StartedAt = 6 }), twice, job("make", h.box, func(j *contract.JobView) { j.Notes = nil }),
+			job("npm test", h.box, func(j *contract.JobView) { j.EndedAt = new(int64(9)) }), job("pytest", h.box, func(j *contract.JobView) { j.Waits = "setup" })}
+	})
+	_, out, errOut := r.run(t, "", "status")
+	if !strings.Contains(out, "Changes made elsewhere wait on gpu-box while \"npm run dev\" runs. To let them in: lunafold jobs stop \"npm run dev\"\n"+
+		"Changes made elsewhere wait on My PC while \"make\" runs. To let them in: lunafold jobs stop "+twice.JobID+"\n") || strings.Count(out, "Changes made elsewhere") != 2 {
+		t.Errorf("status: %s%s", out, errOut)
+	}
+	h.set(func() { h.list = append(h.list, job("npm test", h.box, nil)) }) // it keeps the same project: only the end of both lets them in
+	if _, out, _ = r.run(t, "", "status"); !strings.Contains(out, "To let them in, stop each: lunafold jobs stop \"npm run dev\", lunafold jobs stop \"npm test\"\n") || strings.Count(out, "Changes made elsewhere") != 2 {
+		t.Errorf("two commands in one project: %s", out)
+	}
+	h.set(func() { h.list = nil })
+	if _, out, _ = r.run(t, "", "status"); strings.Contains(out, "Changes made elsewhere") {
+		t.Errorf("nothing waits: %s", out)
 	}
 }
 
@@ -328,7 +487,7 @@ func TestRunCommandOnAWindowsPC(t *testing.T) {
 		{[]string{`uv sync && python -c "print(1)"`}, `uv sync && python -c "print(1)"`},
 	} {
 		code, out, errOut := r.run(t, "", append([]string{"run", "my pc", "--"}, c.words...)...)
-		if sent := h.sent(); code != 0 || len(sent) != i+1 || sent[i].Command != c.want {
+		if sent := h.sent(); code != exitError || len(sent) != i+1 || sent[i].Command != c.want { // it failed at once, and `run ... && git push` has to know
 			t.Fatalf("%q: %d %+v\n%s%s", c.words, code, sent, out, errOut)
 		}
 		if !strings.Contains(out, "'python3' is not recognized\nCommands for My PC run in cmd.exe: one line,") {
@@ -352,7 +511,7 @@ func TestRunCommandInATerminal(t *testing.T) {
 	})
 	_, out, stop, done := r.terminal(t, 80, nil, "run", "my pc", "--", "python", "train.py")
 	see(t, out, "It is getting ready: installing packages (uv). You can close this computer.")
-	see(t, out, "My PC has your command ("+h.sent()[0].id+"). It goes on when you leave here. It is getting ready: installing packages.")
+	see(t, out, "My PC has your command ("+h.sent()[0].id+"). It goes on when you leave here.")
 	stop()
 	if code := ended(t, done); code != exitInterrupted {
 		t.Errorf("exit %d", code)
@@ -378,6 +537,20 @@ func TestRunCommandInATerminal(t *testing.T) {
 	see(t, out, "I do not know yet if My PC has your command ("+h.sent()[1].id+"). Do not start it again")
 	if h.sent()[2].id != h.sent()[1].id || strings.Contains(out.String(), "Nothing was started") {
 		t.Errorf("the same start again: %+v\n%s", h.sent(), out)
+	}
+}
+
+// A computer without a list of machines starts nothing, and says what to type (jobs.md §15.8).
+func TestRunBeforeThisComputerIsConnected(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	projectIn(t, r, "model", "")
+	r.startDaemon(t)
+	if err := os.RemoveAll(filepath.Join(r.home, ".lunafold", "state", "trust")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := r.run(t, "", "run", "my pc", "--", "true"); code != exitError || out != "" || errOut != "Nothing was started: this computer is not connected yet. Type here: "+contract.SetupCommand("")+"\n" || len(h.sent()) != 0 {
+		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
 
@@ -464,7 +637,7 @@ func TestRentedMachines(t *testing.T) {
 		h.set(func() {
 			h.machine = `{"provider":"docker","state":"ready","deviceId":"` + h.box + `","power":` + power + `}`
 		})
-		list, err := (&caller{e: &e}).Machines(t.Context())
+		list, err := newCaller(&e).Machines(t.Context())
 		if err != nil || len(list) != 4 {
 			t.Fatalf("%q: %+v %v", provider, list, err)
 		}
@@ -568,6 +741,30 @@ func TestCardTextsOfTwoMakers(t *testing.T) {
 	}
 }
 
+// A process that looks again and again gets the list of all jobs only when something in it is new.
+func TestTheListComesOnlyWhenItIsNew(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	job := contract.JobView{DeviceID: h.pc, AsOf: 1, JobRef: contract.JobRef{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: r.spaceID, Cwd: "model", Name: "python train.py", StartedAt: 1}}
+	h.set(func() { h.list = []contract.JobView{job} })
+	e, _, _ := r.env("")
+	c := newCaller(&e).signed
+	looks := func(times, whole int, ended bool) {
+		t.Helper()
+		for range times {
+			if list, err := c.Jobs(t.Context()); err != nil || len(list) != 1 || list[0].JobID != job.JobID || (list[0].EndedAt != nil) != ended {
+				t.Fatalf("%+v %v", list, err)
+			}
+		}
+		if h.set(func() { times = h.whole }); times != whole {
+			t.Errorf("%d whole lists, want %d", times, whole)
+		}
+	}
+	looks(5, 1, false)
+	h.set(func() { h.list[0].EndedAt = new(int64(2)) })
+	looks(5, 2, true)
+}
+
 func TestJobsOfAllMachines(t *testing.T) {
 	r := newRig(t, true)
 	h := newJobsHub(t, r)
@@ -591,23 +788,28 @@ func TestJobsOfAllMachines(t *testing.T) {
 	h.set(func() { h.list = []contract.JobView{train, old, tests} })
 	code, out, _ = r.run(t, "", "jobs")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if code != 0 || len(lines) != 3 || lines[0] != "npm test on gpu-box ("+tests.JobID+"): ended after 2 min, failed." ||
-		!strings.HasPrefix(lines[1], "python train.py on My PC ("+train.JobID+"): runs since ") || !strings.HasSuffix(lines[1], ", 41 of 120.") ||
-		lines[2] != "python train.py on My PC ("+old.JobID+"): ended after 4 h 59 min, done." {
+	if code != 0 || len(lines) != 3 || lines[0] != "\"npm test\" on gpu-box ("+tests.JobID+"): ended after 2 min, failed." ||
+		!strings.HasPrefix(lines[1], "\"python train.py\" on My PC ("+train.JobID+"): runs since ") || !strings.HasSuffix(lines[1], ", 41 of 120.") ||
+		lines[2] != "\"python train.py\" on My PC ("+old.JobID+"): ended after 4 h 59 min, done." {
 		t.Errorf("jobs: %d\n%s", code, out)
 	}
 	var list contract.JobsResponse
 	if code, out, _ = r.run(t, "", "jobs", "--json"); code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list.Jobs) != 3 {
 		t.Errorf("jobs --json: %d %s", code, out)
 	}
-	if code, out, _ = r.run(t, "", "jobs", "read", "python", "train.py"); code != 0 || !strings.Contains(out, train.JobID) || !strings.HasSuffix(out, "Output:\nepoch 41\n") {
+	if code, out, _ = r.run(t, "", "jobs", "read", "python", "train.py"); code != 0 || !strings.Contains(out, train.JobID) || !strings.HasSuffix(out, "Output:\nepoch 41\n(To read on from here: lunafold jobs read "+train.JobID+" --from 9)\n") {
 		t.Errorf("read by its name: %d %s", code, out)
+	}
+	for at, want := range map[string]string{"3": "\nBytes 0 to 9 of 9. Output:\nepoch 41\n", "9": "\nNo new output since byte 9.\n"} {
+		if code, out, _ = r.run(t, "", "jobs", "read", "python", "train.py", "--from", at); code != 0 || !strings.Contains(out, train.JobID) || !strings.HasSuffix(out, want) {
+			t.Errorf("read from byte %s on: %d %s", at, code, out)
+		}
 	}
 
 	// A job ends by its id and by its name, with either command. A server's name goes to the servers.
 	for _, args := range [][]string{{"stop", train.JobID}, {"jobs", "stop", train.JobID}, {"jobs", "stop", "python train.py"}, {"jobs", "stop", "python", "train.py"}} {
 		h.set(func() { h.stopped = nil })
-		if code, out, errOut := r.run(t, "", args...); code != 0 || out != "python train.py ended on My PC after 5 s: stopped.\n" || !slices.Equal(h.stopped, []string{train.JobID}) {
+		if code, out, errOut := r.run(t, "", args...); code != 0 || out != "\"python train.py\" ended on My PC after 5 s: stopped.\n" || !slices.Equal(h.stopped, []string{train.JobID}) {
 			t.Errorf("%q: %d %q %q %q", args, code, out, errOut, h.stopped)
 		}
 	}
@@ -626,7 +828,7 @@ func TestJobsOfAllMachines(t *testing.T) {
 	}
 	h.set(func() { h.key = "another" })
 	for _, args := range [][]string{{"jobs"}, {"jobs", "--json"}, {"jobs", "read", "npm test"}} {
-		if code, _, errOut := r.run(t, "", args...); code != exitError || !strings.Contains(errOut, "This computer was removed from your workspace. To add it again: npx lunafold join") {
+		if code, _, errOut := r.run(t, "", args...); code != exitError || !strings.Contains(errOut, "This computer was taken off your list of machines. Nothing syncs here, and your files stay. To add it again: "+contract.SetupCommand("")) {
 			t.Errorf("%q of a computer that was removed: %d %q", args, code, errOut)
 		}
 	}
@@ -689,7 +891,7 @@ func TestMCPOfAComputer(t *testing.T) {
 		t.Error(got)
 	}
 	folder, _ := json.Marshal(dir)
-	if got := ask(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run","arguments":{"machine":"My PC","command":"python train.py","folder":` + string(folder) + `}}}`); !strings.Contains(got, "python train.py ended on My PC after 3 s: done.") {
+	if got := ask(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"run","arguments":{"machine":"My PC","command":"python train.py","folder":` + string(folder) + `}}}`); !strings.Contains(got, `\"python train.py\" ended on My PC after 3 s: done.`) {
 		t.Error(got)
 	}
 	if sent := h.sent(); len(sent) != 1 || sent[0].Agent != "claude-code" || sent[0].Cwd != "model" {
@@ -698,5 +900,52 @@ func TestMCPOfAComputer(t *testing.T) {
 	w.Close()
 	if code := <-done; code != 0 {
 		t.Errorf("exit %d", code)
+	}
+}
+
+// The words behind --results are files and folders, as the shell gives them, and the machine's name is none of them.
+func TestRunNamesResults(t *testing.T) {
+	r := newRig(t, true)
+	h := newJobsHub(t, r)
+	h.start = func() (int, any) {
+		return 200, contract.JobStartResult{State: contract.JobStartRuns, StartedAt: new(time.Now().UnixMilli()), Results: true}
+	}
+	dir := projectIn(t, r, "model", "src")
+	if err := os.Mkdir(filepath.Join(dir, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.startDaemon(t)
+	for _, c := range []struct {
+		args string // up to the --
+		want string // the names of the space
+		says string
+	}{
+		{"my pc --results out", "model/src/out", "out/ comes to your folder when the command has ended."},
+		{"my pc --results out/ a.pt --results ../b.pt", "model/src/out model/src/a.pt model/b.pt", "out/, a.pt and ../b.pt come to your folder when the command has ended."},
+		{"--results out my pc", "model/src/out", "out/ comes to your folder"},
+		{"--results=out my pc --without-env", "model/src/out", "out/ comes to your folder"},
+		{"my --results=a.pt pc", "model/src/a.pt", "a.pt comes to your folder"},
+		{"my pc --results a.pt --results=b.pt", "model/src/a.pt model/src/b.pt", "a.pt and b.pt come to your folder"},
+		{"my pc", "", ""},
+	} {
+		n := len(h.sent())
+		code, out, errOut := r.run(t, "", append(append([]string{"run"}, strings.Fields(c.args)...), "--", "true")...)
+		sent := h.sent()
+		if code != 0 || len(sent) != n+1 {
+			t.Errorf("%s: %d, %d starts: %s%s", c.args, code, len(sent)-n, out, errOut)
+			continue
+		}
+		if p := sent[n]; p.device != h.pc || strings.Join(p.Results, " ") != c.want || !strings.Contains(out, c.says) || c.says == "" && strings.Contains(out, "comes to") {
+			t.Errorf("%s: %+v\n%s", c.args, p, out)
+		}
+	}
+	n := len(h.sent())
+	for args, want := range map[string]int{"my pc --results": exitUsage, "my pc --results out --results": exitUsage, "my pc --results --without-env": exitUsage, "my pc --results=": exitUsage, "--results": exitUsage, "--results out": exitUsage, "my pc --results ../..": exitError, "my pc --results out/*.pt": exitError} {
+		if code, out, errOut := r.run(t, "", append(append([]string{"run"}, strings.Fields(args)...), "--", "true")...); code != want {
+			t.Errorf("%s: %d %s%s", args, code, out, errOut)
+		}
+	}
+	if len(h.sent()) != n {
+		t.Error("a start went out that names no result")
 	}
 }
