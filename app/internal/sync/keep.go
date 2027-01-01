@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"maps"
@@ -609,6 +610,7 @@ func (e *engine) takeKept() {
 	e.upRules.reset()
 	e.downRules.reset()
 	e.fullDue = true
+	e.keeps.told = toldSigned{} // its lines name nothing of a kept folder
 	if !e.keepsAny() {
 		return
 	}
@@ -621,7 +623,7 @@ func (e *engine) takeKept() {
 			e.paid(k.path)
 		}
 	}
-	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.unreadOwed, e.asked} {
+	for _, units := range []map[string]bool{e.meta.First, e.meta.Inside, e.told, e.left, e.busy, e.heldUp, e.urgent, e.urgentLater, e.stand.later, e.stand.barred, e.unreadOwed, e.asked} {
 		maps.DeleteFunc(units, func(p string, _ bool) bool { return e.keptPath(p) })
 	}
 	maps.DeleteFunc(e.inUse, func(p string, _ heldFile) bool { return e.keptPath(p) })
@@ -648,6 +650,7 @@ func (e *engine) takeKept() {
 	// And nothing comes down to one that is closed.
 	maps.DeleteFunc(e.deferred, func(p string, _ applyItem) bool { return e.private(p) })
 	maps.DeleteFunc(e.refetch, func(p string, _ bool) bool { return e.private(p) })
+	maps.DeleteFunc(e.stand.still, func(p string, _ stillName) bool { return e.private(p) })
 	maps.DeleteFunc(e.noSpace, func(p string, _ bool) bool { return e.private(p) })
 	maps.DeleteFunc(e.gitWait, func(p string, _ time.Time) bool { return e.private(p) })
 	maps.DeleteFunc(e.meta.Reviews, func(p string, _ reviewItem) bool { return e.private(p) })
@@ -700,6 +703,7 @@ func (e *engine) dropStopping(ctx context.Context, items []applyItem) ([]applyIt
 			if !there.is {
 				delete(e.deferred, it.path)
 				e.delRec(it.path)
+				e.took(it)
 				e.forgetFormer(it.path)
 				continue
 			}
@@ -826,7 +830,7 @@ func (e *engine) noteKept() {
 			wait = append(wait, p)
 		}
 	}
-	wait = slices.AppendSeq(wait, maps.Keys(e.refetch))
+	wait = slices.AppendSeq(slices.AppendSeq(wait, maps.Keys(e.refetch)), maps.Keys(e.stand.still))
 	at := slices.AppendSeq(slices.Clone(wait), maps.Keys(e.meta.Reviews))
 	at = append(at, e.warnedKeys(contract.WarnUnsafePath)...)
 	e.mu.Lock()
@@ -969,7 +973,7 @@ func (e *engine) lift(ctx context.Context, l contract.Lift) error {
 // goes. A file that is gone here comes again, but for one that its owner deleted, or moved, in the folder that this very click
 // opened.
 func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) error {
-	theirs := map[string]*contract.Entry{}
+	theirs, deleted := map[string]*contract.Entry{}, map[string]*contract.SignedGone{}
 	var asked []string
 	for _, root := range roots {
 		if r := e.recs[root]; r.observed() && e.away(root, r.Local) {
@@ -978,10 +982,13 @@ func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) e
 		if root != l.Path && root != l.HubPath && !e.routerHad(root) {
 			continue // an old name that the router never heard
 		}
-		if err := e.indexBelow(ctx, root, theirs); err != nil {
+		if err := e.indexBelow(ctx, root, l.Still, theirs, deleted); err != nil {
 			return err
 		}
 		asked = append(asked, root)
+	}
+	if err := e.opened(ctx, l, theirs, deleted); err != nil {
+		return err
 	}
 	e.lifting = &lifting{roots: roots, still: l.Still}
 	e.upRules.reset()
@@ -1029,23 +1036,33 @@ func (e *engine) compare(ctx context.Context, l contract.Lift, roots []string) e
 			}
 		}
 	}
-	items, err := e.deletedThere(ctx, asked, missing)
-	if err != nil {
-		return err
+	var items []applyItem
+	if e.signs() { // what is only missing goes up again as new
+		for p := range missing {
+			if deleted[p] != nil {
+				items = append(items, applyItem{path: p, op: contract.OpDelete, refetch: true, signedItem: signedItem{signed: &deleted[p].Signed, now: true}})
+				delete(missing, p)
+			}
+		}
+	} else {
+		var err error
+		if items, err = e.deletedThere(ctx, asked, missing); err != nil {
+			return err
+		}
 	}
 	for _, p := range slices.AppendSeq(forget, maps.Keys(missing)) {
 		e.delRec(p)
 		e.forgetFormer(p)
 	}
 	for p, en := range theirs {
-		if r := e.recs[p]; stays(p) || r.remote() && r.Version >= en.Version {
+		if r := e.recs[p]; stays(p) || r.remote() && (r.Version >= en.Version && !e.signs() || e.signs() && e.isKnown(en)) {
 			continue
 		}
 		op := contract.OpPut
 		if en.Kind == contract.EntryDir {
 			op = contract.OpMkdir
 		}
-		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, refetch: true})
+		items = append(items, applyItem{seq: en.Version, path: p, op: op, entry: en, writer: en.DeviceID, refetch: true, signedItem: signedItem{now: true}})
 	}
 	slices.SortFunc(items, func(a, b applyItem) int { return strings.Compare(a.path, b.path) })
 	return e.applyItems(ctx, items)
@@ -1100,9 +1117,7 @@ func (e *engine) writerOf(ctx context.Context, seq int64, known map[int64]string
 	if w := known[seq]; w != "" {
 		return w, nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, opTimeout)
-	defer cancel()
-	page, err := e.s.deps.Storage.Changes(cctx, e.ns, seq-1, contract.ChangesOptions{Limit: 1})
+	page, err := e.hubChanges(ctx, seq-1, contract.ChangesOptions{Limit: 1})
 	if err != nil && !contract.IsCode(err, contract.CodeFeedExpired) {
 		return "", err
 	}
@@ -1113,21 +1128,66 @@ func (e *engine) writerOf(ctx context.Context, seq int64, known map[int64]string
 	return known[seq], nil
 }
 
-// indexBelow adds the router's entries at and below root.
-func (e *engine) indexBelow(ctx context.Context, root string, to map[string]*contract.Entry) error {
+var attackFix bool
+var attackOff bool // the attack's switch: the repair is taken out
+
+// The index and the feed, as every part of the engine asks for them.
+
+func (e *engine) hubIndex(ctx context.Context, o contract.IndexOptions) (contract.IndexPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	page, err := e.s.deps.Storage.Index(ctx, e.ns, o)
+	return page, cmp.Or(err, e.knowsKept(page.Kept))
+}
+
+func (e *engine) hubChanges(ctx context.Context, since int64, o contract.ChangesOptions) (contract.ChangesPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	page, err := e.s.deps.Storage.Changes(ctx, e.ns, since, o)
+	return page, cmp.Or(err, e.knowsKept(page.Kept))
+}
+
+// knowsKept refuses a page that leaves out a closed folder of which this server has no entry yet (keep-here.md §6): what is missing there
+// would look deleted, and the position would pass changes that nobody saw. The entry comes in a moment, and the page is asked for again.
+func (e *engine) knowsKept(kept []string) error {
+	if attackOff {
+		return nil
+	}
+	for _, p := range kept {
+		if e.keepOf(p, true) != contract.KeepKept {
+			return contract.NewError(contract.CodeUnavailable, "sync: a folder is kept on one computer now, and this server's list does not have it yet")
+		}
+	}
+	return nil
+}
+
+// indexBelow adds the router's entries at and below root, and its signed deletes there. still: what another entry keeps, too.
+func (e *engine) indexBelow(ctx context.Context, root string, still func(p string) bool, to map[string]*contract.Entry, gone map[string]*contract.SignedGone) error {
 	for cursor := ""; ; {
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Prefix: root, Cursor: cursor, Limit: contract.PageMax})
-		cancel()
+		page, err := e.hubIndex(ctx, contract.IndexOptions{Prefix: root, Cursor: cursor, Limit: contract.PageMax})
 		if err != nil {
 			return err
+		}
+		for _, p := range page.Kept { // the answer leaves it out, and it would look deleted
+			if attackOff {
+				break
+			}
+			at, folder := contract.WideKey(p), contract.WideKey(root)
+			if (isUnder(folder, at) || isUnder(at, folder)) && (still == nil || !still(p)) {
+				return contract.NewError(contract.CodeUnavailable, "sync: this folder, or one in it or around it, was closed again")
+			}
 		}
 		for i := range page.Entries {
 			if en := &page.Entries[i]; isUnder(en.Path, root) {
 				to[en.Path] = en
 			}
 		}
-		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries) == 0 {
+		for i := range page.Gone {
+			if g := &page.Gone[i]; isUnder(g.Path, root) {
+				gone[g.Path] = g
+			}
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" || len(page.Entries)+len(page.Gone) == 0 {
 			return nil
 		}
 		cursor = *page.NextCursor

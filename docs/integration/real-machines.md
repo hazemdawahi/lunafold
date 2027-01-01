@@ -1,7 +1,9 @@
 # Real machines
 
 Some things only a real machine can show: a laptop that sleeps, a phone that loses its connection, a limit at
-Cloudflare. These seven runs test them. Each one is a promise, one command and a clear answer. Start with the first.
+Cloudflare. These eight runs test them. Each one is a promise, one command and a clear answer. For a command that runs on
+another machine, start with [run 8](#8-one-hour-with-a-running-command). What our tests only play, and what a real machine
+has shown, stands in [one table](#played-or-shown).
 
 **Use only things made for the test:** a Cloudflare account, a folder and a server that hold nothing you need. Never
 use the ones you work with.
@@ -24,8 +26,8 @@ git clone https://github.com/hazemdawahi/lunafold.git && cd lunafold
 The numbers are then in a new file in `e2e/.state/results/`. It holds no account, address or key, so you can show it
 to others. Its first lines are what [the table at the end](#results) asks for.
 
-Runs 2 to 7 need Lunafold on the machines, [set up](../guide/early-version.md) with a folder made for the test. Without
-`--yes`, runs 2 to 6 show which linked folder and which hub they would use. If you work in that folder, stop there. If
+Runs 2 to 8 need Lunafold on the machines, [set up](../guide/early-version.md) with a folder made for the test. Without
+`--yes`, runs 2 to 6 and 8 show which linked folder and which hub they would use. If you work in that folder, stop there. If
 it is empty, a script leaves one small file in it: an empty one looks to Lunafold like an unplugged disk. Don't use the
 hub of run 1 for them: that one is removed at the end.
 
@@ -256,6 +258,78 @@ They never say what the conversation is about.
 
 **Clean up.** Nothing: the script only reads the file. Delete the conversation in the agent if you like.
 
+## 8. One hour with a running command
+
+**Promise.** A command that you started on another machine goes on, whatever happens around it. You find it again from any of
+your computers, and its results come home.
+
+**You need**
+
+- A laptop with a lid: the script runs here. Unplug other screens.
+- A server with Lunafold on it. No graphics card is needed.
+- A Windows PC with Lunafold, which runs commands and restarts once. Leave out `--pc` if you have none.
+- Another computer with Lunafold that reads and stops. It can be the same PC.
+- A phone with a hotspot, and about 25 MB of its data.
+
+All of them share one folder made for this test. Every machine is on, and `lunafold machines` lists it.
+
+**Run it** on the laptop, with the names of your own machines:
+
+```sh
+node e2e/real/hour.ts --server gpu-box --pc "My PC" --second "My PC" --yes
+```
+
+It uses only the machines that you name, and asks before each step. It says what to do, and it looks for itself whether that
+happened. A step that you leave out with Enter, or that did not happen, is "not shown" in the result:
+
+| Step | You do | It looks for |
+|---|---|---|
+| 1 | Close the lid right after the start, for 2 minutes | The laptop slept, and the command went on |
+| 2 | Close the lid for 15 minutes. Read the command on the other computer meanwhile | The PC's command ended and its files are here. The other computer read a step from that time |
+| 3 | Turn off the laptop's network for 10 minutes | The hub did not answer, and the command went on |
+| 4 | Take the network from the server for 5 minutes | The hub lost the server, and the command stood still for no moment |
+| 5 | Stop a second command from the other computer | It is stopped, and the first one goes on |
+| 6 | Connect the laptop to the phone's hotspot | The command read the whole new file of 20 MB |
+| 7 | Restart the PC while it runs a command | The command is over, nothing starts it again, and its files are here |
+| 8 | Nothing | The first command ran once, to its end, and every file came home whole |
+
+After each step it notes the line of `lunafold jobs`. In step 4 it shows one line to type on a rented server, which gives the
+network back by itself.
+
+**Time.** About 1 hour and 15 minutes, and you stay near.
+
+**It holds when** the last line says `HOLDS`. The line `Shown 11 of 11` above it says that no step was left out. The script
+cannot see two things, so it takes your word: that the slow line was your phone, and on which computer you typed.
+
+**Clean up.** It stops what still runs, and removes its folders when you type yes. The list of `lunafold jobs` keeps the
+commands for 7 days. Then delete the server at your provider, if you rented it for this.
+
+**Try it first** without waiting: `--pace 6` makes a minute last six seconds. The result then says that it was only a try.
+
+## Played or shown
+
+A test that plays something is no proof of the real thing: a program that is ended or stands still is no closed lid, a proxy
+is no hotel line, and GitHub's machine is no person's PC. "Shown" needs a line in [Results](#results). There is none yet.
+
+| What happens while a command runs | Played at GitHub by | What that leaves open | Shown |
+|---|---|---|---|
+| The laptop's lid closes | Programs that are ended or stand still: `chaos/jobs-frozen`, `test/run-there` | The system sleeps, its clock jumps, its network card is off | no: run 8, steps 1 and 2 |
+| The laptop's line is slow | A proxy with 100 KB a second: `chaos/jobs-line` | Lost packets and long ways, as on a phone | no: run 8, step 6 |
+| The server's line is slow | The same proxy: `chaos/jobs-line-down` | The same | no, and no run asks for it |
+| The laptop's line is cut | A proxy that lets nothing through: `chaos/jobs-line-start`, `chaos/jobs-line-run-laptop` | Another Wi-Fi, another address | no: run 8, step 3 |
+| The server's line is cut | The same proxy: `chaos/jobs-line-run` | A real server and its provider's network | no: run 8, step 4 |
+| A line is open but dead | A proxy that throws bytes away: `chaos/jobs-line-dead` | A real router that forgot the connection | no, and no run asks for it |
+| Another computer reads and stops | More programs on one machine: `test/run-elsewhere` | Two real computers | no: run 8, steps 2 and 5 |
+| The computer that started it is removed | The same: `test/run-elsewhere` | Two real computers | no, and no run asks for it |
+| The server ends in the middle | All its programs are ended: `test/run-elsewhere` | A server without power | no, and no run asks for it |
+| Lunafold is updated or started again | The real launchd and systemd of GitHub's machines: `service/service` | A log out, a restart, a person's own computer | no |
+| A Windows PC runs the command | A real Windows of GitHub: `windows/jobs` | A person's PC, its virus scanner and its sleep | no: run 8, step 2 |
+| The PC restarts | Its programs are ended: `real/test/hour` | Windows starts and Lunafold with it | no: run 8, step 7 |
+| A graphics card trains | A stand-in for the card's programs | A real card | no: run 5 |
+| A real agent starts the command | The published Claude Code and Codex with a scripted model: `agents/tools` | A real model and an account, and other agents | no, and no run asks for it |
+
+The names are files in `e2e/`, each with `.test.ts` behind it.
+
 ## Results
 
 One line for each run, the newest at the top.
@@ -270,8 +344,8 @@ The scripts are in `e2e/real/`. The hub of run 1 is Lunafold's own, with a count
 account without R2 it keeps the files itself, as a hub that setup makes there does.
 
 The scripts' own tests run them against stand-ins on one computer: `wrangler dev`, a pretended Cloudflare, the laptop
-and the server of the [harness](harness.md), and a process that stands still where a laptop would sleep. No test uses a
-real account or machine. They run every night ([nightly.md](nightly.md)), and on your computer with this:
+and the server of the [harness](harness.md), and a process that stands still where a laptop would sleep. Run 8 is played from
+its first step to its last (`real/test/hour.test.ts`). No test uses a real account or machine. They run every night ([nightly.md](nightly.md)), and on your computer with this:
 
 ```sh
 make lane-real

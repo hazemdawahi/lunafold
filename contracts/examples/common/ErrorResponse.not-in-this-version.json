@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "not_supported",
+    "message": "Not in this version.",
+    "retryable": false,
+    "details": { "reason": "not_in_this_version", "feature": "power" }
+  }
+}
