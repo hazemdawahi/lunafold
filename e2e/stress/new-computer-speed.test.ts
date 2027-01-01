@@ -66,7 +66,7 @@ describe.skipIf(gate.binaries === null)("how long a new computer takes", () => {
     await line?.close();
     await registry?.close();
   });
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost", LUNAFOLD_PLAN: "free" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, laptopFolder: "dev", routerVars: { LUNAFOLD_PLAN: "free" } }));
 
   it(`${TOTAL_MB} MB and ${SESSIONS} sessions at 50 Mbit/s`, async () => {
     const s = stack();

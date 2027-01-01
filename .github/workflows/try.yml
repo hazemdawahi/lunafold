@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go test -c -o /tmp/s.test ./internal/sync   cd inte", "os": "ubuntu-24.04", "run": "cd app && go test -c -o /tmp/s.test ./internal/sync && cd internal/sync && export LUNAFOLD_TEST_SEED=552 LUNAFOLD_TEST_SEEDS=1 LIES_SAY=1 LUNAFOLD_SYNC_TEST_LOG=1; n=0; for i in $(seq 1 500); do if ! /tmp/s.test -test.timeout=2m -test.run '^TestHubLyingStoriesDB$' > /tmp/x.log 2>&1; then n=$((n+1)); echo RED $i; [ $n = 1 ] && cp /tmp/x.log /tmp/first.log; [ $n = 3 ] && break; fi; done; echo $n red of $i; cut -c1-700 /tmp/first.log | tail -n 700; false", "shell": "bash"}, {"name": "linux 2: cd app   go test -c -o /tmp/s.test ./internal/sync   cd inte", "os": "ubuntu-24.04", "run": "cd app && go test -c -o /tmp/s.test ./internal/sync && cd internal/sync && (WAITS_SEEDS=34050-34050 WAITS_AGAIN=24 /tmp/s.test -test.timeout=6m -test.run '^TestWaitsStory$' > /tmp/a.log 2>&1 || true); grep -a '^STORY' /tmp/a.log | head; (WAITS_SEEDS=34064-34064 WAITS_AGAIN=24 /tmp/s.test -test.timeout=6m -test.run '^TestWaitsStory$' > /tmp/b.log 2>&1 || true); grep -a '^STORY\\|TOTAL.*RED\\|stories' /tmp/b.log | head; grep -a -A 260 -m1 -e '--- FAIL: TestWaitsStory/' /tmp/a.log | cut -c1-900; echo =====B; grep -a -A 260 -m1 -e '--- FAIL: TestWaitsStory/' /tmp/b.log | cut -c1-900; false", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

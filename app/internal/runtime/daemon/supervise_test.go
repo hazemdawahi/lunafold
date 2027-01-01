@@ -57,8 +57,14 @@ func supervised(dir, command string) {
 	if _, err := os.Stat(filepath.Join(dir, "broken")); len(pidsIn(runs)) == 1 || err == nil && command == "daemon" {
 		os.Exit(1)
 	}
+	if command == "tray" && !slices.Equal(os.Args[2:], []string{IconUntilEOF}) {
+		os.Exit(1)
+	}
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil && command == "daemon" {
+			os.Exit(0)
+		}
+		if command == "tray" && os.Remove(filepath.Join(dir, "quit")) == nil {
 			os.Exit(0)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -131,6 +137,45 @@ func TestSupervise(t *testing.T) {
 		if strings.Count(string(b), line) != n {
 			t.Fatalf("daemon.out.log has not %d times %q:\n%s", n, line, b)
 		}
+	}
+}
+
+// On a PC the icon is the supervisor's. After somebody quit it, `lunafold tray` asks the daemon, and that tells the supervisor.
+func TestTheSupervisorBringsTheIconBack(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.PathsIn(filepath.Join(dir, ".lunafold"))
+	done := make(chan error, 1)
+	go func() {
+		done <- Supervise(context.Background(), SuperviseOptions{Paths: paths, Program: os.Args[0], Tray: true, Env: append(os.Environ(), programEnv+"="+dir)})
+	}()
+	trays := func() []programRun { return runsIn(filepath.Join(dir, "tray")) }
+	d := &Daemon{opts: Options{Paths: paths}}
+	waitFor(t, func() bool { return len(trays()) == 2 && len(pidsIn(filepath.Join(dir, "daemon"))) == 2 })
+	if err := d.bringIcon(); err != nil { // it is there: this one is forgotten
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "quit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !trays()[1].alive() })
+	time.Sleep(2 * time.Second)
+	if n := len(trays()); n != 2 {
+		t.Fatalf("%d runs: it came back unasked", n)
+	}
+	if err := d.bringIcon(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(trays()) == 3 && trays()[2].alive() })
+	if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil || trays()[2].alive() {
+			t.Fatalf("%v, the icon runs: %v", err, trays()[2].alive())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the supervisor outlives the daemon")
 	}
 }
 
