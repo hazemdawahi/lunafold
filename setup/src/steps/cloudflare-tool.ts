@@ -88,8 +88,8 @@ export async function cloudflareTool(ctx: Ctx): Promise<void> {
       await making(ctx, "tool", () => installTree(ctx, tree));
       if (!(await starts())) {
         if (platformOf(io).os === "windows" && (await appControlOn({ exec: io.exec, env: io.sys.env }))) {
-          // One of its programs carries no signature. The line that the dashboard shows needs none of them.
-          const line = "set up Lunafold on another computer first. Then open your dashboard and choose Add a computer: it shows a line to type here.";
+          // One of its programs carries no signature, and only the sign-in at Cloudflare lets a computer ask.
+          const line = "set up Lunafold on another computer. This one can join when Smart App Control is off in Windows Security.";
           throw new InstallError("Smart App Control of Windows is on and blocks a part of it.", "other", line);
         }
         throw new Error("it does not start on this computer.");

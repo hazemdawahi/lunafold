@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "mac 1: set  e  echo H4sICPTBN2sCA2NhcHMtdGVzdHMuc2gAnVVrb I4FP2eX3G", "os": "macos-26-intel", "run": "set +e; echo H4sICPTBN2sCA2NhcHMtdGVzdHMuc2gAnVVrb+I4FP2eX3GVjcqjG8JjOqOBoassUBUtC6NJ0H6YPmQSU6IGO2sbKGr473udBApTdjVaCQnn+vo+zjm+/gUCkkhbUalkTS7gi4qWVAKfg1pQUBsOisxiKq/hyzwSUoFUXGzxa8E3sCRsmxkidGjnJ3QgIDO+UtlpmdA4jtiThIgBZxSSVRx3IBERQz+6pmILgoYgMBxhYRYjT6StRWxDUgWXtANBCCRJOjDnAiIdsQFNaMEHuIKPHQg5PHFY8hBXGxZzEsLFBcwEJc8dkDGlCTSutBujBjrqUsEOwObgqGXiyFpmqTlYGhWMxI7csgDSFF6BBgsO5reBNx350DQ7QF8iBc0O7Ays6eSAcRwsA7amMdWANOvLwhLwFVNgWg2zMIgVg9JD2cf171wtxgRZmMzdmyimPb6krpqwgKZ621/Q29XslkhXO/kLoobSZXiGigmjt1Tkbl70xGg4iUOfvih3jgW6fRpTlZ3oR+GYq54uomKVihLWcJ0DQWrqBYu9vmh0gHSt34y8+243ZzjTg2k8CcTTJmA+QNW2bbhxh6Na1cGfeRwmBYlElqQD5e91+3PtviorjlPSdi709opFf2saUlhQZMz+WC/yYQLKtDBkG6zyPl2pSPfV9bw8Xek03QYZjSumMZqO3ZvJqP/oDzz/0RsM+l2rCe+tXtdqwb9z1jpwllOkse2RJFIklkPmsu1EhFS8B3F2BOLsDcRC0W3Iuzv0FZw01obzafa9ZsErv2Z35EwITcXPhTii0fOnvT/uUm/YH3h36Wji+XfpX+7Q98zjhg501qpPvK0Zva+2ISc0WOn71EAGz7GbGWzBDkQ3mm/C2iy2mbg020AE1Z2ZBtk8Q8l56KJDuTcZ++nY/XOQfpuO06/u1BtUnFeG5O3Aecyw3xd0iQW9ZhMGGI6abgM9Hso6SqrRSXOQ8HTSre8gyV13P8ho38znev2o4vrpXZALbIqeDivTWD6HkQA7yQOKfFxlA/C9jH+aKiwiP8sR/Rx3qkFXmAlz04oebAbAOdnLs7Jv/Ifqr/6f6IVjyYPu9fBdrn/YePvKLkAxjXNQSYzrdiHqWBa+h8YDyEW/vznnPLI9VLVGfJ4jns2Dfd7qCZRrUBxbOojzTZsfcJWpr9CR1dyVMoRhz7+WkzXHl6BgdI0waVsJrUfy+XQkn0/1ol1Fohjs1nnBteroduIxe+9hBF2rXCaXswpWdfI4WQHW9B3/oAt1uC9eKpw//wDqpaKl6gcAAA== | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 2 1 1500", "shell": "bash"}, {"name": "windows 1: set  e  echo H4sICPTBN2sCA2NhcHMtdGVzdHMuc2gAnVVrb I4FP2eX3G", "os": "windows-latest", "run": "set +e; echo H4sICPTBN2sCA2NhcHMtdGVzdHMuc2gAnVVrb+I4FP2eX3GVjcqjG8JjOqOBoassUBUtC6NJ0H6YPmQSU6IGO2sbKGr473udBApTdjVaCQnn+vo+zjm+/gUCkkhbUalkTS7gi4qWVAKfg1pQUBsOisxiKq/hyzwSUoFUXGzxa8E3sCRsmxkidGjnJ3QgIDO+UtlpmdA4jtiThIgBZxSSVRx3IBERQz+6pmILgoYgMBxhYRYjT6StRWxDUgWXtANBCCRJOjDnAiIdsQFNaMEHuIKPHQg5PHFY8hBXGxZzEsLFBcwEJc8dkDGlCTSutBujBjrqUsEOwObgqGXiyFpmqTlYGhWMxI7csgDSFF6BBgsO5reBNx350DQ7QF8iBc0O7Ays6eSAcRwsA7amMdWANOvLwhLwFVNgWg2zMIgVg9JD2cf171wtxgRZmMzdmyimPb6krpqwgKZ621/Q29XslkhXO/kLoobSZXiGigmjt1Tkbl70xGg4iUOfvih3jgW6fRpTlZ3oR+GYq54uomKVihLWcJ0DQWrqBYu9vmh0gHSt34y8+243ZzjTg2k8CcTTJmA+QNW2bbhxh6Na1cGfeRwmBYlElqQD5e91+3PtviorjlPSdi709opFf2saUlhQZMz+WC/yYQLKtDBkG6zyPl2pSPfV9bw8Xek03QYZjSumMZqO3ZvJqP/oDzz/0RsM+l2rCe+tXtdqwb9z1jpwllOkse2RJFIklkPmsu1EhFS8B3F2BOLsDcRC0W3Iuzv0FZw01obzafa9ZsErv2Z35EwITcXPhTii0fOnvT/uUm/YH3h36Wji+XfpX+7Q98zjhg501qpPvK0Zva+2ISc0WOn71EAGz7GbGWzBDkQ3mm/C2iy2mbg020AE1Z2ZBtk8Q8l56KJDuTcZ++nY/XOQfpuO06/u1BtUnFeG5O3Aecyw3xd0iQW9ZhMGGI6abgM9Hso6SqrRSXOQ8HTSre8gyV13P8ho38znev2o4vrpXZALbIqeDivTWD6HkQA7yQOKfFxlA/C9jH+aKiwiP8sR/Rx3qkFXmAlz04oebAbAOdnLs7Jv/Ifqr/6f6IVjyYPu9fBdrn/YePvKLkAxjXNQSYzrdiHqWBa+h8YDyEW/vznnPLI9VLVGfJ4jns2Dfd7qCZRrUBxbOojzTZsfcJWpr9CR1dyVMoRhz7+WkzXHl6BgdI0waVsJrUfy+XQkn0/1ol1Fohjs1nnBteroduIxe+9hBF2rXCaXswpWdfI4WQHW9B3/oAt1uC9eKpw//wDqpaKl6gcAAA== | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 2 1 1500", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
