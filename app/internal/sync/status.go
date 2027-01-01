@@ -31,9 +31,11 @@ type statusData struct {
 	pausedFor                   contract.SyncPauseReason
 	pausedUntil                 int64
 	lastErr                     *contract.ErrorBody
+	noRight                     string // engine.noRight
 	waiting                     *contract.SyncWaiting
 	behind                      map[string]bool // the projects of which something waits here (Behind); never changed in place
 	inside                      map[string]bool // those in the folder of one of them that do not wait (spaceMeta.Inside), as behind
+	short                       []string        // the units of single files that have no room (nameWaits), for Unsent
 	warnings                    map[string]contract.Warning
 	guards                      []contract.LocalGuard
 	reviews                     []ReviewItem
@@ -73,7 +75,7 @@ func (e *engine) status() contract.NamespaceSyncStatus {
 func (e *engine) view() contract.NamespaceSyncStatus {
 	e.touchSync()
 	st := contract.NamespaceSyncStatus{Namespace: e.ns, State: e.st.state, AppliedSeq: e.applied, PendingUploads: e.st.pendingUp,
-		PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
+		PendingDownloads: e.st.pendingDown, LastError: e.lastError(), Waiting: e.st.waiting, LastSyncAt: atOrNil(e.st.lastSyncAt)}
 	st.Projects = e.within()
 	st.OldestPendingAt = atOrNil(min(e.st.oldestUp, e.clock().Now().UnixMilli())) // not in the future of a clock that was set back
 	if e.st.state == contract.SyncPaused {
@@ -84,6 +86,14 @@ func (e *engine) view() contract.NamespaceSyncStatus {
 		st.Problems, st.ProblemCount = e.problems(), &n
 	}
 	return st
+}
+
+// lastError is what the status says of the last round; e.mu is held.
+func (e *engine) lastError() *contract.ErrorBody {
+	if e.st.noRight != "" {
+		return errNoRight(e.st.noRight)
+	}
+	return e.st.lastErr
 }
 
 // atOrNil is a time in ms for the status, nil for 0.
@@ -99,7 +109,7 @@ func (e *engine) report() SpaceReport {
 	defer e.mu.Unlock()
 	e.touchSync()
 	r := SpaceReport{SpaceID: e.ns, Path: e.root, State: e.st.state, AppliedSeq: e.applied,
-		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.st.lastErr, LastSyncAt: atOrNil(e.st.lastSyncAt),
+		PendingUploads: e.st.pendingUp, PendingDownloads: e.st.pendingDown, LastError: e.lastError(), LastSyncAt: atOrNil(e.st.lastSyncAt),
 		Guards: append([]contract.LocalGuard(nil), e.st.guards...), Reviews: append([]ReviewItem(nil), e.st.reviews...)}
 	keys := make([]string, 0, len(e.st.warnings))
 	for k := range e.st.warnings {
@@ -130,9 +140,11 @@ func (e *engine) publish() {
 		if reason == "" {
 			reason = string(contract.GuardServerThreshold) // an answer without a reason
 		}
-		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ConfirmationID: &id})
+		guards = append(guards, contract.LocalGuard{SpaceID: e.ns, Reason: reason, DeleteCount: g.DeleteCount, ChangeCount: g.ChangeCount, ConfirmationID: &id})
 	}
+	e.noteSigned()
 	reviews, waiting := e.reviewList(), e.waiting()
+	e.nameWaits()
 	e.noteKept()
 	var inUse []string
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
@@ -159,12 +171,17 @@ func (e *engine) publish() {
 		maps.Copy(behind, e.meta.First) // the first scan finds what is left of them
 	}
 	moving := false
+	var short []string
+	in := e.projects()
 	for unit := range e.firstSums {
-		behind[unit] = true
+		if _, alone := e.lone[unit]; alone && e.told[unit] {
+			short = append(short, unit)
+		}
+		behind[e.unitProject(in, unit)] = true
 		moving = moving || waiting == nil || !e.told[unit] // what waits for room can wait for days
 	}
 	if e.denied {
-		if in := e.projects(); e.behindNew {
+		if e.behindNew {
 			e.behindNew, e.behindOf = false, map[string]bool{}
 			for _, c := range e.pending {
 				e.behindOf[in.of(c.path, c.kind == contract.EntryDir)] = true
@@ -172,7 +189,7 @@ func (e *engine) publish() {
 		}
 		maps.Copy(behind, e.behindOf)
 	}
-	level, down := e.level(), int64(len(e.deferred)+len(e.refetch)+e.soonBack())
+	level, down := e.level(), int64(len(e.deferred)+len(e.refetch)+len(e.stand.still)+e.soonBack())
 	e.mu.Lock()
 	up, oldest := int64(len(e.owed)), e.oldest()
 	// A name that changed while something was on its way may be the next one to send: no idle before it was looked at.
@@ -188,8 +205,9 @@ func (e *engine) publish() {
 	e.mu.Lock()
 	e.touchSync()
 	e.st.guards, e.st.reviews, e.st.inUse, e.st.behind, e.st.unsent = guards, reviews, inUse, behind, stuck
-	e.st.inside = maps.Clone(e.meta.Inside)
+	e.st.inside, e.st.short = maps.Clone(e.meta.Inside), short
 	e.st.whole = e.looked && len(e.urgent) == 0
+	e.st.noRight = e.noRight
 	e.st.waiting, e.st.pendingUp, e.st.oldestUp, e.st.pausedFor, e.st.pausedUntil = waiting, up, oldest, "", 0
 	if e.st.waitDown = down; e.head > e.known {
 		e.st.leastDown = 1
@@ -287,6 +305,10 @@ func (e *engine) setLastError(err error) {
 	e.mu.Lock()
 	if body == nil {
 		body = e.refusal // a file that the router refused is still only here
+	}
+	if body == nil && e.smallWaits() {
+		b := routerFull().Body()
+		body = &b
 	}
 	e.st.lastErr = body
 	e.mu.Unlock()
@@ -514,7 +536,7 @@ func (e *engine) unsentNames() []string {
 	e.mu.Unlock()
 	sort.Strings(names)
 	defer e.endBig()
-	out, in := e.unreadPaths(), e.projects()
+	out, in := append(e.unreadPaths(), e.waitsUnread()...), e.projects()
 	for i, name := range names {
 		if len(out) < contract.PendingPathsMax && (i == 0 || name != names[i-1]) && e.changed(in, name, false) {
 			out = append(out, nfc(name))
@@ -545,7 +567,7 @@ func (e *engine) changed(in projects, name string, firsts bool) bool {
 		return false // whatever it is, and nobody opens it to find that out (walk)
 	}
 	st, err := e.fs.lstat(name)
-	if err != nil || st.Kind != kindNone && !st.Kind.syncs() || st.Size > contract.MaxFileBytes && !r.remote() || e.reviewHeld(p) || e.staysOut(p) ||
+	if err != nil || st.Kind != kindNone && !st.Kind.syncs() || st.Size > maxFileBytes && !r.remote() || e.reviewHeld(p) || e.staysOut(p) ||
 		e.blockedBy(p, false) != nil || slices.ContainsFunc(e.pending, func(c change) bool { return c.path == p }) {
 		return false // the last ones wait for a lock or a guard (pendingPaths)
 	}
@@ -561,7 +583,7 @@ func (e *engine) changed(in projects, name string, firsts bool) bool {
 	if st.Kind == kindNone {
 		return r.observed() && r.remote() && !e.away(p, r.Local)
 	}
-	if rf, ok := e.refused[p]; ok && rf.st == st || st.Kind == kindFile && e.settingsSecret(p, name) {
+	if _, no := e.refusedAt(p, st); no || st.Kind == kindFile && e.settingsSecret(p, name) {
 		return false
 	}
 	// The disk of a Windows PC has no executable bit (windowsFile).
