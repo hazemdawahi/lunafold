@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app/internal/sync FIX s/ it.both   beside    k.Gone / it.", "os": "ubuntu-24.04", "run": "cd app/internal/sync\nFIX='s/^\tit.both = beside && !k.Gone$/\tit.both = !k.Gone \\&\\& (beside || en != nil \\&\\& k.is() \\&\\& c.Saw < k.Stamp \\&\\& k.Stamp < c.K.Stamp \\&\\& r.remote() \\&\\& r.ContentID != en.ContentID)/'\nTRACE='/^\te.passed\\[it.signedOf()\\] = passing{it.k, it.ofServer}$/i\\\tif strings.HasPrefix(p, \"b.db\") { println(\"ZZ\", e.deviceName(), p, \"k\", k.Stamp, \"its\", c.K.Stamp, \"on\", c.Saw, \"both\", it.both, \"keep\", it.keep, \"remote\", r.remote(), \"gone\", k.Gone) }'\nsed -i \"$TRACE\" signed_in.go; grep -c '\"ZZ\"' signed_in.go\ngo test -c -o /tmp/now.test .\nsed -i \"$FIX\" signed_in.go; grep -n 'it.both = !k.Gone' signed_in.go\ngo test -c -o /tmp/fix.test .\nmkdir -p /tmp/o\nfor i in $(seq 400); do echo now $i; echo fix $i; done | xargs -P 8 -L 1 sh -c 'LUNAFOLD_TEST_SEED=2400338 LUNAFOLD_TEST_SEEDS=1 /tmp/$0.test -test.run \"^TestStormSigned$\" > /tmp/o/$0.$1 2>&1 || true'\nfor w in now fix; do echo \"$w: red $(grep -l 'breaks a promise' /tmp/o/$w.* | wc -l) of $(ls /tmp/o/$w.* | wc -l)\"; f=$(grep -l 'breaks a promise' /tmp/o/$w.* | head -1); [ -z \"$f\" ] || (grep '^ZZ\\|LOST\\|SIDES' $f || true) | cut -c1-250 | tail -25; done", "shell": "bash"}, {"name": "linux 2: cd app/internal/sync FIX s/ it.both   beside    k.Gone / it.", "os": "ubuntu-24.04", "run": "cd app/internal/sync\nFIX='s/^\tit.both = beside && !k.Gone$/\tit.both = !k.Gone \\&\\& (beside || en != nil \\&\\& k.is() \\&\\& c.Saw < k.Stamp \\&\\& k.Stamp < c.K.Stamp \\&\\& r.remote() \\&\\& r.ContentID != en.ContentID)/'\nsed -i \"$FIX\" signed_in.go; grep -n 'it.both = !k.Gone' signed_in.go\ngo test -race -c -o /tmp/fix.test .\n(/tmp/fix.test -test.run 'Signed|DB|Database|Pair|Wal|Sqlite|Hub|Storm' -test.skip 'TestStormSigned' -test.timeout 14m > /tmp/f.log 2>&1 || true); grep -E '^ *--- FAIL|^ok|^FAIL|^PASS|^panic' /tmp/f.log | head -40\ngo test -c -o /tmp/fix2.test .\n(LUNAFOLD_TEST_STORM=3m LUNAFOLD_TEST_SEED=2500000 /tmp/fix2.test -test.v -test.run '^TestStormSigned$' -test.timeout 20m > /tmp/g.log 2>&1 || true); grep -A1 -E 'breaks a promise|seeds from' /tmp/g.log | cut -c1-250 | head -30", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
