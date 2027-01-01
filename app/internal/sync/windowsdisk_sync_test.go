@@ -36,6 +36,30 @@ func (d *device) refusals() []string {
 	return out
 }
 
+// What the disk of a PC cannot hold is named, and is no part of what still comes: a computer that joins would wait for it for ever.
+func TestNothingWaitsForANameThatTheDiskCannotHold(t *testing.T) {
+	c := newCluster(t)
+	for _, p := range []string{"src/aux.c", "src/ok.c", "con/deep/f.txt", "con/g.txt"} {
+		c.commitAs("dev_mac", "Mac", c.fileChange(p, "a", contract.BaseAbsent()))
+	}
+	pc := c.device("PC", contract.DeviceLaptop, onWindowsDisk()) // on a real clock: a count is a second older than the next
+	var got []contract.ProjectRestore
+	eventually(t, 10*time.Second, "all that can come is counted as here", func() bool {
+		projects, listed := pc.s.RestoreProjects()
+		got = projects
+		return listed && len(projects) == 2 && !slices.ContainsFunc(projects, func(p contract.ProjectRestore) bool { return p.Here != p.Files || p.Left != 0 })
+	})
+	for _, p := range got {
+		want, files := []string(nil), int64(1)
+		if p.Path == "" {
+			want, files = []string{"con", "src/aux.c"}, 0
+		}
+		if p.Files != files || !slices.Equal(p.Refused, want) {
+			t.Errorf("%+v", p)
+		}
+	}
+}
+
 func TestWindowsDiskSkipsNamesItCannotHold(t *testing.T) {
 	refused := map[string]string{"src/aux.c": "a", "a:b.txt": "stream", "x.": "dot", "sp ": "space", "con/deep/f.txt": "f", "con/g.txt": "g"}
 	files := map[string]string{"src/ok.c": "ok", "top.txt": "t", "node_modules/aux.js": "ignored"}
@@ -1068,6 +1092,86 @@ func TestWindowsDiskGoesAwayDuringAScan(t *testing.T) {
 	if rep := d.report(); rep.State != contract.SyncPausedRootMissing {
 		t.Fatalf("state %s", rep.State)
 	}
+}
+
+// On a PC a folder that another device deleted waits while the delete of a file in it does (D-424). What somebody saves in the folder
+// meanwhile waits for nothing, and nothing of the rest comes back (D-1733).
+func TestWindowsDiskSendsWhatIsNewInAFolderThatWaits(t *testing.T) {
+	c := newCluster(t)
+	mac := c.device("Mac", contract.DeviceLaptop, withFiles(map[string]string{"docs/deep/shut/old.txt": "old", "docs/deep/a.txt": "a", "top.txt": "t"}))
+	mac.flush()
+	r := newRetryRigIn(t, c, "PC", contract.DeviceLaptop, onWindowsDisk())
+	pc := r.d
+	pc.apply()
+	pc.readOnly("docs/deep/shut")
+	mac.remove("docs")
+	mac.flush()
+	pc.apply()
+	r.advance(10*time.Second, time.Second)
+	pc.mustRead("docs/deep/shut/old.txt", "old")
+	if got := c.remotePaths("docs"); len(got) != 0 {
+		t.Fatalf("the hub has %q", got)
+	}
+	r.edit("docs/deep/new.txt", "new")
+	r.until("what is new to be at the hub", time.Second, time.Minute, func() bool { return r.committed("docs/deep/new.txt") })
+	mac.apply()
+	if got, want := mac.names("docs/deep"), []string{"new.txt"}; !slices.Equal(got, want) {
+		t.Errorf("the Mac has %q, want %q", got, want)
+	}
+	pc.mustRead("docs/deep/shut/old.txt", "old")
+	if err := setWritable(pc.abs("docs/deep/shut"), true); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(10*time.Second, time.Second)
+	pc.flush()
+	mac.apply()
+	for _, d := range []*device{pc, mac} {
+		if got, want := d.names("docs/deep"), []string{"new.txt"}; !slices.Equal(got, want) {
+			t.Errorf("%s: the folder has %q in the end, want %q", d.name, got, want)
+		}
+	}
+}
+
+// commitBeside makes a commit on main whose object git puts in a folder that holds others already.
+func (d *device) commitBeside() string {
+	d.t.Helper()
+	head, tree, file := d.git("rev-parse", "HEAD"), d.git("rev-parse", "HEAD^{tree}"), filepath.Join(d.t.TempDir(), "commit")
+	for at := 1_700_000_000; ; at++ {
+		text := fmt.Sprintf("tree %s\nparent %s\nauthor A <a@example.com> %d +0000\ncommitter A <a@example.com> %d +0000\n\nbeside\n", tree, head, at, at)
+		if id := objectID(fmt.Sprintf("commit %d\x00%s", len(text), text)); d.exists(parentOf(objectPath(id))) {
+			if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+				d.t.Fatal(err)
+			}
+			if got := d.git("hash-object", "-t", "commit", "-w", file); got != id {
+				d.t.Fatalf("git calls it %s, want %s", got, id)
+			}
+			d.git("update-ref", "refs/heads/main", id)
+			return id
+		}
+	}
+}
+
+// Somebody commits on a PC while another device packs the repository. The new commit lies in a folder that is deleted there: it goes up
+// with the next round, not after the ten minutes for which a branch waits for its commit (D-1733).
+func TestWindowsDiskSendsACommitWhileAnotherDevicePacks(t *testing.T) {
+	r := newRepo(t, "Mac", "Mac")
+	pc := r.c.device("PC", contract.DeviceLaptop, onWindowsDisk())
+	r.devs = append(r.devs, pc)
+	mac := r.devs[0]
+	for i := range 4 {
+		mac.commit(fmt.Sprint("m", i))
+	}
+	r.settle()
+	id := pc.commitBeside()
+	mac.git("gc", "-q", "--prune=now")
+	mac.flush()
+	if _, there := r.c.entry(parentOf(objectPath(id))); there {
+		t.Fatal("the folder of the new commit is at the hub, so this test shows nothing")
+	}
+	pc.apply()
+	r.settle()
+	r.want(map[string]string{"main": id})
+	r.told()
 }
 
 func TestLongestPath(t *testing.T) {
