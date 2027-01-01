@@ -1,56 +1,81 @@
 // Runs 2, 3 and 4 of docs/integration/real-machines.md: a laptop that sleeps, on macOS, Linux or Windows.
 //
-//   node e2e/real/sleep.ts --auto --yes    the laptop sleeps and wakes by itself, 20 times short and 5 times long
-//   node e2e/real/sleep.ts --yes           you close the lid and open it, 5 times short and once long
-//   node e2e/real/sleep.ts --night --yes   one night, in the middle of a reply of a session that Lunafold runs itself
+//   node e2e/real/sleep.ts --server gpu-box --auto --yes    the laptop sleeps and wakes by itself, 20 times short and 5 times long
+//   node e2e/real/sleep.ts --server gpu-box --yes           you close the lid and open it, 5 times short and once long
+//   node e2e/real/sleep.ts --server gpu-box --night --yes   one night, in the middle of a reply of a session that Lunafold runs itself
 //
-// It changes files up to the very moment of the sleep. After each wake it waits until this computer and the hub hold the
-// same, last versions, with nothing lost, nothing doubled and nothing old.
+// It changes files up to the very moment of the sleep. After each wake it waits until this computer and the server hold the
+// same, last versions, with nothing lost, nothing doubled and nothing old. What the server holds says a command there
+// (`lunafold run`), as a person would look.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface, type Interface } from "node:readline";
 import { parseArgs } from "node:util";
+import type { DaemonStatus } from "../../contracts/ts/src/index.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { sleep } from "../src/wait.ts";
-import { agreed, ask, awake, duration, install, linkedFolder, main, needsOwnSessions, ownFolder, patiently, say, stayAwake, Stopped, times, writeResult, type Verdict } from "./lib/common.ts";
-import type { LinkedFolder } from "./lib/folder.ts";
+import { agreed, areOn, ask, awake, duration, linkedFolder, lunafold, main, needsOwnSessions, ownFolder, patiently, say, stayAwake, Stopped, times, writeResult, type Verdict } from "./lib/common.ts";
 
 const FOLDER = "lunafold-sleep-test";
 const SHORT_S = 120;
 const LONG_S = 1_800;
 
+/** Shows the checksum and the name of each file where the command stands. macOS has the second one. */
+const SUMS = "sha256sum * 2> /dev/null || shasum -a 256 *";
+
+const sumOf = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+/** What differs between the files that should be there and those that are: a missing one, an old one, one too many. */
+function differences(want: Map<string, string>, got: Map<string, string>, where: string): string[] {
+  const out: string[] = [];
+  for (const [name, sum] of want) {
+    if (!got.has(name)) out.push(`${name} is missing ${where}`);
+    else if (got.get(name) !== sum) out.push(`${name} is not the last version ${where}`);
+  }
+  for (const name of got.keys()) if (!want.has(name)) out.push(`${name} should not be ${where}`);
+  return out;
+}
+
 /** The files of the test, with the version that each side has to end with. */
 class TestFiles {
-  private readonly linked: LinkedFolder;
-  private readonly lib: typeof import("./lib/folder.ts");
+  private readonly dir: string;
+  private readonly server: string;
+  private readonly limitMs: number;
   private readonly want = new Map<string, string>();
 
-  constructor(linked: LinkedFolder, lib: typeof import("./lib/folder.ts")) {
-    this.linked = linked;
-    this.lib = lib;
-    mkdirSync(join(linked.path, FOLDER), { recursive: true });
+  constructor(dir: string, server: string, limitMs: number) {
+    this.dir = dir;
+    this.server = server;
+    this.limitMs = limitMs;
+    mkdirSync(dir, { recursive: true });
   }
 
-  private async write(name: string, content: string | Buffer): Promise<void> {
-    writeFileSync(join(this.linked.path, FOLDER, name), content);
-    this.want.set(name, await this.lib.etag(Buffer.from(content)));
+  private write(name: string, content: string | Buffer): void {
+    writeFileSync(join(this.dir, name), content);
+    this.want.set(name, sumOf(content));
+  }
+
+  /** Runs one line in this folder on the server, and returns what it showed. Twice is as good as once for each line here. */
+  private async there(line: string): Promise<string> {
+    const { code, out, err } = await lunafold(["run", this.server, "--", line], { cwd: this.dir, timeoutMs: this.limitMs });
+    if (code !== 0) throw new Error(`"${line}" did not end well on the server: ${(err.trim() || out.trim()).replaceAll(/\s+/g, " ")}`);
+    return out;
   }
 
   /** What happens right before a lid closes: a new file, a changed one, a deleted one, now and then a big one. */
   async change(round: number): Promise<void> {
-    await this.write(`round-${round}.txt`, `new in round ${round}\n`);
-    await this.write("changed.txt", `changed in round ${round}\n`);
-    if (round % 5 === 1) await this.write("big.bin", randomBytes(8 * 1024 * 1024));
-    rmSync(join(this.linked.path, FOLDER, `gone-${round - 1}.txt`), { force: true });
+    this.write(`round-${round}.txt`, `new in round ${round}\n`);
+    // Something that another machine saves. Before the others: a start sends what is new here, and those have to be new when the lid closes.
+    const elsewhere = `saved elsewhere in round ${round}`;
+    await patiently(() => this.there(`echo ${elsewhere} > from-elsewhere.txt`));
+    this.want.set("from-elsewhere.txt", sumOf(`${elsewhere}\n`));
+    this.write("changed.txt", `changed in round ${round}\n`);
+    if (round % 5 === 1) this.write("big.bin", randomBytes(8 * 1024 * 1024));
+    rmSync(join(this.dir, `gone-${round - 1}.txt`), { force: true });
     this.want.delete(`gone-${round - 1}.txt`);
-    await this.write(`gone-${round}.txt`, "deleted in the next round\n");
-    // And something that another machine saves in the same moment.
-    const elsewhere = `saved elsewhere in round ${round}\n`;
-    const { status } = await patiently(() => this.linked.dav.put(`${FOLDER}/from-elsewhere.txt`, elsewhere));
-    if (status >= 300) throw new Stopped(`the hub did not take a file over WebDAV (${status}). The app password must be allowed to write`);
-    this.want.set("from-elsewhere.txt", await this.lib.etag(Buffer.from(elsewhere)));
+    this.write(`gone-${round}.txt`, "deleted in the next round\n");
   }
 
   /** Changes one more file every second, until `during` has ended. */
@@ -58,7 +83,7 @@ class TestFiles {
     let going = true;
     const loop = (async () => {
       for (let n = 1; going; n++) {
-        await this.write("last.txt", `change ${n}\n`);
+        this.write("last.txt", `change ${n}\n`);
         await sleep(1_000);
       }
     })();
@@ -70,21 +95,34 @@ class TestFiles {
     }
   }
 
+  /** The files of the folder on this computer: name to checksum. */
+  private here(): Map<string, string> {
+    const names = existsSync(this.dir) ? readdirSync(this.dir).filter((n) => !n.startsWith(".") && statSync(join(this.dir, n)).isFile()) : [];
+    return new Map(names.map((n) => [n, sumOf(readFileSync(join(this.dir, n)))]));
+  }
+
+  /** What is wrong now. The server is asked last: its command would send what Lunafold here has to send by itself. */
   private async wrong(): Promise<string[]> {
-    if (!(await this.linked.connected())) return ["Lunafold on this computer is not connected to the hub"];
+    const { code, out } = await lunafold(["status", "--json"]);
+    const now = code === 0 ? (JSON.parse(out) as DaemonStatus) : null;
+    if (now?.router.connected !== true) return ["Lunafold on this computer is not connected to your hub"];
+    const here = differences(this.want, this.here(), "on this computer");
+    if (here.length > 0) return here;
+    if (now.spaces.some((s) => s.pendingUploads > 0)) return ["files on this computer still wait to go to your hub"];
     try {
-      return [...this.lib.differences(this.want, await this.linked.here(FOLDER), "on this computer"), ...this.lib.differences(this.want, await this.linked.there(FOLDER), "in the hub")];
+      const sums = [...(await this.there(SUMS)).matchAll(/^\s*([0-9a-f]{64})\s+(\S+)\s*$/gm)];
+      return differences(this.want, new Map(sums.map(([, sum, name]) => [name!, sum!])), "on the server");
     } catch (err) {
-      return [`the hub cannot be reached: ${(err as Error).message}`];
+      return [(err as Error).message];
     }
   }
 
-  /** Waits until both sides hold the last versions, at most for `limitMs` in which this computer is awake. */
-  async settle(limitMs: number): Promise<{ equalMs: number; wrong: string[] }> {
+  /** Waits until both sides hold the last versions, for as long as this run waits while this computer is awake. */
+  async settle(): Promise<{ equalMs: number; wrong: string[] }> {
     const started = Date.now();
     let slept = 0;
     let wrong = await this.wrong();
-    for (let waited = 0; wrong.length > 0 && waited < limitMs; waited += 1_000) {
+    while (wrong.length > 0 && Date.now() - started - slept < this.limitMs) {
       slept += await awake(1_000);
       wrong = await this.wrong();
     }
@@ -142,6 +180,7 @@ async function run(): Promise<Verdict> {
   const { values } = parseArgs({
     options: {
       yes: { type: "boolean", default: false },
+      server: { type: "string" },
       auto: { type: "boolean", default: false },
       night: { type: "boolean", default: false },
       short: { type: "string" },
@@ -149,9 +188,10 @@ async function run(): Promise<Verdict> {
       wait: { type: "string", default: "180" },
     },
   });
-  const { auto, night } = values;
+  const { auto, night, server } = values;
   if (night && auto) throw new Stopped("use --night without --auto: in the evening you close the lid yourself");
   if (night) needsOwnSessions("--night");
+  if (server === undefined) throw new Stopped('name your server with --server. "lunafold machines" lists the names');
   const short = Number(values.short ?? (auto ? 20 : 5));
   const long = Number(values.long ?? (auto ? 5 : 1));
   const limitMs = Number(values.wait) * 1_000;
@@ -163,17 +203,16 @@ This tests that a closed lid loses nothing.
 
   1. It makes the folder ${FOLDER} in your linked folder, and changes files in it.
   2. ${night ? "You close the lid in the evening, in the middle of a reply, and open it in the morning." : auto ? `It puts this laptop to sleep and wakes it, ${naps}.` : `You close the lid and open it again when it says so, ${naps}.`}
-  3. After each wake it waits until this computer and the hub hold the same, newest files.
+  3. After each wake it waits until this computer and ${server} hold the same, newest files.
 
 Your linked folder: ${path}
 Its hub: ${hub}
+The server: ${server}
 It takes ${night ? "one night" : `about ${duration((short * (SHORT_S + 60) + long * (LONG_S + 60)) * 1_000)}`}. Unplug other screens, and save your work first.`;
   if (!agreed(plan, values.yes)) return null;
 
+  await areOn([server, "machine"]);
   const dir = ownFolder(path, FOLDER);
-  install("e2e");
-  const lib = await import("./lib/folder.ts");
-  const linked = await lib.LinkedFolder.open();
   const helper = auto ? sleeper() : null;
   // Only by hand: with --auto the keyboard belongs to sudo.
   const keyboard = auto ? null : createInterface({ input: process.stdin });
@@ -181,18 +220,16 @@ It takes ${night ? "one night" : `about ${duration((short * (SHORT_S + 60) + lon
   const rounds: { sleptMs: number; equalMs: number; wrong: string[] }[] = [];
   let stopped: Error | null = null;
   try {
-    const files = new TestFiles(linked, lib);
-    // Another machine saves into this folder too, maybe before the hub has it.
-    await patiently(() => linked.dav.mkcol(FOLDER));
+    const files = new TestFiles(dir, server, limitMs);
     await files.change(0);
-    const { wrong: before } = await files.settle(limitMs);
+    const { wrong: before } = await files.settle();
     if (before.length > 0) throw new Stopped(`the folder does not sync, also without a sleep: ${before.join("; ")}`);
     if (night) say("First start a long reply in your linked folder, for example: \"Count to 500, one number every 10 seconds, and write each into count.txt\".");
     for (const [i, seconds] of sleeps.entries()) {
       say(`Round ${i + 1} of ${sleeps.length}.`);
       await files.change(i + 1);
       const sleptMs = await files.busy(helper === null ? sleepByHand(keyboard!, seconds) : sleepByItself(helper, seconds));
-      const { equalMs, wrong } = await files.settle(limitMs);
+      const { equalMs, wrong } = await files.settle();
       rounds.push({ sleptMs, equalMs, wrong });
       say(`  It slept ${duration(sleptMs)}. ${wrong.length === 0 ? `Both sides had the same files after ${duration(equalMs)}.` : `After ${duration(equalMs)} this is still wrong: ${wrong.join("; ")}`}`);
       if (wrong.length > 0) break;
@@ -218,9 +255,9 @@ It takes ${night ? "one night" : `about ${duration((short * (SHORT_S + 60) + lon
     "|---|---|---|",
     ...rounds.map((r, i) => `| ${i + 1} | ${duration(r.sleptMs)} | ${r.wrong.length === 0 ? duration(r.equalMs) : r.wrong.join("; ")} |`),
   ];
-  say(`\nThe numbers: ${writeResult(harnessEnv().stateDir, night ? "sleep-night" : "sleep", "A laptop that sleeps", stopped ?? broken, result, [hub, path])}`);
+  say(`\nThe numbers: ${writeResult(harnessEnv().stateDir, night ? "sleep-night" : "sleep", "A laptop that sleeps", stopped ?? broken, result, [hub, path, server])}`);
   if (stopped !== null) throw stopped;
-  if (broken.length === 0 && (await ask(`Remove the folder ${FOLDER}, here and in the hub?`))) rmSync(dir, { recursive: true });
+  if (broken.length === 0 && (await ask(`Remove the folder ${FOLDER}, here and on your other machines?`))) rmSync(dir, { recursive: true });
   return broken;
 }
 
