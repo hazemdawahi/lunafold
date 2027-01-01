@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go test -count 1 -timeout 20m -run  TestGit. Listed", "os": "ubuntu-24.04", "run": "cd app && go test -count=1 -timeout 20m -run 'TestGit.*Listed|TestGitUndoesACommit|TestGitIndex|TestGitOwnCommand|TestGitPutsIts|TestGitTextOf|TestAtHomeWithout' ./internal/sync", "shell": "bash"}, {"name": "linux 2: echo H4sIABQaN2sCA81c63LbRrL LT3FSD9i0ARhUTfLdJTaJOvkeHdzqdi", "os": "ubuntu-24.04", "run": "echo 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 | base64 -d | gunzip | git apply -R && cd app && go test -count=1 -timeout 20m -run 'TestGitLetsGoOfAListed|TestGitUndoesACommit|TestGitDeletesAListed|TestGitKeepsAListedTextOfACommit|TestGitIndexOfAServer|TestGitIndexNamesWhat|TestGitOwnCommandRight|TestGitListedFilesHaveTheirTime|TestGitListedFilesInOtherShapes' ./internal/sync", "shell": "bash"}, {"name": "linux 3: cd app   LUNAFOLD_GIT_TEST_SEEDS 1-120 go test -count 1 -tim", "os": "ubuntu-24.04", "run": "cd app && LUNAFOLD_GIT_TEST_SEEDS=1-120 go test -count=1 -timeout 30m -run 'TestGitListedFilesInAnyOrder|TestGitListedFilesBesideTheSyncs|TestGitListedTextsAreNeverLost' ./internal/sync", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

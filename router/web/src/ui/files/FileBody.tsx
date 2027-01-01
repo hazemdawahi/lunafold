@@ -8,6 +8,8 @@ import { baseName, parentOf } from "../../files/paths.ts";
 import { drafts } from "../../files/records.ts";
 import { relativeTime } from "../../lib/format.ts";
 import { escapeRemote } from "../../render/remoteText.tsx";
+import { app, toast } from "../../state/app.ts";
+import { useStore } from "../../state/store.ts";
 import type { DocRef } from "../../state/docLinks.ts";
 import { useFocusKept } from "../focus.ts";
 import { Leaves, useSlide } from "../home/motion.tsx";
@@ -76,6 +78,7 @@ function Known({ ns, file, linkTo, versions = false, onSettled, fade }: FileBody
   const now = useNow();
   const spaces = useSpaces();
   const me = useMe();
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   const [list, setList] = useState(versions);
   const [old, setOld] = useState<OldVersion | null>(null);
   // Which of its two versions shows. An address can ask for another machine's: that one is first then.
@@ -142,9 +145,16 @@ function Known({ ns, file, linkTo, versions = false, onSettled, fade }: FileBody
               data-slot="draft-line"
               action={
                 <>
-                  <a className={PLAIN_BUTTON} href={href(["edit", ns], { path })}>
-                    Go on
-                  </a>
+                  {awake ? (
+                    <a className={PLAIN_BUTTON} href={href(["edit", ns], { path })}>
+                      Go on
+                    </a>
+                  ) : (
+                    // They are nowhere but in this browser, and nothing here goes on with them: out of it they are safe.
+                    <ActionButton className={PLAIN_BUTTON} onClick={() => navigator.clipboard.writeText(file.draft!.text).then(() => toast("Copied.", "success"))}>
+                      Copy them
+                    </ActionButton>
+                  )}
                   <ActionButton className={cn(PLAIN_BUTTON, "text-muted-foreground")} onClick={() => drafts.remove(ns, path).then(file.recheck)}>
                     Drop them
                   </ActionButton>
@@ -154,7 +164,7 @@ function Known({ ns, file, linkTo, versions = false, onSettled, fade }: FileBody
               You have changes here that are not saved, from {relativeTime(file.draft.savedAt, Math.max(now, file.draft.savedAt))}.
             </QuietLine>
           ) : null}
-          {file.opened && entry ? (
+          {file.opened && entry && awake ? (
             <QuietLine
               icon={SquareArrowOutUpRight}
               data-slot="opened-line"
