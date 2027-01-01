@@ -1,0 +1,342 @@
+== a server where Docker runs: nobody is asked
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 50
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== sudo asks for a password, and Docker is there
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Docker is here. sudo asks for your
+    password to use it.
+    Preparing build-box, a few seconds
+[sudo] password for sam: 
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+[sudo] password for sam: 
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+[sudo] password for sam: 
+
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 50
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== a server that another computer added
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+
+  ○ ●  Full moon: build-box is connected, and
+       nothing is missing.
+(0)
+
+== an older Lunafold on the server
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Lunafold here is an older version.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 49
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== Lunafold there does not run
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Lunafold is here but does not run.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 49
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== Lunafold runs there, and the hub does not have it any more
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Lunafold is here. This connects it
+    to your hub.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 53
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== a name of its own
+    Asking your hub, a few seconds
+    Connecting to Build box 2, a few seconds
+    Looking at Build box 2, a few seconds
+  ✓ Build box 2: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing Build box 2, a few seconds
+    Downloading Lunafold to Build box 2. This
+    takes about 1 min
+    Starting Lunafold on Build box 2, a few
+    seconds
+    Preparing Build box 2, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on Build box 2, a few
+    seconds
+    Waiting for Build box 2 in your hub. This
+    takes about 1 min
+  ✓ Build box 2 is connected to your hub.
+
+  ○ ●  Full moon: Build box 2 is connected, in
+       50 s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== nobody at the terminal, and --yes
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 50
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== the same command again: nothing is missing
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+
+  ○ ●  Full moon: build-box is connected, and
+       nothing is missing.
+(0)
+
+== Ctrl-C while the hub waits for the server
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  × Stopped. Lunafold runs on build-box and
+    connects to your hub by itself. The same
+    command goes on from there.
+(130)
+
+== the same command again
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Lunafold is here. This connects it
+    to your hub.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 5
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== the yes was not for the files
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+  ! build-box is added, but it gets none of your
+    files.
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 50
+       s.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
+== a graphics card without its driver
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 50
+       s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+    Setting up the GPU on build-box. This takes
+    about 5 min
+(0)
+
+== too little room
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory. Ready for Lunafold.
+  × build-box has too little room: your projects
+    are 2.1 GB, and it has 5.0 GB free, of which
+    Lunafold fills at most 40 %. Free some space
+    or take a bigger disk, then add it again.
+(1)
+
+== Docker is missing, and its owner installs it
+    Asking your hub, a few seconds
+    Connecting to build-box, a few seconds
+    Looking at build-box, a few seconds
+  ✓ build-box: Ubuntu 24.04, 4 CPUs, 8 GB
+    memory.
+    Docker is missing. This installs it:
+    `ssh -t sam@build-box 'sudo apt-get update && sudo apt-get install -y docker.io'`
+    Waiting for Docker on build-box. This goes
+    on by itself
+  ✓ Docker runs on build-box.
+    Looking at build-box, a few seconds
+    Preparing build-box, a few seconds
+    Downloading Lunafold to build-box. This
+    takes about 1 min
+    Starting Lunafold on build-box, a few
+    seconds
+    Preparing build-box, a few seconds
+    (the program asks the owner)
+    Starting Lunafold on build-box, a few
+    seconds
+    Waiting for build-box in your hub. This
+    takes about 1 min
+  ✓ build-box is connected to your hub.
+
+  ○ ●  Full moon: build-box is connected, in 2
+       min 54 s.
+  Your projects are on their way there.
+  To see all your computers and servers:
+  `lunafold machines`
+(0)
+
