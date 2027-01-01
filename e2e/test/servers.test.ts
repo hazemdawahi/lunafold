@@ -1,7 +1,7 @@
 // Several servers of one owner (auth.md §3 and §3.1, files-api.md §14.1, D-614 to D-622), with the real hub, two real
 // computers and real runners, and without sessions of our own, as people get it. Each server is its own: two come in at the
 // same moment, one dies and comes back, one is removed, and what happens to it happens to no other one. The first server is
-// a stand-in with a provider (provider-tools.ts), the others come in with the code of an add (Stack.addServer).
+// a stand-in with a provider (provider-tools.ts), the others come in by the signed list (Stack.addServer).
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -142,10 +142,10 @@ describe.skipIf(gate.binaries === null)("several servers of one owner", () => {
   }, 4 * LONG_MS);
 
   it("one that is removed is out at once, the others work on, and its name is free", async () => {
-    const { s, phone, laptop } = t.parts();
+    const { s, laptop } = t.parts();
     const gone = b;
     const token = tokenOf(gone);
-    await phone.removeDevice(gone.deviceId);
+    await laptop.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", B);
     await states("two are left", { [MACHINE_NAME]: "online", [C]: "online" });
     await expect(requestJson(`${s.router.url}/v1/status`, { headers: { authorization: `Bearer ${token}` } })).rejects.toMatchObject({ status: 401 });
     // The hub closes its connection, and takes neither its token nor its old code: the runner asks nothing more.

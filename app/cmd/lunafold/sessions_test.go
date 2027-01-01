@@ -47,6 +47,8 @@ func TestTheSwitchReachesTheAdapter(t *testing.T) {
 		Agents: contract.AgentsConfig{Claude: contract.ClaudeAgentConfig{Enabled: true, AcpAdapter: config.AcpAdapterSpec}}}); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("LUNAFOLD_TEST_HOOKS", "1")
+	t.Setenv(contract.EnvAwake, "all") // `hooks install` sleeps else
 	for _, value := range []string{"on", "", "ON", "absent"} {
 		t.Setenv(contract.EnvSessions, value)
 		if value == "absent" {
