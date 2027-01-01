@@ -140,7 +140,7 @@ export function homeOf(all: readonly Machine[]): Machine | null {
 }
 
 const serverOf = (all: readonly Machine[]) => all.find((m) => m.kind === "server") ?? null;
-const byId = (all: readonly Machine[], id: string | null | undefined) => (id ? (all.find((m) => m.id === id) ?? null) : null);
+export const byId = (all: readonly Machine[], id: string | null | undefined): Machine | null => (id ? (all.find((m) => m.id === id) ?? null) : null);
 
 /** Where a new session starts when nothing else says it: at home, or on the server where the owner stored that (modes.md §1, D-451). */
 export function startsOn(mode: DeploymentStatus["mode"], all: readonly Machine[]): Machine | null {
@@ -158,6 +158,9 @@ export function machineOf(s: Placed, all: readonly Machine[]): Machine | null {
   if (s.where === "laptop") return named?.kind === "computer" ? named : computerOf(s, all);
   return named;
 }
+
+/** The machine that would take a waiting session now ("Continue on build-box"); null when the hub names none. */
+export const continueOn = (s: Pick<SessionSummary, "continueOn">, all: readonly Machine[]): Machine | null => byId(all, s.continueOn);
 
 /** The computer a session belongs to: where its terminal is open, where it was started, else the home computer. */
 export function computerOf(s: Partial<Placed>, all: readonly Machine[]): Machine | null {
