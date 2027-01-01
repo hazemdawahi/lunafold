@@ -208,6 +208,7 @@ func (s *Store) look(ctx context.Context, id string, k *known) (*contract.Job, e
 	}
 	j.Failed = failed(j)
 	// Each record can be as long as jobRecordMaxBytes, and one list holds them all.
+	j.Masked = nil
 	if j.Line = ""; len(j.Command) > contract.JobToolChars {
 		j.Command = strings.ToValidUTF8(j.Command[:contract.JobToolChars], "")
 	}
@@ -222,6 +223,7 @@ func (s *Store) look(ctx context.Context, id string, k *known) (*contract.Job, e
 func (s *Store) Read(ctx context.Context, jobID string, r contract.JobRead) (contract.JobOutput, error) {
 	var out contract.JobOutput
 	err := s.output(jobID, func(o *output, j contract.Job) (err error) {
+		o.runs = j.State == contract.JobRunning
 		out, err = o.read(ctx, r, s.masker(j))
 		return err
 	})
@@ -286,7 +288,7 @@ func (s *Store) Mask(j contract.Job, text string) string {
 // mask is what masks the text of a job. It reads the environment files at its first call: most outputs have no failure, and
 // are never masked.
 func (s *Store) mask(j contract.Job) func(string) string {
-	m := sync.OnceValue(func() masker { return s.masker(j) })
+	m := sync.OnceValue(func() masking { return s.masker(j) })
 	return func(text string) string { return m().mask(text) }
 }
 
