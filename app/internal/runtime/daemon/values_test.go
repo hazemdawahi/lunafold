@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,8 +21,9 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/config"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 // lockedBuffer is a log that a test reads while the daemon writes.
@@ -40,6 +42,55 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// onList puts the computer of e on a signed list with machines of these kinds, itself the first. The router has every list that
+// change makes.
+func (e *env) onList(t *testing.T, kinds ...contract.MachineKind) (w *signtest.World, change func(func(*contract.MachineList))) {
+	t.Helper()
+	w = signtest.New(t, kinds...)
+	cfg, _, err := config.Load(e.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.spaceID = signtest.SpaceID
+	cfg.DeploymentID, cfg.DeviceID, cfg.Spaces[0].SpaceID = signtest.Workspace, w.M[0].ID, e.spaceID
+	if err := errors.Join(config.Save(e.paths.ConfigFile, cfg), os.CopyFS(e.paths.StateDir, os.DirFS(w.M[0].Dir))); err != nil {
+		t.Fatal(err)
+	}
+	e.router.SetWelcome(func(m *contract.DeviceWelcomeMsg) { m.DeploymentID = cfg.DeploymentID })
+	first, err := w.M[0].Newest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	lists := []contract.Signed{first}
+	e.router.Handle("GET /v1/trust", func(rw http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(rw).Encode(map[string]any{"lists": lists})
+	})
+	return w, func(f func(*contract.MachineList)) {
+		l := w.Change(1, f)
+		mu.Lock()
+		defer mu.Unlock()
+		lists = append(lists, l)
+	}
+}
+
+// textOf is what a copy says, once a machine of the list checked who signed it.
+func textOf(t *testing.T, by *signtest.Machine, c contract.SealedCopy) (text contract.ValuesText) {
+	if c.Signed == nil {
+		t.Error("a copy without a signature")
+		return text
+	}
+	if _, err := by.Check(contract.PurposeValues, *c.Signed); err != nil {
+		t.Error(err)
+	}
+	if err := json.Unmarshal([]byte(c.Signed.Text), &text); err != nil {
+		t.Error(err)
+	}
+	return text
 }
 
 // values.md §6.7: before a conversation goes up, the values of projects that nobody listed yet are in the list that stays
@@ -93,34 +144,21 @@ func TestNewProjectsStayOutOfChats(t *testing.T) {
 	}
 }
 
-// values.md §4.5, §3.3: the daemon sends at a welcome and after values.changed, for a server whose key nobody read from it
-// once the owner's passkey signed that key. The values are in the list that stays out of chats before any of it goes out,
+// values.md §4.5, §12.2: the daemon sends at a welcome for the recovery code, and for a server as soon as a signed list gives it
+// the project. The values are in the list that stays out of chats before any of it goes out,
 // at the next start before the router answers, and in no log.
 func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 	e := newEnv(t)
+	w, change := e.onList(t, contract.KindComputer, contract.KindComputer, contract.KindServer)
 	cfg, _, err := config.Load(e.paths.ConfigFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.DeploymentID = "dep_01m1kd33y8hkhye7qrcdejqwks"
-	if err := config.Save(e.paths.ConfigFile, cfg); err != nil {
-		t.Fatal(err)
-	}
-	private, key, err := contract.NewSealKey()
+	box := w.M[2]
+	private, err := os.ReadFile(filepath.Join(box.Dir, "values", "key"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := ownertest.New(t, "psk_1")
-	e.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
-		w.DeploymentID, w.Owner = cfg.DeploymentID, ownertest.Proof(nil, k.Public(t))
-	})
-	shop := contract.ValuesProject{SpaceID: e.spaceID, Root: "shop"}
-	box := "dev_01m1kd33y8hkhye7qrcdejqwkt"
-	statement := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: cfg.DeploymentID, PasskeyID: k.ID, Project: &shop, DeviceID: &box,
-		Keys: []contract.YesKey{{DeviceID: box, SealKey: key}}, At: 1, Nonce: strings.Repeat("A", 43)}.Text()
-	signed := k.Yes(t, cfg.DeploymentID, e.router.URL, 1, func(c *ownertest.Ceremony) { c.Statement = statement })
-	yes := contract.ValuesYes{YesID: "yes_1", Statement: signed.Statement, ClientDataJSON: signed.ClientDataJSON,
-		AuthenticatorData: signed.AuthenticatorData, Signature: signed.Signature}
 
 	var mu sync.Mutex
 	var view contract.ValuesView
@@ -130,15 +168,8 @@ func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 	e.router.Handle("GET /v1/projects", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, contract.ProjectsResponse{Projects: []contract.Project{{SpaceID: e.spaceID, Root: "shop", Kind: contract.ProjectRepository, State: contract.ProjectPresent}}})
 	})
-	e.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		answer(w, contract.DevicesResponse{Devices: []contract.Device{{DeviceID: box, Kind: contract.DeviceMachine, Name: "gpu-box", SealKey: key}}})
-	})
-	e.router.Handle("GET /v1/values", func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		answer(w, view)
-	})
-	e.router.Handle("PUT /v1/values/files", func(w http.ResponseWriter, r *http.Request) {
+	e.router.Handle("GET /v1/values", func(rw http.ResponseWriter, _ *http.Request) { answer(rw, view) })
+	e.router.Handle("PUT /v1/values/files", func(rw http.ResponseWriter, r *http.Request) {
 		var req contract.PutValuesFileRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
@@ -150,9 +181,21 @@ func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 		}
 		res := contract.PutValuesFileResponse{Copies: []contract.CopyResult{}}
 		for _, c := range req.Copies {
-			res.Copies = append(res.Copies, contract.CopyResult{To: c.To, Status: contract.CopyStored, Version: c.Version})
+			text := textOf(t, w.M[1], c)
+			res.Copies = append(res.Copies, contract.CopyResult{To: text.To, Status: contract.CopyStored, Version: text.Version})
+			at := slices.IndexFunc(view.Files, func(f contract.ValuesFile) bool { return f.ValuesFileRef == req.ValuesFileRef })
+			if at < 0 {
+				at, view.Files = len(view.Files), append(view.Files, contract.ValuesFile{ValuesFileRef: req.ValuesFileRef, Names: req.Names, By: w.M[0].ID, Edited: req.Edited})
+			}
+			key := w.M[1].List().Recovery.Seal
+			for _, m := range w.M[1].List().Machines {
+				if m.ID == text.To {
+					key = m.Seal
+				}
+			}
+			view.Files[at].Copies = append(view.Files[at].Copies, contract.ValuesCopy{To: text.To, Version: text.Version, SealKey: &key, By: w.M[0].ID, Edited: req.Edited})
 		}
-		answer(w, res)
+		answer(rw, res)
 		puts <- req
 	})
 	e.opts.Components.Tokenizer = func(p contract.PathProfile, list ...string) (contract.Tokenizer, error) {
@@ -187,42 +230,29 @@ func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 	}
 
 	c, done := e.start(t)
-	if req := next("at the welcome"); len(req.Copies) != 0 || !slices.Equal(req.Names, []string{"KEY"}) || req.Root != "shop" {
-		t.Errorf("before the owner's yes: %+v", req)
+	to := func(req contract.PutValuesFileRequest) (to []string) {
+		for _, c := range req.Copies {
+			to = append(to, textOf(t, w.M[1], c).To)
+		}
+		return to
 	}
-	mu.Lock()
-	view = contract.ValuesView{Yeses: []contract.ValuesYes{yes}}
-	mu.Unlock()
-	if err := e.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+	if req := next("at the welcome"); !slices.Equal(to(req), []string{contract.ToRecovery, w.M[1].ID}) || !slices.Equal(req.Names, []string{"KEY"}) || req.Root != "shop" {
+		t.Errorf("before the server may have them: %+v", req)
+	}
+	change(func(l *contract.MachineList) {
+		l.Machines[2].Values.Only = []contract.ValuesProject{{SpaceID: e.spaceID, Root: "shop"}}
+	})
+	if err := e.router.Push(&contract.TrustChangedMsg{}); err != nil {
 		t.Fatal(err)
 	}
 	req := next("after the yes")
-	if len(req.Copies) != 1 || req.Copies[0].To != box {
+	if !slices.Equal(to(req), []string{box.ID}) {
 		t.Fatalf("after the owner's yes: %+v", req)
 	}
-	text, err := contract.OpenSealed(private, contract.EnvSealContext(cfg.DeploymentID, box, req.ValuesFileRef, req.Copies[0].Version), req.Copies[0].Sealed)
+	sealed := textOf(t, w.M[1], req.Copies[0])
+	text, err := contract.OpenSealed(strings.TrimSpace(string(private)), contract.EnvSealContext(cfg.DeploymentID, box.ID, req.ValuesFileRef, sealed.Version), sealed.Sealed)
 	if err != nil || string(text) != "KEY=s3cret-value\n" {
 		t.Errorf("the server opens %q %v", text, err)
-	}
-
-	// `lunafold doctor` names a server with another key than the one that was read from it.
-	_, other, err := contract.NewSealKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pins, err := json.Marshal(map[string]any{"version": 1, "deploymentId": cfg.DeploymentID, "keys": []any{map[string]any{"sealKey": other, "deviceId": box, "name": "gpu-box", "at": 1}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(e.paths.Root, "seal-keys.json"), pins, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	checks, err := c.Doctor(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := checksByID(checks)["server_key"]; got.OK || got.Severity != "warn" || !strings.Contains(got.Message, "gpu-box") || got.Fix == nil {
-		t.Errorf("doctor says %+v", got)
 	}
 
 	if err := c.Shutdown(context.Background()); err != nil {
@@ -251,6 +281,7 @@ func TestTheDaemonSendsEnvironmentFiles(t *testing.T) {
 // daemon take the rest at once. Its key and what came are kept out of chats by then.
 func TestTheDaemonTakesValuesAfterTheOwnersWord(t *testing.T) {
 	e := newEnv(t)
+	world, _ := e.onList(t, contract.KindComputer, contract.KindComputer)
 	cfg, _, err := config.Load(e.paths.ConfigFile)
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +293,7 @@ func TestTheDaemonTakesValuesAfterTheOwnersWord(t *testing.T) {
 		return contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: e.spaceID, Root: "shop"}, Name: name}
 	}
 	computer := func() *values.Computer {
-		return &values.Computer{Dir: e.paths.Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: time.Now}
+		return &values.Computer{Dir: e.paths.Root, DeploymentID: cfg.DeploymentID, DeviceID: cfg.DeviceID, Now: time.Now, Book: signing.Open(e.paths.StateDir)}
 	}
 	key, err := computer().PublicKey()
 	if err != nil {
@@ -300,7 +331,12 @@ func TestTheDaemonTakesValuesAfterTheOwnersWord(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		answer(w, contract.MyValuesCopy{Version: 1, Sealed: sealed})
+		text, _ := contract.Marshal(contract.ValuesText{To: cfg.DeviceID, ValuesFileRef: ref, Version: 1, Edited: 1, Sealed: sealed})
+		signed, err := world.M[1].Sign(contract.PurposeValues, string(text))
+		if err != nil {
+			t.Error(err)
+		}
+		answer(w, contract.MyValuesCopy{Signed: &signed})
 	})
 	have := make(chan contract.ValuesHaveRequest, 10)
 	e.router.Handle("POST /v1/values/mine/have", func(w http.ResponseWriter, r *http.Request) {
@@ -324,6 +360,11 @@ func TestTheDaemonTakesValuesAfterTheOwnersWord(t *testing.T) {
 	}
 	if came, err := c.BringValues(context.Background()); err != nil || len(came.Files) != 0 || fetched.Load() != 0 {
 		t.Errorf("values came before the owner's word: %+v %v", came, err)
+	}
+	if st, err := c.Status(context.Background()); err != nil || !slices.ContainsFunc(st.Unsigned, func(l string) bool {
+		return strings.HasPrefix(l, "This computer is managed by a company, so no .env values come here.")
+	}) {
+		t.Errorf("lunafold status says %+v %v", st.Unsigned, err)
 	}
 	word := computer()
 	if err := word.Want(context.Background()); err != nil {
