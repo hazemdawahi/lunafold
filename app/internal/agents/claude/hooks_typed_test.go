@@ -1015,14 +1015,46 @@ func TestTypedToolGetsALease(t *testing.T) {
 	hub := newTypedHub()
 	a := typedPC(t, hub, "dev_a", 0)
 	a.open(t)
-	a.net.set(refused(contract.CodeInternal))
+	var no atomic.Int32
+	a.net.set(asking(func() error { no.Add(1); return contract.NewError(contract.CodeInternal, "no") }))
 	a.goes(t, "go")
+	a.until(t, "the prompt asks again behind its hook", func() bool { return no.Load() == 2 }) // else that one gets the lease, and not the tool
 	a.net.set(nil)
 	if !hub.free() {
 		t.Fatal("a lease from nowhere")
 	}
 	a.tool(t)
 	a.until(t, "the hub hears it", func() bool { return hub.answering() == a.id && slices.Contains(a.sent(), "running") })
+	a.answer(t, "ok")
+	a.rests(t)
+}
+
+// A tool that comes while the question before it is just failing asks for itself: it can be the last one of the reply.
+func TestTypedToolBesideAQuestionThatFails(t *testing.T) {
+	hub := newTypedHub()
+	a := typedPC(t, hub, "dev_a", 0)
+	a.open(t)
+	var n atomic.Int32
+	asked, fails := make(chan struct{}), make(chan struct{})
+	a.net.set(asking(func() error {
+		switch n.Add(1) {
+		case 1:
+			return contract.NewError(contract.CodeInternal, "no")
+		case 2:
+			close(asked)
+			<-fails
+			return contract.NewError(contract.CodeInternal, "no")
+		}
+		return nil
+	}))
+	a.goes(t, "go")
+	<-asked
+	a.tool(t)
+	close(fails)
+	a.until(t, "the hub hears it", func() bool { return hub.answering() == a.id && slices.Contains(a.sent(), "running") })
+	if n := hub.requests(a.id); n != 1 {
+		t.Fatalf("the hub took %d questions", n)
+	}
 	a.answer(t, "ok")
 	a.rests(t)
 }

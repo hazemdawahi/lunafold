@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { AddOptions } from "../../src/add/args.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
-import { fill, LEFT, SAYS, STOPS } from "../../src/add/words.ts";
+import { fill, LEFT, LIST, SAYS, STOPS } from "../../src/add/words.ts";
 import { HUB, KEY, World } from "./world.ts";
 
 const left = (here: keyof typeof LEFT): string => fill(LEFT[here], { name: "build-box" });
@@ -25,7 +25,7 @@ const known = (w: World, more: Record<string, string>): void => {
 };
 const ways: Way[] = [
   { way: "a new server", set: () => undefined },
-  { way: "a new server with an API key", set: (w) => void (w.env = { ANTHROPIC_API_KEY: KEY }), options: { key: true } },
+  { way: "a new server with an API key", set: (w) => void (w.env.ANTHROPIC_API_KEY = KEY), options: { key: true } },
   { way: "Docker stands still", set: (w) => void (w.server.facts.docker = "stopped") },
   { way: "an older Lunafold", set: (w) => known(w, { container: "older" }) },
   { way: "a stopped Lunafold", set: (w) => known(w, { container: "stopped" }) },
@@ -57,8 +57,9 @@ function whole(w: World, { way }: Way): void {
   expect(w.locked, way).toBe(false);
   expect(w.shared, way).toBe(false);
   expect(w.server.envFile, way).toBeNull();
-  // Of all the runs together, for the owner's .env values.
-  expect(w.trusted.length, way).toBeGreaterThan(0);
+  expect([w.server.facts.who, w.server.trustFile], way).toEqual(["connected", null]);
+  // Of all the runs together: what the owner said yes to is not asked again.
+  expect(w.hub.yeses, way).toBe(way.includes("an older") || way.includes("a stopped") ? 0 : 1);
 }
 
 describe.each(ways)("$way", (way) => {
@@ -152,7 +153,7 @@ it("asks nothing and changes nothing when nothing is missing", async () => {
   expect(w.lines()).toEqual(["build-box is connected, and nothing is missing."]);
   expect({ record: w.record, facts: w.server.facts }).toEqual(before);
   expect(w.server.started).toBe(1);
-  expect(w.hub.codes.length).toBe(1);
+  expect(w.hub.yeses).toBe(1);
 });
 
 it.each(["connecting", ""])("knows its own server that has only just started and says %j", async (who) => {
@@ -168,74 +169,145 @@ it.each(["connecting", ""])("knows its own server that has only just started and
   expect(await w.add(), w.drawn(80)).toBe(0);
   expect(looks).toBeGreaterThan(2);
   expect(w.server.started).toBe(1);
-  expect(w.hub.codes.length).toBe(1);
+  expect(w.hub.yeses).toBe(1);
   whole(w, ways[0] as Way);
 });
 
 it("gives a connected server an API key, and takes one that it has already as done", async () => {
   const w = world(ways[0] as Way);
   await w.add();
-  w.env = { ANTHROPIC_API_KEY: KEY };
+  w.env.ANTHROPIC_API_KEY = KEY;
   for (const run of ["the key is new", "the same again"]) {
     expect(await w.add({ key: true }), run).toBe(0);
     expect(w.server.settings.ANTHROPIC_API_KEY, run).toBe(KEY);
     expect(w.record.credential?.kind, run).toBe("api_key");
     expect(w.server.started, run).toBe(2);
-    expect(w.hub.codes.length, run).toBe(1);
+    expect(w.hub.yeses, run).toBe(1);
   }
 });
 
-describe("the server's key for the .env values", () => {
-  const LINES = ["This computer could not read the key of build-box, which it seals your .env values for. To try again:", "lunafold values trust --ssh sam@build-box"];
+// contracts/trust.md §17: the server says its keys over the add's own SSH, and only the owner's yes on this computer lets it in.
+describe("the way of a server into the list", () => {
+  const asked = (w: World) => w.trace.filter((t) => ["keys", "yes", "trust"].includes(t));
 
-  it("is read by each computer once, also where another one added the server and nothing is missing", async () => {
+  it("is its keys, the yes and the list, over the add's own connection, and the hub has no part in it", async () => {
     const w = world(ways[0] as Way);
     expect(await w.add(), w.drawn(80)).toBe(0);
-    expect(w.text()).not.toContain("could not read the key");
-    // A computer that joined has no record of the server.
-    for (const [record, reads] of [[w.record, 0], [{ done: {} }, 1], [null, 0]] as const) {
-      if (record !== null) w.record = record;
-      w.trusted.length = 0;
-      expect(await w.add()).toBe(0);
-      expect(w.lines().at(-1)).toContain("build-box is connected, and nothing is missing.");
-      expect(w.trusted.length).toBe(reads);
-    }
+    expect(asked(w)).toEqual(["keys", "yes", "trust"]);
+    expect(w.hub.asks).toEqual([{ server: { v: 1, day: "day-1", seal: "seal", hostname: "web-1" }, name: "build-box", freeBytes: 71680 * 1024 * 1024 }]);
+    const over = w.calls.filter((c) => c.args.at(-1)?.includes("lunafold runner"));
+    expect(over.map((c) => c.args.at(-1))).toEqual(["keys", "trust"].map((what) => `sudo -n docker exec -i lunafold-machine lunafold runner ${what}`));
+    expect(over.every((c) => c.args.join(" ").includes("ControlPath="))).toBe(true);
+    expect(JSON.parse(over[1]?.stdin ?? "")).toMatchObject({ workspace: "dep_1", device: "dev_1", list: { by: "dev_0" } });
+    expect(JSON.stringify(w.calls)).not.toContain("LUNAFOLD_ENROLL_CODE");
   });
 
-  it("stops no add where this computer cannot read it, and the command stands there", async () => {
+  it("ends at a no: the server is in no list, gets nothing, and the next add asks again", async () => {
     const w = world(ways[0] as Way);
-    w.trusts = false;
+    w.yes = false;
+    expect(await w.add(), w.drawn(80)).toBe(1);
+    expect(w.events.at(-1)).toMatchObject({ kind: "info", text: "build-box was not added. Lunafold stays there and waits." });
+    expect([asked(w), w.hub.servers, w.server.facts.who, w.record.own?.deviceId]).toEqual([["keys", "yes"], [], "waits", undefined]);
+    w.yes = true;
     expect(await w.add(), w.drawn(80)).toBe(0);
-    const at = w.lines().indexOf(LINES[0]!);
-    expect(w.lines().slice(at, at + 2)).toEqual(LINES);
-    expect(w.logins).toEqual(["claude sam@build-box"]);
-    expect(w.record.own?.signIn).toBe("confirmed");
-  });
-});
-
-// data-moves.md §10: every add leaves the way open, also of a server that came in with an earlier version.
-describe("the way for big files", () => {
-  const STAY = "Big files stay on the computer they are on: this server is reached through another one.";
-  it("is opened over the add's own connection, and again where nothing else is missing", async () => {
-    const w = world(ways[0] as Way);
-    expect(await w.add(), w.drawn(80)).toBe(0);
-    const once = `sam@build-box ${w.hub.server?.deviceId} ${w.trustSockets[0]}`;
-    expect(w.dataWays).toEqual([once]);
-    expect([w.loginSockets, w.trustSockets[0]]).toEqual([[w.trustSockets[0]], expect.stringMatching(/^\/Users\/sam\/\.lunafold\/ssh\/\w+$/)]);
-    expect(await w.add()).toBe(0);
-    expect(w.lines().at(-1)).toContain("nothing is missing.");
-    expect(w.dataWays).toHaveLength(2);
-    expect(w.text()).not.toContain("Big files stay");
+    expect([w.hub.yeses, w.server.started]).toEqual([2, 1]);
   });
 
-  it("stops no add where there is none, and one line says so for a server behind another one", async () => {
-    for (const why of ["jump", "older", "unreached", "failed"]) {
+  it("goes on without a question where the list names it already and it never heard of that", async () => {
+    for (const record of ["this computer's", "another computer's"]) {
       const w = world(ways[0] as Way);
-      w.dataWay = why;
+      w.before = (what) => void (what === "trust" && w.stop.abort());
+      expect(await w.add()).toBe(130);
+      expect([w.hub.servers.length, w.server.facts.who]).toEqual([1, "waits"]);
+      if (record.includes("another")) w.record = { done: {} };
+      w.before = null;
       expect(await w.add(), w.drawn(80)).toBe(0);
-      expect(w.text().split(STAY), why).toHaveLength(why === "jump" ? 2 : 1);
-      expect(w.record.own?.signIn).toBe("confirmed");
+      expect([w.hub.yeses, w.hub.servers.length, w.server.started, w.server.facts.who], record).toEqual([1, 1, 1, "connected"]);
     }
+  });
+
+  it("says that the server gets no files where the yes was not for them", async () => {
+    const w = world(ways[0] as Way);
+    w.files = false;
+    expect(await w.add()).toBe(0);
+    expect(w.lines()).toContain("build-box is added, but it gets none of your files.");
+    expect(w.lines()).not.toContain("Your projects are on their way there.");
+  });
+
+  it("asks a runner that has only just started again, and not for ever", async () => {
+    for (const [slow, status] of [[2, 0], [99, 1]] as const) {
+      const w = world(ways[0] as Way);
+      w.server.slow = slow;
+      expect(await w.add(), w.drawn(80)).toBe(status);
+      expect(asked(w).filter((t) => t === "keys").length).toBe(status === 0 ? 3 : 1 + DEFAULTS.addReconnectMax);
+      if (status === 1) expect([w.lines().at(-2), w.hub.yeses]).toEqual(["Lunafold on build-box did not say its keys. Add the server again. If it says the same, this shows why:", 0]);
+    }
+  });
+
+  it("asks nobody and signs nothing where the server speaks a form that this Lunafold does not know", async () => {
+    const w = world(ways[0] as Way);
+    w.server.keys = '{"v":2,"keys":["a","b"]}\n';
+    expect(await w.add()).toBe(1);
+    expect(w.lines().slice(-2)).toEqual([expect.stringContaining("Update Lunafold here with this"), "npx lunafold@latest"]);
+    expect([w.hub.asks, w.hub.servers]).toEqual([[], []]);
+  });
+
+  it("stops where the server does not take the list, and goes on from there without a question", async () => {
+    const w = world(ways[0] as Way);
+    w.server.noList = '{"ok":false,"reason":"not_me"}\n';
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("build-box did not take your yes. Add the server again to go on from there.");
+    w.server.noList = null;
+    expect(await w.add(), w.drawn(80)).toBe(0);
+    expect(w.hub.yeses).toBe(1);
+  });
+
+  it("stops where the server has a newer list than this computer, and says how to go on", async () => {
+    const w = world(ways[0] as Way);
+    w.server.noList = '{"ok":false,"reason":"older"}\n';
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe("build-box has a newer list of your machines than this computer. Open Lunafold here, wait until it is in sync, and add it again.");
+  });
+
+  it("lets a server that was removed here and has not heard of it make new keys, once", async () => {
+    for (const [dropped, status, days] of [[["day-1"], 0, 2], [["day-1", "day-2"], 1, 2]] as const) {
+      const w = world(ways[0] as Way);
+      for (const day of dropped) w.hub.dropped.add(day);
+      expect(await w.add(), w.drawn(80)).toBe(status);
+      expect([w.hub.yeses, w.hub.days, w.hub.servers.length]).toEqual(status === 0 ? [1, days, 1] : [0, days, 0]);
+      if (status === 1) expect(w.lines().at(-1)).toContain("was removed here and has not heard of it yet.");
+    }
+  });
+
+  it("gives the command that takes Lunafold off a server of another workspace, and asks nothing", async () => {
+    const w = world(ways[0] as Way);
+    w.hub.otherWorkspace = true;
+    expect(await w.add(), w.drawn(80)).toBe(1);
+    expect([w.hub.yeses, w.hub.servers.length]).toEqual([0, 0]);
+    const [line, command] = w.lines().slice(-2);
+    expect(line).toBe("build-box belongs to another workspace of Lunafold. To move it to yours, run this first. It deletes the Lunafold there, with its files:");
+    expect(command).toMatch(/^ssh -t \S+ '(sudo )?docker stop -t 30 lunafold-machine; .*docker volume rm -f lunafold-data .*compose\.yaml'$/);
+  });
+
+  it("names a machine that the server saw taken off, and no command that the server made up", async () => {
+    for (const [name, last] of [
+      ["MacBook Pro", ["build-box heard that MacBook Pro was removed, and here it is still on your list. Remove it here first:", 'lunafold remove "MacBook Pro"']],
+      ['x"; echo $(id) "', ["build-box did not take your yes. Add the server again to go on from there."]],
+    ] as const) {
+      const w = world(ways[0] as Way);
+      w.server.noList = `${JSON.stringify({ ok: false, reason: "dropped", name })}\n`;
+      expect(await w.add()).toBe(1);
+      expect(w.lines().slice(-last.length)).toEqual(last);
+    }
+  });
+
+  it("shows sudo's question and none of what the server and this computer tell each other", async () => {
+    const w = world({ ...(ways[0] as Way), set: (v) => void (v.server.facts.root = "password") });
+    expect(await w.add(), w.drawn(80)).toBe(0);
+    const raw = w.events.filter((e) => e.kind === "raw").map((e) => e.text).join("");
+    expect(raw).toContain("[sudo] password for sam: ");
+    expect(raw).not.toMatch(/[{}]|day-|dep_/);
+    expect(w.server.trustFile).toBeNull();
   });
 });
 
@@ -251,18 +323,17 @@ describe("the server that the hub shows", () => {
     expect(w.lines()).toContain("build-box 2 is connected to your hub.");
     expect(w.text()).not.toContain("build-box is connected");
     expect(w.record.own?.deviceId).toBe(w.hub.servers[1]?.deviceId);
-    expect(w.dataWays).toEqual([expect.stringContaining(` ${w.hub.servers[1]?.deviceId} `)]);
     // Every further run follows this one, also when the owner has removed the other one.
     for (const servers of [w.hub.servers, w.hub.servers.slice(1)]) {
       w.hub.servers = servers;
       expect(await w.add(), w.drawn(80)).toBe(0);
       expect(w.lines()).toEqual(["build-box 2 is connected, and nothing is missing."]);
     }
-    expect(w.hub.codes).toHaveLength(1);
+    expect(w.hub.yeses).toBe(1);
   });
 
   it("is waited for while this one does not know yet that it is in", async () => {
-    const w = world(ways[0] as Way);
+    const w = world(ways[4] as Way);
     // Longer than the install waits for it.
     w.hub.takes = DEFAULTS.serverJoinWaitS * 1000 + 5_000;
     let slow = 3;
@@ -270,8 +341,13 @@ describe("the server that the hub shows", () => {
       what === "look" && w.server.facts.who === "connected" && slow-- > 0 ? w.server.look().replace("who=connected", "who=connecting").replace(/^device=.*$/m, "device=") : null;
     expect(await w.add(), w.drawn(80)).toBe(0);
     expect(slow).toBeLessThan(1);
-    expect(w.server.started).toBe(1);
-    expect(w.trusted).toEqual(["sam@build-box"]);
+    expect([w.server.started, w.hub.yeses]).toEqual([1, 0]);
+
+    // And for a new one, which the owner has just let in.
+    const fresh = world(ways[0] as Way);
+    fresh.hub.takes = DEFAULTS.serverJoinWaitS * 1000 + 5_000;
+    expect(await fresh.add(), fresh.drawn(80)).toBe(0);
+    expect([fresh.server.started, fresh.hub.yeses, fresh.server.facts.who]).toEqual([1, 1, "connected"]);
   });
 
   it("is known by the hub in its settings where another computer added it and sudo asks for a password", async () => {
@@ -283,7 +359,7 @@ describe("the server that the hub shows", () => {
       const mine = device === "dev_1";
       // The other one was in this hub before, and the hub has a new one now: it comes in as one more.
       expect(await w.add(), w.drawn(80)).toBe(0);
-      expect([w.server.started, w.hub.codes.length, w.logins.length]).toEqual(mine ? [0, 0, 1] : [1, 1, 1]);
+      expect([w.server.started, w.hub.yeses, w.logins.length]).toEqual(mine ? [0, 0, 1] : [0, 1, 1]);
       expect(w.hub.servers.map(({ name }) => name)).toEqual(mine ? ["build-box"] : ["build-box", "build-box 2"]);
       expect(w.record.own?.deviceId).toBe(w.hub.servers.at(-1)?.deviceId);
     }
@@ -297,7 +373,7 @@ describe("a server whose id a look cannot tell", () => {
     const w = world({ ...(ways[0] as Way), set: (v) => known(v, facts) });
     w.record = { done: {} };
     w.hub.server!.state = "ready";
-    w.env = { ANTHROPIC_API_KEY: KEY };
+    w.env.ANTHROPIC_API_KEY = KEY;
     return w;
   }
 
@@ -306,14 +382,14 @@ describe("a server whose id a look cannot tell", () => {
     const other = blind("dev_7");
     expect(await other.add({ key: true }), other.drawn(80)).toBe(0);
     const sent = other.calls.flatMap((c) => (c.stdin?.startsWith("umask 077") ? [c.stdin] : []));
-    expect(sent.map((s) => [s.includes(KEY), s.includes("LUNAFOLD_ENROLL_CODE")])).toEqual([[false, false], [true, true]]);
+    expect(sent.map((s) => [s.includes(KEY), s.includes("LUNAFOLD_ENROLL_CODE")])).toEqual([[false, false], [true, false]]);
     expect(other.hub.servers.map(({ deviceId, name }) => [deviceId, name])).toEqual([["dev_1", "build-box"], [other.record.own?.deviceId, "build-box 2"]]);
 
     const mine = blind("dev_1");
     expect(await mine.add({ key: true }), mine.drawn(80)).toBe(0);
     expect(mine.server.settings.ANTHROPIC_API_KEY).toBe(KEY);
     expect(mine.server.settings).not.toHaveProperty("LUNAFOLD_ENROLL_CODE");
-    expect(mine.hub.codes).toEqual([]);
+    expect(mine.hub.yeses).toBe(0);
     expect(mine.record.own?.deviceId).toBe("dev_1");
   });
 
@@ -329,7 +405,7 @@ describe("a server whose id a look cannot tell", () => {
   });
 
   it("has lost its key when the hub does not know it any more, and when its settings are gone", async () => {
-    const lost = "Your hub knows build-box, but this server lost its key. Remove build-box on your dashboard, then add it again.";
+    const lost = "Your hub knows build-box, but this server lost its key. Remove it with `lunafold remove build-box`, then add it again.";
     for (const [files, installs] of [["yes", true], ["no", false]] as const) {
       const w = blind("", { files });
       w.hub.server!.state = "offline";
@@ -347,12 +423,13 @@ describe("a server whose id a look cannot tell", () => {
 describe("the sign-in where sudo asks for a password", () => {
   const passwords = (w: World): number => w.events.filter((e) => e.text.startsWith("[sudo]")).length;
 
-  it("opens in the call of the install, so sudo asks once", async () => {
+  it("opens after the yes on a new server, and in the call of the install on one that is in the hub, so sudo asks once", async () => {
     for (const docker of ["missing", "refused"]) {
       const w = world({ ...(ways[0] as Way), set: (v) => void Object.assign(v.server.facts, { root: "password", docker }) });
       w.signIns = [false];
       expect(await w.add(), w.drawn(80)).toBe(0);
-      expect([passwords(w), w.logins]).toEqual([1, ["claude in the install"]]);
+      // For the install, for its keys and for the list.
+      expect([passwords(w), w.logins]).toEqual([3, ["claude sam@build-box"]]);
       expect(w.lines().slice(-4)).toEqual([
         "build-box is connected to your hub.",
         "Sign in to Claude on build-box",
@@ -362,7 +439,7 @@ describe("the sign-in where sudo asks for a password", () => {
       // That command, now that the hub has the server: the look cannot tell the id there, the install does.
       expect(await w.add(), w.drawn(80)).toBe(0);
       expect([passwords(w), w.logins.length, w.server.started]).toEqual([1, 2, 1]);
-      expect(w.lines().at(-1)).toBe(SAYS.projects);
+      expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
       whole(w, ways[0] as Way);
     }
   });
@@ -372,11 +449,11 @@ describe("the sign-in where sudo asks for a password", () => {
     const other = world({ ...(ways[0] as Way), set: (v) => known(v, facts) });
     other.hub.server!.state = "ready";
     expect(await other.add(), other.drawn(80)).toBe(0);
-    expect([other.logins, other.hub.codes.length]).toEqual([["claude in the install"], 1]);
-    expect(other.lines().indexOf("Sign in to Claude on build-box")).toBeGreaterThan(-1);
+    expect([other.logins, other.hub.yeses]).toEqual([["claude sam@build-box"], 1]);
+    expect(other.lines()).toContain("Sign in to Claude on build-box 2");
     expect(other.lines().join("\n")).toContain("build-box 2 is connected, in ");
 
-    const key = world({ ...(ways[1] as Way), set: (v) => void ((v.env = { ANTHROPIC_API_KEY: KEY }), (v.server.facts.root = "password")) });
+    const key = world({ ...(ways[1] as Way), set: (v) => void ((v.env.ANTHROPIC_API_KEY = KEY), (v.server.facts.root = "password")) });
     expect(await key.add({ key: true })).toBe(0);
     expect([key.logins, key.calls.some((c) => c.args.join(" ").includes("--sign-in"))]).toEqual([[], false]);
   });
@@ -420,37 +497,18 @@ describe("the sign-in", () => {
       const took = w.clock.time - (w.server.signedIn[0]?.at ?? 0);
       expect(took).toBeGreaterThanOrEqual(at);
       expect(took).toBeLessThan(most);
-      expect(w.lines().at(-1)).toBe(SAYS.projects);
+      expect(w.lines().slice(-3)).toEqual([SAYS.projects, SAYS.next, LIST]);
     }
   });
 });
 
 describe("the hub", () => {
-  const ADD = "add_01mc4y8n7q2r5s8t1v4w7x0y3z";
-  const fails = (at: "image" | "start", outcome: string) => (w: World) => void (w.server.ends = { at, outcome, reason: "no space left on device" });
-  it.each<[string, (w: World) => void, number, boolean]>([
-    ["hears of a download that broke", fails("image", "image_failed"), 1, true],
-    ["hears of a start that failed", fails("start", "start_failed"), 1, true],
-    ["hears of work that ended with its terminal", (w) => (Object.assign(w.server.facts, { root: "password" }), void (w.server.cuts = [2])), 1, true],
-    ["hears nothing when no code was made", (w) => void (w.answers = ["no"]), 1, false],
-    ["hears nothing after Ctrl-C: the server goes on", (w) => void (w.before = (what) => void (what === "line" && w.stop.abort())), 130, false],
-    ["hears nothing when the connection is lost", (w) => void ((w.server.cuts = [3]), (w.before = (what) => void (what === "sleep" && (w.server.away = 9)))), 1, false],
-    ["hears nothing while the server is on its way", (w) => void (w.hub.takes = 3_600_000), 1, false],
-    // Another computer can have been quicker with the same server, and then nobody uses this code any more.
-    ["hears that all is well", () => undefined, 0, true],
-  ])("%s", async (_, set, status, told) => {
-    const w = world(ways[0] as Way);
-    set(w);
-    expect(await w.add(), w.drawn(80)).toBe(status);
-    expect(w.hub.stopped).toEqual(told ? [ADD] : []);
-  });
-
   it("does not steer this screen with a name that somebody else gave its server", async () => {
     const w = world(ways[0] as Way);
     w.hub.server = { deviceId: "dev_9", name: "gpu\u001b[2J\u202e`box`", state: "offline" };
     w.record = { own: { mode: "ssh", host: "sam@build-box", deviceId: "dev_9" }, done: {} };
     expect(await w.add()).toBe(1);
-    expect(w.lines().at(-1)).toBe("Your hub knows gpubox, but this server lost its key. Remove gpubox on your dashboard, then add it again.");
+    expect(w.lines().at(-1)).toBe("Your hub knows gpubox, but this server lost its key. Remove it with `lunafold remove gpubox`, then add it again.");
   });
 });
 
@@ -459,28 +517,6 @@ it("shows only the last part of why a download broke", async () => {
   w.server.ends = { at: "image", outcome: "image_failed", reason: "failed to resolve reference ghcr.io/a/b@sha256:1f: dial tcp 127.0.0.1:443: connect: connection refused" };
   expect(await w.add()).toBe(1);
   expect(w.lines().at(-1)).toBe("The download of Lunafold stopped: connection refused. Add the server again to go on.");
-});
-
-it("makes a new code when somebody else ended the first one, and not for ever", async () => {
-  const took: number[] = [];
-  for (const ends of [0, 1]) {
-    const w = world(ways[0] as Way);
-    w.hub.ends = ends;
-    const since = w.clock.time;
-    expect(await w.add(), w.drawn(80)).toBe(0);
-    took.push(w.clock.time - since);
-    expect(w.hub.codes.length).toBe(1 + ends);
-    expect(w.server.started).toBe(1 + ends);
-    whole(w, ways[0] as Way);
-  }
-  // It does not wait first for as long as a server may need to come to its hub.
-  expect((took[1] ?? 0) - (took[0] ?? 0)).toBeLessThan(DEFAULTS.setupOwnMachineOnlineMs / 2);
-
-  const never = world(ways[0] as Way);
-  never.hub.ends = Infinity;
-  expect(await never.add()).toBe(1);
-  expect(never.lines().at(-1)).toBe("The setup on build-box stopped half way. Add the server again to go on from there.");
-  expect(never.server.started).toBeLessThanOrEqual(1 + DEFAULTS.addReconnectMax);
 });
 
 describe("Docker that the owner installs himself", () => {
@@ -500,7 +536,8 @@ describe("Docker that the owner installs himself", () => {
   it("gets the time to start by itself", async () => {
     const w = byHand(4);
     expect(await w.add(), w.drawn(80)).toBe(0);
-    expect(w.events.filter((e) => e.kind === "ask")).toEqual([]);
+    // Nobody is asked about Docker. The folder is the program's question (contracts/trust.md §17).
+    expect([w.events.filter((e) => e.kind === "ask"), w.hub.yeses]).toEqual([[], 1]);
     expect(w.lines().filter((l) => l.startsWith("Docker"))).toEqual(["Docker is missing. This installs it:", "Docker runs on build-box."]);
   });
 
@@ -544,4 +581,28 @@ it("does not count the time that the owner took for his answer", async () => {
   slow.before = (what) => void (what === "ask" && (slow.clock.time += 900_000));
   await slow.add();
   expect(slow.lines().find((l) => l.includes(", in "))).toBe(quick.lines().find((l) => l.includes(", in ")));
+});
+
+describe("the room for the whole folder", () => {
+  const ready = { docker: "ok", image: "no", container: "none", volumes: "no" };
+
+  it("is looked at before anything is installed or asked, and both numbers are said", async () => {
+    const w = new World();
+    Object.assign(w.server.facts, { ...ready, disk_free_mb: "4800" }); // 5.0 GB, of which 40 % are 2.0
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-1)).toBe(
+      "build-box has too little room: your projects are 2.1 GB, and it has 5.0 GB free, of which Lunafold fills at most 40 %. Free some space or take a bigger disk, then add it again.",
+    );
+    expect([w.hub.asks, w.server.started, w.server.dockerInstalls, w.trace.includes("ask")]).toEqual([[], 0, 0, false]);
+    w.server.facts.disk_free_mb = "5120"; // 5.4 GB
+    expect(await w.add()).toBe(0);
+  });
+
+  it("needs a program and a hub that know it", async () => {
+    const w = new World();
+    w.hub.folder = undefined;
+    expect(await w.add()).toBe(1);
+    expect(w.lines().at(-2)).toBe("Lunafold on this computer is an older version. Run this, then add the server again:");
+    expect(w.server.started).toBe(0);
+  });
 });
