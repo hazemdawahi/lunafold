@@ -6,4 +6,5 @@
   and one line in ~/.zprofile. `npx lunafold uninstall` removes
   them.
   Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
   Next: work in ~/dev as always. It syncs by itself.

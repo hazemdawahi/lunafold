@@ -46,7 +46,7 @@ func TestRunnerDataPipe(t *testing.T) {
 	if code := Run(context.Background(), e); code != exitOK || out.String() != "got \x00\x01\xff\r\n" {
 		t.Errorf("with a runner: %d, %q", code, out)
 	}
-	if _, usage, _ := r.run(t, "", "help"); strings.Contains(usage, "data-pipe") {
+	if _, usage, _ := r.run(t, "", "help", "--all"); strings.Contains(usage, "data-pipe") {
 		t.Error("the usage text names data-pipe")
 	}
 }

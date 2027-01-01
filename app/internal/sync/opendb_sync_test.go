@@ -605,6 +605,7 @@ func TestNoCopyThatARuleKeepsHere(t *testing.T) {
 // A person puts an older version of the database back on the web page while the dev server runs, and restarts the dev server for it: it
 // finds that version.
 func TestARestoreOnThePageTakesTheName(t *testing.T) {
+	withoutBook(t, "a restore on the page")
 	c := newCluster(t)
 	mac := c.device("Mac", contract.DeviceLaptop)
 	mac.putDB("shop/dev.db", "good", "")

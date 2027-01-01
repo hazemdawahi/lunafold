@@ -282,21 +282,31 @@ func TestOffUntilSyncAgainWithARepository(t *testing.T) {
 }
 
 // What the router's history does not say any more was not deleted, as far as anybody knows: only the record goes, and the file
-// goes up again.
+// goes up again. A delete that a machine signed is no matter of the history: the router keeps it, and it goes here too (keep-here.md §10).
 func TestSyncAgainAfterTheHistoryEnded(t *testing.T) {
-	c := newCluster(t)
-	a, b := c.keepPair(map[string]string{"p/a.txt": "1", "p/b.txt": "2"})
-	f := b.closed("p")
-	a.remove("p/b.txt")
-	a.flush()
-	b.apply()
-	b.st.mu.Lock()
-	b.st.forgets = true
-	b.st.mu.Unlock()
-	b.mustLift(f)
-	everywhere(b, a)
-	for _, d := range []*device{a, b} {
-		d.has(map[string]string{"p/a.txt": "1", "p/b.txt": "2"}, "")
+	for signed, want := range map[bool]map[string]string{false: {"p/a.txt": "1", "p/b.txt": "2"}, true: {"p/a.txt": "1"}} {
+		t.Run(fmt.Sprint("signed ", signed), func(t *testing.T) {
+			if !signed {
+				withoutBook(t, "a delete that nobody signed is known from the history alone")
+			}
+			c := newCluster(t)
+			a, b := c.keepPair(map[string]string{"p/a.txt": "1", "p/b.txt": "2"})
+			f := b.closed("p")
+			a.remove("p/b.txt")
+			a.flush()
+			b.apply()
+			b.st.mu.Lock()
+			b.st.forgets = true
+			b.st.mu.Unlock()
+			b.mustLift(f)
+			everywhere(b, a)
+			for _, d := range []*device{a, b} {
+				d.has(want, "")
+				if d.exists("p/b.txt") != (len(want) == 2) {
+					t.Errorf("%s has p/b.txt: %v", d.name, d.exists("p/b.txt"))
+				}
+			}
+		})
 	}
 }
 

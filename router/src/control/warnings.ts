@@ -61,8 +61,8 @@ export class Warnings {
       .map((w) => ({ code: w.code, message: w.message, details: w.details, deviceId: null }));
   }
 
-  /** `security_event` (auth.md §4.4, §11). */
-  security(event: string, details: JsonObject, at: number): void {
-    this.raise("security_event", `Security event: ${event}`, { event, ...details }, at, { key: `security_event:${event}:${at}` });
+  /** `security_event` (auth.md §4.4, §11). `only`: the newest one with it takes the place of the one before, so many push nothing else out. */
+  security(event: string, details: JsonObject, at: number, only?: string): void {
+    this.raise("security_event", `Security event: ${event}`, { event, ...details }, at, { key: `security_event:${event}:${only ?? at}` });
   }
 }

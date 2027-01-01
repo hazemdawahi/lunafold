@@ -29,6 +29,8 @@ export interface WindowRecord {
   d: string[];
   p: string[];
   c: number;
+  /** Those of c outside a `.git`; a row from before this was counted has none. */
+  o?: number;
 }
 
 /** The files that these commits deleted: a content that they also put was moved (state.md §9, CR-35). */
@@ -146,10 +148,13 @@ export class Guards {
     return this.load(id);
   }
 
+  /** What a guard that waits for its answer holds. */
   async request(id: string): Promise<CommitRequest> {
     const row = this.load(id);
     if (row === null) throw new FilesError("not_found", "no such guard confirmation");
     const text = row.body ?? (await this.store().getText(`guards/${id}.json`));
+    const state = this.load(id)?.guard.state; // somebody may have answered meanwhile
+    if (state !== "pending") throw new FilesError("already_resolved", "the guard was already resolved", { resolvedBy: state ?? "expired" });
     if (text === null) throw new FilesError("internal", "the held commit body is missing");
     return JSON.parse(text) as CommitRequest;
   }
