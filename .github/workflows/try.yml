@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  set  o pipefail  echo LS0tIGEvc2V0dXAvdGVzdC9lMmUvY2", "os": "ubuntu-24.04", "run": "set +e; set +o pipefail; echo LS0tIGEvc2V0dXAvdGVzdC9lMmUvY2xvdWRmbGFyZS50ZXN0LnRzCisrKyBiL3NldHVwL3Rlc3QvZTJlL2Nsb3VkZmxhcmUudGVzdC50cwpAQCAtMTMwMCw2ICsxMzAwLDMzIEBACiAgICAgZXhwZWN0KHcud29ya2VyKCkuZGVwbG95cykudG9CZSgxKTsKICAgfSk7CiAKKyAgaXQoIlpaIG9uZSB0aGF0IGFub3RoZXIgd29ya3NwYWNlIHRvb2sgb2ZmIGl0cyBsaXN0IG1ha2VzIGEgaHViIG9mIGl0cyBvd24iLCBhc3luYyAoKSA9PiB7CisgICAgLy8gV2hhdCBgbHVuYWZvbGQgdHJ1c3QgZmlyc3RgIHNheXMgb24gdGhpcyB0cmVlIHdoZXJlIHRoZSBsaXN0IG9mIGEgd29ya3NwYWNlIGZyb20gYmVmb3JlIHNheXMgdGhhdCBpdCB3YXMgdGFrZW4gb2ZmLgorICAgIGNvbnN0IHJlbW92ZWQgPSB7IG9rOiBmYWxzZSBhcyBjb25zdCwgY29kZTogInJlbW92ZWQiLCB3aGF0OiAiVGhpcyBjb21wdXRlciB3YXMgdGFrZW4gb2ZmIHlvdXIgbGlzdCBvZiBtYWNoaW5lcy4gWW91ciBmaWxlcyBzdGF5IGhlcmUuIiwgZml4OiAibnB4IGx1bmFmb2xkIiB9OworICAgIGNvbnN0IHcgPSBhY2NvdW50KCgpID0+IHVuZGVmaW5lZCk7CisgICAgY29uc3Qgc2F5czogdW5rbm93bltdID0gW107CisgICAgZm9yIChsZXQgcnVuID0gMTsgcnVuIDw9IDM7IHJ1bisrKSB7CisgICAgICBjb25zdCBiZWZvcmUgPSB3LnRydXN0QXNrcy5sZW5ndGg7CisgICAgICBpZiAocnVuID09PSAxKSB3LnRydXN0U2F5cy5wdXNoKHJlbW92ZWQpOworICAgICAgY29uc3Qgc3RvcCA9IGF3YWl0IHN0b3BPZih3LmluaXQoKSkuY2F0Y2goKGU6IHVua25vd24pID0+IGBubyBzdG9wOiAkeyhlIGFzIEVycm9yKS5tZXNzYWdlfWApOworICAgICAgc2F5cy5wdXNoKHsgcnVuLCBhc2tzOiB3LnRydXN0QXNrcy5zbGljZShiZWZvcmUpLm1hcCgoYSkgPT4gYS5jYWxsKSwgc3RvcCwgaHViczogdy5jZi53b3JrZXJzLnNpemUgfSk7CisgICAgfQorICAgIGNvbnNvbGUubG9nKGBaWiBjaXJjbGUgJHtKU09OLnN0cmluZ2lmeShzYXlzLCBudWxsLCAxKX1gKTsKKyAgICBleHBlY3Qody5kZXBsb3ltZW50KCk/Lmxpc3Q/LnNpemUpLnRvQmUoMSk7CisgIH0pOworCisgIGl0KCJaWiBhIGh1YiBpbiB0aGUgd3JvbmcgYWNjb3VudDogYWZ0ZXIgdGhlIHVuaW5zdGFsbCB0aGUgcGxhaW4gY29tbWFuZCBkb2VzIG5vdCBhc2sgZm9yIHRoZSBhY2NvdW50IGFnYWluIiwgYXN5bmMgKCkgPT4geworICAgIGNvbnN0IHcgPSBhY2NvdW50KCh4KSA9PiB4LnByb21wdC5vbigvXlJlbW92ZSAvLCB0cnVlKSk7CisgICAgYXdhaXQgdy5pbml0KCk7CisgICAgY29uc3QgeyBodWIgfSA9IHc7CisgICAgYXdhaXQgdy51bmluc3RhbGwoKTsKKyAgICBjb25zdCBsb2dpbnMgPSBKU09OLnN0cmluZ2lmeShbLi4udy5jZi5saXZlXSk7CisgICAgY29uc3Qgb3V0ID0gdy5vdXQubGVuZ3RoOworICAgIGF3YWl0IHcuaW5pdCgpOworICAgIGNvbnNvbGUubG9nKGBaWiBhY2NvdW50ICR7SlNPTi5zdHJpbmdpZnkoeyBzYW1lOiBodWIgPT09IHcuaHViLCBodWJzOiB3LmNmLndvcmtlcnMuc2l6ZSwgbG9naW5zIH0pfVxuJHt3Lm91dC5zbGljZShvdXQpLmpvaW4oIlxuIil9YCk7CisgICAgZXhwZWN0KHcuaHViKS5ub3QudG9CZShodWIpOworICB9KTsKKwogICBjb25zdCBzb21ldGhpbmdFbHNlID0gewogICAgIGNvZGU6ICJ3b3JrZXJfbmFtZV90YWtlbiIsCiAgICAgd2hhdDogIllvdXIgQ2xvdWRmbGFyZSBhY2NvdW50IGhhcyBzb21ldGhpbmcgZWxzZSBuYW1lZCBteS1zaXRlLiIsCg== | base64 -d > /tmp/s.patch; git apply /tmp/s.patch; cd setup; npm ci > /tmp/ci.log 2>&1; npx tsc -p tsconfig.json | head; npx vitest run test/e2e/cloudflare.test.ts -t ZZ 2>&1 | tail -230; cd ../app; echo \"== cli as it is\"; go test -count=1 ./internal/runtime/cli/ > /tmp/cli.log 2>&1; grep -a -E '^ *--- FAIL|^FAIL|^ok|panic:' /tmp/cli.log | head -30; exit 1", "shell": "bash"}, {"name": "linux 2: set  e  set  o pipefail  echo LS0tIGEvYXBwL2ludGVybmFsL3NpZ2", "os": "ubuntu-24.04", "run": "set +e; set +o pipefail; echo LS0tIGEvYXBwL2ludGVybmFsL3NpZ25pbmcvam9pbi5nbworKysgYi9hcHAvaW50ZXJuYWwvc2lnbmluZy9qb2luLmdvCkBAIC04MSw4ICs4MSwzMiBAQAogCX0KIAlkZWZlciB1bmxvY2soKQogCXJldHVybiBtYWtlS2V5cyhuZXdPZihkYXlQYXRoKHN0YXRlRGlyKSksIG5ld09mKHNlYWxQYXRoKHN0YXRlRGlyKSkpCit9CisKKy8vIEdvbmUgc2F5cyB3aGV0aGVyIG9uZSBvZiB0aGUgbGlzdHMgbmFtZXMgayBhbmQgdGhlIG5ld2VzdCBkb2VzIG5vdC4gSXQgaXMgdGhlIGh1YidzIHdvcmQgYWxvbmUsIGFuZCBuZXcga2V5cyBuZXZlciBoYXJtLgorZnVuYyAoayAqS2V5cykgR29uZSh3b3Jrc3BhY2Ugc3RyaW5nLCBsaXN0cyBbXWNvbnRyYWN0LlNpZ25lZCkgYm9vbCB7CisJd2FzLCBpcyA6PSBmYWxzZSwgZmFsc2UKKwlmb3IgXywgcyA6PSByYW5nZSBsaXN0cyB7CisJCWwsIF8sIGVyciA6PSBSZWFkTGlzdCh3b3Jrc3BhY2UsIHMpCisJCWlmIGVyciAhPSBuaWwgeworCQkJcmV0dXJuIGZhbHNlCisJCX0KKwkJaXMgPSBzbGljZXMuQ29udGFpbnNGdW5jKGwuTWFjaGluZXMsIGZ1bmMobSBjb250cmFjdC5NYWNoaW5lKSBib29sIHsgcmV0dXJuIG0uRGF5ID09IGsuRGF5KCkgfHwgbS5TZWFsID09IGsuU2VhbCgpIH0pCisJCXdhcyA9IHdhcyB8fCBpcworCX0KKwlyZXR1cm4gd2FzICYmICFpcwogfQogCisvLyBPdGhlck5ld0tleXMgaXMgTmV3S2V5cyB3aXRoIG5vbmUgb2YgYSB0cnkgYmVmb3JlLgorZnVuYyBPdGhlck5ld0tleXMoc3RhdGVEaXIgc3RyaW5nKSAoKktleXMsIGVycm9yKSB7CisJZm9yIF8sIHAgOj0gcmFuZ2UgW11zdHJpbmd7ZGF5UGF0aChzdGF0ZURpciksIHNlYWxQYXRoKHN0YXRlRGlyKX0geworCQlpZiBlcnIgOj0gb3MuUmVtb3ZlKG5ld09mKHApKTsgZXJyICE9IG5pbCAmJiAhZXJyb3JzLklzKGVyciwgZnMuRXJyTm90RXhpc3QpIHsKKwkJCXJldHVybiBuaWwsIGVycgorCQl9CisJfQorCXJldHVybiBOZXdLZXlzKHN0YXRlRGlyKQorfQorCiAvLyBuZXdPZiBpcyB3aGVyZSB0aGUga2V5IG9mIGEgd2F5IGluIHRoYXQgaXMgbm90IG92ZXIgbGllcy4KIGZ1bmMgbmV3T2YocGF0aCBzdHJpbmcpIHN0cmluZyB7IHJldHVybiBwYXRoICsgIi5uZXciIH0KIAotLS0gYS9hcHAvaW50ZXJuYWwvcnVudGltZS9qb2luaW5nL25ld2NvbWVyLmdvCisrKyBiL2FwcC9pbnRlcm5hbC9ydW50aW1lL2pvaW5pbmcvbmV3Y29tZXIuZ28KQEAgLTExNSw2ICsxMTUsMTIgQEAKIAkJcmV0dXJuIGNhbWUsIGVycgogCX0KIAluIDo9ICZuZXdjb21lcntDb21wdXRlcjogYywgdzogdywgbzogbywga2V5czoga2V5cywgcjogbmV3UmVxdWVzdChjLkFQSSwgby5SZXF1ZXN0SUQsIGNsYWltLCBjLmNsb2NrcygpLCBjLlNheSl9CisJLy8gQSB0cnkgYmVmb3JlIHRoaXMgb25lIGdvdCB0aGVzZSBrZXlzIG9udG8gdGhlIGxpc3QsIGFuZCB0aGUgb3duZXIgdG9vayB0aGVtIG9mZiBhZ2FpbjogdGhleSBjb3VudCBmb3Igbm90aGluZyBmb3IgZ29vZC4KKwlpZiBsaXN0cywgZXJyIDo9IGFsbExpc3RzKGN0eCwgbi5yLCAwKTsgZXJyID09IG5pbCAmJiBrZXlzLkdvbmUoby5EZXBsb3ltZW50SUQsIGxpc3RzKSB7CisJCWlmIG4ua2V5cywgZXJyID0gc2lnbmluZy5PdGhlck5ld0tleXMoYy5EaXIpOyBlcnIgIT0gbmlsIHsKKwkJCXJldHVybiBjYW1lLCBlcnIKKwkJfQorCX0KIAlpZiBlcnIgOj0gbi5ydW4oY3R4LCB3aXRoQ29kZSk7IGVyciAhPSBuaWwgewogCQl3aHkgOj0gInBlcnNvbiIKIAkJaWYgbi5kaWZmZXIgewotLS0gYS9hcHAvaW50ZXJuYWwvcnVudGltZS9qb2luaW5nL2ZpcnN0LmdvCisrKyBiL2FwcC9pbnRlcm5hbC9ydW50aW1lL2pvaW5pbmcvZmlyc3QuZ28KQEAgLTI1LDcgKzI1LDggQEAKIC8vIHNhdmVkIHRoZSBjb2RlIHNob3dzIGEgbmV3IG9uZTsgb25lIHRoYXQgd2FzIGN1dCBhZnRlciBpdCBzZW5kcyB0aGUgc2FtZSBsaXN0LCBhbmQgdGhlIGNvZGUgdGhhdCBoZSBzYXZlZCBjb3VudHMuCiBmdW5jIChjICpDb21wdXRlcikgRmlyc3QoY3R4IGNvbnRleHQuQ29udGV4dCwgYiBCZWdpbm5pbmcpIChlcnIgZXJyb3IpIHsKIAlkZWZlciBmdW5jKCkgeyBlcnIgPSBjLmVuZGVkKCJUaGlzIGNvbXB1dGVyIGlzIGluIHlvdXIgbGlzdCBvZiBtYWNoaW5lcy4iLCBlcnIpIH0oKQotCWlmIGMuRGlzay5SZW1vdmVkKCkgeworCS8vIE9mZiB0aGUgbGlzdCBvZiBhbm90aGVyIHdvcmtzcGFjZSBpdCBjYW4gYmVnaW4gb25lIG9mIGl0cyBvd24uCisJaWYgYy5EaXNrLlJlbW92ZWQoKSAmJiBjLkRpc2suV29ya3NwYWNlKCkgPT0gYi5Xb3Jrc3BhY2UgewogCQlyZXR1cm4gJlN0b3B7Q29kZVJlbW92ZWQsICJUaGlzIGNvbXB1dGVyIHdhcyB0YWtlbiBvZmYgeW91ciBsaXN0IG9mIG1hY2hpbmVzLiBZb3VyIGZpbGVzIHN0YXkgaGVyZS4iLCBhZ2Fpbn0KIAl9CiAJaWYgYy5EaXNrLk1lKCkgPT0gIiIgfHwgYy5EaXNrLldvcmtzcGFjZSgpICE9IGIuV29ya3NwYWNlIHsK | base64 -d > /tmp/r.patch; git apply /tmp/r.patch; cd app; echo \"== cli, joining, signing with the repair\"; go test -count=1 ./internal/runtime/cli/ ./internal/runtime/joining/ ./internal/signing/ > /tmp/cli.log 2>&1; grep -a -E '^ *--- FAIL|^FAIL|^ok|panic:' /tmp/cli.log | head -30; exit 1", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
