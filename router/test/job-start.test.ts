@@ -1,4 +1,4 @@
-// The start of a command on another device through the real hub (jobs.md §13, files-api.md §12.2): real sockets, routes and
+// The start of a command on another device through the real hub (jobs.md §13 and §15, files-api.md §12.2): real sockets, routes and
 // tables. The devices say only what a test tells them; every test has a hub of its own under a fake clock. A server of the
 // owner that is off or stops is in power-wired-start.test.ts.
 import { evictDurableObject, reset, runInDurableObject } from "cloudflare:test";
@@ -15,10 +15,13 @@ import { newId } from "../src/lib/ids.ts";
 import { bootstrap, call, device, fails, ok, received, viewer, webLogin, type Deployment, type Json, type Peer, type Web, type Who } from "./helpers/client.ts";
 import { GB, put, report } from "./helpers/data.ts";
 import { joinComputer } from "./helpers/join.ts";
+import { answer, newAsk, order, said as saidIn, signed } from "./helpers/orders.ts";
 
 const DAY = 86_400_000;
 const MARK = "marked-word-7f3a";
 const GIT = { name: "Ada Lovelace", email: "ada@example.com" };
+/** What never leaves the computer. The words are for the target, also one that this hub does not know. */
+const STAYS = [{ why: "private", count: 14, files: ["train/key.pem", "train/.aws/"] }, { why: "later", count: 1, files: ["train/shared"] }];
 const vars = env as unknown as { LUNAFOLD_PLAN: string };
 const plan = vars.LUNAFOLD_PLAN;
 const askMs = DEFAULTS.runAskMs;
@@ -45,21 +48,28 @@ const connectGpu = async (more: Json = {}) => (await device(dep.machine.token, "
 
 const job = () => newId("job_");
 const body = (more: Json = {}): Json => ({ spaceId: space, cwd: "train", command: `uv run train.py # ${MARK}`, seq: 7, ...more });
-const start = (to: string, more: Json = {}, jobId = job(), who = MAC()) => call("PUT", `/v1/devices/${to}/jobs/${jobId}`, who, body(more));
-const answers = (p: Peer, asked: Json, result: Json) => p.send({ type: "ack", replyTo: asked.id, result });
+const by = (who: Who) => ("token" in who && who.token === airToken ? id.air : id.mac);
+const sends = (to: string, jobId: string, who: Who, sent: Json) => call("PUT", `/v1/devices/${to}/jobs/${jobId}`, who, sent);
+const start = (to: string, more: Json = {}, jobId = job(), who = MAC()) => sends(to, jobId, who, order(by(who), to, jobId, clock.t, body(more)));
+const of = (p: Peer) => (p === gpu ? id.gpu : p === air ? id.air : id.mac);
+const answers = (p: Peer, asked: Json, result: Json) => p.send({ type: "ack", replyTo: asked.id, result: answer(of(p), asked, "start", clock.t, result) });
+/** What the device said, as the computer reads it from the signed text. */
+const word = async (res: Promise<Response>): Promise<Json> => saidIn(await ok(res)).result;
+/** What the computer signed, as the device got it. */
+const textOf = (asked: Json): Json => JSON.parse(asked.signed.text) as Json;
 /** The device takes the start, and the question that it got. */
 async function runs(p: Peer, to: string, more: Json = {}, jobId = job()): Promise<Json> {
   const said = start(to, more, jobId);
   const asked = await p.next("job.start");
   answers(p, asked, { state: "runs", jobId, startedAt: clock.t });
-  expect(await ok(said)).toEqual({ state: "runs", jobId, startedAt: clock.t });
+  expect(await word(said)).toEqual({ state: "runs", jobId, startedAt: clock.t });
   return asked;
 }
 /** The device refuses the start. */
 async function refused(p: Peer, to: string, why: string, jobId = job(), more: Json = {}): Promise<void> {
   const said = start(to, {}, jobId);
   answers(p, await p.next("job.start"), { state: "refused", why, jobId, ...more });
-  expect(await ok(said)).toMatchObject({ state: "refused", why });
+  expect(await word(said)).toMatchObject({ state: "refused", why });
 }
 const rows = (table: string) => withApp((app) => app.db.all<Json>(`SELECT * FROM ${table}`));
 const everything = () => withApp((app) => JSON.stringify(app.db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite%'").map(({ name }) => app.db.all(`SELECT * FROM "${name}"`))));
@@ -121,29 +131,40 @@ afterAll(() => {
 });
 
 describe("a start on another device", () => {
-  it("asks a server once, with who asks, whose commits it makes and what it may have, and gives back its answer", async () => {
+  it("asks a server once, with what the computer signed as it came, and gives back what the server signed as it came", async () => {
     const jobId = job();
-    const said = start(id.gpu, { agent: "codex", git: GIT, withoutEnv: true }, jobId);
+    const sent = order(id.mac, id.gpu, jobId, clock.t, body({ agent: "codex", git: GIT, withoutEnv: true, live: true, olderFiles: true, stays: STAYS }));
+    const said = sends(id.gpu, jobId, MAC(), sent);
     const { v: _v, ts: _ts, id: mid, ...asked } = await gpu.next("job.start");
-    const trust = await withApp((app) => app.sessions.trust.grant(space, "train", "", "machine"));
-    expect(asked).toEqual({ type: "job.start", jobId, ...body(), withoutEnv: true, git: GIT, from: { deviceId: id.mac, agent: "codex" }, trust });
-    gpu.send({ type: "ack", replyTo: mid, result: { state: "waits", jobId, waits: "data", notes: ["env", "their own words"], startedAt: 5, canClose: true, command: MARK } });
-    expect(await ok(said)).toEqual({ state: "waits", jobId, waits: "data", notes: ["env"], startedAt: 5, canClose: true });
+    expect(asked).toEqual({ type: "job.start", jobId, ...sent });
+    const result = { state: "waits", jobId, waits: "data", notes: ["env", "a word of later"], startedAt: 5, canClose: true, more: MARK };
+    const theirs = answer(id.gpu, asked, "start", clock.t, result);
+    gpu.send({ type: "ack", replyTo: mid, result: { ...theirs, beside: MARK } });
+    expect(await ok(said)).toEqual(theirs);
     expect(await received(gpu, "job.start")).toEqual([]);
     expect(await received(air, "job.start")).toEqual([]);
   });
 
-  it("gives a computer neither the name for commits nor a trust, and no page is told of it", async () => {
+  it("gives a computer the same, with no word of its own, and no page is told of it", async () => {
+    const { peer } = await viewer(web.cookie, [`files:${space}`, "status"]);
     const { v: _v, ts: _ts, id: _id, ...asked } = await runs(air, id.air, { git: GIT }, "job_01m9zkt2v4c8w6n1x5r9d3f7hb");
-    expect(asked).toEqual({ type: "job.start", jobId: "job_01m9zkt2v4c8w6n1x5r9d3f7hb", ...body(), from: { deviceId: id.mac } });
+    expect(Object.keys(asked).sort()).toEqual(["ask", "jobId", "signed", "type"]);
+    expect(textOf(asked)).toMatchObject({ ...body(), git: GIT, to: id.air });
+    await peer.request({ type: "test.probe" });
+    expect(JSON.stringify(peer.messages)).not.toContain(MARK);
+    peer.close();
   });
 
-  it("leaves out a name for commits that breaks its rule, and refuses nothing for it", async () => {
-    const long = "x".repeat(PROJECT_DEFAULTS.gitAuthorMaxBytes + 1);
-    for (const git of ["Ada", null, {}, { name: "Ada" }, { ...GIT, name: "" }, { ...GIT, name: "A\nB" }, { ...GIT, email: long }, { ...GIT, name: "é".repeat(PROJECT_DEFAULTS.gitAuthorMaxBytes / 2 + 1) }]) {
-      expect(await runs(gpu, id.gpu, { git })).not.toHaveProperty("git");
-    }
-    expect((await runs(gpu, id.gpu, { git: { ...GIT, more: "x" } })).git).toEqual(GIT);
+  it("what stands beside the signed text reaches nobody, and a field of the text that the hub does not know goes on", async () => {
+    const jobId = job();
+    const sent = order(id.mac, id.gpu, jobId, clock.t, body({ later: { a: 1 } }));
+    const said = sends(id.gpu, jobId, MAC(), { ...sent, command: "rm -rf", from: { deviceId: id.air }, trust: true, databases: ["train/data/app.db"] });
+    const { v: _v, ts: _ts, id: mid, ...asked } = await gpu.next("job.start");
+    expect(asked).toEqual({ type: "job.start", jobId, ...sent });
+    gpu.send({ type: "error", replyTo: mid, code: "forbidden", message: MARK, retryable: false, details: { reason: "update", more: MARK } });
+    const error = await fails(said, 403, "forbidden");
+    expect(error.details).toEqual({ reason: "update" });
+    expect(JSON.stringify(error)).not.toContain(MARK);
   });
 
   it("the same id is asked again each time: the device alone knows it, also with another command", async () => {
@@ -152,9 +173,9 @@ describe("a start on another device", () => {
     await runs(gpu, id.gpu, {}, jobId);
     const other = start(id.gpu, { command: "another one" }, jobId);
     const asked = await gpu.next("job.start");
-    expect(asked).toMatchObject({ jobId, command: "another one" });
+    expect(textOf(asked)).toMatchObject({ job: jobId, command: "another one" });
     answers(gpu, asked, { state: "refused", why: "same", jobId: "job_01m9zkt2v4c8w6n1x5r9d3f7hb", waits: "files" });
-    expect(await ok(other)).toEqual({ state: "refused", why: "same", jobId: "job_01m9zkt2v4c8w6n1x5r9d3f7hb", waits: "files" });
+    expect(await word(other)).toEqual({ state: "refused", why: "same", jobId: "job_01m9zkt2v4c8w6n1x5r9d3f7hb", waits: "files" });
     expect(await rows("data_start")).toHaveLength(1);
   });
 
@@ -165,7 +186,7 @@ describe("a start on another device", () => {
       const asked = await gpu.next("job.start");
       answers(gpu, asked, { state: "refused", why: "full", jobId: asked.jobId });
     }
-    for (const [i, s] of said.entries()) expect(await ok(s)).toEqual({ state: "refused", why: "full", jobId: all[i] });
+    for (const [i, s] of said.entries()) expect(await word(s)).toEqual({ state: "refused", why: "full", jobId: all[i] });
   });
 });
 
@@ -176,31 +197,46 @@ describe("an answer that is none", () => {
     expect(error.details?.asked).toBeUndefined(); // it may have the start
   };
 
-  it("another shape or another job", async () => {
-    const at = { startedAt: 5 };
+  it("one that is not signed. A signed one goes to the computer as it is: the hub knows no wrong one from a right one", async () => {
     for (const make of [
       () => ({}),
-      (jobId: string) => ({ state: "runs", jobId }),
-      (jobId: string) => ({ state: "runs", jobId, startedAt: "now" }),
-      () => ({ state: "runs", jobId: job(), ...at }),
-      (jobId: string) => ({ state: "waits", jobId, ...at }),
-      (jobId: string) => ({ state: "waits", jobId, waits: MARK, ...at }),
-      (jobId: string) => ({ state: "refused", jobId, why: MARK }),
-      () => ({ state: "refused", jobId: job(), why: "full" }),
-      (jobId: string) => ({ state: "done", jobId, ...at }),
+      (jobId: string) => ({ state: "runs", jobId, startedAt: 5 }),
+      () => ({ answer: MARK }),
+      () => ({ answer: { by: id.gpu, sig: MARK } }),
+      () => ({ answer: { by: 5, text: MARK } }),
     ]) {
       const jobId = job();
       const said = start(id.gpu, {}, jobId);
-      answers(gpu, await gpu.next("job.start"), make(jobId));
+      gpu.send({ type: "ack", replyTo: (await gpu.next("job.start")).id, result: make(jobId) });
       await unavailable(said);
     }
+    for (const text of ["{", "[]", '"x"', "{}", '{"result":{"state":"done"}}']) {
+      const said = start(id.gpu);
+      const theirs = { answer: { ...signed(id.gpu, {}), text } };
+      gpu.send({ type: "ack", replyTo: (await gpu.next("job.start")).id, result: theirs });
+      expect(await ok(said)).toEqual(theirs);
+    }
+    expect(await rows("data_start")).toHaveLength(1); // none of them was a refusal
+  });
+
+  it("the word of a device that takes nothing of it goes on, with nothing else of the device", async () => {
+    for (const reason of ["unsigned", "signer", "lists", "may_not", "update"]) {
+      const said = start(id.gpu);
+      gpu.send({ type: "error", replyTo: (await gpu.next("job.start")).id, code: "forbidden", message: MARK, retryable: false, details: { reason, by: MARK } });
+      const error = await fails(said, 403, "forbidden");
+      expect(error.details).toEqual({ reason }); // no `asked: false`: the device was asked
+      expect(JSON.stringify(error)).not.toContain(MARK);
+    }
+    const said = start(id.gpu);
+    gpu.send({ type: "error", replyTo: (await gpu.next("job.start")).id, code: "forbidden", message: MARK, retryable: false, details: { reason: MARK } });
+    await unavailable(said);
   });
 
   it("an error of the device, whatever its code is: it is no word of the router", async () => {
     for (const code of ["not_found", "forbidden", "internal"]) {
       const said = start(id.gpu);
       const { id: replyTo } = await gpu.next("job.start");
-      gpu.send({ type: "error", replyTo, error: { code, message: MARK } });
+      gpu.send({ type: "error", replyTo, code, message: MARK, retryable: false });
       await unavailable(said);
     }
   });
@@ -256,6 +292,19 @@ describe("what the router refuses by itself", () => {
     expect(await rows("data_start")).toEqual([]);
   };
 
+  it("the named results reach the device, and its word that it has them comes back", async () => {
+    const jobId = job();
+    const results = ["train/outputs", "train/model.pt"];
+    const said = start(id.gpu, { results }, jobId);
+    const asked = await gpu.next("job.start");
+    expect(textOf(asked)["results"]).toEqual(results);
+    answers(gpu, asked, { state: "runs", jobId, startedAt: 5, results: true });
+    expect(await word(said)).toEqual({ state: "runs", jobId, startedAt: 5, results: true });
+    const again = start(id.gpu, { results }, jobId);
+    answers(gpu, await gpu.next("job.start"), { state: "refused", why: "results", jobId });
+    expect(await word(again)).toEqual({ state: "refused", why: "results", jobId });
+  });
+
   it("a request of another shape, with the name of the field and nothing of what stands in it", async () => {
     const bad: [Json, string][] = [
       [{ spaceId: "x" }, "spaceId"],
@@ -272,7 +321,11 @@ describe("what the router refuses by itself", () => {
       [{ seq: -1 }, "seq"],
       [{ seq: 1.5 }, "seq"],
       [{ withoutEnv: false }, "withoutEnv"],
+      [{ live: false }, "live"],
+      [{ live: "yes" }, "live"],
+      [{ olderFiles: false }, "olderFiles"],
       [{ agent: "x".repeat(65) }, "agent"],
+      ...[[], "outputs", [`../${MARK}`], ["/etc"], [""], [7], ["a", "a"], Array.from({ length: DEFAULTS.runResultsMax + 1 }, (_, i) => `r${i}`)].map((results): [Json, string] => [{ results }, "results"]),
     ];
     for (const [more, field] of bad) {
       const error = await fails(start(id.gpu, more), 422, "invalid_request");
@@ -282,6 +335,28 @@ describe("what the router refuses by itself", () => {
     expect(await refuses(start(id.gpu, {}, "job_x"), 422, "invalid_request")).toMatchObject({ field: "jobId" });
     await none();
     await runs(gpu, id.gpu, { cwd: "", command: "a\tb\nc".padEnd(DEFAULTS.runCommandMaxChars, "x") });
+  });
+
+  it("a text of somebody else, for another job or another machine, and one that is not signed", async () => {
+    const jobId = job();
+    const good = order(id.mac, id.gpu, jobId, clock.t, body());
+    const bad: [Json, string, string][] = [
+      [body(), "signed", "required"], // the form from before
+      [{ ask: good.ask, signed: good.signed.text }, "signed", "required"],
+      [order(id.air, id.gpu, jobId, clock.t, body()), "signed", "by"],
+      [order(id.mac, id.air, jobId, clock.t, body()), "signed", "to"],
+      [order(id.mac, id.gpu, job(), clock.t, body()), "signed", "job"],
+      [{ ...good, signed: { ...good.signed, text: MARK } }, "signed", "job"],
+    ];
+    for (const [sent, field, reason] of bad) {
+      const error = await fails(sends(id.gpu, jobId, MAC(), sent), 422, "invalid_request");
+      expect(error.details).toMatchObject({ field, reason, asked: false });
+      expect(JSON.stringify(error)).not.toContain(MARK);
+    }
+    for (const ask of [undefined, "", "short", 5, `${newAsk()}x`, `${newAsk().slice(0, 21)}!`]) {
+      expect(await refuses(sends(id.gpu, jobId, MAC(), { ...good, ask }), 422, "invalid_request")).toMatchObject({ field: "ask" });
+    }
+    await none();
   });
 
   it("a start by anything but a computer", async () => {
@@ -356,7 +431,7 @@ it("the command and the name for commits stand nowhere: in no table, no log, no 
   texts.push(await (await good).text());
   const bad = start(id.gpu, secret);
   const { id: replyTo } = await gpu.next("job.start");
-  gpu.send({ type: "error", replyTo, error: { code: "internal", message: MARK } });
+  gpu.send({ type: "error", replyTo, code: "internal", message: MARK, retryable: false });
   texts.push(await (await bad).text());
   Object.assign(DEFAULTS, { runAskMs: 300 });
   texts.push(await (await start(id.gpu, secret)).text()); // nobody answers
@@ -370,7 +445,7 @@ it("the command and the name for commits stand nowhere: in no table, no log, no 
   texts.push(await (await start(id.gpu, secret)).text());
   // Something in the hub breaks on the way.
   gpu = await connectGpu();
-  await withApp((app) => void vi.spyOn(app.sessions.trust, "grant").mockImplementationOnce(() => { throw new Error("broken"); }));
+  await withApp((app) => void vi.spyOn(app.keep, "asked").mockImplementationOnce(() => { throw new Error("broken"); }));
   const broken = await start(id.gpu, secret);
   expect(broken.status).toBe(500);
   texts.push(await broken.text());
@@ -415,7 +490,7 @@ describe("the row of a start", () => {
     await runs(air, id.air);
     const other = start(id.gpu, {}, job(), { token: airToken });
     const asked = await gpu.next("job.start");
-    expect(asked.from).toEqual({ deviceId: id.air });
+    expect(asked.signed.by).toBe(id.air);
     answers(gpu, asked, { state: "runs", jobId: asked.jobId, startedAt: 5 });
     await ok(other);
     expect(await rows("data_start")).toHaveLength(3);
@@ -511,7 +586,7 @@ describe("a start that the device refuses", () => {
     const jobId = job();
     const said = start(id.air, {}, jobId);
     const { id: replyTo } = await air.next("job.start");
-    air.send({ type: "error", replyTo, error: { code: "unavailable", message: "x" } });
+    air.send({ type: "error", replyTo, code: "unavailable", message: "x", retryable: true });
     await fails(said, 503, "unavailable");
     expect(await rows("data_start")).toHaveLength(1);
     await refused(air, id.air, "off_here", jobId);
@@ -537,7 +612,7 @@ describe("a start that the device refuses", () => {
     await withApp((app) => void Object.assign(app.quota, { used: FREE_PLAN_DEFAULTS.doRowsWrittenPerDay }));
     await withApp((app) => void vi.spyOn(app.db, "run").mockImplementation(() => { throw new FilesError("platform_quota_exceeded", "x"); }));
     answers(air, asked, { state: "refused", why: "off_here", jobId });
-    expect(await ok(said)).toEqual({ state: "refused", why: "off_here", jobId });
+    expect(await word(said)).toEqual({ state: "refused", why: "off_here", jobId });
   });
 });
 
@@ -617,18 +692,13 @@ describe("the big files of a start, through the whole hub", () => {
     expect(await running()).toBe(false);
   });
 
-  it("a start names the databases that a program has open on the caller, for the hub alone, and a bad name refuses nothing", async () => {
-    await says(mac, big("train/data/app.db", "yesterday"), big("train/data/other.db", "o"));
-    const asked = await runs(gpu, id.gpu, { databases: ["train/data/app.db", "../out.db", 7, "train/nowhere.db"] });
-    expect(asked).not.toHaveProperty("databases");
-    const open = () => withApp((app) => [...app.data.desk.records.all(space)].filter((r) => r.open).map((r) => r.set.path));
-    expect(await open()).toEqual(["train/data/app.db"]);
-    await runs(gpu, id.gpu, { databases: "train/data/other.db" }); // names none: the one from before is closed by now
-    expect(await open()).toEqual([]);
-    await runs(gpu, id.gpu, { databases: ["train/data/app.db"] });
-    expect(await open()).toEqual(["train/data/app.db"]);
-    await says(mac, put("train/data/app.db", 1, "today", { spaceId: space, size: GB }));
-    expect(await open()).toEqual([]);
+  it("a start names no databases any more: what stands beside the signed text counts for nothing", async () => {
+    await says(mac, big("train/data/app.db", "yesterday"));
+    const jobId = job();
+    const said = sends(id.gpu, jobId, MAC(), { ...order(id.mac, id.gpu, jobId, clock.t, body()), databases: ["train/data/app.db"] });
+    answers(gpu, await gpu.next("job.start"), { state: "runs", jobId, startedAt: 5 });
+    await ok(said);
+    expect(await withApp((app) => [...app.data.desk.records.all(space)].filter((r) => r.open))).toEqual([]);
   });
 
   it("a server that only asks gets no project", async () => {
