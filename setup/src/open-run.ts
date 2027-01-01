@@ -38,8 +38,12 @@ export const mainDeps = (given: Partial<MainDeps> = {}): MainDeps => ({
   ...given,
 });
 
-export const packageVersion = (root: string): string =>
-  (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+/** A build from source has that of the release before its code, which scripts/from-source.mjs notes beside package.json (D-1768). */
+export const packageVersion = (root: string): string => {
+  const source = join(root, "source-version");
+  if (existsSync(source)) return readFileSync(source, "utf8").trim();
+  return (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+};
 
 /** Starts a run. Whoever calls it calls `closeRun` at the end, also after an error, before anything is said of it. */
 export async function openRun(opts: Options, deps: MainDeps): Promise<Ctx> {

@@ -13,7 +13,7 @@ describe("the day ends", () => {
     t.t = t.router.usedUpUntil;
     expect(await t.run()).toBe(0);
     expect(t.text.replace(/\s+/g, " ")).toContain("Full moon: setup is done.");
-    expect([t.cf.workers.size, t.deployment()?.passkeys.length]).toEqual([1, 1]);
+    expect([t.cf.workers.size, t.deployment()?.list?.size]).toEqual([1, 1]);
     t.text = text;
   }
 
@@ -28,18 +28,13 @@ describe("the day ends", () => {
       await comesThrough(t);
     }));
 
-  it("while it waits for the first passkey", () =>
-    saved("day-ends-at-the-phone", async (t) => {
-      const { onSetupCode } = t.router;
-      let shown = 0;
-      t.router.onSetupCode = () => {
-        shown = t.t;
-        ends(t);
-      };
+  it("while the program shows the recovery code: its own words, and the same command goes on", () =>
+    saved("day-ends-at-the-code", async (t) => {
+      t.trustSays = [{ ok: false, code: "hub", what: "Your hub rests: Cloudflare's limit for today is reached.", fix: "after 00:00 tomorrow, run the same command again." }];
       expect(await t.run()).toBe(1);
-      expect(t.t - shown).toBeLessThan(DEFAULTS.setupCodeTtlMs / 2);
+      expect(t.loaded.size).toBe(0);
       endsWithTheDay(t);
-      t.router.onSetupCode = onSetupCode;
+      ends(t);
       await comesThrough(t);
     }));
 
@@ -49,7 +44,7 @@ describe("the day ends", () => {
       t.screen.onWait = (words) => void (words.startsWith("Waiting for your hub to see") && ends(t));
       expect(await t.run()).toBe(0);
       const words = t.text.replace(/\s+/g, " ");
-      expect(words).toContain("Almost full: your hub rests: Cloudflare's limit for today is reached.");
+      expect(words).toContain("Almost done: your hub rests: Cloudflare's limit for today is reached.");
       expect(words).toContain("Next: wait until 00:00 tomorrow. It goes on by itself then.");
       expect(words).not.toMatch(/doctor|Full moon/);
       t.screen.check();
