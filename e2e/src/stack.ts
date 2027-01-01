@@ -7,9 +7,12 @@ import { join } from "node:path";
 import type { Binaries } from "./binaries.ts";
 import { Laptop, Runner, type LaptopOptions, type RunnerOptions } from "./instances.ts";
 import { roomFor } from "./disk-image.ts";
+import { HostileHub } from "./hostile-hub.ts";
 import { Wire } from "./markers.ts";
+import { LAPTOP_NAME, MACHINE_NAME, ROUTER_HOST, SPACE_NAME } from "./names.ts";
 import { E2E_ROOT, harnessEnv, newRunDir, port, WINDOWS, type HarnessEnv } from "./paths.ts";
-import { sessionsOn } from "./position.ts";
+import { OwnerList, type ListedMachine } from "./owner-list.ts";
+import { isAwake, sessionsOn } from "./position.ts";
 import { newBootstrapToken, Phone, type BootstrapResult, type Device, type Space } from "./phone.ts";
 import { liveProcesses, ManagedProcess, type SpawnSpec } from "./proc.ts";
 import { NewComputer } from "./new-computer.ts";
@@ -18,14 +21,12 @@ import { buildFakeCloud, endServer, killServer, StandInServer, type OwnServerOpt
 import { startRouter, type Place, type RouterInstance } from "./router.ts";
 import { writeStubs, type Stubs } from "./stubs.ts";
 import { makeCertificates, trustCa, type Certificates } from "./tls.ts";
+import { addsServer, beginsTheList } from "./trust.ts";
 import { Viewer } from "./viewer.ts";
 import { waitFor } from "./wait.ts";
 import { DavClient } from "./webdav.ts";
 
-export const ROUTER_HOST = "localhost";
-export const LAPTOP_NAME = "e2e-laptop";
-export const MACHINE_NAME = "e2e-machine";
-export const SPACE_NAME = "Demo";
+export { LAPTOP_NAME, MACHINE_NAME, ROUTER_HOST, SPACE_NAME };
 
 export interface StackOptions {
   env?: HarnessEnv;
@@ -76,6 +77,14 @@ export interface StackOptions {
   places?: Record<string, Place>;
   /** Everything that the devices send to the hub goes through `wire`, which writes it down. */
   recorded?: true;
+  /** Everything between the devices and the hub goes through `hostile`, which can lie to them (e2e/hostile). */
+  hostile?: true;
+  /**
+   * The machines stand on the owner's signed list, as people have it (contracts/trust.md): the first computer begins it and
+   * shows the recovery code, other computers join (`newComputer`), and each server comes with a yes (`addServer`). The hub
+   * makes no machine by itself then, and nothing starts one. Without it the hub alone says who belongs to the workspace.
+   */
+  list?: true;
   /** RouterOptions.clock: the hub's clock can be set ahead. */
   clock?: true;
   /** What the owner does on the laptop between setup and the first start of its background program. */
@@ -141,13 +150,18 @@ export class Stack {
   router!: RouterInstance;
   /** With `recorded`. */
   wire: Wire | null = null;
+  /** With `hostile`. */
+  hostile: HostileHub | null = null;
+  /** With `list`: the owner's recovery code. */
+  recoveryCode = "";
   phone!: Phone;
   /** The used bootstrap token (a second bootstrap must answer 409). */
   bootstrapToken!: string;
   boot!: BootstrapResult;
   space!: Space;
-  appPassword!: { appPasswordId: string; password: string };
-  dav!: DavClient;
+  private fileApp: { appPassword: { appPasswordId: string; password: string }; dav: DavClient } | null = null;
+  /** The signed list of the owner's machines; null in a run with a hub or a device of an earlier release. */
+  list: OwnerList | null = null;
   provider: LocalProviderServer | null = null;
   /** The owner's own server (`ownServer`). */
   server: StandInServer | null = null;
@@ -189,6 +203,22 @@ export class Stack {
     return m;
   }
 
+  /** A file app of the owner, where this run has them awake (WAKES in position.ts). */
+  get dav(): DavClient {
+    return this.withFileApp().dav;
+  }
+  get appPassword(): { appPasswordId: string; password: string } {
+    return this.withFileApp().appPassword;
+  }
+  private withFileApp() {
+    if (this.fileApp === null) throw new Error("this version has no file apps: a test that uses one names file_apps in WAKES (src/position.ts)");
+    return this.fileApp;
+  }
+  async connectFileApp(): Promise<void> {
+    const appPassword = await this.phone.createAppPassword("E2E phone WebDAV");
+    this.fileApp = { appPassword, dav: new DavClient(this.router.url, this.space.davName, appPassword.password) };
+  }
+
   markFailed(): void {
     this.failed = true;
   }
@@ -205,41 +235,72 @@ export class Stack {
   }
 
   /**
-   * One more computer of the owner: its own device (POST /v1/devices with the admin token, files-api.md §12), home,
-   * empty linked folder and daemon, beside the first laptop and torn down with the stack. `more` is what else differs from
-   * the first one, such as the binaries of an earlier release.
+   * One more computer of the owner: on the list by its own keys, with a home, an empty linked folder and a daemon, beside the
+   * first laptop and torn down with the stack. `more` is what else differs from the first one, such as the binaries of an
+   * earlier release, or its `dir`: with one it gets no disk of its own.
    */
-  async addLaptop(name: string, more: Partial<LaptopOptions> = {}): Promise<Laptop> {
+  async addLaptop(name: string, more: Partial<LaptopOptions> = {}, listed: Pick<ListedMachine, "apart"> = {}): Promise<Laptop> {
     const first = this.laptop;
     if (first === null) throw new Error("the stack has no laptop to add one to");
-    const made = (await this.phone.bearer<{ device: Device; token: string }>(this.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
     const n = this.moreLaptops.length + 2;
     const dir = join(this.runDir, `l${n}`);
-    roomFor(this, dir);
-    const l = new Laptop({ ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), boot: { ...this.boot, laptop: made }, deviceName: name, ...more });
+    if (more.dir === undefined) roomFor(this, dir);
+    const l = new Laptop({ ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: name, ...more });
     this.moreLaptops.push(l);
+    const made = await this.device(name, l, listed);
+    l.o.boot = { ...this.boot, laptop: made };
     l.writeConfig();
     await l.storeToken(made.token);
     await l.start();
     return l;
   }
 
+  /** The device of one more computer, which needs no program: by a yes, or with a hub from before the lists by the admin's token. */
+  async device(name: string, l?: Laptop, listed: Pick<ListedMachine, "apart"> = {}): Promise<{ device: Device; token: string }> {
+    if (this.list === null) return (await this.phone.bearer<{ device: Device; token: string }>(this.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
+    const { id, token } = (await this.list.add({ name, kind: "computer", state: l?.stateDir ?? join(this.runDir, "devices", name), folder: l?.spacePath ?? "/work", ...listed }))[0]!;
+    return { device: ((await this.phone.devices()) as Device[]).find((d) => d.deviceId === id)!, token };
+  }
+
   /**
    * One more server, for a stack whose first one is the owner's own too (`ownServer`): the computer `by` makes a code for
-   * a new server under this name, as `npx lunafold add` does (auth.md §3.1), and a runner comes in with it. It is
-   * connected when this ends, and torn down with the stack. Two calls may run at once.
+   * a new server under this name, as `npx lunafold add` does (auth.md §3.1), and a runner comes in with it. With a signed
+   * list the server's name and keys go on it instead (trust.md §17); without `wholeFolder` it gets no file. The hub calls
+   * it ready when this ends, and it is torn down with the stack. Two calls may run at once.
    */
-  async addServer(name: string, by = this.laptop, more: Partial<RunnerOptions> = {}): Promise<AddedServer> {
+  async addServer(name: string, by = this.laptop, more: Partial<RunnerOptions> = {}, wholeFolder = true): Promise<AddedServer> {
     const first = this.runner;
     if (first === null || by === null) throw new Error("the stack has no server, or no computer that adds one");
     const n = this.moreServers.length + 2;
-    const server = new AddedServer(`server-${n}`, new Runner({ ...first.o, dir: join(this.runDir, `m${n}`), logFile: join(this.logsDir, `runner-${n}.log`), ...more }));
+    const server = new AddedServer(`server-${n}`, new Runner({ ...first.o, machineToken: undefined, dir: join(this.runDir, `m${n}`), logFile: join(this.logsDir, `runner-${n}.log`), ...more }));
     this.moreServers.push(server);
-    const { code } = (await this.phone.bearer<{ code: string }>(by.deviceToken(), "POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "ssh", name, address: `dev@server-${n}.invalid` })).body;
-    server.runner.o.enrollCode = code;
+    if (this.recoveryCode !== "") {
+      delete server.runner.o.machineToken;
+      await server.start(); // it waits for the list
+      await addsServer(by, server.runner, name);
+      await this.takesCommands(server, by);
+      return server;
+    }
+    if (this.list === null) {
+      const { code } = (await this.phone.bearer<{ code: string }>(by.deviceToken(), "POST", "/v1/enrollment-codes", { kind: "machine", for: "new", via: "ssh", name, address: `dev@server-${n}.invalid`, ...(wholeFolder && { wholeFolder }) })).body;
+      server.runner.o.enrollCode = code;
+    } else {
+      const { token } = (await this.list.add({ name, kind: "server", state: server.runner.stateDir, files: wholeFolder }))[0]!;
+      writeFileSync(join(server.runner.stateDir, "device-token"), `${token}\n`, { mode: 0o600 });
+    }
     await server.start();
-    await server.says("connected");
+    await this.takesCommands(server, by);
     return server;
+  }
+
+  /** As the real add ends (setup/src/add/run.ts): a server that has only said hello is "starting", and no command begins there yet. */
+  private async takesCommands(server: AddedServer, by: Laptop): Promise<void> {
+    await server.says("connected");
+    await waitFor("the hub calls the new server ready", async (seen) => {
+      const { body } = await this.phone.bearer<{ machines?: { deviceId: string | null; state: string }[] }>(by.deviceToken(), "GET", "/v1/status");
+      seen.value = body.machines?.map(({ deviceId, state }) => ({ deviceId, state }));
+      return body.machines?.find((m) => m.deviceId === server.deviceId)?.state === "ready" ? true : undefined;
+    }, { timeoutMs: 120_000 });
   }
 
   /**
@@ -255,7 +316,7 @@ export class Stack {
     const dir = join(this.runDir, `l${n}`);
     if (more.dir === undefined) roomFor(this, dir);
     const o = { ...first.o, dir, logFile: join(this.logsDir, `daemon-${n}.log`), deviceName: hostname, folder: null, ...more };
-    const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, logFile: join(this.logsDir, `join-${n}.log`), ...(setupFrom === undefined ? {} : { setupFrom }) });
+    const c = new NewComputer(o, { router: this.router, workspace: this.space.name, madeOn: LAPTOP_NAME, place: first.o.folder ?? "", logFile: join(this.logsDir, `join-${n}.log`), ...(setupFrom === undefined ? {} : { setupFrom }) });
     this.moreLaptops.push(c);
     return c;
   }
@@ -278,6 +339,7 @@ export class Stack {
     if (this.server !== null) await attempt(() => (this.server as StandInServer).close());
     await Promise.all(this.moreServers.map((m) => attempt(() => m.stop())));
     if (this.wire !== null) await attempt(() => (this.wire as Wire).close());
+    if (this.hostile !== null) await attempt(() => (this.hostile as HostileHub).close());
     if (this.router !== undefined) await attempt(() => this.router.stop());
     const left = liveProcesses();
     for (const p of left) await attempt(async () => void (await p.stop({ graceMs: 2_000, group: true })));
@@ -318,7 +380,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       s.stubs = writeStubs(join(s.runDir, "stubs"));
     }
     const runnerSpec = o.runner ?? null;
-    if (o.ownServer === undefined && (b !== null || runnerSpec !== null)) {
+    if (o.ownServer === undefined && !o.list && (b !== null || runnerSpec !== null)) {
       s.provider = new LocalProviderServer({
         port: env.portBase + slots.provider,
         stopTimeoutMs: o.providerStopTimeoutMs,
@@ -356,7 +418,8 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
     if (s.router.url !== routerUrl) throw new Error(`router URL ${s.router.url} differs from ${routerUrl}`);
 
     if (o.recorded) s.wire = await Wire.start({ port: port(env.portBase, "wire"), hubPort: routerPort, host: ROUTER_HOST, key: s.certs.keyPath, cert: s.certs.certPath });
-    const deviceUrl = s.wire?.url ?? s.router.url;
+    if (o.hostile) s.hostile = await HostileHub.start({ port: port(env.portBase, "wire"), router: s.router, certs: s.certs });
+    const deviceUrl = s.wire?.url ?? s.hostile?.url ?? s.router.url;
 
     // Owner setup through the real flows (auth.md §6, §3, §2, §4.4, §7).
     s.phone = new Phone(s.router.url, s.router.origin);
@@ -364,13 +427,12 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       laptop: { name: LAPTOP_NAME, appVersion: b?.version.match(/^\d+\.\d+\.\d+/) ? b.version : "0.0.0", os: process.platform === "darwin" ? "darwin" : WINDOWS ? "windows" : "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" },
       space: { name: SPACE_NAME, caseInsensitive: process.platform === "darwin" || WINDOWS },
       // machine.md §5: "fly" returns a machine device token; LUNAFOLD_MACHINE_PROVIDER=local decides the lifecycle.
-      machine: { provider: "fly", name: MACHINE_NAME },
+      machine: { provider: o.list ? "none" : "fly", name: MACHINE_NAME },
     });
     s.space = s.boot.space;
     const setup = await s.phone.mintSetupCode(s.boot.admin.token);
     await s.phone.registerPasskey(setup.code, "E2E phone");
-    s.appPassword = await s.phone.createAppPassword("E2E phone WebDAV");
-    s.dav = new DavClient(s.router.url, s.space.davName, s.appPassword.password);
+    if (isAwake("file_apps")) await s.connectFileApp();
 
     if (b !== null && s.stubs !== null) {
       s.runner = new Runner({
@@ -380,11 +442,11 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         stubs: s.stubs,
         routerUrl: o.runnerRouterUrl ?? deviceUrl,
         caFile: s.certs.caCertPath,
-        machineToken: s.machine.token,
+        ...(o.list ? {} : { machineToken: s.machine.token }),
         ...off,
         ...(sessions ? {} : { credential: {} }),
         ...(o.idleExitS === undefined ? {} : { idleExitS: o.idleExitS }),
-        ...(o.ownServer === undefined ? {} : { idleExitS: 0 }),
+        ...(o.ownServer === undefined && isAwake("power") && !o.list ? {} : { idleExitS: 0 }), // nobody would start it again
         ...(o.machineCredential === undefined ? {} : { credential: o.machineCredential }),
         ...(o.slowInstallMs === undefined ? {} : { slowInstallMs: o.slowInstallMs }),
         ...(o.runnerEnv === undefined ? {} : { env: o.runnerEnv }),
@@ -393,7 +455,6 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         // Before the laptop's daemon, which looks for the provider's tool.
         const fakeCloud = await buildFakeCloud(join(env.stateDir, "bin"));
         s.server = new StandInServer(o.ownServer, { dir: join(s.runDir, "own"), fakeCloud, stubs: s.stubs, runner: s.runner, machineId: s.machine.device.deviceId, apiPort: cloudPort });
-        await s.server.open();
       }
       if (o.laptopRoom === true) roomFor(s, join(s.runDir, "l"));
       s.laptop = new Laptop({
@@ -411,6 +472,21 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       });
       s.laptop.writeConfig();
       await s.laptop.storeToken(s.boot.laptop.token);
+      if (o.list) s.recoveryCode = await beginsTheList(s.laptop);
+      else if (!o.hubSource && !o.laptopBinaries && !o.runnerBinaries) {
+        const { laptop, runner } = s;
+        s.list = await OwnerList.make(
+          join(env.stateDir, "bin"),
+          { hub: s.router.url, caFile: s.certs.caCertPath, workspace: s.boot.deploymentId, space: { id: s.space.spaceId, name: s.space.name } },
+          () => laptop.deviceToken(),
+        );
+        await s.list.add(
+          { id: s.boot.laptop.device.deviceId, name: LAPTOP_NAME, kind: "computer", state: laptop.stateDir, folder: laptop.spacePath },
+          { id: s.machine.device.deviceId, name: MACHINE_NAME, kind: "server", state: runner.stateDir, files: true },
+        );
+        writeFileSync(join(runner.stateDir, "device-token"), `${s.machine.token}\n`, { mode: 0o600 }); // where a server of the list has it
+      }
+      await s.server?.open(); // after the list, as a real server starts: it has its keys and its token, and changes the token itself from now on
       await o.beforeLaptop?.(s.laptop);
       await s.laptop.start();
     }

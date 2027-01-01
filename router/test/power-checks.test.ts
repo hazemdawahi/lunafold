@@ -6,7 +6,7 @@ import type { Json } from "./helpers/client.ts";
 
 declare global {
   interface ImportMeta {
-    glob<T>(pattern: string, options: { eager: true; import: "default" }): Record<string, T>;
+    glob<T>(pattern: string, options: { eager: true; query?: string; import: "default" }): Record<string, T>;
   }
 }
 

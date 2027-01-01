@@ -16,8 +16,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-/** Sessions of our own (config.md §3): `main` reads this process's environment before there is a run. */
-beforeEach(() => void vi.stubEnv("LUNAFOLD_SESSIONS", "on"));
+/** Sessions of our own (config.md §3) and what sleeps in this version (launch.md §2): `main` reads this process's environment before there is a run. */
+beforeEach(() => void vi.stubEnv("LUNAFOLD_SESSIONS", "on").stubEnv("LUNAFOLD_TEST_HOOKS", "1").stubEnv("LUNAFOLD_AWAKE", "all"));
 
 /** A package root on disk (package.json, release-digests.json) whose assets live in the world's filesystem. */
 function packageRoot(w: World, digests: string | null): string {
@@ -45,7 +45,8 @@ describe("main", () => {
   it("usage errors exit 2", async () => {
     const w = new World();
     const r = await run(["deploy"], w, packageRoot(w, null));
-    expect(r).toEqual({ code: 2, errors: "  × Unknown command: deploy\n    Fix: run `npx lunafold --help`.\n" });
+    expect(r).toEqual({ code: 2, errors: "  × Setup has no command deploy, and Lunafold is not set up on this computer yet.\n    Fix: set it up first: `npx lunafold`\n" });
+    expect(await run(["--deploy"], w, packageRoot(w, null))).toMatchObject({ code: 2, errors: expect.stringContaining("Unknown option '--deploy'") });
   });
 
   it("add and join get what stands after them", async () => {
@@ -134,15 +135,17 @@ describe("main", () => {
     expect(w.fs.files.has(`${HOME}/.lunafold/setup.lock`)).toBe(false);
   });
 
-  it("a run without a terminal exits 2, one that nobody's phone answers exits 1", async () => {
+  it("a run without a terminal exits 2, and so does one where nobody can read the recovery code; one that nobody confirms exits 1", async () => {
     const w = new World();
     const root = packageRoot(w, JSON.stringify(w.digests));
     w.prompt.interactive = false;
     expect(await run([], w, root)).toEqual({ code: 2, errors: "" });
     w.prompt.interactive = true;
-    w.router.onSetupCode = () => undefined;
     w.router.reportedVersion = "1.2.3";
-    expect(await run([], w, root)).toEqual({ code: 1, errors: "" });
+    w.codeCanShow = false;
+    expect(await run([], w, root)).toEqual({ code: 2, errors: "" });
+    w.trustSays = [{ ok: false, code: "nobody", what: "Nobody answered. Nothing was changed.", fix: "run npx lunafold again" }];
+    expect(await run([], w, root)).toMatchObject({ code: 1, errors: expect.stringContaining("Nobody confirmed the recovery code.") });
   });
 
   it("reports API errors with the re-run hint, and unexpected errors with where to tell them; --verbose shows their stack", async () => {
@@ -265,7 +268,7 @@ describe("a run that is stopped", () => {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "lunafold", version: "1.2.3" }));
     mkdirSync(join(root, "tmp"));
     const child = spawn(process.execPath, [join(built, "run.mjs"), root, String(signOutMs), how], {
-      env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: join(root, "tmp"), LUNAFOLD_SESSIONS: "on" },
+      env: { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: join(root, "tmp"), LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_SESSIONS: "on" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     started.push(child);

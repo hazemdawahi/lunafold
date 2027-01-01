@@ -1,0 +1,45 @@
+diff --git a/setup/src/state.ts b/setup/src/state.ts
+index 896302b34..be51073ac 100644
+--- a/setup/src/state.ts
++++ b/setup/src/state.ts
+@@ -175,6 +175,16 @@ export function uploadEnded(state: SetupState, accountId: string, name: string):
+ export const isSetUp = ({ bootstrap, done }: SetupState): boolean =>
+   bootstrap !== undefined && done.trust !== undefined && done.launchd !== undefined;
+ 
++/**
++ * This computer was set up in a workspace from before the lists of machines, which no run takes over (contracts/trust.md §20).
++ * Setup of 0.1.3 started the program before anybody made a passkey, so a program that has its key says it too (D-1763). A
++ * recovery of today ends the key together with the list (steps/bootstrap.ts), so one that was cut there is not taken for it.
++ */
++export const fromBefore = ({ bootstrap, done, joined }: SetupState): boolean =>
++  bootstrap !== undefined &&
++  done.trust === undefined &&
++  (done.passkey !== undefined || (done.launchd !== undefined && (joined !== undefined || done.keychain !== undefined)));
++
+ export async function loadState(fs: Fs, path: string): Promise<SetupState> {
+   const text = await fs.readText(path);
+   if (text === null) return emptyState();
+diff --git a/setup/src/steps/start.ts b/setup/src/steps/start.ts
+index 084d69098..7707188a5 100644
+--- a/setup/src/steps/start.ts
++++ b/setup/src/steps/start.ts
+@@ -17,7 +17,7 @@ import { firstLook, makeFolder, nameWorkspace, type Pick, pickFolder, sayMacAsks
+ import { keepChosen } from "../run/projects.ts";
+ import { inTheList } from "../run/trust.ts";
+ import { roomFor } from "../run/room.ts";
+-import { hasHub, isSetUp } from "../state.ts";
++import { fromBefore, hasHub, isSetUp } from "../state.ts";
+ import { again, comesAgain, type HubHere, hubHere, olderPackage } from "./again.ts";
+ import { getProgram, loadProgram } from "./binary.ts";
+ import { bootstrapOrRecover, serverPending } from "./bootstrap.ts";
+@@ -131,9 +131,7 @@ export async function runInit(ctx: Ctx): Promise<number> {
+ 
+ /** One from before the lists of machines is not moved over, and nothing of it changes (contracts/trust.md §20). */
+ async function olderWorkspace({ io, paths, state }: Ctx): Promise<void> {
+-  const { done, joined } = state;
+-  const here = done.passkey !== undefined || (joined !== undefined && done.launchd !== undefined);
+-  if (state.bootstrap === undefined || done.trust !== undefined || !here) return;
++  if (!fromBefore(state)) return;
+   if ((await io.fs.stat(paths.bin)) !== null) throw olderHere();
+   // After the uninstall that is named there this is a new computer, and the account says which hub it joins.
+   forgetHub({ state });
