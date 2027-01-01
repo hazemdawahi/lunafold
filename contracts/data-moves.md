@@ -7,7 +7,8 @@ planner, `data-lines.ts` the lines of the page) and A3 (`app/internal/runtime/da
 hears of them and who moves them. Limits are config.md §9 names. Decisions: DECISIONS.md §78.
 
 **Switched on by the capability `data` alone** (§2): a device whose `hello` lacks it syncs every file as state.md says,
-`maxFileBytes` included, and so does every device at a router whose `welcome` lacks `data`.
+`maxFileBytes` included, and so does every device at a router whose `welcome` lacks `data`. **In the programs that people get no
+device says it and no router does:** this way is asleep, and §2.1 is what holds. Everything else here holds where a test wakes it.
 
 ## 1. What it is for
 
@@ -38,6 +39,36 @@ line. The file stays where it is, and the page says where (`no_path`, §7).
   index entry stays, marked (§4.5), so nothing is deleted or replaced there.
 - A message, a field or a word that a side does not know changes nothing (README §2). An unknown `why` reads as `waits`
   without a reason.
+
+### 2.1 Asleep
+
+Without `LUNAFOLD_BIG_FILES=on` (config.md §3) every file is an ordinary one (D-1375). Each side keeps to that by itself,
+whatever the other one says:
+
+- **A device** has no data layer: it opens no `data.db`, says neither `data` nor `data_relay`, makes no key for servers and sends no
+  message of §3. It answers one that comes with `not_supported {capability: "data"}`. A command for it (jobs.md §13) waits for the file sync alone.
+- **The router** says no `data`, counts no device as one that has big files, plans nothing and writes no row of §4 but the end of a
+  record. A message of §3 gets `not_supported {capability: "data"}`, and the connection goes on. So do `for=data` on a tunnel, the
+  page's `GET /v1/data`, `POST /v1/data/bring` and `/forget`, and `GET /v1/data/missing` with another device in `on`. Without `on`, or
+  with the caller itself, `missing` counts nothing: a device with an earlier program asks before each command, and starts.
+
+**What an earlier program left behind** stays as it is on every disk: nothing is deleted, moved or renamed because this way
+sleeps, `data.db`, its folder of copies and its trash among it. Before its first look a device goes once through what its records say
+(D-1376):
+
+| The record says | What happens |
+|---|---|
+| a big file, and the router's entry is the one that this device had | the file goes up as an edit of that entry |
+| a big file that is not on this disk | nothing is deleted at the router. Its entry comes as any other |
+| a big file, and the router has another entry | that entry counts as new: it comes, and a different file here stays beside it as after two edits (state.md §8.2) |
+| a big file without an entry | the record goes. The file goes up as a new one, or stays here by its name, its size or what git ignores |
+| a big file that nobody changed here, and the entry says `data: true` without `dataOn` | the router is one of before, which refuses this text at the path of its own big file. The file stays as it is, and the device looks again at each new connection |
+
+**An entry whose newer version only one machine has** (D-1377). The router's records can still say so. It then answers the
+entry with `data: true` and `dataOn`, that machine's name, as long as the machine runs an earlier program or was removed. The entry
+is the older version, whole as it was. A device takes it as that and reports `unsafe_path {path, rule: newer_elsewhere, device}`,
+so nobody takes it for the newest, and no command starts with it. It ends when that machine has the program of now, which
+sends its file, or when somebody writes the file and no other machine is known to have a newer one. Then the record ends too.
 
 ## 3. Messages
 
@@ -284,7 +315,7 @@ The limits of state.md §9 hold here as well. A laptop's change that takes files
 
 It counts nothing when no other device has a copy, since nobody else loses anything, and a move counts nothing. When the
 sum of one device in one workspace within `massDeleteWindowMs` is more than the larger one of `massDeleteMinFiles` and
-`massDeletePercent` of all files of the workspace, ordinary ones and those of data sets, the change is **held**: the
+`massDeletePercent` of all files of the workspace outside `.git/**` (state.md §9), ordinary ones and those of data sets, the change is **held**: the
 record stays, no other device hears of it, and the answer has `held`. The same change said again has the same answer.
 
 **One question for both kinds.** The deletes of ordinary files and of big ones by one device in one workspace add up in one
@@ -761,7 +792,7 @@ deleted itself.
 | `seq` | integer | the last commit of the space at the answer. A data set that is counted no more can have become an ordinary file (§4.5), and that came with a commit up to `seq`: whoever waits for it is not done before it has applied that one |
 
 `422 invalid_request`: `cwd` is no folder of a space. `404 not_found`: the caller does not have the space. `501 not_supported`:
-it has no capability `data`.
+it has no capability `data`, or this way is asleep at the router (§2.1).
 
 ## 9. On a device
 
@@ -872,3 +903,8 @@ The files sync has the same rule for such a folder that it would carry itself, w
   it had changed, the version that comes gets the name and the own one becomes the conflict copy, as for every big file. Empty
   ones and `-shm` go with the old version. Where the database is gone and one with changes was left, that one gets the name of
   a conflict copy, since the next program would read it into the new database.
+
+## 12. Not in this version
+
+All of this file is asleep (data.md §8). A machine opens no tunnel, gives and takes no transfer, and deletes nothing because of a `data.changed`. It answers
+`error not_supported` to a message with an `id` and drops the others, by its own build and not by a capability of the hub (stream.md §13.3).

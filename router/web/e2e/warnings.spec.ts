@@ -24,6 +24,7 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     protected_change_pending: "1 protected file waits for your OK on build-box",
     auth_failures_high: "Many sign-ins at your hub failed",
     app_password_exposed: "The app password Finder was sent without encryption",
+    change_not_used: "Your hub sent changes that no machine of yours signed",
   },
   [`/#/machines/${SERVER}`]: {
     git_locked: "Git is busy in shop, so its changes wait",
@@ -47,7 +48,7 @@ const PLACES: Record<string, Partial<Record<(typeof WARNING_CODES)[number], stri
     setup_held: "Update Lunafold on Old MacBook",
     setup_conflict: "settings.json was different on Old MacBook",
   },
-  [`/#/machines/${COMPUTER}`]: { duplicate_instance: "Lunafold runs twice on Studio MacBook" },
+  [`/#/machines/${COMPUTER}`]: { duplicate_instance: "Another computer had the same key as Studio MacBook" },
   "/#/machines/hub": {
     cleanup_failing: "Your hub's cleanup keeps failing",
     free_plan_quota: "80% of Cloudflare's free day is used",
@@ -113,8 +114,8 @@ onBothSides(() => {
 
     const said = new Map<string, string>();
     for (const at of [...table.map(([to]) => to), ...NONE].filter((to) => mock.ourSessions || !WITH_SESSIONS.includes(to))) {
-      // A script and a tool that failed bring the hub's own words along; in the mock hub these name the code.
-      const text = (await saidAt(page, at)).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "");
+      // A script and a tool that failed, and changes that were not used, bring the hub's own words along; in the mock hub these name the code.
+      const text = (await saidAt(page, at)).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed|change_not_used)\)\./g, "");
       expect(text, at).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
       said.set(at, text);
       await noSidewaysScroll(page);

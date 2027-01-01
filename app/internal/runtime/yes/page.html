@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Lunafold</title>
+<style nonce="{{nonce}}">
+:root { color-scheme: light dark; --violet: #6d4aff; --line: #8886; }
+body { font: 17px/1.5 system-ui, sans-serif; margin: 0; padding: 12vh 24px 24px; }
+main { max-width: 30rem; margin: auto; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 1rem; overflow-wrap: anywhere; }
+p { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+#asked, .small { opacity: .75; font-size: .9rem; }
+#code { font: 1.15rem/1.6 ui-monospace, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 12px; user-select: all; }
+label { display: block; margin: 1rem 0; }
+input { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 10px; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; }
+button { font: inherit; padding: 10px 16px; margin: 8px 8px 0 0; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; cursor: pointer; }
+button.yes { background: var(--violet); border-color: var(--violet); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+#wrong { font-weight: 600; margin-top: 1rem; }
+[hidden] { display: none !important; }
+</style>
+<main>
+<h1 id="title" aria-live="polite">One moment</h1>
+<div id="lines"></div>
+<p id="asked" hidden></p>
+<div id="keep" hidden>
+<p id="code"></p>
+<button id="copy" type="button">Copy</button><button id="save" type="button">Save as a file</button>
+</div>
+<form id="form"><div id="fields"></div><div id="buttons"></div></form>
+<p id="wrong" role="alert"></p>
+<div id="there" hidden><p>Did you make your yes in another browser? Open this address there.</p><p><code id="address"></code></p>
+<p>Is it gone from this computer? Make a new one. Type in a terminal: <code>lunafold yes --new-key</code></p></div>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (id) => document.getElementById(id);
+const base = location.pathname.replace(/\/$/, "");
+let shown = "", busy = false, over = false, looking = false;
+
+const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const text = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// Once Lunafold's time is over, another program can get this port. It does not know what stands here, so its answers count for nothing.
+const proof = "{{proof}}";
+async function call(route, how) {
+  const r = await fetch(`${base}/${route}`, { ...how, redirect: "error" });
+  if (r.headers.get("Lunafold-Page") !== proof) throw new Error("this is another program");
+  return r;
+}
+const post = (route, body) => call(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function line(words) {
+  const p = document.createElement("p");
+  p.textContent = words;
+  return p;
+}
+
+function show(q) {
+  shown = q.id;
+  $("title").textContent = q.title;
+  $("lines").replaceChildren(...q.lines.map(line));
+  $("asked").textContent = q.asked ?? "";
+  $("asked").hidden = !q.asked;
+  $("code").textContent = q.code ?? "";
+  $("keep").hidden = !q.code;
+  $("wrong").textContent = "";
+  $("there").hidden = true;
+  const words = q.buttons.some((b) => b.need === "password") ? [q.field, ...(q.twice ? ["The same once more"] : [])] : [];
+  $("fields").replaceChildren(...words.map((w) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "password";
+    input.autocomplete = "off";
+    label.append(w, input);
+    return label;
+  }));
+  $("buttons").replaceChildren(...q.buttons.map((b, i) => {
+    const button = document.createElement("button");
+    button.type = i === 0 && words.length > 0 ? "submit" : "button";
+    button.textContent = b.text;
+    if (b.need !== "click" || q.buttons.length === 1) button.className = "yes";
+    if (button.type === "button") button.onclick = () => press(q, b);
+    return button;
+  }));
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    if (words.length > 0) press(q, q.buttons[0]);
+  };
+  $("fields").querySelector("input")?.focus();
+}
+
+async function press(q, b) {
+  if (busy) return;
+  busy = true;
+  $("wrong").textContent = "";
+  for (const e of $("form").elements) e.disabled = true;
+  try {
+    const a = { id: q.id, do: b.do };
+    if (b.need !== "click") {
+      const r = await post("press", a);
+      if (!r.ok) return void (shown = "");
+      const { options } = await r.json();
+      if (b.need === "password") {
+        const [first, second] = $("fields").querySelectorAll("input");
+        a.password = first.value;
+        a.twice = second?.value;
+      } else if (b.need === "make") {
+        a.made = await make(options);
+      } else {
+        a.passkey = await get(options);
+        if (!a.passkey) {
+          $("wrong").textContent = "Your computer did not say that it is you. Nothing was changed.";
+          $("address").textContent = location.href;
+          $("there").hidden = false;
+          return;
+        }
+      }
+    }
+    const r = await post("answer", a);
+    if (r.status === 403) {
+      $("wrong").textContent = (await r.json()).said;
+      for (const i of $("fields").querySelectorAll("input")) i.value = "";
+    } else if (r.ok) {
+      show({ id: q.id, title: "One moment", lines: [], buttons: [] });
+    } else shown = "";
+  } catch {
+    ended();
+  } finally {
+    busy = false;
+    for (const e of $("form").elements) e.disabled = false;
+    $("fields").querySelector("input")?.focus();
+    void look();
+  }
+}
+
+// Nothing back: this browser has no passkey of the system, or the person closed its question. Then a password does it.
+async function make(o) {
+  try {
+    if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return;
+    const c = await navigator.credentials.create({
+      publicKey: { ...o, challenge: bytes(o.challenge), user: { ...o.user, id: bytes(o.user.id) } },
+    });
+    const r = c.response;
+    return { id: c.id, clientDataJSON: text(r.clientDataJSON), authenticatorData: text(r.getAuthenticatorData()), publicKey: text(r.getPublicKey()) };
+  } catch {
+    return;
+  }
+}
+
+async function get(o) {
+  try {
+    const c = await navigator.credentials.get({
+      publicKey: { ...o, challenge: bytes(o.challenge), allowCredentials: o.allowCredentials.map((k) => ({ ...k, id: bytes(k.id) })) },
+    });
+    const r = c.response;
+    return { clientDataJSON: text(r.clientDataJSON), authenticatorData: text(r.authenticatorData), signature: text(r.signature) };
+  } catch {
+    return;
+  }
+}
+
+function ended() {
+  if (over) return;
+  over = true;
+  if ($("buttons").childElementCount > 0) show({ id: "over", title: "This page is over. Nothing was changed.", lines: [], buttons: [] });
+  $("lines").append(line("You can close it."));
+}
+
+// One at a time: the program ends once the page has its last sentence, and a second look beside that one would find nobody.
+async function look() {
+  if (busy || over || looking) return;
+  looking = true;
+  try {
+    const r = await call("next");
+    if (busy) return;
+    if (r.status === 200) {
+      const q = await r.json();
+      if (q.id !== shown) show(q);
+    } else if (r.status !== 204) ended();
+  } catch {
+    ended();
+  } finally {
+    looking = false;
+  }
+}
+
+$("copy").onclick = () => navigator.clipboard.writeText($("code").textContent).then(() => ($("copy").textContent = "Copied"), () => {});
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([`Lunafold recovery code\n${$("code").textContent}\n\n${$("lines").lastChild.textContent}\n`], { type: "text/plain" }));
+  a.download = "lunafold-recovery-code.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+void look();
+setInterval(look, 700);
+</script>
+</html>

@@ -1,6 +1,7 @@
 // The values of the owner's computers (values.md §10; D-890 to D-894, D-897): whose yes stands, which computer may take
 // copies now, the hour at a new place, what each one has, and what the page counts. Names and bytes stay in values.ts: in
-// here are ids, places and numbers.
+// here are ids, places and numbers. With a list of machines (§12.1) that list says which computer may take copies: no yes, no
+// hour, and what it has stays as it is here.
 import { DEFAULTS, parseJoin, type DeviceId, type JoinClaim, type JoinYes } from "../../../contracts/ts/src/index.ts";
 import {
   parseValuesYes,
@@ -21,7 +22,7 @@ import { isRecord } from "../lib/json.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
 import { bodyOf, forbid, int, invalid, notFound, reply, route, str, type Req, type Route } from "./http.ts";
-import { brings, missing, namesOf, namesIn, placeOn, sealsNow, tellValuesChanged, type Has } from "./values.ts";
+import { beforeTheList, brings, missing, namesOf, namesIn, placeOn, sealsNow, tellValuesChanged, type Has } from "./values.ts";
 
 /** Where the yes of a computer stands in `value_yes`, whose other scopes are JSON. */
 const scopeOf = (deviceId: string): string => `computer:${deviceId}`;
@@ -62,6 +63,7 @@ export class ValuesComputers {
 
   /** The yes that names the computer's present key. */
   yesOf(d: StoredDevice): ComputerYes | null {
+    if (this.app.lists.newest() !== null) return null;
     const row = this.db.one<{ data: string }>("SELECT data FROM value_yes WHERE scope = ?", scopeOf(d.deviceId));
     if (row === null || d.sealKey === undefined) return null;
     const yes = JSON.parse(row.data) as ComputerYes;
@@ -73,6 +75,8 @@ export class ValuesComputers {
    * `hello`. It may still have to wait.
    */
   wants(d: StoredDevice): boolean {
+    const list = this.app.lists.newest();
+    if (list !== null) return list.machines.some((m) => m.id === d.deviceId && m.values.all === true);
     return d.lastSeenAt !== null && d.valuesApart === undefined && this.yesOf(d) !== null;
   }
 
@@ -176,7 +180,7 @@ export class ValuesComputers {
   // -- the hour (§10.3) ---------------------------------------------------------------------------
 
   private held(d: StoredDevice, at: number): boolean {
-    return d.valuesHeldUntil !== undefined && at < d.valuesHeldUntil;
+    return d.valuesHeldUntil !== undefined && at < d.valuesHeldUntil && this.app.lists.newest() === null;
   }
 
   /** Whether its places count, and its word: it made the deployment, or it has a yes, is in for an hour and waits for nothing. */
@@ -237,9 +241,12 @@ export class ValuesComputers {
     const files = this.takes(d, at)
       ? this.db.all<{ spaceId: string; root: string; name: string; version: number }>("SELECT space AS spaceId, root, name, version FROM value_copy WHERE device = ? AND seal_key = ?", d.deviceId, d.sealKey!)
       : [];
-    // One that may take nothing hears it too: what it has there is not of the project that is there now.
-    const ended = this.db.all<{ spaceId: string; root: string; name: string }>("SELECT space AS spaceId, root, name FROM value_on WHERE device = ? AND ended = 1", d.deviceId);
-    return { files, ended, yeses: [], asks: [], waiting: [] };
+    return { files, ended: this.ended(d), yeses: [], asks: [], waiting: [] };
+  }
+
+  /** One that may take nothing hears it too: what it has there is not of the project that is there now. */
+  ended(d: StoredDevice): ValuesFileRef[] {
+    return this.db.all<ValuesFileRef>("SELECT space AS spaceId, root, name FROM value_on WHERE device = ? AND ended = 1", d.deviceId);
   }
 
   copy(d: StoredDevice, f: ValuesFileRef, at: number): MyValuesCopy | null {
@@ -304,7 +311,8 @@ export class ValuesComputers {
     const on = new Set(computers.filter((d) => sealsNow(this.app, d.deviceId)));
     const projects = [...Map.groupBy(all.filter((f) => f.names.length > 0 || f.left !== undefined), projectKey).values()];
     const refusedBy = Map.groupBy(this.db.all<{ device: string; by: string }>("SELECT device, by FROM value_refused"), (r) => r.device);
-    const ownerKey = this.app.ownerKeys.first();
+    const old = this.app.lists.newest() === null;
+    const ownerKey = old ? this.app.ownerKeys.first() : null;
 
     return computers.map((d) => {
       const copied = (f: ValuesFile) => f.copies.some((c) => c.to === d.deviceId && c.sealKey === d.sealKey);
@@ -350,7 +358,7 @@ export class ValuesComputers {
         sealKey: d.sealKey ?? null,
         ...(yes === null ? {} : { yes }),
         ...(yes === null || !this.held(d, at) ? {} : { heldUntil: d.valuesHeldUntil! }),
-        ...(d.valuesApart === undefined ? {} : { apart: d.valuesApart }),
+        ...(d.valuesApart === undefined || !old ? {} : { apart: d.valuesApart }),
         ...(refused.length === 0 ? {} : { refusedBy: refused }),
         projects: projects.length,
         here,
@@ -411,7 +419,7 @@ function endHour(req: Req) {
 export function computerValuesRoutes(): Route[] {
   return [
     route("POST", "/v1/values/mine/have", ["laptop"], have),
-    route("POST", "/v1/values/refused", ["laptop"], refused),
-    route("POST", "/v1/values/hold/end", ["laptop"], endHour),
+    route("POST", "/v1/values/refused", ["laptop"], beforeTheList(refused)),
+    route("POST", "/v1/values/hold/end", ["laptop"], beforeTheList(endHour)),
   ];
 }
