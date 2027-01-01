@@ -880,13 +880,27 @@ func (e *Engine) SpaceStatus() []contract.DaemonSpaceStatus {
 			byNS[ns.Namespace] = ns
 		}
 	}
+	home, _ := e.d.Syncer.(contract.SyncerHome)
+	copies, _ := e.d.Syncer.(contract.SyncerCopies)
+	comes, _ := e.d.Syncer.(contract.SyncerComing)
 	out := []contract.DaemonSpaceStatus{}
 	for _, sp := range e.spaces() {
 		ns := byNS[sp.SpaceID]
 		up, down := e.movingBig(sp.SpaceID)
 		out = append(out, contract.DaemonSpaceStatus{SpaceID: sp.SpaceID, Path: sp.Path, State: withBig(ns.State, up+down),
 			PendingUploads: ns.PendingUploads + int64(up), PendingDownloads: ns.PendingDownloads + int64(down), LastSyncAt: ns.LastSyncAt, Waiting: ns.Waiting,
-			LastError: ns.LastError, SyncDetails: ns.SyncDetails})
+			LastError: ns.LastError, SyncDetails: ns.SyncDetails, Counting: ns.Counting && down == 0})
+		if home != nil {
+			out[len(out)-1].Stays = slices.DeleteFunc(home.AtHome(sp.SpaceID, ""), func(h contract.HomeFiles) bool {
+				return h.Why == contract.HomeIgnored || h.Why == contract.HomeElsewhere // the owner chose it, or a warning names it
+			})
+		}
+		if comes != nil {
+			out[len(out)-1].Coming = comes.ComesNow(sp.SpaceID)
+		}
+		if copies != nil {
+			out[len(out)-1].Copies = copies.Copies(sp.SpaceID)
+		}
 	}
 	return out
 }

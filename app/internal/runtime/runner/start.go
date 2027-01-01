@@ -20,6 +20,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/statustext"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/values"
 )
 
@@ -46,9 +47,9 @@ func (r *runner) newCommands(h starts.Host) error {
 	}
 	c := &commands{r: r, heads: map[string]int64{}, without: map[string]string{}}
 	var err error
-	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"), DeviceID: func() string { return c.node().DeviceID() },
+	c.starts, err = starts.New(starts.Options{Host: h, Notes: filepath.Join(r.stateDir(), "starts"),
 		BootID: node.BootID(contract.DeviceMachine), Server: true, Spaces: r.spaces, Place: c.place(), Sync: c, Hub: c, Moved: c.moved, InUse: c.inUse, At: starts.TestKillAt(),
-		Clock: r.clock, Logger: r.log.With("component", "starts")})
+		Book: r.book, Refusals: &r.unsigned, Clock: r.clock, Logger: r.log.With("component", "starts")})
 	if err != nil {
 		return err
 	}
@@ -64,9 +65,9 @@ func (c *commands) jobStarts() contract.JobStarts {
 	return c.starts
 }
 
-// caps adds the capability for starts, only beside big files: without them nobody could tell what is missing here.
+// caps adds the capability for starts.
 func (c *commands) caps(said []contract.Capability) []contract.Capability {
-	if c == nil || !slices.Contains(said, contract.CapabilityData) {
+	if c == nil {
 		return said
 	}
 	return append(slices.Clone(said), contract.CapabilityJobStart)
@@ -96,6 +97,14 @@ func (c *commands) stopping() {
 	if c != nil {
 		c.starts.Stopping()
 	}
+}
+
+// held is node.Config.Held.
+func (c *commands) held(ns string) []string {
+	if c == nil {
+		return nil
+	}
+	return c.starts.Held(ns)
 }
 
 func (c *commands) folders() []contract.DataProject {
@@ -168,16 +177,93 @@ func (c *commands) InUseIn(ns, folder string) []string {
 	return nil
 }
 
+func (c *commands) ComesNow(ns string) *contract.LargeComing {
+	if s, ok := c.files().(contract.SyncerComing); ok {
+		return s.ComesNow(ns)
+	}
+	return nil
+}
+
+// Hold, AppliedPast and WaitsIn are contract.SyncerHold. With a file sync that has none of it every command sees each change.
+func (c *commands) Hold(ctx context.Context, ns, folder string, upTo int64, begin func()) (int64, error) {
+	if s, ok := c.files().(contract.SyncerHold); ok {
+		return s.Hold(ctx, ns, folder, upTo, begin)
+	}
+	begin()
+	return upTo, nil
+}
+
+func (c *commands) AppliedPast(ns, folder string) (int64, string) {
+	return starts.AppliedPast(c.files(), ns, folder)
+}
+
+func (c *commands) WaitsIn(ns, folder string) string {
+	if s, ok := c.files().(contract.SyncerHold); ok {
+		return s.WaitsIn(ns, folder)
+	}
+	return ""
+}
+
+// NotHereIn and WaitingIn are contract.SyncerNotHere and contract.SyncerWaiting.
+func (c *commands) NotHereIn(ns, folder string) []contract.NotHere {
+	if s, ok := c.files().(contract.SyncerNotHere); ok {
+		return s.NotHereIn(ns, folder)
+	}
+	return nil
+}
+
+// DeletedHere is contract.SyncerDeletes.
+func (c *commands) DeletedHere(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerDeletes); ok {
+		return s.DeletedHere(ns, folder)
+	}
+	return nil
+}
+
+func (c *commands) WaitingIn(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerWaiting); ok {
+		return s.WaitingIn(ns, folder)
+	}
+	return nil
+}
+
+func (c *commands) Private(ns, folder string) []string {
+	if s, ok := c.files().(contract.SyncerPrivate); ok {
+		return s.Private(ns, folder)
+	}
+	return nil
+}
+
 func (c *commands) Flush(ctx context.Context, ns string, first ...string) (int64, error) {
 	return c.files().Flush(ctx, ns, first...)
 }
 
-func (c *commands) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
-	return c.node().API.DataMissing(ctx, spaceID, cwd, on)
+func (c *commands) CheckResult(ctx context.Context, ns, project, path string, dir bool) (contract.ResultRefusal, error) {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.CheckResult(ctx, ns, project, path, dir)
+	}
+	return "", errors.ErrUnsupported
 }
 
-func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
-	return c.node().API.Devices(ctx)
+func (c *commands) SendResults(ctx context.Context, ns string, paths []string, end contract.ResultsEnd) (contract.SentResults, error) {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.SendResults(ctx, ns, paths, end)
+	}
+	return contract.SentResults{}, errors.ErrUnsupported
+}
+
+func (c *commands) ResultsIn(ns string, paths []string, again bool) contract.MissingResults {
+	if s, ok := c.files().(contract.SyncerResults); ok {
+		return s.ResultsIn(ns, paths, again)
+	}
+	return contract.MissingResults{}
+}
+
+// runs is node.Config.Runs.
+func (c *commands) runs(spaceID, path string) bool { return c != nil && c.starts.RunsIn(spaceID, path) }
+
+func (c *commands) DataMissing(ctx context.Context, spaceID, cwd, on string) (contract.DataMissing, error) {
+	return c.node().API.DataMissing(ctx, spaceID, cwd, on)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -185,7 +271,11 @@ func (c *commands) Devices(ctx context.Context) ([]contract.Device, error) {
 // ---------------------------------------------------------------------------------------------
 
 func (c *commands) place() starts.Place {
-	return starts.Place{Allowed: func(context.Context) bool { return true }, Use: c.use, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env, Said: c.said}
+	p := starts.Place{Allowed: func(context.Context) bool { return c.node().HasWholeFolder() }, Use: c.use, Files: c.applied, Values: c.values, Packages: c.packages, Env: c.env}
+	if c.r.o.BigFiles {
+		p.Said = c.said
+	}
+	return p
 }
 
 // takes ends a start whose files cannot come at all.
@@ -199,18 +289,19 @@ func (c *commands) takes(n *node.Node, spaceID string) error {
 	return nil
 }
 
-// use brings the project of a start, since a server has only those that ran there (server-projects.md §3). What the file sync cannot
+// use brings the project of a start, for a server that has only those that ran there (server-projects.md). What the file sync cannot
 // do before somebody does something, it says in words for the owner; a message that begins with "sync: " is none.
 func (c *commands) use(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
 	n := c.node()
 	if err := c.takes(n, s.SpaceID); err != nil {
 		return nil, err
 	}
-	text := "waiting for your files"
-	if !usedHere(n.Syncer.Status(), s.SpaceID, s.Cwd) {
-		text = c.starts.Name() + " gets this project now. A server has only the projects that ran there."
-	}
+	used := usedHere(n.Syncer.Status(), s.SpaceID, s.Cwd)
 	comes := func() {
+		text := c.starts.Name() + " gets this project now. A server has only the projects that ran there."
+		if used {
+			text = c.starts.Comes(s.SpaceID, s.Cwd, "waiting for your files")
+		}
 		say(starts.State{Text: text, Mark: strconv.FormatInt(n.Syncer.DownloadedBytes(s.SpaceID), 10)})
 	}
 	got := make(chan error, 1)
@@ -267,8 +358,8 @@ func (c *commands) applied(_ context.Context, s starts.Start) (int64, error) {
 	return seq, nil
 }
 
-// values: what the owner allowed is placed, and what he is asked waits for his answer (values.md §5.6). A "start without them"
-// counts, whether he said it now or for a session here.
+// values: what the owner's list allows is placed, and what it does not allow waits for a list that does (values.md §12.5), or for a
+// "start without them". The signed report says that it waits, and a computer asks him.
 func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.State)) ([]string, error) {
 	root := ""
 	for _, l := range c.r.spaces() {
@@ -285,27 +376,19 @@ func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.S
 		}
 		return nil, nil
 	}
-	// Only a pass that Ready asked for says of what the owner is asked. So a good answer after another pass is looked at once more.
 	c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-	for sure := true; ; {
+	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		asks := c.r.values.MoreTrust(ctx, root, s.Dir)
-		if len(asks) > 0 && (s.WithoutEnv || s.Trust != nil && !slices.ContainsFunc(asks, func(i contract.TrustItem) bool { return !slices.Contains(s.Trust.Items, i.Digest) })) {
-			return done(true)
-		}
+		c.r.values.Look()
 		state, next := c.r.values.Asked(s.SpaceID, s.Cwd)
 		switch {
-		case len(asks) > 0 || state == values.AskedYes:
+		case state == values.AskedYes:
 			if s.WithoutEnv {
 				return done(true)
 			}
 			say(starts.State{Text: "waiting for your yes to use the .env values of " + project, Asks: true})
-		case !sure && (state == values.AskedNothing || state == values.AskedNone):
-			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-			sure = true
-			continue
 		case state == values.AskedNothing:
 			return done(false)
 		case s.WithoutEnv:
@@ -322,10 +405,8 @@ func (c *commands) values(ctx context.Context, s starts.Start, say func(starts.S
 		t := c.r.clock.NewTimer(contract.RunDataAskMs * time.Millisecond)
 		select {
 		case <-next:
-			sure = false
 		case <-t.C():
 			c.r.values.Ready(ctx, s.SpaceID, s.Cwd)
-			sure = true
 		case <-ctx.Done():
 		}
 		t.Stop()
@@ -409,11 +490,13 @@ func (c *commands) env(_ context.Context, s starts.Start) (env []string, first s
 	c.mu.Lock()
 	if project := c.without[s.JobID]; project != "" {
 		first = "[Lunafold: this runs without the .env values of " + project + ".]"
+	} else if own := c.r.values.OwnIn(s.SpaceID, s.Cwd); len(own) > 0 {
+		first = "[Lunafold: " + statustext.OwnValues(own, c.starts.Name()) + "]"
 	}
 	delete(c.without, s.JobID)
 	delete(c.heads, s.JobID)
 	c.mu.Unlock()
-	env = append(c.r.programEnv(c.r.projects.path), c.r.projects.agentEnv(s.Dir, true)...)
+	env = append(c.r.programEnv(c.r.projects.search()), c.r.projects.agentEnv(s.Dir, true)...)
 	if s.Git != nil {
 		env = append(env, "GIT_AUTHOR_NAME="+s.Git.Name, "GIT_AUTHOR_EMAIL="+s.Git.Email, "GIT_COMMITTER_NAME="+s.Git.Name, "GIT_COMMITTER_EMAIL="+s.Git.Email)
 	}
