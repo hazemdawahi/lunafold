@@ -1,0 +1,92 @@
+name: stories
+on:
+  push:
+    branches: ["test/stories-**"]
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+jobs:
+  stories:
+    name: ${{ matrix.test }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {test: storm, os: ubuntu-24.04}
+          - {test: storm, os: ubuntu-24.04-arm}
+          - {test: storm, os: windows-latest}
+          - {test: storm, os: macos-26}
+          - {test: git, os: ubuntu-24.04}
+          - {test: git, os: windows-latest}
+          - {test: git, os: windows-11-arm}
+          - {test: git, os: macos-26}
+          - {test: folders, os: ubuntu-24.04}
+          - {test: folders, os: ubuntu-24.04-arm}
+          - {test: folders, os: windows-latest}
+          - {test: folders, os: macos-26}
+          - {test: big, os: ubuntu-24.04}
+          - {test: big, os: ubuntu-24.04-arm}
+          - {test: big, os: windows-latest}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      - run: |
+          race=-race; [ "$RUNNER_OS" = Windows ] && race=
+          mkdir -p "$RUNNER_TEMP/out"; cd app
+          for p in sync data runtime/datasync gitwork; do go test $race -c -o "$RUNNER_TEMP/$(basename $p).test.exe" ./internal/$p/; done
+      - name: The random tests with new numbers, for three hours
+        run: |
+          out="$RUNNER_TEMP/out"; end=$((SECONDS + 10800)); n=0; red=0; nothing=0; top="$PWD/app/internal"
+          new() { echo $((RANDOM * 32768 + RANDOM + 1000)); }
+          one() { # one <name> <folder> <program> <test> [<setting>=<value> ...] [-- <flags>]
+            n=$((n + 1)); name=$1; dir=$2; exe=$3; t=$4; shift 4; log="$out/$name.$n.log"; set=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do set+=("$1"); shift; done; [ $# -gt 0 ] && shift
+            if (cd "$top/$dir" && env A=1 "${set[@]}" "$RUNNER_TEMP/$exe.test.exe" -test.v -test.run "$t" -test.timeout 20m "$@") > "$log" 2>&1; then
+              grep -q -- '--- PASS' "$log" || { nothing=$((nothing + 1)); echo "NOTHING RAN: $name $t"; }
+              rm -f "$log"
+            else
+              red=$((red + 1)); echo "RED $name run $n after ${SECONDS}s: ${set[*]} $* | $(grep -h -E -- '--- FAIL|SEED=|seed [0-9]+|_test.go:[0-9]+:|^panic|DATA RACE' "$log" | tr -s ' ' | head -5 | cut -c1-260 | tr '\n' ' ')"
+              gzip -f "$log"; if [ "$red" -ge 60 ]; then echo "SUM $n runs, $red red (stopped)"; exit 0; fi
+            fi
+            return 0
+          }
+          while [ $SECONDS -lt $end ]; do
+            s=$(new)
+            case "${{ matrix.test }}" in
+              storm)
+                one storm sync sync '^TestStorm$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=30
+                one longstorm sync sync '^TestStorm$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=10 LUNAFOLD_SYNC_STORM_STEPS=300
+                one truth sync sync '^TestSyncIdleIsTrue$' LUNAFOLD_TEST_SEED=$s;;
+              git)
+                one anyorder sync sync '^TestGitAnyOrderLosesNoCommit$' LUNAFOLD_GIT_TEST_SEEDS=$s-$((s + 7))
+                one anew sync sync '^TestGitBegunAnewInAnyOrder$' LUNAFOLD_GIT_TEST_SEEDS=$s-$((s + 7))
+                one branches sync sync '^(TestGitBranchWaitsForItsHistory|TestTreeBothOnOneBranch|TestBothCommitInASubmoduleAtOnce|TestAFolderThatACommandMoves)$' LUNAFOLD_TEST_SEED=$s;;
+              folders)
+                one moved sync sync '^TestMovedRandom$'
+                one keep sync sync '^(TestKeepAndLiftInAnyOrder|TestAPrivateProjectAndASecondComputer)$' LUNAFOLD_TEST_SEED=$s
+                one trees sync sync '^TestTreeBothOnOneBranch$' LUNAFOLD_TEST_SEED=$s
+                [ "$RUNNER_OS" = Linux ] && one inotify sync sync '^TestInotifyWatchesWhatIsThere$'
+                [ "$RUNNER_OS" = Windows ] || one fuzz gitwork gitwork '^TestFuzzWork$' FUZZ_FROM=$s FUZZ_N=16;;
+              big)
+                one look data data '^TestLookRandom$' LUNAFOLD_TEST_SEED=$s
+                one three runtime/datasync datasync '^TestStoriesOfThreeDevices$' -- -first $s -stories 120
+                one packs runtime/datasync datasync '^TestStoriesOfThreeDevices$' -- -first $s -stories 120 -packs;;
+            esac
+          done
+          echo "SUM $n runs, $red red, $nothing said nothing" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.test }}-${{ matrix.os }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore

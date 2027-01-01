@@ -1,0 +1,38 @@
+{
+  "ts": 1797431405000,
+  "state": "ready",
+  "routerConnected": true,
+  "leases": 1,
+  "version": "0.1.0",
+  "agentHome": "/Users/sam",
+  "quiet": true,
+  "sync": {
+    "spaces": [
+      {
+        "spaceId": "spc_01m4ct3ve8hmpcbsmmqz5y9jyz",
+        "path": "/home/luna/dev",
+        "state": "syncing",
+        "pendingUploads": 2,
+        "pendingDownloads": 0,
+        "lastSyncAt": 1797431345000,
+        "oldestPendingAt": 1797431399000
+      }
+    ],
+    "guards": [],
+    "warnings": [],
+    "agentFiles": [
+      {
+        "namespace": "agt_claude",
+        "appliedSeq": 811,
+        "pendingUploads": 0,
+        "pendingDownloads": 0,
+        "lastError": null,
+        "state": "idle",
+        "lastSyncAt": 1797431405000
+      }
+    ],
+    "unsigned": [
+      "A command came that none of your computers signed. It did not run."
+    ]
+  }
+}

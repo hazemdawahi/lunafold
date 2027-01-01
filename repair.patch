@@ -1,0 +1,35 @@
+diff --git a/app/internal/sync/upload.go b/app/internal/sync/upload.go
+index d02806700..f1e4e07b0 100644
+--- a/app/internal/sync/upload.go
++++ b/app/internal/sync/upload.go
+@@ -901,6 +901,9 @@ func (e *engine) withoutStuck(batch []change, err error) []change {
+ 			stuck[ci.Path] = true
+ 		}
+ 	}
++	if p := detailString(errDetails(err), "path"); p != "" { // one in other capitals, one without its folder
++		stuck[p] = true
++	}
+ 	return slices.DeleteFunc(slices.Clone(batch), func(c change) bool {
+ 		waits := false
+ 		for p := c.path; p != "" && !waits; p = parentOf(p) {
+diff --git a/app/internal/sync/used.go b/app/internal/sync/used.go
+index a24eb5a96..dc6c9ee4a 100644
+--- a/app/internal/sync/used.go
++++ b/app/internal/sync/used.go
+@@ -917,9 +917,15 @@ func (e *engine) leaveRules(items []applyItem) {
+ 	}
+ 	// One that goes alone was deleted for itself, and says nothing any more. But a folder can go in several changes, with hours in between,
+ 	// and then its rule files come after every other file in it (shapeDeletes). .git/info/exclude goes with its .git.
++	with := map[string]bool{} // the folders in which another file goes as well: what is left there, the other device did not know of
++	for p, goes := range gone {
++		for d := parentOf(p); goes && !isRuleFile(p) && d != "" && !with[d]; d = parentOf(d) {
++			with[d] = true
++		}
++	}
+ 	news := false
+ 	for _, p := range rules {
+-		if gone[p] && (baseOf(p) == baseOf(gitExcludeRel) || !has[ruledBy(p)]) {
++		if gone[p] && (baseOf(p) == baseOf(gitExcludeRel) || !has[ruledBy(p)] || with[ruledBy(p)]) {
+ 			news = e.leaveRule(p) || news
+ 		}
+ 	}
