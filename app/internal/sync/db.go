@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -28,7 +29,12 @@ type record struct {
 	Writer    string             `json:"w,omitempty"`
 	BytesFrom string             `json:"b,omitempty"`
 	NSO       bool               `json:"o,omitempty"`
-	Local     localStat          `json:"l"`
+	// Result: the version is a command's result that was asked for by its name. Got is what this device last had of it (results.go).
+	Result bool       `json:"rs,omitempty"`
+	Got    *gotResult `json:"gt,omitempty"`
+	// Named: this device has a result for the path at which the router has a file that it never had, so that one lands here first too.
+	Named bool      `json:"nm,omitempty"`
+	Local localStat `json:"l"`
 	// LocalName is the local spelling when it differs from the NFC path (state.md §5.2).
 	LocalName string `json:"n,omitempty"`
 	// Mark is a file that lay in the folder when this device sent it (markFolders); nil for all others.
@@ -46,7 +52,7 @@ type record struct {
 	// Data: the file is the data layer's (datahand.go). The version stays the last one that this device had, and Local follows the
 	// file. Line: only since a pack that is here has it; the router marks no entry for those. Edited: the file has other bytes than
 	// that version. Never: this device never had it. Was is Local of a file that a rule took out of the sync. Behind: a rule kept a
-	// newer version of the entry out, while the file here is this one's.
+	// newer version of the entry out, while the file here is this one's, or the person did not want what is here (dropChanges).
 	Data   bool       `json:"d,omitempty"`
 	Line   bool       `json:"i,omitempty"`
 	Edited bool       `json:"e,omitempty"`
@@ -58,6 +64,14 @@ type record struct {
 	GitOwn *gitOwn `json:"g,omitempty"`
 	// Out: on a server with a list, what was here lies in something that stays out now (used_kept.go).
 	Out *outPlace `json:"u,omitempty"`
+	// K is in the note of a landing alone: what this device knows of the path once the file is here (noteLanding).
+	K known `json:"y,omitzero"`
+	// OfServer: a server wrote what is here. A server that signs a text again did not write it (state.md §18.5).
+	OfServer bool `json:"os,omitempty"`
+	// Alone: a file of git's objects that a server deleted, so the hub has it no more. This computer keeps it (state.md §18.11).
+	Alone bool `json:"al,omitempty"`
+	// signed is the signature of the entry that setRemote took. setRec takes the K of it.
+	signed *contract.ChangeSigned
 }
 
 // outPlace is where something of a project went that stays out: its path, and its number on the disk.
@@ -86,7 +100,8 @@ func (r *record) maker() string { return cmp.Or(r.BytesFrom, r.Writer) }
 // setRemote copies an entry into the remote side of the record.
 func (r *record) setRemote(e *contract.Entry) {
 	r.Kind, r.Version, r.ContentID, r.Size, r.Exec, r.Target = e.Kind, e.Version, e.ContentID, e.Size, e.Exec, e.Target
-	r.Writer, r.NSO, r.BytesFrom, r.Behind = e.DeviceID, e.NeverSyncOverride, e.BytesFrom, false
+	r.Writer, r.NSO, r.Result, r.BytesFrom, r.Behind, r.signed = e.DeviceID, e.NeverSyncOverride, e.Result, e.BytesFrom, false, e.Signed
+	r.Alone = false
 }
 
 // heldGuard is a commit the router holds for confirmation (state.md §9).
@@ -94,6 +109,7 @@ type heldGuard struct {
 	ConfirmationID string   `json:"confirmationId"`
 	Reason         string   `json:"reason"`
 	DeleteCount    int64    `json:"deleteCount"`
+	ChangeCount    *int64   `json:"changeCount,omitempty"`
 	Paths          []string `json:"paths"`
 	CreatedAt      int64    `json:"createdAt"`
 }
@@ -112,9 +128,14 @@ type reviewItem struct {
 	Entry  *contract.Entry `json:"entry"`
 	Writer string          `json:"writer"`
 	Seq    int64           `json:"seq"`
+	// Signed is the signature of a delete (an entry has its own), and K what this device knows of the path when the change is here.
+	Signed *contract.ChangeSigned `json:"signed,omitempty"`
+	K      known                  `json:"y,omitzero"`
 	// Restore is the version a reject still puts back after it deleted the held version (Entry is
 	// then nil) and the restore failed.
 	Restore *record `json:"restore,omitempty"`
+	// Whole is the submodule or the linked worktree with which this delete waits, as one question (goesWith).
+	Whole string `json:"whole,omitempty"`
 }
 
 // ownRule is a laptop's own copy of a rule file another principal changed: uploads keep using it
@@ -143,10 +164,14 @@ type ownRule struct {
 type spaceMeta struct {
 	Device       string                         `json:"device,omitempty"` // whose records these are (newDevice)
 	Applied      int64                          `json:"applied"`
+	Last         lastRecord                     `json:"last,omitzero"`     // of the feed; with a Book only
+	LostRead     listTip                        `json:"lostRead,omitzero"` // the list at which nothing of a lost machine was left to look at (signed_lost.go)
+	Anew         bool                           `json:"anew,omitempty"`    // the index has to be listed again, also after a restart
 	Head         int64                          `json:"head"`
 	LastCommit   int64                          `json:"lastCommit"`
 	Known        int64                          `json:"known,omitempty"` // engine.known: a restart asks for none of this device's own commits
 	Tree         *treeID                        `json:"tree,omitempty"`
+	FoldsCase    *bool                          `json:"foldsCase,omitempty"` // the hub's first answer whether the space folds names; with a Book only (keepCase)
 	Materialized bool                           `json:"materialized"`
 	HadFiles     bool                           `json:"hadFiles"`
 	Guards       []heldGuard                    `json:"guards,omitempty"`
@@ -161,8 +186,12 @@ type spaceMeta struct {
 	// BesideDBs are the names that another device's versions of databases get beside the ones here (placeBeside).
 	BesideDBs map[string]string `json:"besideDBs,omitempty"`
 	Retry     map[string]int64  `json:"retry,omitempty"`
+	// ResultCopies are the conflict copies that results made (noteResultCopy).
+	ResultCopies map[string]bool `json:"resultCopies,omitempty"`
 	// Skipped are the remote changes not written here that full rescans try again (skippedChange).
 	Skipped map[string]skippedChange `json:"skipped,omitempty"`
+	// Unseen are the news that the person has not seen yet, by the key of their warning (noteUnseen).
+	Unseen map[string]contract.Warning `json:"unseen,omitempty"`
 	// Losses are the session folders that stay as they are after a lost lease (loss).
 	Losses []loss `json:"losses,omitempty"`
 	// Refetch are the paths of engine.refetch, and those that wait (deferred) and that the feed brings no more: a restart in
@@ -194,6 +223,9 @@ type spaceMeta struct {
 	// LeftRules is the text of each rule file that went with its folder, while that folder is still on this disk for what git
 	// ignores in it.
 	LeftRules map[string]string `json:"leftRules,omitempty"`
+	// LeftOut are the paths that such rules left out here when their folder was one of the space again (leftout.go). They stay back, each with
+	// all that is in it. The number is when nothing was there first, 0 while something is.
+	LeftOut map[string]int64 `json:"leftOut,omitempty"`
 	// Pause is the owner's pause of this folder, nil without one, and LastSync the lastSyncAt of the status when this was saved.
 	Pause    *ownerPause `json:"pause,omitempty"`
 	LastSync int64       `json:"lastSync,omitempty"`
@@ -201,6 +233,9 @@ type spaceMeta struct {
 	// versions wait for a folder that nobody may look into here (waitsShut).
 	Landing map[string]record `json:"landing,omitempty"`
 	Shut    map[string]bool   `json:"shut,omitempty"`
+	// Passed are the files inside a .git of which another device's version came and was not written, since they had changed here, each with
+	// the seq of that version (unwritten). The answer to this device's own change decides between the two (gitConflict).
+	Passed map[string]int64 `json:"passed,omitempty"`
 }
 
 // store is the local sync database: one bbolt file in the state directory (config.md §1
@@ -298,8 +333,8 @@ func putRecords(sb *bolt.Bucket, bucket []byte, recs map[string]*record) error {
 // saveGate, when set, is asked before each save: false loses it without a word, as a kill right before it does (tests).
 var saveGate func(space string) bool
 
-// save writes changed records (nil = deleted), both kinds, and the meta in one transaction.
-func (s *store) save(space string, recs, former map[string]*record, meta *spaceMeta) error {
+// save writes changed records (nil = deleted), both kinds, the meta and what is new in stamps, if there are any, in one transaction.
+func (s *store) save(space string, recs, former map[string]*record, meta *spaceMeta, stamps ...*stampBook) error {
 	if fsTrace != nil {
 		for p := range recs {
 			fsTrace("save", p)
@@ -308,10 +343,16 @@ func (s *store) save(space string, recs, former map[string]*record, meta *spaceM
 	if saveGate != nil && !saveGate(space) {
 		return nil
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	stamps = slices.DeleteFunc(stamps, func(k *stampBook) bool { return k == nil })
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		sb, err := tx.CreateBucketIfNotExists([]byte(space))
 		if err != nil {
 			return err
+		}
+		for _, k := range stamps {
+			if err := k.saveTo(sb); err != nil {
+				return err
+			}
 		}
 		if err := putRecords(sb, bucketRecords, recs); err != nil {
 			return err
@@ -332,6 +373,13 @@ func (s *store) save(space string, recs, former map[string]*record, meta *spaceM
 		}
 		return mb.Put(keyMeta, b)
 	})
+	if err != nil {
+		return err
+	}
+	for _, k := range stamps {
+		k.saved()
+	}
+	return nil
 }
 
 // reset drops a space's records (tree identity changed) and keeps nothing but meta.

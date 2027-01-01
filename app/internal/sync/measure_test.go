@@ -71,7 +71,7 @@ func TestMeasureIsWhatSyncs(t *testing.T) {
 		}},
 		"a repository": {files: map[string]string{
 			"app/.git/HEAD": "ref: refs/heads/main\n", "app/.git/config": "[core]\n", "app/.git/objects/ab/cdef": "object",
-			"app/.git/refs/heads/main": strings.Repeat("a", 40) + "\n", "app/.git/hooks/pre-commit": "#!/bin/sh\n", "app/.git/HEAD.lock": "",
+			"app/.git/refs/heads/main": strings.Repeat("a", 40) + "\n", "app/" + objectPath(strings.Repeat("a", 40)): "a commit", "app/.git/hooks/pre-commit": "#!/bin/sh\n", "app/.git/HEAD.lock": "",
 			"app/.git/objects/pack/tmp_pack_x": "half", "app/.git/info/exclude": "*.out\n/local/\n", "app/a.out": "no", "app/local/x": "no",
 			"app/a.txt": "yes", "app/sub/local/x": "yes",
 		}},
@@ -105,6 +105,13 @@ func TestMeasureIsWhatSyncs(t *testing.T) {
 		"odd names": {files: map[string]string{
 			"cafe\u0301/menu": "in NFD", "Yazılım/ı": "dotless", "back\\slash": "no", "new\nline": "no", "tab\t/inside": "no", "a b/ c ": "yes",
 			"-rf": "yes", "$(x)": "yes",
+		}},
+		"folders of database servers": {files: map[string]string{
+			"shop/pg/PG_VERSION": "17", "shop/pg/global/pg_control": "c", "shop/pg/base/1": "no", "shop/redis/appendonlydir/a.manifest": "no",
+			"shop/a.txt": "yes", "ibdata1": "in the linked folder itself", "tests/pg/PG_VERSION": "git has it", "tests/pg/global/pg_control": "c",
+		}, more: func(d *device) {
+			d.gitIn("tests", "init", "-q", "-b", "main")
+			d.gitIn("tests", "add", "-A")
 		}},
 		"a file that is too big": {files: map[string]string{"a": "yes"}, more: func(d *device) {
 			d.write("huge", "")
