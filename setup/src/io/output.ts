@@ -99,7 +99,7 @@ export function consoleOutput(stdout: NodeJS.WriteStream, stderr: NodeJS.WriteSt
     finish(full, line) {
       const row = `${moons(steps, full)} `;
       const sign = look.unicode ? { text: row, painted: paint(look, "gold", row) } : undefined;
-      print(["", ...lay(look, `${full ? "Full moon" : "Almost full"}: ${line}`, { sign, indent: 2, paint: (text) => bold(look, text) })]);
+      print(["", ...lay(look, `${full ? "Full moon" : "Almost done"}: ${line}`, { sign, indent: 2, paint: (text) => bold(look, text) })]);
       indent = 2;
     },
     program(name, text) {

@@ -973,3 +973,43 @@ func TestASessionStartsInAReadyProject(t *testing.T) {
 		}
 	}
 }
+
+// While contract.FeatureReady sleeps a server installs nothing and no command waits (contracts/launch.md §1). A command finds
+// what the project's own commands made all the same: first its .venv, then the home folder's own programs, then the image's.
+func TestACommandWithoutReadyProjects(t *testing.T) {
+	home, space := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", "/usr/bin:/bin")
+	r := &runner{data: t.TempDir(), clock: contract.SystemClock, log: slog.New(slog.DiscardHandler),
+		o: Options{PathRoot: t.TempDir(), Sleeping: contract.SleepingIn(nil), Project: &ProjectOptions{Memory: 8 << 30}}}
+	r.layout.Profile.Home = home
+	p := r.makeProjects()
+	defer p.Stop()
+	p.spaces = func() []contract.LocalSpace {
+		return []contract.LocalSpace{{SpaceID: "spc_1", Path: space, Name: "dev"}}
+	}
+	model, plain := filepath.Join(space, "model"), filepath.Join(space, "plain")
+	writeTestFile(t, filepath.Join(model, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeTestFile(t, filepath.Join(model, "requirements.txt"), "torch\n")
+	writeTestFile(t, filepath.Join(plain, ".git", "HEAD"), "ref: refs/heads/main\n")
+	if p.on || p.ready() != nil || p.busy() || p.moreTrust(t.Context(), model) != nil {
+		t.Error("the server makes projects ready")
+	}
+	pathIn := func(dir string) (path string) {
+		for _, kv := range append(r.programEnv(p.search()), p.agentEnv(dir, true)...) {
+			if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+				path = v // the last one counts
+			}
+		}
+		return path
+	}
+	own := filepath.Join(home, ".local", "bin") + ":" + p.path
+	if got, want := pathIn(model), filepath.Join(model, ".venv", "bin")+":"+own; got != want {
+		t.Errorf("in a project with Python: %q, want %q", got, want)
+	}
+	if got := pathIn(plain); got != own {
+		t.Errorf("in another project: %q, want %q", got, own)
+	}
+	if left, _ := os.ReadDir(r.o.PathRoot); len(left) > 0 {
+		t.Errorf("made %v", left)
+	}
+}
