@@ -1,0 +1,6 @@
+  × Lunafold does not set up Linux inside
+    Windows.
+    Fix: move your projects to a folder on this
+    PC's own drive, such as C:\Users\you\dev.
+    Then run the same command in PowerShell,
+    with `npx.cmd` in place of `npx`.
