@@ -1011,9 +1011,7 @@ command's place, so Ctrl+Z and every signal are its own. It stands in no help. T
 Hooks installed, with the matchers of §4.1 and pointing at the current binary; `disableAllHooks` set (error); managed
 `allowManagedHooksOnly` (error); `settings.json` parses; `claude` found, version ≥ `claudeCodeMinVersion`; adapter
 installed at the pin; Node ≥ 22.19; Keychain items present; daemon and router reachable with the Lunafold User-Agent (BIC
-check); `server_key`: a machine with another seal key than the one that this computer read over SSH, or one that the
-router called removed and lists again (warning), and each machine that gets values only because a yes names its key
-(values.md §3.3); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
+check); `gpu`: the line of each server's graphics card (machine.md §7.11), a warning with the states
 `restart` and `unavailable`; on Windows, that the daemon gets the notices of sleep (`power`, D-429), that Git for Windows
 is there (`git`), that Lunafold's scheduled task is (`startup`, D-860), and, by name, the files that this PC cannot hold
 (`names`, D-423) and the scripts with CRLF that fail on Linux (`line_ends`, D-859): warnings, each with one step that
@@ -1033,7 +1031,9 @@ that does not parse is left alone, with a warning, and tried again at the next s
 - A number that is higher already stays. A computer where managed settings name the key is left alone.
 - It is written once for each choice of the owner. Whoever sets another number afterwards keeps it.
 - Lunafold remembers what stood there (`~/.lunafold/state/keep-sessions.json`). `lunafold hooks uninstall`, which
-  `uninstall` runs, puts it back when the file still says 3650.
+  `uninstall` runs, puts it back when the file still says 3650. While `agent_state` sleeps (launch.md) it leaves the number:
+  setup calls it at an update too, nothing would set the number again, and Claude Code would delete the older
+  conversations, which may be on this computer alone (D-1399).
 - The key goes to the servers with the other settings (state.md §14.1), and to another computer only where it is longer
   than there (state.md §13.7). A file that has it already, by the owner's hand, from another computer or by a sync of
   his own, is left alone, and nothing is put back.
