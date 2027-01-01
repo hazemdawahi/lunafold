@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	gosync "sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,4 +295,44 @@ func (p *freezableProxy) count() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.links
+}
+
+// On a slow line the last bytes of a request leave long after the system took them, and nothing tells how many still wait. The
+// answer to a big body then comes later than offlineAfterMs, and the body is not sent a second time (D-1514). A small body gets
+// hardly more time.
+func TestStorageWaitsLongerForTheAnswerToABigBody(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		size     int
+		requests int32
+	}{
+		{"a big body", 2 << 20, 1},
+		{"a small body", 8 << 10, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var n atomic.Int32
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if n.Add(1) > 1 {
+					cancel() // a second request is all that the case wants to see
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				time.Sleep(1200 * time.Millisecond) // the line still carries what the system took
+				w.WriteHeader(http.StatusCreated)
+			}))
+			t.Cleanup(srv.Close)
+			s, err := newHTTPStorage(StorageOptions{BaseURL: srv.URL, UserAgent: "lunafold/0.0.0-test", Token: func(context.Context) (string, error) { return "lfd_fake_test_token", nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.stall = 500 * time.Millisecond
+			data := noise(5, tc.size)
+			err = s.PutBlobs(ctx, []contract.BlobSource{{SHA256: contract.SHA256Hex(data), Size: int64(len(data)),
+				Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }}})
+			if got := n.Load(); got != tc.requests || tc.requests == 1 && err != nil {
+				t.Fatalf("%d requests, want %d (%v)", got, tc.requests, err)
+			}
+		})
+	}
 }
