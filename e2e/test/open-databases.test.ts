@@ -8,7 +8,6 @@ import { createInterface } from "node:readline";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Laptop } from "../src/instances.ts";
 import { harnessEnv } from "../src/paths.ts";
-import type { BootstrapResult } from "../src/phone.ts";
 import { step } from "../src/scenario.ts";
 import { serverHolds } from "../src/server-holds.ts";
 import { startStack } from "../src/stack.ts";
@@ -118,18 +117,8 @@ describe.skipIf(gate.binaries === null)("databases that a program has open", () 
   let a: Laptop;
   let b: Laptop;
 
-  /** One more computer, without a disk of its own (`addLaptop`): it takes no session. */
-  const computer = async (n: number): Promise<Laptop> => {
-    const s = stack();
-    const name = `e2e-laptop-${n}`;
-    const made = (await s.phone.bearer<BootstrapResult["laptop"]>(s.boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name })).body;
-    const l = new Laptop({ ...a.o, dir: join(s.runDir, `l${n}`), logFile: join(s.logsDir, `daemon-${n}.log`), boot: { ...s.boot, laptop: made }, deviceName: name });
-    s.moreLaptops.push(l);
-    l.writeConfig();
-    await l.storeToken(made.token);
-    await l.start();
-    return l;
-  };
+  /** One more computer, without a disk of its own: it takes no session. */
+  const computer = (n: number): Promise<Laptop> => stack().addLaptop(`e2e-laptop-${n}`, { dir: join(stack().runDir, `l${n}`) });
   const on = (l: Laptop, path: string) => join(l.spacePath, path);
   const text = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
   const write = (p: string, content: string) => {
