@@ -2,11 +2,11 @@
 // when it is back, although no computer is on that could send it once more.
 import { createHash, randomBytes } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { killLaptop } from "./lib/power-faults.ts";
-import { editorSave } from "./lib/sessions-checks.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
@@ -20,11 +20,11 @@ describe.skipIf(gate.binaries === null)("the hub dies right after its answer, an
 
   it("the last file that it saved is there", async () => {
     const { phone, router, space } = stack();
+    const elsewhere = await Elsewhere.add(stack(), "e2e-elsewhere");
     for (let n = 1; n <= ROUNDS; n++) {
       const [path, text] = [`kept-${n}.md`, `the words of round ${n}\n`];
-      const saved = await editorSave(phone, space.spaceId, path, text, { absent: true });
+      await elsewhere.saves(path, text);
       await router.kill();
-      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
       await router.start();
       expect((await phone.download(space.spaceId, path)).toString(), `round ${n}`).toBe(text);
     }

@@ -81,6 +81,9 @@ func dataServers(args []string) (map[string]string, bool) {
 
 // connectData leaves a way that works as it is. The hub is asked first, so a server that does not know big files is left alone.
 func (e *Env) connectData(ctx context.Context, o datalink.Options, dest string) dataLinkAnswer {
+	if !e.bigFiles() {
+		return dataLinkAnswer{Reason: "asleep"} // no key goes to a server for a way that nothing uses
+	}
 	api, cfg, err := e.api(ctx)
 	if err != nil {
 		return dataLinkAnswer{Reason: "local"}
