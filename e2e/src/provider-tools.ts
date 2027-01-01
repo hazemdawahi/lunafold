@@ -235,15 +235,22 @@ export class StandInServer {
     this.cut = false;
   }
 
+  /** The owner turns the server off or on at the provider's own page. */
+  async turn(on: boolean): Promise<void> {
+    await this.change((c) => (c.state = on ? this.words.on : this.words.off));
+    if (!on) return this.waitOff();
+    await waitFor("the server is on", () => (this.powered ? true : undefined), { timeoutMs: 60_000 });
+  }
+
   /** The runner dies, its container ends with all that runs in it, and Docker starts it again: the same boot of the same server. */
   crashRunner(): void {
     killServer(this.process, this.runner.data);
   }
 
-  /** The same server, added again after it was removed: a new device, on a folder of its own (`token` from an enrollment). */
-  async addAgain(token: string): Promise<void> {
+  /** The same server, added again after it was removed: a new device with new keys. `comesIn` puts it on the list and answers its token. */
+  async addAgain(comesIn: () => Promise<string>): Promise<void> {
     rmSync(join(this.runner.data, "state"), { recursive: true, force: true });
-    this.runner.o.machineToken = token;
+    this.runner.o.machineToken = await comesIn();
     killServer(this.process, this.runner.data);
     await sleep(500);
   }
