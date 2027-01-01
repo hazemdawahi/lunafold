@@ -1,8 +1,16 @@
 // Which paths of a space belong to a server with a list of projects (contracts/server-projects.md §1).
-import { DEFAULTS } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type Entry } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, foldPath, validatePath } from "../../../../contracts/ts/src/files-service.ts";
 import { isRecord } from "../../lib/json.ts";
 import { nameOf, parentOf } from "./tree.ts";
+
+/** What a caller does not see of a space (keep-here.md §5): of the `closed` folders a server knows the names, and nothing at or below one. */
+export interface Sight {
+  hides: (path: string) => boolean;
+  /** The entry is from when a project that is in a closed folder now was at another place. */
+  was: (e: Pick<Entry, "path" | "committedAt">) => boolean;
+  closed: string[];
+}
 
 /** Whether a path is an entry of the list, at or below one, and whether a folder is above one; the linked folder always is. */
 function placed(list: readonly string[], key: (p: string) => string) {
