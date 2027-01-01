@@ -59,6 +59,27 @@ func TestHelloSaysThatValuesStayAway(t *testing.T) {
 	}
 }
 
+// trust.md §3.2: a device that listens asks for the lists of machines at every welcome and on every `trust.changed`.
+func TestTrustChanged(t *testing.T) {
+	var asks atomic.Int32
+	n, p := newNode(t, func(c *Config) { c.OnTrust = func() { asks.Add(1) } })
+	run(t, n)
+	waitWelcomed(t, n)
+	reaches := func(want int32) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); asks.Load() != want; time.Sleep(2 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("asked %d times, want %d", asks.Load(), want)
+			}
+		}
+	}
+	reaches(1)
+	if err := p.router.Push(&contract.TrustChangedMsg{N: 2}); err != nil {
+		t.Fatal(err)
+	}
+	reaches(2)
+}
+
 // values.md §4.3: `values.changed` reaches a device that listens, each time; one that does not goes on as before.
 func TestValuesChanged(t *testing.T) {
 	var asks atomic.Int32
