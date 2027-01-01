@@ -65,6 +65,11 @@ type Lift struct {
 	Path    string // the folder on this disk, relative to the space
 	HubPath string // the one that the router had closed; "" when it never had the folder
 	Own     bool   // this very click opened the folder: what is gone here is its owner's delete
+	// Opened is the folder at the router whose signature says that it syncs again (keep-here.md §10); "": the router never had it.
+	Opened string
+	// Theirs is when this device wrote the entry of another computer that kept the folder: only a later signature of a computer ends it.
+	// 0: the owner said "Sync again" on this device, which signs that.
+	Theirs int64
 	// Was are the other places of the folder since the click, without Path and HubPath. What is gone here below one of them
 	// comes again and is never a delete, but in a worktree of the folder's repository that is there.
 	Was []string
@@ -151,8 +156,9 @@ type LocalProjects struct {
 
 // LocalProjectRequest is POST /v1/projects/keep and /v1/projects/sync-again of the control socket.
 type LocalProjectRequest struct {
-	SpaceID string `json:"spaceId"`
-	Path    string `json:"path"`
+	SpaceID string  `json:"spaceId"`
+	Path    string  `json:"path"`
+	Yes     *Signed `json:"yes,omitempty"` // of sync-again: the owner's, purpose "here"
 }
 
 // FolderProject is a project of a folder that setup may link.

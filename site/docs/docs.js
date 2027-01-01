@@ -32,6 +32,9 @@ for (const note of all('.docs-note', code)) { note.nextSibling?.deleteData?.(0, 
 return code.textContent.replace(/\n$/, '');
 });
 }
+for (const code of all('.docs-one code')) {
+if (!code.children.length) code.innerHTML = code.innerHTML.replace(/[^\s<>]*-[^\s<>]*/g, '<span>$&</span>');
+}
 for (const button of all('[data-copy]')) copies(button, () => button.dataset.copy);
 for (const button of all('[data-copy-url]')) {
 copies(button, () => fetch(button.dataset.copyUrl).then((answer) => (answer.ok ? answer.text() : Promise.reject(answer.status))));
@@ -96,7 +99,7 @@ const say = (words) => { box.querySelector('.docs-hits').innerHTML = `<p class="
 function load() {
 failed = false;
 if (!box.querySelector('.docs-hits a')) say('Loading ...');
-import('/docs/search.js?v=9601ee2093').then((search) => search.start(box)).catch(() => {
+import('/docs/search.js?v=a597f06ddd').then((search) => search.start(box)).catch(() => {
 failed = true;
 say('The search did not load. Check your connection, then type on.');
 });
