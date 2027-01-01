@@ -1,0 +1,30 @@
+diff --git a/app/internal/sync/leftout.go b/app/internal/sync/leftout.go
+index c9a3dec9a..5bc1d905c 100644
+--- a/app/internal/sync/leftout.go
++++ b/app/internal/sync/leftout.go
+@@ -170,6 +170,16 @@ func (e *engine) goesAgain(changes []change) {
+ 	}
+ }
+ 
++// rulesGo reports whether the delete of a rule file that speaks of p waits here, for a program that holds it. It names p only until then.
++func (e *engine) rulesGo(p string) bool {
++	for q, it := range e.deferred {
++		if it.op == contract.OpDelete && isRuleFile(q) && isUnder(p, ruledBy(q)) {
++			return true
++		}
++	}
++	return false
++}
++
+ // settleLeft drops the notes of what is not there any more, and of what a rule file there leaves out as well. A program that saves a file can
+ // take it away for a moment.
+ func (e *engine) settleLeft(out *scanOut) {
+@@ -190,7 +200,7 @@ func (e *engine) settleLeft(out *scanOut) {
+ 			since = missed
+ 		case there[e.leftKey(p)]:
+ 		case out.excludedAt(p): // the uploads take a rule file that nobody can read for "*"
+-			goes = e.downRules.decide(p, out.home[p+"/"] != "").excluded
++			goes = e.downRules.decide(p, out.home[p+"/"] != "").excluded && !e.rulesGo(p)
+ 		case missed == 0:
+ 			since = now
+ 		default:
