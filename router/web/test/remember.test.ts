@@ -58,6 +58,13 @@ describe("the copy", () => {
     expect([back.status.machine.state, back.status.mode, back.status.spaces[0]!.name]).toEqual([s.status!.machine.state, s.status!.mode, s.status!.spaces[0]!.name]);
   });
 
+  it("holds that the hub has a list of machines, so that no button of before shows for a moment", () => {
+    signedInWith({ status: status({ list: 4 }) });
+    expect(readLastLook(lastLook(app.get(), 0, {}))!.status.list).toBe(4);
+    signedInWith();
+    expect(readLastLook(lastLook(app.get(), 0, {}))!.status.list).toBeUndefined();
+  });
+
   it("holds every server with its own state and power, and of each only what is named", () => {
     const at = (n: number, patch: object) => power({ provider: "own", deviceId: `dev_01m3f0e8y8fyaaajtar921sh8${n}`, lastError: { code: "internal", message: SECRET } as never, ...patch });
     const can = { start: true, stop: false, restart: false };
