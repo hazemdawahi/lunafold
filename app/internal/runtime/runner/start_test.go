@@ -22,15 +22,15 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/keeper"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv"
 	"github.com/hazemdawahi/lunafold/app/internal/projectenv/machine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/starts"
 )
-
-const theLaptop = "dev_01laptop"
 
 // startSyncer says of a folder what the fake says of its space.
 type startSyncer struct{ *fakes.Syncer }
@@ -47,22 +47,24 @@ type startRig struct {
 	begin string
 	args  atomic.Value
 	r     *runner
+	asked atomic.Int64 // how often the router heard GET /v1/data/missing
+	by    *callertest.Caller
 }
 
 func newStartRig(t *testing.T) *startRig {
 	t.Helper()
 	g, h, shop, _ := valuesRig(t)
-	s := &startRig{g: g, h: h, shop: shop, begin: filepath.Join(t.TempDir(), "begin.json")}
+	s := &startRig{g: g, h: h, shop: shop, begin: filepath.Join(t.TempDir(), "begin.json"), by: h.by}
 	g.syncer.SetApplied("spc_1", 7)
 	g.opts.Components.Syncer = func(contract.SyncDeps) (contract.Syncer, error) { return startSyncer{g.syncer}, nil }
-	g.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(contract.DataMissing{}) })
-	g.router.Handle("GET /v1/devices", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(contract.DevicesResponse{Devices: []contract.Device{{DeviceID: "dev_01test", Name: "gpu-box"}, {DeviceID: theLaptop, Name: "MacBook Air"}}})
+	g.router.Handle("GET /v1/data/missing", func(w http.ResponseWriter, _ *http.Request) {
+		s.asked.Add(1)
+		_ = json.NewEncoder(w).Encode(contract.DataMissing{})
 	})
 	jobs := filepath.Join(g.data, "jobs")
 	g.opts.commands = func(r *runner) starts.Host {
 		s.r = r
-		return starts.Host{Dir: jobs, Store: store.New(jobs, store.Options{}), Shell: func(ctx context.Context, in io.Reader, args ...string) *exec.Cmd {
+		return starts.Host{Dir: jobs, Changed: r.jobs.Changed, Store: store.New(jobs, store.Options{}), Shell: func(ctx context.Context, in io.Reader, args ...string) *exec.Cmd {
 			s.args.Store(args)
 			c := exec.CommandContext(ctx, "/bin/sh", "-c", `cat > "$0.new" && mv "$0.new" "$0" && echo `+keeper.Began, s.begin)
 			c.Stdin = in
@@ -73,15 +75,25 @@ func newStartRig(t *testing.T) *startRig {
 }
 
 func (s *startRig) msg() *contract.JobStartMsg {
-	return &contract.JobStartMsg{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: "spc_1", Cwd: "shop", Command: "make train", Seq: 5,
-		From: contract.JobFrom{DeviceID: theLaptop}}
+	return &contract.JobStartMsg{JobID: contract.NewID(contract.IDPrefixJob, time.Now()), SpaceID: "spc_1", Cwd: "shop", Command: "make train", Seq: 5}
 }
 
 func (s *startRig) ask(t *testing.T, m *contract.JobStartMsg) {
 	t.Helper()
-	if a, err := s.r.commands.starts.Handle(context.Background(), m); err != nil || a.State != contract.JobStartWaits {
+	if a, err := s.r.commands.starts.Handle(context.Background(), s.by.Start(*m)); err != nil || !s.waits(a, m) {
 		t.Fatalf("the answer is %+v, %v", a, err)
 	}
+}
+
+// waits says that the server signed "waits" as its answer to this start.
+func (s *startRig) waits(a contract.SignedAnswer, m *contract.JobStartMsg) bool {
+	var said contract.AnswerText
+	var r contract.JobStartResult
+	if a.Answer == nil || json.Unmarshal([]byte(a.Answer.Text), &said) != nil || said.Job != m.JobID {
+		return false
+	}
+	_, err := s.by.W.M[0].Check(contract.PurposeAnswer, *a.Answer)
+	return err == nil && json.Unmarshal(said.Result, &r) == nil && r.State == contract.JobStartWaits
 }
 
 func (s *startRig) note(id string) string {
@@ -107,7 +119,7 @@ func (s *startRig) given(t *testing.T) (b keeper.Begin) {
 // environment of an agent there.
 func TestAStartWaitsForTheYes(t *testing.T) {
 	s := newStartRig(t)
-	s.h.unasked = true
+	s.h.starts(t)
 	s.g.run(t)
 	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
 	if caps := s.g.router.Hellos()[0].Capabilities; caps[len(caps)-1] != contract.CapabilityJobStart {
@@ -115,20 +127,36 @@ func TestAStartWaitsForTheYes(t *testing.T) {
 	}
 	m := s.msg()
 	m.Git = &contract.GitAuthor{Name: "Mona Lisa", Email: "mona@example.com"}
-	if err := s.g.router.Push(m); err != nil {
+	sent := s.by.Start(*m)
+	// The hub's own "he said that it goes without them" is no word of his.
+	sent.WithoutEnv = true
+	if err := s.g.router.Push(sent); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the question", func() bool { return s.says(m.JobID) == "waiting for your yes to use the .env values of shop" })
 	if f := s.r.working(); !slices.Contains(f, contract.DataProject{SpaceID: "spc_1", Root: "shop"}) {
 		t.Fatalf("the server works in %v", f)
 	}
-	if l := s.r.commands.starts.List(); len(l) != 1 || l[0].Waits != "env" {
-		t.Fatalf("no page can ask for the yes: %+v", l)
-	}
-	s.h.mu.Lock()
-	s.h.unasked = false
-	s.h.mu.Unlock()
+	eventually(t, "the signed report by which a computer asks", func() bool {
+		return slices.ContainsFunc(fakews.OfType[*contract.DeviceStatusMsg](s.g.router), func(d *contract.DeviceStatusMsg) bool {
+			var r contract.ReportText // not by signed.Report: a computer drops a job of a workspace called spc_1
+			if d.Status.Report == nil || json.Unmarshal([]byte(d.Status.Report.Text), &r) != nil {
+				return false
+			}
+			_, err := s.by.W.M[0].Check(contract.PurposeJobs, *d.Status.Report)
+			return err == nil && len(r.Jobs) == 1 && r.Jobs[0].JobID == m.JobID && r.Jobs[0].Waits == "env"
+		})
+	})
+	// Nothing that the hub says gives the yes: only a list does, and the command begins by itself.
+	s.h.set("A=s3cret-1\n", nil)
 	if err := s.g.router.Push(&contract.ValuesChangedMsg{}); err != nil {
+		t.Fatal(err)
+	}
+	s.r.values.Ready(context.Background(), "spc_1", "shop")
+	if _, err := os.Stat(s.begin); !errors.Is(err, os.ErrNotExist) || s.says(m.JobID) != "waiting for your yes to use the .env values of shop" {
+		t.Fatalf("the hub's word began it: %q", s.says(m.JobID))
+	}
+	if err := s.g.router.Push(&contract.TrustChangedMsg{N: s.h.allow("shop").List + 1}); err != nil {
 		t.Fatal(err)
 	}
 	b := s.given(t)
@@ -162,18 +190,10 @@ func TestAStartWithoutTheValues(t *testing.T) {
 			}
 			m.WithoutEnv, m.Cwd = true, "shop/web"
 		},
-		"said earlier for a session": func(t *testing.T, s *startRig, m *contract.JobStartMsg) {
-			s.r.values.Ready(context.Background(), "spc_1", "shop") // as before a session
-			asks := s.r.values.MoreTrust(context.Background(), filepath.Dir(s.shop), s.shop)
-			if len(asks) != 1 {
-				t.Fatalf("the owner is asked %v", asks)
-			}
-			m.Trust = &contract.TrustGrant{Items: []string{"other", asks[0].Digest}}
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStartRig(t)
-			s.h.unasked = true
+			s.h.starts(t)
 			s.g.run(t)
 			eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
 			m := s.msg()
@@ -287,7 +307,7 @@ func TestBigFilesOnTheirWay(t *testing.T) {
 // A stop of the server ends what waits, and the next runner does not begin it.
 func TestAStopEndsWhatWaits(t *testing.T) {
 	s := newStartRig(t)
-	s.h.unasked = true
+	s.h.starts(t)
 	cancel, done := s.g.run(t)
 	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
 	m := s.msg()
@@ -297,9 +317,7 @@ func TestAStopEndsWhatWaits(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	s.h.mu.Lock()
-	s.h.unasked = false
-	s.h.mu.Unlock()
+	s.h.starts(t, "shop")
 	hellos := len(s.g.router.Hellos())
 	s.g.run(t)
 	eventually(t, "ready again", func() bool { return len(s.g.router.Hellos()) > hellos && s.g.health(t).State == StateReady })
@@ -315,7 +333,8 @@ func TestAStopEndsWhatWaits(t *testing.T) {
 // (machine.md §6.3): install.sh looks for a note with these words.
 func TestARefusedServerHasNothingThatWaits(t *testing.T) {
 	const waits = `"state":"waits"`
-	refuse := func(s *startRig) {
+	refuse := func(s *startRig) { // a list without this server, that a computer of the owner signed
+		s.by.Remove()
 		s.g.router.Refuse(func(h *contract.DeviceHelloMsg) (contract.Message, websocket.StatusCode) {
 			return &contract.ErrorMsg{ReplyTo: h.ID, Code: contract.CodeUnauthorized, Message: "no"}, contract.CloseUnauthorized
 		})
@@ -336,7 +355,7 @@ func TestARefusedServerHasNothingThatWaits(t *testing.T) {
 		},
 		"at its next start": func(t *testing.T, s *startRig) (string, chan error) {
 			id := contract.NewID(contract.IDPrefixJob, time.Now())
-			writeTestFile(t, s.note(id), `{"v":1,"jobId":"`+id+`","spaceId":"spc_1","cwd":"shop","command":"make","from":{"deviceId":"`+theLaptop+`"},`+waits+`}`)
+			writeTestFile(t, s.note(id), `{"v":1,"jobId":"`+id+`","spaceId":"spc_1","cwd":"shop","command":"make","by":"`+s.by.ID()+`","list":1,`+waits+`}`)
 			refuse(s)
 			_, done := s.g.run(t)
 			return id, done
@@ -344,11 +363,11 @@ func TestARefusedServerHasNothingThatWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStartRig(t)
-			s.h.unasked = true
+			s.h.starts(t)
 			id, done := begin(t, s)
 			select {
 			case err := <-done:
-				if !errors.Is(err, ErrGone) {
+				if !errors.Is(err, ErrStopped) || errors.Is(err, ErrGone) { // a new list can come (trust.md §3.5)
 					t.Fatalf("it ended with %v", err)
 				}
 			case <-time.After(20 * time.Second):
@@ -377,8 +396,37 @@ func TestNoCommandsWithoutAKeeper(t *testing.T) {
 	r.commands.on(nil, nil, nil)
 	r.commands.run(context.Background())
 	r.commands.stopping()
-	if got := (&commands{}).caps(nil); len(got) != 0 {
+	if got := (&commands{}).caps(nil); !slices.Equal(got, []contract.Capability{contract.CapabilityJobStart}) {
 		t.Fatalf("a device without big files says %v", got)
+	}
+}
+
+// The server that people get (data-moves.md §2.1): it takes a command and says nothing of big files, also to a router that says it
+// knows them. The command begins when its files are here, and nobody is asked about big ones.
+func TestAStartWithoutBigFiles(t *testing.T) {
+	s := newStartRig(t)
+	s.g.opts.BigFiles = false
+	s.g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
+		w.Data = true
+		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: "dev"}}
+	})
+	s.g.run(t)
+	eventually(t, "ready", func() bool { return s.g.health(t).State == StateReady })
+	if caps := s.g.router.Hellos()[0].Capabilities; !slices.Contains(caps, contract.CapabilityJobStart) || slices.Contains(caps, contract.CapabilityData) {
+		t.Fatalf("hello says %v", caps)
+	}
+	m := s.msg()
+	if err := s.g.router.Push(s.by.Start(*m)); err != nil {
+		t.Fatal(err)
+	}
+	if b := s.given(t); b.Record.JobID != m.JobID {
+		t.Fatalf("another command began: %q", b.Record.JobID)
+	}
+	if n := s.asked.Load(); n != 0 {
+		t.Errorf("the router was asked %d times about big files", n)
+	}
+	if _, err := os.Lstat(filepath.Join(s.g.data, "state", "data.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there are records of big files: %v", err)
 	}
 }
 

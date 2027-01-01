@@ -71,9 +71,3 @@ func KeepKey(stateDir, private string) error {
 	}
 	return config.WriteFileAtomic(filepath.Join(stateDir, computerKeys, keyFile), []byte(private), 0o600)
 }
-
-// PublicKey is the public half of the machine's key in dir, for `lunafold runner seal-key`. It makes none.
-func PublicKey(dir string) (string, error) {
-	_, public, err := readKey(dir)
-	return public, err
-}
