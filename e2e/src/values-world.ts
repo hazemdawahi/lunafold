@@ -3,12 +3,12 @@
 // whole run finds one that stands where none may.
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { MachineList, Signed, ValuesScope } from "../../contracts/ts/src/index.ts";
 import type { ValuesComputer, ValuesView } from "../../contracts/ts/src/values.ts";
 import { holding, steady } from "./holding.ts";
 import type { Laptop } from "./instances.ts";
 import type { NewComputer, JoinRun } from "./new-computer.ts";
 import { git, put } from "./old-laptop.ts";
-import type { JoinRequest } from "../../contracts/ts/src/join.ts";
 import type { Stack } from "./stack.ts";
 import { waitFor } from "./wait.ts";
 
@@ -125,6 +125,12 @@ export async function computerView(s: Stack, deviceId: string | null): Promise<V
   return (await view(s)).computers?.find((c) => c.deviceId === deviceId);
 }
 
+/** Which projects' values a machine gets, as the newest signed list says it (values.md §12.4). */
+export async function valuesInList(s: Stack, deviceId: string | null): Promise<ValuesScope | undefined> {
+  const { lists } = (await s.phone.web<{ lists: Signed[] }>("GET", "/v1/trust")).body;
+  return (JSON.parse(lists.at(-1)!.text) as MachineList).machines.find((m) => m.id === deviceId)?.values;
+}
+
 /** The hub has the names of all of `files`. */
 export function namesAtHub(s: Stack, files: Record<string, string>, timeoutMs = 90_000): Promise<true> {
   return waitFor("the hub knows every environment file by its names", async (seen) => {
@@ -133,6 +139,16 @@ export function namesAtHub(s: Stack, files: Record<string, string>, timeoutMs = 
     seen.value = not;
     return not.length === 0 ? true : undefined;
   }, { timeoutMs, intervalMs: 500 });
+}
+
+/** The hub has a copy of each of `files` for the recovery code; of those in `edited`, one that is no older than `since`. */
+export function forTheCode(s: Stack, files: string[], since = 0, edited: string[] = files): Promise<true> {
+  return waitFor("a copy of every environment file for the recovery code", async (seen) => {
+    const known = (await view(s)).files;
+    const not = files.filter((p) => !known.some((f) => `${f.root}/${f.name}` === p && f.copies.some((c) => c.to === "recovery" && c.sealKey !== null && (!edited.includes(p) || c.at >= since))));
+    seen.value = not;
+    return not.length === 0 ? true : undefined;
+  }, { timeoutMs: 120_000 });
 }
 
 /** All of `files` are on this computer. */
@@ -144,15 +160,12 @@ export function arrive(c: Laptop, files: Record<string, string>, timeoutMs = 120
   }, { timeoutMs });
 }
 
-/** `npx lunafold join` with the phone's line, up to the yes that `letIn` gives. */
-export async function joinWith<T>(s: Stack, c: NewComputer, letIn: (ask: JoinRequest, number: string) => Promise<T>): Promise<{ run: JoinRun; card: JoinRequest; yes: T }> {
-  const line = await s.phone.addComputer();
-  const run = c.join(line.command.replace("npx lunafold join ", ""));
-  const number = await run.number();
-  const card = await waitFor("the card on the phone", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-  return { run, card, yes: await letIn(card, number) };
+/** `npx lunafold join` on that computer, with the yes of the first one, or the recovery code while that is off (contracts/trust.md §15, §16). */
+export async function joinPlain(s: Stack, c: NewComputer, old: Laptop = s.laptop!): Promise<{ run: JoinRun }> {
+  const run = c.join();
+  await run.letIn(old, s.list);
+  return { run };
 }
-export const joinPlain = (s: Stack, c: NewComputer) => joinWith(s, c, (ask, number) => s.phone.letIn(ask.requestId, number));
 
 /**
  * Where in the whole run a marked value or a marked name stands: the hub's storage and every log hold no value, and no

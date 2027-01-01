@@ -550,23 +550,24 @@ func (e *engine) keptDeletes(isDelete map[string]bool, h *heldHere) map[string]f
 // rulesAwaited reports that no delete may go now: a rule file is fetched again (closeDeletes) and not here yet, so all in its folder
 // counts as ignored. A file that went from there would be forgotten, and one that a program moved there, to a name that is taken,
 // would not be seen.
-func (e *engine) rulesAwaited() bool {
-	if e.mine() == nil {
-		return false
-	}
+func (e *engine) rulesAwaited() bool { return e.mine() != nil && len(e.rulesUnknown()) > 0 }
+
+// rulesUnknown are the folders in which all counts as left out only because nobody knows a rule file of theirs yet: it waits for room on
+// the disk, or it is there and cannot be read.
+func (e *engine) rulesUnknown() (dirs []string) {
 	for p := range e.deferred {
 		if isRuleFile(p) && e.held(p) != nil {
-			return true
+			dirs = append(dirs, ruledBy(p))
 		}
 	}
 	for p, l := range e.ruleLooks {
-		if string(l.was) == unknownRules && string(l.now) != unknownRules { // what it says now counts from a later look on (steady)
+		if l.unread || string(l.was) == unknownRules && string(l.now) != unknownRules { // what it says now counts from a later look on (steady)
 			if st, err := e.lstatPath(parentOf(p)); err != nil || st.Kind != kindNone { // without its folder there is none
-				return true
+				dirs = append(dirs, ruledBy(p))
 			}
 		}
 	}
-	return false
+	return dirs
 }
 
 // worktreeNotes are the folders with git's notes of a worktree that p is, or is in, the outermost first: worktrees/<name> in a
