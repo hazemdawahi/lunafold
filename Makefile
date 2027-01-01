@@ -7,6 +7,9 @@
 #   make e2e-part      the end to end tests that E2E_TESTS names, with SESSIONS=on those about Lunafold's own sessions
 #   make lane-clock    one lane of the nightly run (docs/integration/nightly.md), also lane-full, lane-last-release
 #                      and lane-real; not part of make test
+#   make hostile       a hub that lies to the machines (e2e/hostile), about 20 minutes; not part of make test. With RED=1 the
+#                      attacks that still get through (e2e/hostile/red.ts) fail as they stand
+#   make ordinary      ordinary files without an agent, Git or a project (e2e/ordinary), a few minutes; not part of make test
 #   make binaries      lunafold for linux/arm64 and linux/amd64 (machine/dist/linux-<arch>/lunafold, where
 #                      machine/Dockerfile reads them) and, on a macOS host, darwin/arm64 and darwin/amd64
 #                      (dist/darwin-<arch>/lunafold); the fake ACP agent for this host (bin/fake-acp-agent)
@@ -63,7 +66,7 @@ NODE_PACKAGES := contracts/ts router router/web providers setup e2e tools/docs
 
 .PHONY: test contracts contracts-go contracts-ts app app-fmt app-vet app-vet-windows app-test app-build router web \
 	web-build demo demo-check providers machine machine-image-test machine-server-test deploy-test setup e2e e2e-part \
-	chaos lane-clock lane-full lane-last-release lane-real \
+	chaos lane-clock lane-full lane-last-release lane-real lane-list-storm hostile ordinary \
 	binaries binaries-darwin binaries-linux binaries-windows fake-acp-agent image docs docs-check agents agents-check agents-test
 
 test: contracts app router web providers machine setup e2e
@@ -107,9 +110,9 @@ app-vet-windows:
 # Two rounds: the packages of the second one write gigabytes, and beside them every small save of the others waits for
 # the disk. RACE= leaves the race detector out, for a slow machine beside one that has it on.
 # APP_PART=files is the file sync and that second round, APP_PART=projects what works with git and gets projects ready, and
-# APP_PART=rest all others. files-1, files-2 and files-3 share files by the names of the file sync's tests: like APP_ONE with
-# that second round (tools/windows/tests.ps1 has the same cut), like APP_TWO, and all others. So slow machines share the work.
-# APP_PART=others is all but files, for two machines.
+# APP_PART=rest all others. files-1, files-2 and so on share the file sync's tests evenly, as many of them as APP_SHARES says
+# (app/internal/sync/share_test.go; tools/windows/tests.ps1 has the same cut), and files-1 has the second round too. So slow
+# machines share the work. APP_PART=others is all but files.
 RACE ?= -race
 APP_PART ?=
 APP_TIMEOUT ?= 25m
@@ -118,19 +121,19 @@ APP_TIMEOUT ?= 25m
 APP_TEST := env GODEBUG=schedtrace=2147483647 $(GO) test $(RACE) -count=1 -timeout $(APP_TIMEOUT)
 APP_DISK := /internal/data$$|/internal/data/|/internal/runtime/datapipe$$
 APP_PROJECTS := /internal/(copies|gitwork|cowcopy|projectenv)($$|/)
-APP_ONE := Test[SW]
-APP_TWO := Test[A-G]
+APP_SHARES ?= 5
+APP_SHARE := $(patsubst files-%,%,$(filter files-%,$(APP_PART)))
 
 app-test:
-ifneq ($(filter files files-1 files-2 files-3,$(APP_PART)),)
-	cd app && $(APP_TEST) $(if $(filter files-1,$(APP_PART)),-run '$(APP_ONE)') $(if $(filter files-2,$(APP_PART)),-run '$(APP_TWO)') $(if $(filter files-3,$(APP_PART)),-skip '$(APP_ONE)|$(APP_TWO)') ./internal/sync/
+ifneq ($(filter files files-%,$(APP_PART)),)
+	cd app && $(if $(APP_SHARE),LUNAFOLD_TEST_SHARE=$(APP_SHARE)/$(APP_SHARES) )$(APP_TEST) ./internal/sync/
 else ifeq ($(APP_PART),projects)
 	cd app && $(GO) list ./... | grep -E '$(APP_PROJECTS)' | xargs $(APP_TEST)
 else
 	cd app && $(GO) list ./... | grep -vE '$(APP_DISK)$(if $(filter rest,$(APP_PART)),|$(APP_PROJECTS))$(if $(filter rest others,$(APP_PART)),|/internal/sync$$)' | xargs $(APP_TEST)
 	$(if $(WIRE_TAG),cd app && $(APP_TEST) $(GO_TAGS) ./cmd/lunafold/)
 endif
-ifeq ($(filter files-2 files-3 rest projects others,$(APP_PART)),)
+ifneq ($(if $(APP_PART),$(filter files files-1,$(APP_PART)),all),)
 	cd app && $(GO) list ./... | grep -E '$(APP_DISK)' | xargs $(APP_TEST)
 endif
 
@@ -168,9 +171,10 @@ machine: machine-image-test deploy-test
 # Builds the image with the real runner (linux binaries from app/) for this host's architecture as
 # $(LUNAFOLD_TEST_IMAGE), then runs the image tests; their router fixture runs router/'s wrangler through the e2e
 # harness library (machine/test/router/fixture.ts), on LUNAFOLD_TEST_ROUTER_PORT (default 18960) and the next port.
-# With LUNAFOLD_TEST_OWN_SERVER=1 they include the own-server tests (TestAddServer with a hub on the two ports after
-# those, TestOwnServerLatePaths, TestOwnServer): setup's own code installs the machine over SSH on a local Linux server
-# in Docker with its own Docker daemon (machine/test/serverbox), about ten minutes more. They need ssh, ssh-keygen and
+# With LUNAFOLD_TEST_OWN_SERVER=1 they include the own-server tests (TestAddServer,
+# TestOwnServerLatePaths and TestOwnServer, each with a hub on the two ports after those): setup's own code installs the
+# machine over SSH on a local Linux server in Docker with its own Docker daemon (machine/test/serverbox), about half an
+# hour more. They need ssh, ssh-keygen and
 # either Docker Desktop or the Docker engine of this Linux computer, with the containerd image store (as deploy-test's
 # live install); with another Docker they skip themselves and say why. The server is as people get it: without sessions of
 # our own it fetches no agent. LUNAFOLD_TEST_SESSIONS=on has them, and only then the tests of an agent on it run.
@@ -201,23 +205,34 @@ setup: setup/node_modules/.package-lock.json
 
 # End-to-end harness (e2e/, docs/integration/harness.md). It runs router/'s wrangler with the built web page as the
 # router's assets, and builds its own lunafold and fake ACP agent from app/ unless LUNAFOLD_E2E_BIN_DIR names them.
-# A computer that joins runs setup's own code. First as people get it, then with sessions of our own (e2e/src/position.ts).
+# A computer that joins runs setup's own code. First as people get it, then what sleeps in this version, then sessions of our
+# own (e2e/src/position.ts).
 e2e: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
-	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) test && LUNAFOLD_E2E_SESSIONS=on $(NPM) test
+	cd e2e && ./node_modules/.bin/playwright-core install chromium webkit && \
+		LUNAFOLD_E2E_SESSIONS=off $(NPM) test && LUNAFOLD_E2E_SESSIONS=awake $(NPM) test && \
+		LUNAFOLD_E2E_SESSIONS=on $(NPM) test
 
-# A part of it, and the chaos suite, run in one position: as people get it, or with SESSIONS=on the files about sessions of
-# our own. E2E_TESTS and CHAOS_TESTS are what stands behind `npm test --`: names of files, and options of vitest.
-e2e-part chaos: SESSIONS ?= $(or $(LUNAFOLD_E2E_SESSIONS),off)
+# A part of it, and the chaos suite, run in one position: as people get it, with SESSIONS=awake the files about what sleeps
+# in this version (contracts/launch.md), or with SESSIONS=on those about sessions of our own. E2E_TESTS and CHAOS_TESTS are
+# what stands behind `npm test --`: names of files, and options of vitest.
+e2e-part chaos hostile: SESSIONS ?= $(or $(LUNAFOLD_E2E_SESSIONS),off)
+# With BIG_FILES=on the files about the separate way for very large files, which people do not get.
+e2e-part chaos: BIG_FILES ?= $(or $(LUNAFOLD_E2E_BIG_FILES),off)
 e2e-part chaos: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
 
 e2e-part:
-	cd e2e && LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) test -- $(E2E_TESTS)
+	cd e2e && LUNAFOLD_E2E_BIG_FILES=$(BIG_FILES) LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) test -- $(E2E_TESTS)
 
 # Chaos suite (e2e/chaos, e2e/stress, docs/chaos/REPORT.md): faults injected into the same harness's stacks (sleep,
 # network loss, frozen and killed processes, a TCP fault proxy, failed machine starts), and the storm with its fixed
 # seed. Its files run one after another for about 75 minutes, so make test leaves it out. Same ports and variables as e2e.
 chaos:
-	cd e2e && LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) run test:chaos -- $(CHAOS_TESTS)
+	cd e2e && LUNAFOLD_E2E_BIG_FILES=$(BIG_FILES) LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) run test:chaos -- $(CHAOS_TESTS)
+
+# The hostile hub (e2e/hostile): the real programs behind a hub that changes, repeats, hides and invents what it says. Same
+# ports and variables as e2e. HOSTILE_TESTS names files, and options of vitest. With SESSIONS=awake the attacks on what sleeps.
+hostile: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
+	cd e2e && LUNAFOLD_E2E_RED=$(RED) LUNAFOLD_E2E_SESSIONS=$(SESSIONS) $(NPM) run test:hostile -- $(HOSTILE_TESTS)
 
 # The lanes of the nightly run beside the chaos suite (e2e/lanes, docs/integration/nightly.md): a device with a wrong
 # clock; a full disk (on Linux it needs sudo without a password) and a full router; the newest release beside this tree
@@ -235,10 +250,21 @@ lane-full:
 		LUNAFOLD_E2E_SESSIONS=off $(NPM) run test:lanes -- lanes/full-disk.test.ts lanes/full-router.test.ts
 
 lane-last-release:
-	cd e2e && LUNAFOLD_E2E_SESSIONS=on $(NPM) run test:lanes -- lanes/last-release.test.ts
+	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) run test:lanes -- lanes/last-release.test.ts && \
+		LUNAFOLD_E2E_SESSIONS=on $(NPM) run test:lanes -- lanes/last-release.test.ts
 
 lane-real:
 	cd e2e && LUNAFOLD_E2E_SESSIONS=off $(NPM) run test:real
+
+# A server with a list of projects, which nobody has at the launch (DECISIONS D-1369). Each night has seeds of its own.
+lane-list-storm:
+	cd app && LUNAFOLD_TEST_LIST_STORM=1 LUNAFOLD_TEST_STORM=10m LUNAFOLD_TEST_SEED=$(or $(LUNAFOLD_LANE_SEED),1)00000 \
+		$(GO) test -count=1 -v -timeout 30m -run '^TestServerProjectsListStorm$$' ./internal/sync/
+
+# Ordinary files (e2e/ordinary): a computer without Git and without an agent, a new one while the old one is off, and the two
+# limits. About four minutes. Same ports and variables as e2e. ORDINARY_TESTS names files, and options of vitest.
+ordinary: e2e/node_modules/.package-lock.json router/node_modules/.package-lock.json setup/node_modules/.package-lock.json web-build
+	cd e2e && LUNAFOLD_E2E_SESSIONS=off LUNAFOLD_E2E_RED=$(RED) $(NPM) run test:ordinary -- $(ORDINARY_TESTS)
 
 # The website's docs, generated from docs/guide/ by tools/docs/build.mjs (one pinned dependency, marked).
 docs: tools/docs/node_modules/.package-lock.json
