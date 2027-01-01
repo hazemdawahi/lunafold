@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   go test -c -o /tmp/x.test ./internal/sync   cd inte", "os": "ubuntu-24.04", "run": "cd app && go test -c -o /tmp/x.test ./internal/sync && cd internal/sync && export LUNAFOLD_GIT_TEST_SEEDS=9222-9222 && (echo MODE-off; ZZ_OFF=1 /tmp/x.test -test.timeout 8m -test.count 40 -test.run \"^TestGitListedFilesInAnyOrder$\" > /tmp/o.txt || true; grep -c -- \"    --- FAIL\" /tmp/o.txt || true; grep -h \"sync_test.go:[0-9]*: .*\\(has \\|Flush\\|had\\)\" /tmp/o.txt | cut -c1-200 | sort | uniq -c | head || true; echo MODE-log; for i in 1 2 3 4; do LUNAFOLD_SYNC_TEST_LOG=1 /tmp/x.test -test.v -test.timeout 8m -test.run \"^TestGitListedFilesInAnyOrder$\" > /tmp/o.txt 2>&1 || { grep -n \"level=WARN\\|level=ERROR\\|level=INFO\\|kept failing\\|device=Mac.*\\(commit\\|refus\\|reject\\|conflict\\)\" /tmp/o.txt | cut -c1-420 | tail -45; break; }; done)", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

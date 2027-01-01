@@ -148,6 +148,9 @@ func (s *gpuServer) command(shell, script string, args ...string) *exec.Cmd {
 	cmd := exec.Command(shell, append([]string{script}, args...)...)
 	cmd.Args[0] = "sh" // so bash does what POSIX says
 	cmd.Env = []string{"PATH=" + s.file("bin"), "HOME=" + s.file("home"), "TMPDIR=" + s.file("tmp"), "LANG=tr_TR.UTF-8", "GPU_TEST_SERVER=" + s.dir}
+	if !s.asleep {
+		cmd.Env = append(cmd.Env, hooksOn, allAwake)
+	}
 	if !s.Box {
 		cmd.Env = append(cmd.Env, "LUNAFOLD_TEST_ROOT="+s.file("root"))
 	}
