@@ -1,11 +1,11 @@
-// Takes every public picture of the app: the website's, the README's, the guide's, and the one that a link to the site
-// shows. All of them are real screens with the sample projects of mock/picture.ts. In router/web:
+// Takes every public picture of the app: the website's, the README's and the guide's. All of them are real screens with the
+// sample projects of mock/picture.ts. og-picture.mjs takes the one that a link to the site shows. In router/web:
 //   npm run build && node e2e/public-pictures.mjs [--to <folder>] [part of a file's name ...]
 // Without names it takes all of them, into this repository. It starts the mock hub itself (LF_MOCK_PORT, 18510).
 // Take them again when the look of the app changes, and look at each one before you use it. `make docs` then copies the
 // guide's into the website.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { chromium, devices } from "@playwright/test";
 import { NS } from "./mock/ids.ts";
@@ -207,13 +207,6 @@ const README = {
   /** For a phone: the three machines at work, large enough to read. The first command follows soon. */
   narrow: { size: [358, 306], phone: { of: "machines", size: [340, 600], x: 22, y: 20, width: 300 } },
 };
-const LINK = { size: [1200, 630], window: { of: "session", size: [1090, 684], x: 56, y: 224, width: 846 }, phone: { of: "machines", size: [390, 800], x: 890, y: 252, width: 240 } };
-/** The logo, as the website has it. */
-function logo() {
-  const svg = /<svg viewBox="0 0 425 70"[\s\S]*?<\/svg>/.exec(readFileSync(join(to, "site/index.html"), "utf8"));
-  if (!svg) throw new Error("site/index.html has no logo");
-  return svg[0];
-}
 
 async function framed(browser, { size, window, phone }, density, { css = "", html = "" }, format) {
   const w = window && (await screen(browser, shown(window, density), { type: "png" }));
@@ -276,10 +269,6 @@ const PICTURES = [
   ["docs/brand/readme/add-narrow.webp", (b) => drawn(b, terminal(320, 358, 12.4, ".term br { display: none; }"), webp(90))],
   ["docs/brand/readme/app.webp", (b) => framed(b, README.wide, 2, { css: "main { border-radius: 16px; }" }, webp(90))],
   ["docs/brand/readme/app-narrow.webp", (b) => framed(b, README.narrow, 3, { css: "main { border-radius: 16px; }" }, webp(88))],
-  ["site/og.png", (b) => framed(b, LINK, 1, {
-    css: `@font-face { font-family: "Instrument Serif"; src: url(/fonts/InstrumentSerif-Regular.woff2); } h1 { position: absolute; left: 54px; top: 98px; font: 400 82px/1.1 "Instrument Serif"; letter-spacing: -0.015em; white-space: nowrap; } main > svg { position: absolute; left: 56px; top: 42px; height: 34px; }`,
-    html: `${logo()}<h1>One workspace. Any agent. Any machine.</h1>`,
-  }, { type: "png" })],
 ];
 
 const answers = () => fetch(`${base}/__mock/health`).then((r) => r.ok, () => false);

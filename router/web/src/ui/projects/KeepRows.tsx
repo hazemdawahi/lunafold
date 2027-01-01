@@ -4,6 +4,7 @@ import { projectsApi } from "../../api/routes.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { app, toast } from "../../state/app.ts";
 import { answerWords, failWords, OTHER_COPIES, whyNot } from "../../state/keepWords.ts";
+import { hasList } from "../../state/list.ts";
 import type { Machine } from "../../state/machines.ts";
 import { cameIn, canBeKept, serversOf } from "../../state/places.ts";
 import { projectName, type ProjectView } from "../../state/projects.ts";
@@ -60,8 +61,8 @@ function Computers({ machines, keep }: { machines: readonly Machine[]; keep: (m:
 /** The rows of a project's menu, and the one that keeps it on a computer after them. `before` runs right before the request. */
 export function KeepRows({ project, machines, before, children }: { project: ProjectView; machines: readonly Machine[]; before?: () => void; children: ReactNode }) {
   const [choosing, setChoosing] = useState(false);
-  // What a computer can do is not in the copy of last time.
-  const stale = useStore(app, (s) => s.stale);
+  // What a computer can do is not in the copy of last time, and with a list of machines it is a command there (contracts/keep-here.md §10).
+  const stale = useStore(app, (s) => s.stale || hasList(s.status));
   const computers = machines.filter((m) => m.kind === "computer" && cameIn(m));
   const [one] = computers;
   if (stale || !one || !canBeKept(project)) return children;
