@@ -78,7 +78,7 @@ describe("the lines of a run", () => {
       "",
       "  A part without a place",
       "",
-      "  ○ ◔ ◑ ◕  Almost full: the server is left.",
+      "  ○ ◔ ◑ ◕  Almost done: the server is left.",
       "  It goes on from here whenever you run the same command on this",
       "  computer again.",
       "",
@@ -126,7 +126,7 @@ describe("the lines of a run", () => {
         "  [1/2] Your hub",
         "  ! Storage is off, so nothing travels yet.",
         "  x The server did not answer, so nothing was put on it.",
-        "  Almost full: the server is left.",
+        "  Almost done: the server is left.",
         "  ok Done.",
       ]),
     );
@@ -175,7 +175,7 @@ describe("the lines of a run", () => {
       for (let n = 1; n <= steps; n++) out.step("A part", { n, of: steps });
       out.finish(full, "the end.");
     }).all();
-    expect(lines).toContain(`  ${row}  ${full ? "Full moon" : "Almost full"}: the end.`);
+    expect(lines).toContain(`  ${row}  ${full ? "Full moon" : "Almost done"}: the end.`);
   });
 });
 
