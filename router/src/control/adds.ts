@@ -19,7 +19,7 @@ import { newId } from "../lib/ids.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { Db } from "./db.ts";
 import type { Devices, StoredDevice } from "./devices.ts";
-import { forbid, invalid, notFound, optStr, str } from "./http.ts";
+import { forbid, invalid, notFound, optBool, optStr, str } from "./http.ts";
 import type { RateLimiter } from "./ratelimit.ts";
 
 /** What an add asks of the rest of the hub and tells it, inside its own transaction. */
@@ -48,6 +48,8 @@ interface StoredAdd {
   via: ServerAdd["via"];
   name: string | null;
   address?: string;
+  /** The person said yes to the whole folder there (whole-folder.md §1). */
+  wholeFolder?: true;
   /** The computer that adds it. */
   by?: string;
   code: string;
@@ -82,9 +84,10 @@ export function newServerRequest(b: Record<string, unknown>): NewServer {
   if (b["kind"] !== "machine") throw invalid("kind", "enum");
   if (b["for"] !== "new") throw invalid("for", "enum");
   if (b["deviceId"] !== undefined) throw invalid("deviceId", "not_allowed");
-  if (b["via"] === "ssh") return { kind: "machine", for: "new", via: "ssh", name: str(b, "name", NAME), address: str(b, "address", ADDRESS) };
+  if (b["via"] === "ssh") return { kind: "machine", for: "new", via: "ssh", name: str(b, "name", NAME), address: str(b, "address", ADDRESS), ...(optBool(b, "wholeFolder") === true && { wholeFolder: true as const }) };
   if (b["via"] !== "line") throw invalid("via", "enum");
   if (b["address"] !== undefined) throw invalid("address", "not_allowed");
+  if (b["wholeFolder"] !== undefined) throw invalid("wholeFolder", "not_allowed"); // the page cannot say it
   const name = optStr(b, "name", NAME);
   return { kind: "machine", for: "new", via: "line", ...(name === undefined ? {} : { name }) };
 }
@@ -139,6 +142,7 @@ export class Adds {
         via: req.via,
         name: req.name ?? null,
         ...address,
+        ...(req.via === "ssh" && req.wholeFolder && { wholeFolder: true as const }),
         ...(computer === null ? {} : { by: computer.deviceId }),
         code: sha256HexSync(code),
         createdAt: at,
@@ -235,6 +239,7 @@ export class Adds {
       addedVia: a.via,
       ...(a.by === undefined ? {} : { addedBy: a.by }),
       ...(a.address === undefined ? {} : { address: a.address }),
+      ...(a.wholeFolder === true && a.by !== undefined && { wholeFolder: { at: a.createdAt, by: a.by } }),
     };
     const server = known ?? this.devices.create("machine", this.devices.freeName(a.name!), at, added);
     const token = this.newToken(server.deviceId, at);
