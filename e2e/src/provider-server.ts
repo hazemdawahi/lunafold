@@ -162,7 +162,8 @@ export class LocalProviderServer {
     return send(res, 200, this.status());
   }
 
-  private start(): void {
+  /** Starts the runner, as Docker does after a boot: nobody asks the hub for it. */
+  start(): void {
     if (this.state === "started" || this.state === "starting") return;
     if (this.state === "stopping") {
       // Started again while stopping: run once the old process is gone.
@@ -207,7 +208,7 @@ export class LocalProviderServer {
   }
 
   /** SIGTERM, wait stopTimeoutMs, SIGKILL; then a pending start runs. */
-  private stopRunner(): Promise<void> {
+  stopRunner(): Promise<void> {
     if (this.stopping !== null) return this.stopping;
     const proc = this.proc;
     if (proc === null) return Promise.resolve();
