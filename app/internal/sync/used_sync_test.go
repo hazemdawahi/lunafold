@@ -36,6 +36,7 @@ func newUsedRig(t *testing.T, files ...string) *usedRig { return newUsedRigWith(
 
 // newUsedRigWith is newUsedRig with more options for the server.
 func newUsedRigWith(t *testing.T, server []deviceOption, files ...string) *usedRig {
+	withoutBook(t, "a server with a list of projects")
 	c := newCluster(t)
 	r := &usedRig{t: t, c: c, a: c.device("Mac", contract.DeviceLaptop, onlyFlushes)}
 	r.put(r.a, files...)
@@ -917,6 +918,7 @@ func TestUsedEndsAnywhereWhileItFillsAgain(t *testing.T) {
 func TestUsedTheGuardCountsTheWholeWorkspace(t *testing.T) {
 	for _, others := range []int{0, 100} {
 		t.Run(fmt.Sprintf("%d files in other projects", others), func(t *testing.T) {
+			withoutBook(t, "the hub's own guard, for a server with a list of projects; a machine that signs counts its own files (TestManyDeletesOfAServer)")
 			c := newCluster(t)
 			r := &usedRig{t: t, c: c, a: c.device("Mac", contract.DeviceLaptop, onlyFlushes)}
 			for i := range 100 {

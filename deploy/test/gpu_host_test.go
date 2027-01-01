@@ -35,6 +35,7 @@ type gpuServer struct {
 	dir    string
 	lock   *os.File // held between load and save
 	script string   // gpu.sh, or a copy with other numbers
+	asleep bool     // its scripts run as people get them (launch_test.go)
 
 	Data    string            // testdata/gpu/apt
 	RealApt string            // or the settings (APT_CONFIG) of a real apt, which only simulates (TestGPUArchive)
@@ -286,7 +287,7 @@ func (s *gpuServer) load() {
 	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
 	b, err := os.ReadFile(s.file("server.json"))
 	must(err)
-	*s = gpuServer{dir: s.dir, lock: lock, script: s.script}
+	*s = gpuServer{dir: s.dir, lock: lock, script: s.script, asleep: s.asleep}
 	must(json.Unmarshal(b, s))
 }
 
