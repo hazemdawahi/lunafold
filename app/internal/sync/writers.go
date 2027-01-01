@@ -60,6 +60,9 @@ func (s *Syncer) ProjectFiles(ctx context.Context, ns, folder string, seq int64)
 		return nil, false
 	}
 	self, _ := s.id.id()
+	if s.deps.Book != nil {
+		self = s.deps.Book.Me() // the welcome is not signed
+	}
 	own := map[string]bool{} // here, since the first question about a new device asks the router
 	for i, by := range writers {
 		for _, w := range by {
