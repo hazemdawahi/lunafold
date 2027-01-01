@@ -264,7 +264,7 @@ func TestWhoSpeaksTheContractsWords(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z]+)` \\|").FindAllStringSubmatch(text, -1) {
 		states = append(states, m[1])
 	}
-	if want := []string{WhoConnecting, WhoAsks, WhoConnected, WhoRefused, WhoExpired}; !slices.Equal(states, want) {
+	if want := []string{WhoConnecting, WhoWaits, WhoAsks, WhoConnected, WhoRefused, WhoExpired}; !slices.Equal(states, want) {
 		t.Fatalf("the contract has %q, the runner %q", states, want)
 	}
 	if got := (Who{State: WhoAsks, Word: "K7QM", CodeHash: "ab", ExpiresAt: 5}).String(); got != "state=asks\nword=K7QM\ndevice=\n" {
