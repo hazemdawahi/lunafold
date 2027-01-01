@@ -41,6 +41,10 @@
       return code.textContent.replace(/\n$/, '');
     });
   }
+  // A command of one line wraps on a phone. A word with a hyphen, such as -- or gpu-box, then goes to the next line whole.
+  for (const code of all('.docs-one code')) {
+    if (!code.children.length) code.innerHTML = code.innerHTML.replace(/[^\s<>]*-[^\s<>]*/g, '<span>$&</span>');
+  }
   // The box with one command for each kind of machine
   for (const button of all('[data-copy]')) copies(button, () => button.dataset.copy);
   // The page: its Markdown copy.

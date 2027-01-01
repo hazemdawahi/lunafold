@@ -47,7 +47,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** Runs a command as an ssh server does. */
 function server(command: string, input = ""): { status: number | null; stdout: string; stderr: string } {
-  const env = { PATH: join(root, "bin"), HOME: join(root, "home"), LUNAFOLD_TEST_ROOT: join(root, "slash") };
+  const env = { PATH: join(root, "bin"), HOME: join(root, "home"), LUNAFOLD_TEST_ROOT: join(root, "slash"), LUNAFOLD_TEST_HOOKS: "1", LUNAFOLD_AWAKE: "all" };
   return spawnSync("/bin/sh", ["-c", command], { input, env, cwd: root, encoding: "utf8", timeout: 30_000 });
 }
 const install: Install = { script: INSTALLER, image: IMAGE, settings: [`LUNAFOLD_ROUTER_URL=${HUB}`, `LUNAFOLD_ENROLL_CODE=${CODE}`], docker: false, atHome: false };
