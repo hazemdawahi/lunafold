@@ -1,9 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useFocusKept } from "../focus.ts";
+import { whenSeen } from "../waited.ts";
 import { cn } from "@/lib/utils";
-
-/** A skeleton shows itself this long after it took its room (index.css --motion-fast): before that nobody saw one. */
-const SEEN_AFTER_MS = 120;
 
 /**
  * Shows `skeleton` while something is on its way, then what came. What replaces a skeleton that was seen fades in; what
@@ -11,10 +9,8 @@ const SEEN_AFTER_MS = 120;
  */
 export function Loaded({ loading, skeleton, className, children }: { loading: boolean; skeleton: ReactNode; className?: string; children: ReactNode }) {
   const seen = useRef(false);
-  useEffect(() => {
-    if (!loading) return;
-    const t = setTimeout(() => void (seen.current = true), SEEN_AFTER_MS);
-    return () => clearTimeout(t);
+  useLayoutEffect(() => {
+    if (loading) return whenSeen(() => void (seen.current = true));
   }, [loading]);
   // A list that goes with its last row leaves the focus to the words over it.
   const kept = useFocusKept<HTMLDivElement>((el) => el.closest("section")?.querySelector("h2"));
