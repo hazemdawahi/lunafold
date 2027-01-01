@@ -95,6 +95,8 @@ describe("the one sentence", () => {
     expect(say(workspace({ mac: { sync: { state: "error", up: 3, ...refused("a", "b", "c") } } }))).toEqual({ text: "3 files are only on MacBook Air.", tone: "person", href: page(LAPTOP) });
     expect(text({ mac: { presence: "sleeping", sync: { state: "behind", up: 1, ...refused("a") } } })).toBe("1 file is only on MacBook Air.");
     expect(text({}, [warning("invalid_name", PC, { rule: "maxFileBytes" })])).toBe("1 file is only on My PC.");
+    // Of what waits for room the warnings name the first ones only.
+    expect(text({ pc: { sync: { state: "error", errorCode: "insufficient_storage", up: 300, waiting: { files: 300, bytes: 9e5, for: "room" } } } }, [warning("invalid_name", PC, { path: "p1/a", rule: "no_room" })])).toBe("300 files are only on My PC.");
     // More than the hub names, and one that it still knows of a machine of which it knows nothing else.
     expect(text({ pc: { sync: { state: "error", up: 40, ...refused("a"), problemCount: 40 } } })).toBe("40 files are only on My PC.");
     expect(text({ pc: { presence: "offline", sync: { state: "unknown", problemCount: 2 } } })).toBe("2 files are only on My PC.");
@@ -188,6 +190,8 @@ describe("the one sentence", () => {
       for (const big of [{ text: "", moves: false }, null, undefined]) expect(say(workspace({ box: { sync } }, [], { big }))).toBeNull();
     }
     expect(text({}, [warning("git_locked", PC)])).toBeNull();
+    expect(text({}, [warning("change_not_used", PC, { reason: "older" })])).toBeNull();
+    expect(text({}, [warning("change_not_used", PC, { reason: "replaced" })])).toBe(FINE);
     expect(text({ pc: { presence: "sleeping" } }, [warning("git_locked", PC)])).toBe(FINE);
     // A worktree whose pointer leads elsewhere on that machine: no file of his is missing.
     expect(text({}, [warning("gitdir_outside_space", PC)])).toBe(FINE);

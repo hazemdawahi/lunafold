@@ -216,6 +216,9 @@ func (f File) Get(name string) (value string, ok bool) {
 	return f.pieces[i].value, true
 }
 
+// Open reports whether a quote or a key starts in the file and never ends: nobody knows then which names stand behind it.
+func (f File) Open() bool { return f.open }
+
 // Listed are the names that may reach the router (values.md §4.1): those in a variable's usual form, sorted, each once,
 // at most ValueNamesMax.
 func Listed(names []string) []string {
