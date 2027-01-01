@@ -129,6 +129,54 @@ func TestWhatFollowsALostAnswer(t *testing.T) {
 	}
 }
 
+// A new file from another computer has no room here, so this device reads the feed from before it again after a restart, its own commits
+// too. What it made, moved away and moved back meanwhile is on the disk, and its own delete of it takes nothing away (state.md §4.1).
+func TestMovedBackBeforeARestart(t *testing.T) {
+	for name, step := range map[string]struct{ made, from, to string }{
+		"a file":   {"in/x.txt", "in/x.txt", "y.txt"},
+		"a folder": {"in/x.txt", "in", "out"},
+	} {
+		story := func(t *testing.T) {
+			c := newCluster(t)
+			a, b := c.device("Alpha", contract.DeviceLaptop), c.device("Beta", contract.DeviceMachine)
+			a.write("first.txt", "1")
+			a.flush()
+			b.apply()
+			diskFull.Store(true)
+			t.Cleanup(func() { diskFull.Store(false) })
+			a.write("waits.txt", "no room for it")
+			a.flush()
+			ctx := testCtx(t)
+			_, _ = b.s.Flush(ctx, testNS)
+			b.write(step.made, "the only one")
+			_, _ = b.s.Flush(ctx, testNS)
+			b.mv(step.from, step.to)
+			_, _ = b.s.Flush(ctx, testNS)
+			if _, there := c.entry(step.made); there {
+				t.Fatalf("%s is still at the hub", step.made)
+			}
+			b.stop()
+			b.mv(step.to, step.from)
+			b.start()
+			_, _ = b.s.Flush(ctx, testNS)
+			b.mustRead(step.made, "the only one")
+			diskFull.Store(false)
+			eventually(t, 15*time.Second, "the file that waited", func() bool { _, err := b.s.Flush(testCtx(t), testNS); return err == nil && b.exists("waits.txt") })
+			a.apply()
+			a.mustRead(step.made, "the only one")
+			b.mustRead("waits.txt", "no room for it")
+			if a.exists(step.to) || b.exists(step.to) {
+				t.Errorf("%s is still there", step.to)
+			}
+		}
+		t.Run(name, story)
+		t.Run(name+", unsigned", func(t *testing.T) {
+			withoutBook(t, "with one the device knows its own delete by its stamp, and neither that nor the older put comes as far as applyDelete")
+			story(t)
+		})
+	}
+}
+
 // The hub does a delete, and the line goes before its answer. What comes back from the Trash until the line is there again stays:
 // the device's own delete, read back from the feed, never removes it (state.md §4.1, §6).
 func TestBackFromTheTrashAfterALostAnswer(t *testing.T) {
@@ -166,7 +214,7 @@ func TestBackFromTheTrashAfterALostAnswer(t *testing.T) {
 							r.c.commitAs("dev_beta", "Beta", r.c.put(s.beta, "new"))
 						}
 						res, err := st.Storage.Commit(context.Background(), testNS, req)
-						if err != nil {
+						if err != nil && !(hasBook(t) && s.beta != "" && contract.IsCode(err, contract.CodeDirNotEmpty)) { // one path a delete: refused
 							t.Error(err)
 						}
 						deleted.Store(max(res.Seq, 1))
