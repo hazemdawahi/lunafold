@@ -94,7 +94,8 @@ func TestWindowsDiskSendsNoGitKeysOfItsOwn(t *testing.T) {
 	c := newCluster(t)
 	crlf := "[core]\n\tautocrlf = true\n\tfilemode = false\n"
 	pc := c.device("PC", contract.DeviceLaptop, onWindowsDisk(), withFiles(map[string]string{"new/.git/config": onPC, "old/.git/config": crlf,
-		"odd/.git/config": "[core\n\tfilemode = false\n", "new/.git/refs/heads/config": "3f786850e387550fdab836ed7e6dc881de23001b\n"}))
+		"odd/.git/config": "[core\n\tfilemode = false\n", "new/.git/refs/heads/config": "3f786850e387550fdab836ed7e6dc881de23001b\n",
+		"new/.git/objects/3f/786850e387550fdab836ed7e6dc881de23001b": "its commit"}))
 	pc.flush()
 	want := withLF("[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = true\n")
 	if got := c.remoteContent("new/.git/config"); got != want {
