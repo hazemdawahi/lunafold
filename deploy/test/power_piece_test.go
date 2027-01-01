@@ -137,21 +137,27 @@ func TestPowerPieceWithoutAHelper(t *testing.T) {
 	}
 }
 
+// atHome makes it a computer at home whose network card can wake it as wake says, and does so once it is armed.
+func (s *pieceServer) atHome(t *testing.T, wake string) {
+	t.Helper()
+	s.facts(t, pieceHomeFacts(wake), "wakes:enp5s0")
+	armed := s.read("image/facts")
+	if wake == "off" {
+		s.facts(t, pieceHomeFacts("on"), "wakes:enp5s0")
+		armed = s.read("image/facts")
+		s.facts(t, pieceHomeFacts("off"), "wakes:enp5s0")
+	}
+	s.write(t, "image/facts-armed", armed, 0o644)
+	s.write(t, "link/99-default.link", pieceDefaultLink, 0o644)
+}
+
 func TestPowerPieceAtHome(t *testing.T) {
 	const link = "etc/systemd/network/00-lunafold-lunafold-machine.link"
 	const want = "[Match]\nMACAddress=02:00:5e:10:00:01\nType=ether\n\n[Link]\nWakeOnLan=magic\nNamePolicy=keep kernel database onboard slot path\n" +
 		"AlternativeNamesPolicy=database onboard slot path mac\nMACAddressPolicy=persistent\n"
 	home := func(t *testing.T, shell, wake string) *pieceServer {
 		s := newPieceServer(t, shell)
-		s.facts(t, pieceHomeFacts(wake), "wakes:enp5s0")
-		armed := s.read("image/facts")
-		if wake == "off" {
-			s.facts(t, pieceHomeFacts("on"), "wakes:enp5s0")
-			armed = s.read("image/facts")
-			s.facts(t, pieceHomeFacts("off"), "wakes:enp5s0")
-		}
-		s.write(t, "image/facts-armed", armed, 0o644)
-		s.write(t, "link/99-default.link", pieceDefaultLink, 0o644)
+		s.atHome(t, wake)
 		return s
 	}
 	for _, shell := range pieceShells() {

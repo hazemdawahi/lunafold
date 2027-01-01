@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRP", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRPF0sLYTrSXjUmAwy5CioTEhlMc0GTciU3sGcsz3gQwr+DABd7AI/gJL6GdXVZBQtrLqLunqrq6+xFULo0VjdmHNsdTXVdoWg1H1k2OX5DNtq1IOzubwGi6JYAJkBaqCD9WZU+xKNwT7AuXw+UEJ4vSwmyOSWm2FvucNGNQMJkyr5I7Ao0p0iaj95XJ2pJsFNZS7eSWRGnULvxgjeZOraPmQZgl19YPova0Fuu2KDPMELmqjuqG6tAdHMaz4Qhdh89H6xDn8b+ABHRg96MEXzyV9c4xHOI/+xIC/uC5/7eBuVdPoKaDZ56lDIGN0sNonS6XsbhIVmdVFG2DU3yHLfeFkAgWLG2BtOsDXBU8WZ/9/v6Vnx8/0+7Xt7R7d9k0pplwcPXi1TztqE+xuOZCurTONFW64lggYGnVOgg1EhdxzFlOMoMYjWNviYHCFDFW/SI2hc4QWicdQWhZEYKzkC8ZQNjiE+FxzFNFGd1Eui3Le8c3OL3BiT6H+5zd8/W5sEmQGZDKDfzpdIr565cYbPzkbvsavH+fCyd2z+O4J2nybmlvLq/fzhfs2b+7zUB5fwB83TYc0AIAAA== | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh chaos/files.test.ts -t 'mass deletes'", "shell": "bash"}, {"name": "linux 2: set  e  echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRP", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRPF0sLYTrSXjUmAwy5CioTEhlMc0GTciU3sGcsz3gQwr+DABd7AI/gJL6GdXVZBQtrLqLunqrq6+xFULo0VjdmHNsdTXVdoWg1H1k2OX5DNtq1IOzubwGi6JYAJkBaqCD9WZU+xKNwT7AuXw+UEJ4vSwmyOSWm2FvucNGNQMJkyr5I7Ao0p0iaj95XJ2pJsFNZS7eSWRGnULvxgjeZOraPmQZgl19YPova0Fuu2KDPMELmqjuqG6tAdHMaz4Qhdh89H6xDn8b+ABHRg96MEXzyV9c4xHOI/+xIC/uC5/7eBuVdPoKaDZ56lDIGN0sNonS6XsbhIVmdVFG2DU3yHLfeFkAgWLG2BtOsDXBU8WZ/9/v6Vnx8/0+7Xt7R7d9k0pplwcPXi1TztqE+xuOZCurTONFW64lggYGnVOgg1EhdxzFlOMoMYjWNviYHCFDFW/SI2hc4QWicdQWhZEYKzkC8ZQNjiE+FxzFNFGd1Eui3Le8c3OL3BiT6H+5zd8/W5sEmQGZDKDfzpdIr565cYbPzkbvsavH+fCyd2z+O4J2nybmlvLq/fzhfs2b+7zUB5fwB83TYc0AIAAA== | base64 -d | gunzip > /tmp/x.sh; LUNAFOLD_STORM_SEED=3 LUNAFOLD_STORM_ROUNDS=1 LUNAFOLD_STORM_ROUND_S=60 bash /tmp/x.sh stress/typed-storm.test.ts", "shell": "bash"}, {"name": "linux 3: set  e  echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRP", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRPF0sLYTrSXjUmAwy5CioTEhlMc0GTciU3sGcsz3gQwr+DABd7AI/gJL6GdXVZBQtrLqLunqrq6+xFULo0VjdmHNsdTXVdoWg1H1k2OX5DNtq1IOzubwGi6JYAJkBaqCD9WZU+xKNwT7AuXw+UEJ4vSwmyOSWm2FvucNGNQMJkyr5I7Ao0p0iaj95XJ2pJsFNZS7eSWRGnULvxgjeZOraPmQZgl19YPova0Fuu2KDPMELmqjuqG6tAdHMaz4Qhdh89H6xDn8b+ABHRg96MEXzyV9c4xHOI/+xIC/uC5/7eBuVdPoKaDZ56lDIGN0sNonS6XsbhIVmdVFG2DU3yHLfeFkAgWLG2BtOsDXBU8WZ/9/v6Vnx8/0+7Xt7R7d9k0pplwcPXi1TztqE+xuOZCurTONFW64lggYGnVOgg1EhdxzFlOMoMYjWNviYHCFDFW/SI2hc4QWicdQWhZEYKzkC8ZQNjiE+FxzFNFGd1Eui3Le8c3OL3BiT6H+5zd8/W5sEmQGZDKDfzpdIr565cYbPzkbvsavH+fCyd2z+O4J2nybmlvLq/fzhfs2b+7zUB5fwB83TYc0AIAAA== | base64 -d | gunzip > /tmp/x.sh; LUNAFOLD_STORM_SEED=4 LUNAFOLD_STORM_ROUNDS=1 LUNAFOLD_STORM_ROUND_S=60 bash /tmp/x.sh stress/typed-storm.test.ts", "shell": "bash"}, {"name": "linux 4: set  e  echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRP", "os": "ubuntu-24.04", "run": "set +e; echo H4sICN5nN2sCA2NoYW9zLXJvdy5zaACFUUGO00AQvPsVJRPF0sLYTrSXjUmAwy5CioTEhlMc0GTciU3sGcsz3gQwr+DABd7AI/gJL6GdXVZBQtrLqLunqrq6+xFULo0VjdmHNsdTXVdoWg1H1k2OX5DNtq1IOzubwGi6JYAJkBaqCD9WZU+xKNwT7AuXw+UEJ4vSwmyOSWm2FvucNGNQMJkyr5I7Ao0p0iaj95XJ2pJsFNZS7eSWRGnULvxgjeZOraPmQZgl19YPova0Fuu2KDPMELmqjuqG6tAdHMaz4Qhdh89H6xDn8b+ABHRg96MEXzyV9c4xHOI/+xIC/uC5/7eBuVdPoKaDZ56lDIGN0sNonS6XsbhIVmdVFG2DU3yHLfeFkAgWLG2BtOsDXBU8WZ/9/v6Vnx8/0+7Xt7R7d9k0pplwcPXi1TztqE+xuOZCurTONFW64lggYGnVOgg1EhdxzFlOMoMYjWNviYHCFDFW/SI2hc4QWicdQWhZEYKzkC8ZQNjiE+FxzFNFGd1Eui3Le8c3OL3BiT6H+5zd8/W5sEmQGZDKDfzpdIr565cYbPzkbvsavH+fCyd2z+O4J2nybmlvLq/fzhfs2b+7zUB5fwB83TYc0AIAAA== | base64 -d | gunzip > /tmp/x.sh; LUNAFOLD_STORM_SEED=5 LUNAFOLD_STORM_ROUNDS=1 LUNAFOLD_STORM_ROUND_S=60 bash /tmp/x.sh stress/typed-storm.test.ts", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

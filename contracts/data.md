@@ -6,7 +6,7 @@ Limits are config.md §9 names. Decisions: DECISIONS.md §51.
 
 Who hears of a data set and who gets it is data-moves.md. A device without the capability `data`, or at a router without it,
 has no data sets: every file syncs there, or stays on its device, as state.md and files-api.md say, `maxFileBytes`
-included.
+included. **This whole way is asleep in the programs that people get** (config.md §3, data-moves.md §2.1): only tests wake it.
 
 ## 1. Goal and words
 
@@ -647,3 +647,11 @@ counted (§5.3) is never fetched again.
 
 A path for pieces through the router, for two devices without a straight one; the content of a Git LFS file from its own
 server, where a pointer stands in for it; a second copy of a file, and a pipe to a server, on Windows (§5.2, data-moves.md §3.4).
+
+## 8. Not in this version
+
+This way for big files is asleep: its code and tests stay, the hub's `welcome` has no `data`, and a machine refuses its messages, whatever the hub says
+(trust.md §6.1). Every file goes the way of state.md, up to `maxFileBytes`, with one signature for each change. No signed change of this version is of a big file
+of its own kind: an unknown `kind` reads "Update Lunafold", and nothing is deleted or emptied for it (state.md §18.12).
+
+Before it comes back, each version and each delete here needs a signature of its machine over the `manifestId`, and the pipe has to prove both ends.
