@@ -1,0 +1,6 @@
+{
+  "refused": {
+    "path": "search-model/node_modules",
+    "why": "builtin"
+  }
+}
