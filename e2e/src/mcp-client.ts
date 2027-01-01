@@ -62,6 +62,11 @@ export class McpClient {
     return c;
   }
 
+  /** Its process, for a test that freezes a whole computer. */
+  get pid(): number {
+    return this.child.pid!;
+  }
+
   async tools(): Promise<McpTool[]> {
     return (await this.request("tools/list", {})).tools as McpTool[];
   }

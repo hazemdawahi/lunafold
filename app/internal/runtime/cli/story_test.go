@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/control"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 	lfsync "github.com/hazemdawahi/lunafold/app/internal/sync"
 )
 
@@ -65,7 +67,8 @@ type typed struct {
 	http   func() []string // what it asked the hub for, beside its files
 }
 
-func newTypedComputer(t *testing.T, h *hub, name string, space contract.LocalSpace) *typed {
+// newTypedComputer is the computer m of a workspace, with its list of machines.
+func newTypedComputer(t *testing.T, h *hub, name string, space contract.LocalSpace, m *signtest.Machine) *typed {
 	t.Helper()
 	home, err := os.MkdirTemp("", "lf") // short: a socket's path has little room
 	if err != nil {
@@ -93,8 +96,7 @@ echo "claude ended" >> '` + log + `'`,
 	_ = os.Unsetenv(contract.EnvSessions) // t.Setenv puts it back
 
 	c := &typed{t: t, home: home, router: fakews.New(t)}
-	now := time.Now()
-	id := contract.NewID(contract.IDPrefixDevice, now)
+	id := m.ID
 	c.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) { w.DeviceID, w.DeviceName = id, name })
 	c.router.On(contract.TypeLeaseRequest, func(m contract.Message) (any, error) {
 		req := m.(*contract.LeaseRequestMsg)
@@ -132,10 +134,10 @@ echo "claude ended" >> '` + log + `'`,
 		t.Fatal(err)
 	}
 	paths := config.PathsIn(filepath.Join(home, ".lunafold"))
-	if err := paths.EnsureDirs(); err != nil {
+	if err := errors.Join(paths.EnsureDirs(), os.CopyFS(paths.StateDir, os.DirFS(m.Dir))); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Save(paths.ConfigFile, contract.LaptopConfig{Version: 1, RouterURL: c.router.URL, DeploymentID: contract.NewID(contract.IDPrefixDeployment, now),
+	if err := config.Save(paths.ConfigFile, contract.LaptopConfig{Version: 1, RouterURL: c.router.URL, DeploymentID: signtest.Workspace,
 		DeviceID: id, DeviceName: name, Plan: contract.PlanFree, Spaces: []contract.LocalSpace{space},
 		Agents: contract.AgentsConfig{Claude: contract.ClaudeAgentConfig{Enabled: true, AcpAdapter: config.AcpAdapterSpec,
 			Executable: contract.Some(filepath.Join(bin, "claude"))}}}); err != nil {
@@ -163,7 +165,7 @@ echo "claude ended" >> '` + log + `'`,
 		},
 	}
 	c.client = control.NewClient(paths.Socket)
-	c.env = Env{Stdin: strings.NewReader(""), Environ: os.Environ(), Home: home, Version: "0.1.0",
+	c.env = Env{Stdin: strings.NewReader(""), Environ: append(os.Environ(), "LUNAFOLD_TEST_HOOKS=1", contract.EnvAwake+"=all"), Home: home, Version: "0.1.0",
 		Executable: filepath.Join(bin, "lunafold"), Components: parts, Secrets: secrets, Command: func(ctx context.Context, name string, args ...string) (string, error) {
 			out, err := proc.Command(ctx, name, args...).Output()
 			return string(out), err
@@ -269,8 +271,9 @@ func lastState(r *fakews.Router) contract.HolderState {
 // is started, installed or asked for its sign-in, nothing is made for a page, and no order is taken.
 func TestAConversationMovesInTheBackground(t *testing.T) {
 	h := &hub{files: fakes.NewStorage("dev_hub", "hub", nil)}
-	space := contract.LocalSpace{SpaceID: contract.NewID(contract.IDPrefixSpace, time.Now()), Name: "work"}
-	a := newTypedComputer(t, h, "MacBook Air", space)
+	space := contract.LocalSpace{SpaceID: signtest.SpaceID, Name: "work"}
+	world := signtest.New(t, contract.KindComputer, contract.KindComputer)
+	a := newTypedComputer(t, h, "MacBook Air", space, world.M[0])
 	project := filepath.Join(a.home, "work")
 	writeProgramText(t, filepath.Join(project, "hello.txt"), "hello\n", 0o644)
 	line := func(v map[string]any) string {
@@ -369,7 +372,7 @@ func TestAConversationMovesInTheBackground(t *testing.T) {
 	})
 
 	// The second computer has the files and the conversation, with its own paths, and the agent's own command goes on there.
-	b := newTypedComputer(t, h, "Mac mini", space)
+	b := newTypedComputer(t, h, "Mac mini", space, world.M[1])
 	stopB := b.start()
 	want := strings.ReplaceAll(whole, a.home, b.home)
 	seen(t, "the conversation on the second computer", func() bool {

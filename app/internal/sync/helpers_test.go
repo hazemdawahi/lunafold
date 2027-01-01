@@ -109,7 +109,14 @@ func TestConflictNames(t *testing.T) {
 	}
 }
 
+// agentFilesAwake lets the agents' own files along although git ignores them (contract.IgnoredAgentFiles), as before the launch.
+func agentFilesAwake(t testing.TB) {
+	contract.IgnoredAgentFiles = true
+	t.Cleanup(func() { contract.IgnoredAgentFiles = false })
+}
+
 func TestIgnoreRules(t *testing.T) {
+	agentFilesAwake(t)
 	root := (&frame{}).child([]byte("build/\n*.log\n!keep.log\nCLAUDE.md\n/top.txt\ndist/\n# comment\n\\#hash\n"),
 		[]byte("notes/\n!dist/\n"), []byte("*.bak\n!important.bak\n"), "")
 	sub := root.child([]byte("*.tmp\n"), nil, nil, "sub")
@@ -247,8 +254,28 @@ func TestSecretScanners(t *testing.T) {
 		t.Errorf("opencode.jsonc keys %s", got)
 	}
 	toml := []byte("model = \"x\"\n[mcp_servers.gh.env]\nGITHUB_TOKEN = \"fake-token-value\"\n")
-	if got := fmt.Sprint(projectSecretScanner(".codex/config.toml")(toml)); got != "[mcp_servers.gh.env.github_token]" {
+	if got := fmt.Sprint(projectSecretScanner(".codex/config.toml")(toml)); got != "[/mcp_servers/gh/env/GITHUB_TOKEN]" {
 		t.Errorf("config.toml keys %s", got)
+	}
+	// Codex takes a variable by its name, and a table can stand on one line. What does not parse is read by its lines.
+	for text, want := range map[string]string{
+		"[mcp_servers.gh]\ncommand = \"gh\"\nenv = { API_KEY = \"fake\", HOME = \"/h\" }\n":                                         "[/mcp_servers/gh/env/API_KEY]",
+		"[mcp_servers.a]\nurl = \"https://a.invalid\"\nbearer_token_env_var = \"MY_TOKEN\"\nenv_vars = [\"API_KEY\"]\n":             "[]",
+		"[mcp_servers.a]\nenv_http_headers = { Authorization = \"MY_AUTH\" }\nhttp_headers = { Authorization = \"Bearer fake\" }\n": "[/mcp_servers/a/http_headers/Authorization]",
+		"[mcp_servers.gh.env]\nAPI_KEY = \"fake\"\nhalf = \"\n":                                                                     "[mcp_servers.gh.env.api_key]",
+	} {
+		if got := fmt.Sprint(projectSecretScanner("a/.codex/config.toml")([]byte(text))); got != want {
+			t.Errorf("%s: keys %s, want %s", text, got, want)
+		}
+	}
+	// A reference in .mcp.json keeps the key at home. A value that stands in for it does not.
+	refs := []byte(`{"mcpServers":{"a":{"env":{"API_KEY":"${API_KEY}","B_TOKEN":"${B_TOKEN:-}","C_TOKEN":"${C_TOKEN:-fake}"},"headers":{"Authorization":"Bearer ${D}"}}}}`)
+	if got := fmt.Sprint(projectSecretScanner("a/.mcp.json")(refs)); got != "[/mcpServers/a/env/C_TOKEN]" {
+		t.Errorf("references in .mcp.json: keys %s", got)
+	}
+	// The address can be the name of a section, and no key path has it.
+	if got := fmt.Sprint(gitConfigSecretKeys([]byte("[url \"https://ada:fakepass@git.invalid/\"]\n\tinsteadOf = https://git.invalid/\n[url \"https://b.invalid/\"]\n\tinsteadOf = b:\n"))); got != "[url.url]" {
+		t.Errorf("a section with a password: keys %s", got)
 	}
 	gitcfg := []byte("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://ada:fakepass@git.invalid/x.git\n[http]\n\textraHeader = AUTHORIZATION: basic ZmFrZQ==\n[user]\n\tname = Ada\n")
 	if got := fmt.Sprint(gitConfigSecretKeys(gitcfg)); got != "[remote.origin.url http.extraheader]" {
