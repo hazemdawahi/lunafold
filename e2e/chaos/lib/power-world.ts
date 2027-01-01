@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import type { Laptop, Runner } from "../../src/instances.ts";
 import type { CanonicalEvent, Entry, Phone } from "../../src/phone.ts";
+import { isAwake } from "../../src/position.ts";
 import type { LocalProviderServer } from "../../src/provider-server.ts";
 import { CONFLICT_COPY, CONFLICT_WARNINGS, eventRecords, findTranscript, localTree, renderMap, sameTree, sha256, transcriptRecords, treeString, unmatchedViewerPrompts } from "../../src/scenario.ts";
 import type { Stack } from "../../src/stack.ts";
@@ -99,7 +100,8 @@ export async function presence(w: Devices, deviceId: string): Promise<string | u
 /** The machine runs and is online (it syncs every space even without a session). */
 export async function machineUp(w: Devices): Promise<void> {
   if ((await presence(w, w.machineId)) === "online") return;
-  await w.phone.machineAction("start", {}, [200, 202, 409]);
+  if (isAwake("power")) await w.phone.machineAction("start", {}, [200, 202, 409]);
+  else w.provider.start(); // the hub starts no server in this version
   await waitFor(
     "the machine is online",
     async (seen) => {

@@ -1,45 +1,40 @@
 # Lunafold docs
 
-One workspace for all your projects, with any agent and on any machine. Change the machine or the agent at any time, and
-your work stays.
+Keep your projects in sync across laptops, desktops and servers. Run work anywhere.
 
-| Every machine | One command |
+| Your machines | One command |
 | --- | --- |
-| Set up this computer | `npx lunafold init` |
-| Add another computer | `npx lunafold join my-workspace` |
-| Connect any server | `npx lunafold add user@server` |
+| On each of your computers | `npx lunafold` |
+| For a Linux server, if you have one | `npx lunafold add user@server` |
 
-Launching early 2027. [Build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md) today, for your Mac, Linux and Windows computers and one server.
+Launching early 2027. Until then, you can [build it from source](https://lunafold-snowy.vercel.app/docs/early-version.md).
 
-Pick a computer, pick an AI, start.
+**One folder. Every machine.** It works without Git and without an AI agent. Your files sync through your own Cloudflare account, in
+a small app there that these pages call your hub.
 
 ## Start
 
-- [How it works](https://lunafold-snowy.vercel.app/docs/how-it-works.md): one workspace, and what you can change around it.
-- [Set up](https://lunafold-snowy.vercel.app/docs/setup.md): one command on your first computer.
-- [Examples](https://lunafold-snowy.vercel.app/docs/examples.md): tests, a render, AI training and an iPhone app, step by step.
-- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Lunafold on your computer today, built from source.
+- [Set up your first computer](https://lunafold-snowy.vercel.app/docs/setup.md): one command, and your folder starts to sync.
+- [Add another computer](https://lunafold-snowy.vercel.app/docs/computers.md): run the same command, and approve it on the first one.
+- [Connect a server](https://lunafold-snowy.vercel.app/docs/servers.md): what it gets, and what it can run for you.
 
 ## Use it
 
-- [Sessions](https://lunafold-snowy.vercel.app/docs/sessions.md): start one, change its machine or its agent, and follow it from your phone.
-- [Jobs keep running](https://lunafold-snowy.vercel.app/docs/jobs.md): tests, renders, builds and AI training go on without the agent.
-- [Add your machines](https://lunafold-snowy.vercel.app/docs/machines.md): another computer, or a server, also one with a GPU.
-- [Agents](https://lunafold-snowy.vercel.app/docs/agents.md): which ones work, and what goes along when you switch.
-- [Use another agent](https://lunafold-snowy.vercel.app/docs/use-another-agent.md): add one with a tap, sign in, and start.
-- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what every machine gets, and what stays where it is.
-- [A new machine gets ready](https://lunafold-snowy.vercel.app/docs/environments.md): your project's tools, packages and `.env` values, by themselves.
-- [Open files in a file app](https://lunafold-snowy.vercel.app/docs/file-apps.md): your folder in Finder, or in a file app on your phone.
+- [Run a command on another machine](https://lunafold-snowy.vercel.app/docs/jobs.md): close your laptop, and get the results back.
+- [What syncs](https://lunafold-snowy.vercel.app/docs/what-syncs.md): what does, what doesn't, and how to keep a project private.
+- [Use your .env values](https://lunafold-snowy.vercel.app/docs/env-files.md): on your computers, and on a server once you approve it.
+- [Use it from your agent](https://lunafold-snowy.vercel.app/docs/your-agent.md): one line for Claude Code or Codex, also in T3 Code.
+- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what an agent should know, and what it should leave to you.
+
+## When something happens
+
+- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): older versions, deleted files and lost computers.
+- [Remove a machine](https://lunafold-snowy.vercel.app/docs/remove-a-machine.md): also if it's lost, stolen or hacked.
+- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): start with `lunafold status`.
 
 ## Good to know
 
-- [Architecture](https://lunafold-snowy.vercel.app/docs/architecture.md): what runs where, in one picture.
-- [Security](https://lunafold-snowy.vercel.app/docs/security.md): where your code lives, and who can reach it.
-- [What it costs](https://lunafold-snowy.vercel.app/docs/costs.md): what's free, and what you pay for.
-
-## Help
-
-- [Get your work back](https://lunafold-snowy.vercel.app/docs/recovery.md): a machine is gone, a sync stopped or a file is wrong.
-- [Fix a problem](https://lunafold-snowy.vercel.app/docs/troubleshooting.md): start with `lunafold doctor`.
+- [Storage & limits](https://lunafold-snowy.vercel.app/docs/costs.md): how much fits for free, and what more storage costs.
+- [Security](https://lunafold-snowy.vercel.app/docs/security.md): who can read your files, and what Lunafold can't protect.
 - [Commands](https://lunafold-snowy.vercel.app/docs/cli.md): what each `lunafold` command does.
-- [For coding agents](https://lunafold-snowy.vercel.app/docs/for-coding-agents.md): what an agent may run, and a prompt to paste.
+- [Try the early version](https://lunafold-snowy.vercel.app/docs/early-version.md): Lunafold on your computer today, built from source.
