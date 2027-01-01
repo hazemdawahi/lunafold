@@ -86,7 +86,7 @@ test("passkeys: rename; deleting the last one needs force and signs this browser
   await expect(question).toContainText("You signed in with this passkey: this browser is signed out.");
   await unlock(page, async () => question.getByRole("button", { name: `Delete with ${await unlockOf(page)}`, exact: true }).click());
   const last = page.getByRole("alertdialog", { name: "This is your last passkey" });
-  await expect(last).toContainText("npx lunafold init --recover");
+  await expect(last).toContainText("Without one you get back in only from a computer with Lunafold: type lunafold open there.");
   await last.getByRole("button", { name: "Delete my last passkey" }).click();
   await expect(signInButton(page)).toBeVisible();
   const deletes = (await mock.log()).filter((r) => r.method === "DELETE" && r.path.startsWith("/v1/passkeys/"));

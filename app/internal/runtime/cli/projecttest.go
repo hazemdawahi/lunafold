@@ -49,8 +49,7 @@ func testComputer(e *Env) (*daemon.ReadyOptions, error) {
 	if e.getenv(control.TestHooksEnv) != "1" {
 		return nil, nil
 	}
-	homebrew.Places = nil
-	databases.Apart(e.getenv(envTestDocker))
+	setApart(nil, e.getenv(envTestDocker))
 	at := e.getenv(envTestProjectURL)
 	if at == "" {
 		return &daemon.ReadyOptions{Off: true}, nil
@@ -66,7 +65,7 @@ func testComputer(e *Env) (*daemon.ReadyOptions, error) {
 		}
 	}
 	if brew := e.getenv(envTestHomebrew); brew != "" {
-		homebrew.Places = []string{brew}
+		setApart([]string{brew}, e.getenv(envTestDocker))
 	}
 	return &daemon.ReadyOptions{Machine: func(m *projectenv.Machine) {
 		m.HTTP = &http.Client{Transport: standIn{base}}
@@ -76,6 +75,13 @@ func testComputer(e *Env) (*daemon.ReadyOptions, error) {
 			return free * counts, total * counts, err
 		}
 	}}, nil
+}
+
+// setApart sets the places of Homebrew and the program that is Docker's for the whole process. A test that starts several daemons in one sets it
+// once.
+var setApart = func(brew []string, docker string) {
+	homebrew.Places = brew
+	databases.Apart(docker)
 }
 
 type standIn struct{ base *url.URL }
