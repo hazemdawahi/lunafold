@@ -1,10 +1,11 @@
 // Chaos (docs/PLAN.md "Chaos test", Agent 3 second half; docs/chaos/chaos-sessions.md): two sides running one session,
-// compaction across a handoff, and phone edits against the agent's writes to the same file. Each scenario waits for a
+// compaction across a handoff, and another computer's edits against the agent's writes to the same file. Each scenario waits for a
 // proven point, injects the fault, checks that it landed there, then checks the invariants after recovery: nothing
 // lost, nothing doubled, one runner per epoch, convergence, and guards/conflict copies only where the contracts say.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
 import {
@@ -34,8 +35,6 @@ import {
   contentIdOfText,
   contextLabels,
   type AgentWrite,
-  editorOpen,
-  editorSave,
   epochsWithTwoRunners,
   eventsAfterLeaseLost,
   expectedContext,
@@ -286,7 +285,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
     return w;
   };
 
-  it("S3: phone edits over WebDAV and the page's editor against the agent's writes to the same file", async () => {
+  it("S3: another computer's saves against the agent's writes to the same file", async () => {
     const x = await W();
     const s = x.s;
     const laptop = laptopOf(x);
@@ -309,142 +308,51 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       for (const n of listed) expect(names, `${label}: the agent lists ${n}`).toContain(n);
     };
 
-    // S3a: the WebDAV PUT lands while the agent's write is in flight (upload held by a network loss on the laptop).
-    const phoneA = "phone edit A (no lock, no condition)";
-    const agentA = "agent edit A";
-    await step("S3a: WebDAV PUT without lock or condition while the agent's write is held", "webdav.md §6 base 7; state.md §8 (the laptop's copy: before applying the phone's version over its unsynced edit, or as the CAS loser)", async () => {
-      const got = await s.dav.get(doc); // the phone app read it (records `seen`)
-      expect(got.status).toBe(200);
-      const { prompt } = await s.phone.prompt(sid, `fake:sleep 1500\nfake:write ${doc} ${agentA}\nfake:echo agent wrote A`);
+    // Beside a list of machines the page and a file app change nothing (state.md §18.2, webdav.md §13): the other writer is one
+    // more computer. The same faults with them are in files.test.ts, at a hub without a list.
+    const other = await Elsewhere.add(s, "Study");
+    /** The other computer saves `text` while the agent's write of `mine` waits on the laptop, whose line is cut. */
+    const overHeldWrite = async (label: string, from: string, mine: string, text: string): Promise<void> => {
+      const before = await routerTree(s.phone, s.spaceNs);
+      const { prompt } = await s.phone.prompt(sid, `fake:sleep 1500\nfake:write ${doc} ${mine}\nfake:echo agent wrote ${label}`);
       await waitFor("the turn runs on the laptop", async () => ((await s.phone.session(sid)).state === "running" ? true : undefined), { timeoutMs: 30_000 });
       await laptop.control.network(false);
       try {
-        await holdUpload("the agent's write A on the laptop", agentA);
-        expect(await routerHas(x, doc, "original text"), "proven point: the router still has the old version").toBe(true);
-        const put = await s.dav.put(doc, phoneA);
-        expect(put.status, "PUT over the agent's unsynced write").toBe(204);
+        await holdUpload(`the agent's write (${label}) on the laptop`, mine);
+        expect(await routerHas(x, doc, from), "proven point: the router still has the version before").toBe(true);
+        await other.saves(doc, text);
       } finally {
         await laptop.control.network(true);
       }
       await laptop.waitConnected();
       await waitTurn(x, sid, prompt.promptId, x.laptopId, "the turn ended on the laptop");
       const tree = await converged(x);
-      expect(tree.get(doc)).toBe(sha256(phoneA));
-      const copies = copiesOf(tree, doc);
-      expect(copies.length, `one conflict copy: ${treeString(tree)}`).toBe(1);
-      expect(tree.get(copies[0] as string)).toBe(sha256(agentA));
-      await agentReads("s3a checked", phoneA, [(copies[0] as string).slice("s3/".length)]);
-    });
+      expect(tree.get(doc)).toBe(sha256(text));
+      const fresh = copiesOf(tree, doc).filter((p) => !before.has(p));
+      expect(fresh.length, `one new conflict copy: ${treeString(tree)}`).toBe(1);
+      expect(tree.get(fresh[0] as string)).toBe(sha256(mine));
+      await agentReads(`${label} checked`, text, [(fresh[0] as string).slice("s3/".length)]);
+    };
 
-    // S3b: the PUT lands just after the agent's write committed; its implied base is stale.
+    const agentA = "agent edit A";
+    const otherA = "edit A of the other computer";
+    await step("S3a: a save of the other computer while the agent's write is held", "state.md §8 (the laptop's copy: before applying the other version over its unsynced write)", () => overHeldWrite("s3a", "original text", agentA, otherA));
+
     const agentB = "agent edit B";
-    const phoneB = "phone edit B (stale implied base)";
-    await step("S3b: WebDAV PUT just after the agent's write committed", "webdav.md §6 base 7 → conflict copy, 201 + Location", async () => {
-      expect((await s.dav.get(doc)).status).toBe(200);
+    const merged = `${agentB}\nmerged on the other computer`;
+    await step("S3b: the other computer goes on from the agent's write", "state.md §8", async () => {
+      const before = await routerTree(s.phone, s.spaceNs);
       await runPrompt(x, sid, `fake:write ${doc} ${agentB}\nfake:echo agent wrote B`, x.laptopId, "the agent's turn B ended");
       await waitFor("the agent's write B committed", async () => ((await routerHas(x, doc, agentB)) ? true : undefined), { timeoutMs: SYNC_MS });
-      const before = await routerTree(s.phone, s.spaceNs);
-      const res = await s.dav.request("PUT", doc, { headers: { "content-type": "application/octet-stream" }, body: phoneB });
-      expect(res.status, "PUT with a stale implied base").toBe(201);
-      const location = res.headers.get("location");
-      expect(location, "Location names the conflict copy").not.toBeNull();
+      await other.saves(doc, merged);
       const tree = await converged(x);
-      expect(tree.get(doc), "the agent's version stays").toBe(sha256(agentB));
-      const fresh = copiesOf(tree, doc).filter((p) => !before.has(p));
-      expect(fresh.length, `one new conflict copy: ${treeString(tree)}`).toBe(1);
-      expect(tree.get(fresh[0] as string)).toBe(sha256(phoneB));
-      expect(decodeURIComponent(new URL(location as string, s.router.url).pathname)).toBe(`/dav/${s.space.davName}/${fresh[0] as string}`);
-      await agentReads("s3b checked", agentB, [(fresh[0] as string).slice("s3/".length)]);
+      expect(copiesOf(tree, doc).filter((p) => !before.has(p)), "in order, so no copy").toEqual([]);
+      await agentReads("s3b checked", merged, []);
     });
 
-    // S3c: a WebDAV lock blocks the laptop's commit; the phone saves with the lock token, then unlocks.
     const agentC = "agent edit C";
-    const phoneC = "phone edit C (with the lock token)";
-    await step("S3c: LOCK, the agent writes, PUT with If: (<token>), UNLOCK", "webdav.md §7.3, §6 base 3; state.md §11.3 (device commit blocked, then CAS loser)", async () => {
-      const lock = await s.dav.lock(doc, 600);
-      expect(lock.status).toBe(200);
-      expect(lock.token).not.toBeNull();
-      const before = await routerTree(s.phone, s.spaceNs);
-      await runPrompt(x, sid, `fake:write ${doc} ${agentC}\nfake:echo agent wrote C`, x.laptopId, "the agent's turn C ended");
-      await holdUpload("the agent's write C on the laptop", agentC);
-      await waitFor("the laptop holds the blocked change", async (seen) => {
-        const st = await laptop.control.status();
-        seen.value = st.spaces;
-        return (st.spaces.find((sp) => sp.spaceId === s.space.spaceId)?.pendingUploads ?? 0) > 0 ? true : undefined;
-      }, { timeoutMs: 30_000 });
-      expect(await routerHas(x, doc, agentB), "proven point: the lock held the agent's write back").toBe(true);
-      const put = await s.dav.put(doc, phoneC, { if: `(<${lock.token as string}>)` });
-      expect(put.status, "PUT with the lock token").toBe(204);
-      expect(await s.dav.unlock(doc, lock.token as string)).toBe(204);
-      const tree = await converged(x);
-      expect(tree.get(doc), "the phone's locked save is current").toBe(sha256(phoneC));
-      const fresh = copiesOf(tree, doc).filter((p) => !before.has(p));
-      expect(fresh.length, `one new conflict copy: ${treeString(tree)}`).toBe(1);
-      expect(tree.get(fresh[0] as string), "the agent's blocked write became the copy").toBe(sha256(agentC));
-      await agentReads("s3c checked", phoneC, [(fresh[0] as string).slice("s3/".length)]);
-    });
-
-    // S3d: If-Match with the etag the phone read before the agent's write.
-    const agentD = "agent edit D";
-    await step("S3d: PUT If-Match with a stale etag gets 412 and overwrites nothing", "webdav.md §6 base 1, §9, §10", async () => {
-      const got = await s.dav.get(doc);
-      await runPrompt(x, sid, `fake:write ${doc} ${agentD}\nfake:echo agent wrote D`, x.laptopId, "the agent's turn D ended");
-      await waitFor("the agent's write D committed", async () => ((await routerHas(x, doc, agentD)) ? true : undefined), { timeoutMs: SYNC_MS });
-      const before = await routerTree(s.phone, s.spaceNs);
-      const stale = await s.dav.put(doc, "phone edit D on a stale etag", { ifMatch: got.etag ?? "" });
-      expect(stale.status).toBe(412);
-      const after = await routerTree(s.phone, s.spaceNs);
-      expect([...after.keys()].sort(), "412 made no conflict copy").toEqual([...before.keys()].sort());
-      expect(after.get(doc)).toBe(sha256(agentD));
-      const fresh = await s.dav.get(doc);
-      const merged = `${agentD}\nphone edit D after a re-read`;
-      expect((await s.dav.put(doc, merged, { ifMatch: fresh.etag ?? "" })).status).toBe(204);
-      await converged(x);
-      await agentReads("s3d checked", merged, []);
-    });
-
-    // S3e: the page's editor against the agent.
-    const agentE = "agent edit E";
-    const agentF = "agent edit F";
-    await step("S3e: the editor saves over the agent's write (409, then merge) and while the agent's write is held", "files-api.md §11.2; state.md §8", async () => {
-      const opened = await editorOpen(s.phone, s.spaceNs, doc);
-      await runPrompt(x, sid, `fake:write ${doc} ${agentE}\nfake:echo agent wrote E`, x.laptopId, "the agent's turn E ended");
-      await waitFor("the agent's write E committed", async () => ((await routerHas(x, doc, agentE)) ? true : undefined), { timeoutMs: SYNC_MS });
-      const stale = await editorSave(s.phone, s.spaceNs, doc, `${opened.text}\nedited in the browser`, { etag: opened.etag });
-      expect(stale.status, "the editor's stale save").toBe(409);
-      const conflicts = stale.body.error?.details?.conflicts ?? [];
-      expect(conflicts.length).toBe(1);
-      expect(conflicts[0]?.current?.contentId, "the 409 names the agent's version").toBeDefined();
-      expect(await routerHas(x, doc, agentE), "nothing overwritten").toBe(true);
-      const current = await editorOpen(s.phone, s.spaceNs, doc);
-      const merged = `${current.text}\nmerged in the browser`;
-      expect((await editorSave(s.phone, s.spaceNs, doc, merged, { etag: current.etag })).status).toBe(200);
-      await converged(x);
-      await agentReads("s3e merge checked", merged, []);
-
-      // (ii) the editor saves while the agent's write is in flight.
-      const before = await routerTree(s.phone, s.spaceNs);
-      const opened2 = await editorOpen(s.phone, s.spaceNs, doc);
-      const held = await s.phone.prompt(sid, `fake:sleep 1500\nfake:write ${doc} ${agentF}\nfake:echo agent wrote F`);
-      await waitFor("the turn runs on the laptop", async () => ((await s.phone.session(sid)).state === "running" ? true : undefined), { timeoutMs: 30_000 });
-      await laptop.control.network(false);
-      const editorText = `${opened2.text}\nsaved in the browser while the agent wrote`;
-      try {
-        await holdUpload("the agent's write F on the laptop", agentF);
-        expect(await routerHas(x, doc, opened2.text), "proven point: the router still has the opened version").toBe(true);
-        expect((await editorSave(s.phone, s.spaceNs, doc, editorText, { etag: opened2.etag })).status).toBe(200);
-      } finally {
-        await laptop.control.network(true);
-      }
-      await laptop.waitConnected();
-      await waitTurn(x, sid, held.prompt.promptId, x.laptopId, "the turn F ended on the laptop");
-      const tree = await converged(x);
-      expect(tree.get(doc)).toBe(sha256(editorText));
-      const fresh = copiesOf(tree, doc).filter((p) => !before.has(p));
-      expect(fresh.length, `one new conflict copy: ${treeString(tree)}`).toBe(1);
-      expect(tree.get(fresh[0] as string)).toBe(sha256(agentF));
-      await agentReads("s3e held checked", editorText, [(fresh[0] as string).slice("s3/".length)]);
-    });
+    const otherC = `${merged}\nsaved on the other computer while the agent wrote`;
+    await step("S3c: the same once more, from a text of both", "state.md §8", () => overHeldWrite("s3c", merged, agentC, otherC));
 
     await step("S3: every version survives on 3 sides; the transcript once; one runner", "state.md §8; stream.md §8.5", async () => {
       const tree = await converged(x);
@@ -452,7 +360,7 @@ describe.skipIf(gate.binaries === null)("chaos: sessions", () => {
       // edit replaced it in order.
       const current = new Set(tree.values());
       const history = new Set(await historyContentIds(s.phone, s.spaceNs, doc));
-      for (const t of [agentA, phoneA, agentB, phoneB, agentC, phoneC, agentD, agentE, agentF]) {
+      for (const t of [agentA, otherA, agentB, merged, agentC, otherC]) {
         expect(current.has(sha256(t)) || history.has(await contentIdOfText(t)), `${t} survives`).toBe(true);
       }
       const events = await viewerHasAll(x, sid);
