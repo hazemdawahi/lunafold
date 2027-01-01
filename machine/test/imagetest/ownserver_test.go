@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,7 @@ const (
 	msgInstalled   = "Own machine installed and online."
 	msgUpdating    = "Updating the machine on %s to %s over SSH."
 	msgUpdated     = "Own machine updated to %s and online."
-	msgNotOnline   = "is not online after 2 minutes: the router shows it offline."
+	msgNotOnline   = "is not online after 2 minutes: your hub shows it offline."
 	msgTodoLogs    = "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) and fix what its last lines say. Most often the server cannot reach %s over HTTPS (port 443 out)."
 	msgTodoLine    = "The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;"
 	msgSSHFailed   = "Installing on %s failed (exit %d)."
@@ -102,25 +103,55 @@ const (
 // space's earlier files are in the new folder, and nothing more lands in the old one. The agents' home stays where the
 // owner has signed in to Claude, also at the runner's next start and in the container of the next release (D-356).
 //
-// It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), and before it, because it needs a router that no laptop
-// has said hello to (the test router is one per test binary): Go takes the files by their names, so a file whose tests say
-// hello there has one that comes after this one's. LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
+// As people get it the server comes in by `add` and the owner's yes, and the rest is the same with commands.
+//
+// It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), on a hub of its own that no laptop has said hello to.
+// LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
 func TestOwnServerLatePaths(t *testing.T) {
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "late-paths" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or late-paths; sh machine/test/run.sh --own-server runs this test")
 	}
-	w := newServerWorld(t)
-	first := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
-	next := w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
-	mac := w.newComputer(t)
-	setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
-	setup.plan()
-	setup.signIn()
-	wantOK(t, setup.finish(t), append(signedIn(serverAlias), msgWaiting, msgInstalled)...)
+	var w *serverWorld
+	var next release
+	var mac computer
+	var update func() // to next, and nobody is asked anything
+	if allAwake {
+		w = newServerWorld(t)
+		first := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
+		next = w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
+		mac = w.newComputer(t)
+		setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
+		setup.plan()
+		setup.signIn()
+		wantOK(t, setup.finish(t), append(signedIn(serverAlias), msgWaiting, msgInstalled)...)
+		update = func() {
+			wantOK(t, w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias), fmt.Sprintf(msgUpdated, next.image))
+		}
+	} else {
+		// As people get it the server comes in by `add` and the owner's yes. His computer has said nothing to the hub but its list.
+		a := newAddWorld(t)
+		w, next = a.serverWorld, a.rel
+		a.use(t, a.pack(t, firstVersion, a.publish(t, firstVersion, "")))
+		a.dockerFor(t, "owner")
+		mac = a.newMac(t, w.r.ServerURL)
+		a.firstList(t, mac)
+		out, asked := a.add(t, mac, 0, "owner@build-box")
+		a.wantSaid(t, out, msgInHub)
+		if want := withYes(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want the yes alone: %v", asked, want)
+		}
+		a.usesList(t, mac)
+		update = func() {
+			a.use(t, next)
+			if out, asked := a.add(t, mac, 0, "owner@build-box"); len(asked) != 0 {
+				t.Errorf("the update asked %v:\n%s", asked, out)
+			}
+		}
+	}
 	w.waitOnline(t)
 	if got := w.runnerFile(t, "cat /data/state/welcome.json"); !strings.Contains(got, `"laptopPaths":null`) {
 		// Not a skip: a test that sent a laptop's hello first would hide this test for good.
-		t.Fatalf("the router knows a laptop's paths already, so this is no first setup; it must run before any test that sends a laptop's hello: %s", got)
+		t.Fatalf("the router knows a laptop's paths already, so this is no first setup: %s", got)
 	}
 
 	// The laptop's daemon is not up yet: the machine works in its own folder, and that syncs. The first session's lease
@@ -208,7 +239,7 @@ func TestOwnServerLatePaths(t *testing.T) {
 		}
 		w.noAgent(t, "after a restart")
 		// The next release replaces the container, and no question is asked.
-		wantOK(t, w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias), fmt.Sprintf(msgUpdated, next.image))
+		update()
 		w.waitOnline(t)
 		if got := w.container(t, "{{.Config.Image}}"); got != next.image {
 			t.Errorf("after the update the container runs %s, want %s", got, next.image)
@@ -285,9 +316,16 @@ func TestOwnServerLatePaths(t *testing.T) {
 //
 // It runs only when LUNAFOLD_TEST_OWN_SERVER=1 (sh machine/test/run.sh --own-server), on Docker Desktop or on the
 // Docker engine of a Linux computer.
+//
+// As people get it a server comes in by `npx lunafold add` and the owner's yes alone: ownServerOfAPerson (launchserver_test.go) plays the
+// same steps that way. What is below runs with all awake, every night.
 func TestOwnServer(t *testing.T) {
 	if os.Getenv("LUNAFOLD_TEST_OWN_SERVER") != "1" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1; sh machine/test/run.sh --own-server runs this test")
+	}
+	if !allAwake {
+		ownServerOfAPerson(t)
+		return
 	}
 	began := time.Now()
 	w := newServerWorld(t)
@@ -616,10 +654,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		s := w.startSetup(t, w.newComputer(t), first, code, "init", "--machine", "own", "--own-one-liner")
 		s.expect(msgPressEnter, time.Minute)
 		line := pastedLine(t, s.printed())
-		want := `f=$(mktemp) && curl -fsSL https://` + releaseFilesHost + `/hazemdawahi/lunafold/v` + firstVersion + `/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "` +
-			w.installerSHA256(t) + `" ]; then sh "$f" --router-url ` + w.r.ServerURL + ` --enroll-code ` + code.Code + ` --image '` + first.image +
-			`'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
-		if line != want {
+		if want := w.initLine(t, first, code); line != want {
 			t.Fatalf("the line setup printed:\n%s\nwant (machine.md §6):\n%s", line, want)
 		}
 		if !strings.Contains(s.printed(), msgRunThis) {
