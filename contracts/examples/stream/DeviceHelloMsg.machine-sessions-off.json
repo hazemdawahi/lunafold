@@ -18,7 +18,7 @@
     "uid": 1000
   },
   "pathMode": "mirror",
-  "capabilities": ["setup_sync", "power", "ports", "data", "jobs", "keep_here", "job_start"],
+  "capabilities": ["setup_sync", "power", "ports", "jobs", "keep_here", "job_start"],
   "held": [],
   "heads": { "spc_01m4ct3ve8hmpcbsmmqz5y9jyz": 43 },
   "sealKey": "BCkpP9ogP_UaQb4mxVsLceMyKjco0VyQB2vOrboAK_VbhRGUH5UTyfsIh-KJCfuPw2JdSWkzOd97xJRez6SPZPA"
