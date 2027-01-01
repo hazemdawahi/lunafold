@@ -31,7 +31,7 @@ const installWrapper = `docker() {
     *" compose "*" up "*)
       printf '%s\n' 'LUNAFOLD_TEST_HOOKS=1' 'LUNAFOLD_TEST_CA_FILE=/data/test/ca.pem' >> "$dir/machine.env"
       if [ "$lunafold_test_sessions" = true ]; then
-        printf '%s\n' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env"
+        printf '%s\n' 'LUNAFOLD_SESSIONS=on' 'LUNAFOLD_AWAKE=all' 'LUNAFOLD_ACP_AGENT_COMMAND='"'"'["/data/test/fake-acp-agent"]'"'" "PATH=$lunafold_test_path" >> "$dir/machine.env"
       fi ;;
   esac
   command docker "$@"
