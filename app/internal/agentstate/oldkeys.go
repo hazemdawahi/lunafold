@@ -254,6 +254,7 @@ type keyCutter struct {
 	last, n int
 	named   int // the names before this place are done
 	known   *[]string
+	cuts    []string // the values that went
 }
 
 // cut puts a placeholder in the place of s[from:to] and of what a terminal broke off. In a list each line gets its own.
@@ -262,6 +263,7 @@ func (c *keyCutter) cut(from, to int) {
 		return
 	}
 	v, end := c.unbroken(from, to, len(c.s))
+	c.cuts = append(c.cuts, v)
 	c.out.WriteString(c.s[c.last:from])
 	parts := []string{v}
 	if c.lines {
