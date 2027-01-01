@@ -55,6 +55,8 @@
       "bytes": 5200000000,
       "files": 41200,
       "for": "room",
+      "names": ["search-model", "demo"],
+      "more": 3,
       "deviceId": "dev_01m2h6rpe8nq3q1hhw4qwhkr9d"
     },
     "historyFrom": 1797345005000
