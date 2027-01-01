@@ -1,0 +1,85 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 6cd59a31f..8473d4f6d 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -681,15 +681,22 @@ func (e *engine) deferItem(it applyItem) {
+ // ended early (the router away, the caller gone, an earlier .git phase failed). Without it they
+ // would be forgotten and the applied position would pass changes that were never written. An item
+ // that was applied is put back too when its record does not show it; its next try finds nothing to do.
++// Of one that is here the later change of its path waits that did not come yet (signedItem.then).
+ func (e *engine) keepWaiting(items []applyItem) {
+ 	for _, it := range items {
+-		if _, waiting := e.deferred[it.path]; waiting || it.path == "" || e.got[it.path] {
++		if _, waiting := e.deferred[it.path]; waiting || it.path == "" {
+ 			continue
+ 		}
+ 		if _, still := e.stand.still[it.path]; still {
+ 			continue
+ 		}
+-		if it.op != contract.OpDelete && !it.refetch && e.hasIt(it) || it.absent {
++		here := it.op != contract.OpDelete && e.hasIt(it) && (!it.refetch || e.got[it.path])
++		switch {
++		case here && len(it.then) > 0: // K is still that of it, so what comes after it did not land, also when got names the path
++			then := it.then[1:]
++			it = it.then[0]
++			it.then = then
++		case here, e.got[it.path], it.absent:
+ 			continue
+ 		}
+ 		e.deferItem(it)
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index 7bdd79c7d..54a1c04ef 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -773,6 +773,7 @@ func (e *engine) takeCurrent(ctx context.Context, err error, batch []change) (bo
+ 			if i >= 0 {
+ 				sent = batch[i]
+ 			} else if ci.Current == nil || ci.Current.Kind != contract.EntryDir { // nothing of the hub's word counts before the door saw it
++				delete(e.onTop, ci.Path) // the folder that it was for is gone there
+ 				e.askFor(ci.Path)
+ 				continue
+ 			}
+@@ -1042,7 +1043,7 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 		_ = e.fs.remove(job.name, false)
+ 		for _, end := range moved { // a database first, and what lies beside it only with it
+ 			if e.fs.rename(aside+end, name+end) != nil {
+-				return e.landRule(p, err) // the next start does the rest
++				return e.landRule(p, err) // stopped now, the next start does the rest
+ 			}
+ 		}
+ 		e.forgetRest(cp)
+@@ -1188,8 +1189,8 @@ func (e *engine) withResults(deletes []change) []change {
+ 	var add, folders []string
+ 	projects := e.projects()
+ 	for p, r := range e.recs {
+-		if gone[p] || r.observed() || !r.remote() || !underAny(p, dirs) {
+-			continue
++		if gone[p] || r.observed() || !r.remote() && !r.had() && r.Kind != contract.EntryDir || !underAny(p, dirs) {
++			continue // but one that the hub lost goes too: it can have an older text of it (lostResult)
+ 		}
+ 		if r.Kind == contract.EntryDir {
+ 			folders = append(folders, p)
+@@ -1202,7 +1203,9 @@ func (e *engine) withResults(deletes []change) []change {
+ 	}
+ 	take := func(p string) {
+ 		if st, err := e.lstatPath(p); err == nil && st.Kind == kindNone {
+-			gone[p], deletes = true, append(deletes, deleteChange(p, e.recs[p], phaseMain))
++			c := deleteChange(p, e.recs[p], phaseMain)
++			c.base = contract.BaseVersion(max(1, e.recs[p].Version)) // of one that the hub lost the 409 says what is there
++			gone[p], deletes = true, append(deletes, c)
+ 		}
+ 	}
+ 	for _, p := range add {
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index a1b4bb72b..95b7325df 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -366,7 +366,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	if plan.Send && h.Is == standsTaken && !e.private(p) && !e.isResult(p) && !e.fromWhoLeft(k, checks) {
+ 		e.sendAgain(p, checks, plan.Base)
+ 	}
+-	if plan.Send {
++	if plan.Send && !e.fromWhoLeft(k, checks) { // else a computer keeps that text first, and this device sends nothing over it
+ 		e.lostResult(p, h, last.absent)
+ 	}
+ 	if plan.Send && h.Is == standsNone && k.Gone && len(plan.Steps) == 0 && last.entry != nil && !e.private(p) {
