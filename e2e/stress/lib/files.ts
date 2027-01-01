@@ -1,13 +1,13 @@
-// The files of a storm: a person who edits them on a computer, a phone that saves some over WebDAV, both on the same few
+// The files of a storm: a person who edits them on a computer, another computer that saves some, both on the same few
 // files, and the question at the end where each of their last texts is.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { contentIdOf } from "../../../contracts/ts/src/files-service.ts";
+import type { Elsewhere } from "../../src/elsewhere.ts";
 import type { Entry, Phone } from "../../src/phone.ts";
-import { localTree, sameTree } from "../../src/scenario.ts";
+import { localTree, sameTree, sha256 } from "../../src/scenario.ts";
 import { sleep } from "../../src/wait.ts";
-import type { DavClient } from "../../src/webdav.ts";
 import { between, pick, type Finds, type Stream } from "./storm.ts";
 
 /** The id of a file this small. An empty one has no chunk (state.md §2.3): a program that is killed while it writes leaves such files. */
@@ -112,19 +112,15 @@ export class Written {
     }
   }
 
-  /** A file app on a phone saves files, own ones and shared ones. */
-  async phone(dav: DavClient, r: Stream): Promise<void> {
+  /** Another computer saves files, own ones and shared ones. */
+  async elsewhere(other: Elsewhere, r: Stream): Promise<void> {
     const { round } = this.finds;
     while (this.on()) {
       await sleep(between(r, 800, 3_000));
       const dir = r() < 0.6 ? "phone" : "shared";
       const path = `${dir}/r${round}-${dir === "phone" ? `p${Math.floor(r() * 8)}` : `s${Math.floor(r() * 5)}`}.txt`;
       const text = `phone ${path} ${this.n++}\n`;
-      const saved = await this.finds.attempt("a save", async () => {
-        await dav.request("MKCOL", dir, { collection: true });
-        const res = await dav.put(path, text);
-        if (res.status < 200 || res.status >= 300) throw new Error(`${path}: ${res.status}`);
-      });
+      const saved = await this.finds.attempt("a save", () => other.saves(path, text));
       if (saved && dir === "shared") this.shared.set(`phone ${path}`, text);
       else if (saved) this.own.set(path, text);
       else this.own.delete(path); // nobody was told that it is saved
@@ -144,20 +140,36 @@ const GIT_STAYS = /(^|\/)\.git\/(hooks|lunafold-conflicts)\//;
 const synced = (root: string): Map<string, string> => new Map([...localTree(root)].filter(([path]) => !GIT_STAYS.test(path)));
 
 /**
- * Waits until the hub has the names of `first`, and the two folders have the same files with the same bytes. With `project`, `second`
- * is a server that has only this folder: it is compared there, and nothing else may be on it (server-projects.md).
+ * The files of a side, with the branches that git there only packed. From 16 branches on a `git commit` moves them all into packed-refs by
+ * itself, and the hub keeps their files (state.md §12.3). Such a branch counts as its file while packed-refs names the very commit that the hub has.
  */
-export async function equalSides(phone: Phone, ns: string, first: { name: string; root: string }, second: { name: string; root: string }, maxMs: number, project = ""): Promise<Sides> {
+async function withPacked(root: string, hub: Map<string, Entry>): Promise<Map<string, string>> {
+  const files = synced(root);
+  for (const path of [...files.keys()].filter((p) => p.endsWith("/.git/packed-refs"))) {
+    for (const [, id, ref] of readFileSync(join(root, path), "utf8").matchAll(/^([0-9a-f]{40,64}) (refs\/.+)$/gm)) {
+      const file = path.slice(0, -"packed-refs".length) + (ref as string);
+      const text = `${id as string}\n`;
+      if (!files.has(file) && hub.get(file)?.contentId === (await idOf(text))) files.set(file, sha256(text));
+    }
+  }
+  return files;
+}
+
+/**
+ * Waits until the hub has the names of `first`, and the two folders have the same files with the same bytes.
+ */
+export async function equalSides(phone: Phone, ns: string, first: { name: string; root: string }, second: { name: string; root: string }, maxMs: number): Promise<Sides> {
   let hub = new Map<string, Entry>();
-  const inside = <T>(all: Map<string, T>): Map<string, T> => (project === "" ? all : new Map([...all].filter(([path]) => path === project || path.startsWith(`${project}/`))));
   let differs = "";
   const names = (x: Iterable<string>) => [...x].sort().join("\n");
   for (const end = Date.now() + maxMs; ; await sleep(2_000)) {
     try {
-      const all = await phone.tree(ns);
-      hub = inside(all);
-      const [l, m] = [inside(synced(first.root)), synced(second.root)];
-      const few = (from: Iterable<string>, not: { has(k: string): boolean }) => [...from].filter((k) => !not.has(k)).slice(0, 4);
+      hub = await phone.tree(ns);
+      const [l, m] = [await withPacked(first.root, hub), await withPacked(second.root, hub)];
+      const few = (from: Iterable<string>, not: { has(k: string): boolean }) => {
+        const all = [...from].filter((k) => !not.has(k));
+        return all.length > 4 ? [...all.slice(0, 4), `and ${all.length - 4} more`] : all;
+      };
       differs = sameTree(l, m) && names(hub.keys()) === names(l.keys()) ? "" : JSON.stringify({
         [`${first.name}NotHub`]: few(l.keys(), hub), [`hubNot${first.name}`]: few(hub.keys(), l), [`${second.name}NotHub`]: few(m.keys(), hub), [`hubNot${second.name}`]: few(hub.keys(), m),
         otherBytes: [...l].filter(([k, v]) => m.has(k) && m.get(k) !== v).map(([k]) => k).slice(0, 4),

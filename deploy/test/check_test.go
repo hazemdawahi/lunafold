@@ -329,7 +329,7 @@ func (s *server) number(name, value string) {
 func (s *server) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(s.sh.argv[0], append(slices.Clone(s.sh.argv[1:]), args...)...)
 	cmd.Env = append([]string{"PATH=" + filepath.Join(s.root, "bin"), "HOME=" + s.home, "SERVER=" + filepath.Join(s.root, "server"),
-		"LUNAFOLD_TEST_ROOT=" + filepath.Join(s.root, "slash"), "TOOLS=" + os.Getenv("PATH"), "TMPDIR=" + s.root}, s.env...)
+		"LUNAFOLD_TEST_ROOT=" + filepath.Join(s.root, "slash"), "TOOLS=" + os.Getenv("PATH"), "TMPDIR=" + s.root, hooksOn, allAwake}, s.env...)
 	cmd.Dir = s.root
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd
@@ -568,6 +568,10 @@ var notes = map[string]func(s *server){
 		s.stoppedDocker()
 		s.write("sudo", "opensesame\n")
 	},
+	"docker_at_boot": func(s *server) {
+		s.env = append(s.env, "LUNAFOLD_AWAKE=gpu_driver") // awake, power has Docker start with the server
+		s.write("docker/at_boot", "disabled\n")
+	},
 }
 
 // working puts the lock of an add on the server whose process, this test, still works.
@@ -722,6 +726,7 @@ func TestAddDecidesByTheTable(t *testing.T) {
 		{"low_disk", func(l look) bool { return under(l, "disk_free_mb", limit("serverDiskLowMb")) && noImage(l) }},
 		{"low_memory", func(l look) bool { return under(l, "memory_mb", limit("serverMemoryLowMb")) }},
 		{"sudo_password", func(l look) bool { return is(l, "root", "password") && is(l, "docker", "missing", "stopped") }},
+		{"docker_at_boot", func(l look) bool { return false }}, // only while power sleeps, and here all is awake
 	}
 	table := contractTable(t, "6.3", "Outcome", "When", "Line", "Command", "Next")
 	outcomes := len(table)
@@ -879,6 +884,7 @@ var moreLooks = map[string]func(s *server){
 	"hub_there=" + hub:            looks["not_connected"],
 	"hub_there=" + otherHub:       func(s *server) { s.lunafold("exited", image, otherHub, false) },
 	"who=connecting":              func(s *server) { s.lunafold("running", image, hub, true); s.write("who", "connecting - -\n") },
+	"who=waits":                   func(s *server) { s.lunafold("running", image, hub, true); s.write("who", "waits - -\n") },
 	"who=asks":                    func(s *server) { s.lunafold("running", image, hub, true); s.write("who", "asks K7QM -\n") },
 	"who=refused":                 func(s *server) { s.lunafold("running", image, hub, true); s.write("who", "refused - -\n") },
 	"who=expired":                 func(s *server) { s.lunafold("running", image, hub, true); s.write("who", "expired - -\n") },
@@ -907,6 +913,31 @@ func TestAddCheckWithADockerThatHangs(t *testing.T) {
 			}
 			if n := strings.Count(s.calls(), "\ntimeout 10 docker "); n != 1 {
 				t.Errorf("%s: asked Docker %d times after it left a question open:\n%s", status, n, s.calls())
+			}
+		}
+	})
+}
+
+// The order of two versions, as an add has it that finds another one on the server: the newer one stays there. Of two test
+// versions the number at the end says it, and of two with other words nobody can tell, so what is there stays.
+func TestAddWhichVersionIsNewer(t *testing.T) {
+	eachShell(t, func(t *testing.T, sh addShell) {
+		for _, v := range []struct {
+			there, here string
+			stays       bool
+		}{
+			{"0.2.0-rc.2", "0.2.0-rc.1", true}, {"0.2.0-rc.1", "0.2.0-rc.2", false}, {"0.2.0-rc.10", "0.2.0-rc.9", true}, {"0.2.0-rc.9", "0.2.0-rc.10", false},
+			{"0.2.0-rc.1", "0.2.0-rc.1", false}, {"0.2.0", "0.2.0-rc.3", true}, {"0.2.0-rc.3", "0.2.0", false}, {"0.2.0-rc.1", "0.1.3", true}, {"0.1.3", "0.2.0-rc.1", false},
+			{"0.10.0", "0.9.9", true}, {"0.2.0-beta", "0.2.0-rc.1", true}, {"0.2.0-beta.2", "0.2.0-rc.1", true}, {"test", "0.2.0", false},
+		} {
+			ref := func(version string) string { return strings.Replace(image, ":0.1.0@", ":"+version+"@", 1) }
+			s := newServer(t, sh)
+			other := strings.Replace(ref(v.there), "@sha256:", "@sha256:0", 1)
+			s.lunafold("running", other[:len(other)-1], hub, true)
+			r := s.run("", "--check", "--router-url", router, "--image", ref(v.here))
+			_, values := facts(t, r.stdout)
+			if want := map[bool]string{true: "running", false: "older"}[v.stays]; r.code != 0 || values["container"] != want {
+				t.Errorf("%s there, %s here: container=%s, want %s\n%s", v.there, v.here, values["container"], want, r.stderr)
 			}
 		}
 	})

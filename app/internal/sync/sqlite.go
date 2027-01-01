@@ -35,6 +35,8 @@ const (
 	// zeros over it, cuts the file or deletes it at the end (https://www.sqlite.org/fileformat2.html).
 	dbHeader       = "SQLite format 3\x00"
 	dbJournalMagic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
+	// walHeader begins every filled -wal; the byte after it is 0x82 or 0x83.
+	walHeader = "\x37\x7f\x06"
 	// dbPageMin: every database is a number of pages, and none is smaller.
 	dbPageMin = 512
 )
@@ -70,6 +72,11 @@ type dbWait struct {
 	// guessed: no version of another device was seen, only a change of this one waited when an earlier run ended. The router is
 	// asked at the end of the wait all the same.
 	guessed bool
+	// half: what the hub has of it does not belong together (halfWaits). Both halves are asked for once more at next, and asked says that
+	// they were.
+	half, asked bool
+	next        time.Time
+	tries       int
 }
 
 // dbOf is the database that p stands beside by its name, x of x-wal, x-shm and x-journal; or p itself. Only isDB says that
@@ -148,6 +155,7 @@ func (e *engine) dbBegun(name string) bool {
 // warning for the database, the applied position moves on, and dbFree brings it back.
 func (e *engine) dbWaits(it applyItem) {
 	db, _ := dbOf(it.path)
+	e.halvesFit(db)
 	h, now := e.dbs.tried[db], e.clock().Now()
 	if !now.Before(h.next) { // else it is the other half of the same try, or a version that came during the pause
 		h.tries++
@@ -214,9 +222,14 @@ func (e *engine) dbRests(db string) bool {
 }
 
 // theirsWaits reports whether a version of another device waits here for the database at db, or is asked for. The router would
-// refuse a change of this one now: it waits, too, and is kept as a copy when that version lands (place).
+// refuse a change of this one now: it waits, too, and is kept as a copy when that version lands (place). What was not used last time and is
+// asked for again (lookAtNotes) is no such version: it goes when this one goes up.
 func (e *engine) theirsWaits(db string) bool {
-	return e.dbs.waits[db].theirs || e.comesLater(db) || e.comesLater(walOf(db))
+	comes := func(p string) bool {
+		_, deferred := e.deferred[p]
+		return deferred || e.comesLater(p) && !(e.signs() && e.noted[p])
+	}
+	return e.dbs.waits[db].theirs || comes(db) || comes(walOf(db))
 }
 
 // ownWaits has this device's own change of the database at db wait, like any file that a program holds.
@@ -263,7 +276,7 @@ func (e *engine) warnDB(db string) {
 func (e *engine) dbWent(db string) {
 	e.dropWait(db)
 	delete(e.dbs.tried, db)
-	if e.unsafeRule(db) == "in_use" {
+	if rule := e.unsafeRule(db); rule == "in_use" || rule == ruleHalf {
 		e.clearWarn(contract.WarnUnsafePath, db)
 	}
 	if _, held := e.inUse[db]; held {
@@ -290,6 +303,10 @@ func (e *engine) dbFree() {
 			e.dbWent(db) // the person did not want to wait
 			continue
 		}
+		if w.half {
+			e.askHalves(db, now)
+			continue
+		}
 		if w.theirs && e.dbRests(db) {
 			continue
 		}
@@ -313,6 +330,8 @@ func (e *engine) loadDBs() {
 	for _, p := range e.warnedKeys(contract.WarnUnsafePath) {
 		if e.unsafeRule(p) == "in_use" {
 			e.setWait(p, dbWait{since: e.clock().Now(), theirs: true, guessed: e.meta.Skipped[p].Own})
+		} else if e.unsafeRule(p) == ruleHalf {
+			e.setWait(p, dbWait{since: e.clock().Now(), theirs: true, half: true})
 		}
 	}
 }
@@ -327,7 +346,7 @@ func (e *engine) startDBs() {
 	there := func(p string) bool { st, err := e.lstatPath(p); return err != nil || st.Kind != kindNone }
 	for cp, of := range e.meta.ConflictOf {
 		copied, part := dbOf(cp)
-		if db, _ := dbOf(of.Path); part != dbWal || db == of.Path {
+		if db, _ := dbOf(of.Path); part != dbWal && part != dbJournal || db == of.Path {
 			continue
 		} else if there(copied) && !there(cp) && !there(db) && there(of.Path) {
 			if err := e.fs.rename(e.localPath(of.Path), e.localPath(cp)); err != nil {
@@ -346,6 +365,17 @@ func (e *engine) startDBs() {
 		}
 	}
 	maps.DeleteFunc(e.meta.HalfDBs, func(db string, _ bool) bool { return e.recs[db] == nil && !there(db) })
+	for db := range e.meta.HalfDBs { // stopped in the middle of a landing: what is missing was deleted by nobody, and comes again
+		if !e.signs() {
+			break
+		}
+		for _, p := range []string{db, walOf(db)} {
+			if e.recs[p].observed() && !there(p) {
+				e.fetchAgain(p)
+			}
+		}
+		e.askBoth(&dbSet{db: db})
+	}
 	isMark := func(p string) bool {
 		return baseOf(parentOf(p)) == redisLog || slices.ContainsFunc(serverMarks, func(m [2]string) bool { return m[0] == baseOf(p) })
 	}
@@ -362,6 +392,33 @@ func (e *engine) startDBs() {
 func (e *engine) inData(p, name string, st localStat) bool {
 	big, _ := e.isBig(p, name, st)
 	return big
+}
+
+// partsFollow gives what lies beside a database the capitals that the database has by now, and returns the names that are in the folder then.
+// Who gives Data.db the name data.db does not think of its -wal, and on a disk that knows no capitals a program finds that all the same: the
+// two are one database there, so they go up as one (state.md §8.3).
+func (e *engine) partsFollow(dir, dirName string, names []string) []string {
+	if e.diskFold() == contract.FoldNone || inGit(joinPath(dir, "x")) {
+		return names
+	}
+	key := func(n string) string { return ignoreKey(nfc(n), e.diskFold()) }
+	for i, n := range names {
+		of, part := dbOf(n)
+		if part == dbMain || slices.Contains(names, of) {
+			continue
+		}
+		at := slices.IndexFunc(names, func(m string) bool { return key(m) == key(of) })
+		if at < 0 || !e.isDB(joinPath(dir, nfc(names[at]))) {
+			continue
+		}
+		now := names[at] + dbSuffixes[part]
+		if err := e.fs.rename(joinPath(dirName, n), joinPath(dirName, now)); err != nil {
+			e.log.Debug("the other half of a database keeps its old capitals", "err", err)
+			continue
+		}
+		names[i] = now
+	}
+	return names
 }
 
 // dbFile settles in a scan what the file it is to a database. true: it is not listed. A database that changed and that is not
@@ -418,7 +475,12 @@ func (e *engine) dbFile(it *localItem, fr *frame, present map[string]bool, out *
 		it.killed = held && x.killed
 		return false
 	}
-	if rw.remote() && !rw.observed() && (r == nil || r.observed() && rw.Version < r.Version) && !e.dbComes(db) {
+	older := rw.remote() && r.remote() && rw.Version < r.Version
+	if e.signs() && rw.remote() { // a hub that went back counts its versions anew
+		fits, newer, err := e.walBelongs(db)
+		older = err == nil && !fits && !newer
+	}
+	if rw.remote() && !rw.observed() && (r == nil || r.observed() && older) && !e.dbComes(db) {
 		// The router's belongs to an older version of the database, or to none. The new one takes its place, and is no conflict.
 		n := *rw
 		n.Local = localStat{Kind: kindFile}
@@ -552,6 +614,12 @@ func (e *engine) wholeSet(db string, s *dbChange) (out []change) {
 	if e.theirsWaits(db) {
 		return nil // the scan looks at it again (dbFile)
 	}
+	if renamed, err := e.renamedHere(db, s); err != nil {
+		e.retryLater(db)
+		return nil
+	} else if renamed {
+		return add()
+	}
 	wal, name := walOf(db), e.localPath(db)
 	r, rw := e.recs[db], e.recs[wal]
 	w, err := e.fs.lstat(walOf(name))
@@ -560,7 +628,12 @@ func (e *engine) wholeSet(db string, s *dbChange) (out []change) {
 		return nil
 	}
 	if rw.remote() && rw.Size > 0 && !rw.observed() && r.observed() && !inGit(db) && !e.upRules.decide(wal, false).excluded {
-		fits, newer, err := e.walFits(e.runCtx, db, r.Version, r.ContentID, rw.Version)
+		fits, newer, err := false, false, error(nil)
+		if e.signs() {
+			fits, newer, err = e.walBelongs(db)
+		} else {
+			fits, newer, err = e.walFits(e.runCtx, db, r.Version, r.ContentID, rw.Version)
+		}
 		if err != nil {
 			e.retryLater(db)
 			return nil
@@ -569,6 +642,13 @@ func (e *engine) wholeSet(db string, s *dbChange) (out []change) {
 			e.askBoth(&dbSet{db: db})
 			return nil
 		}
+	}
+	if e.signs() && s.wal == nil && s.x != nil && !filled(w) && !rw.remote() {
+		left, wait := e.leftWal(db)
+		if wait {
+			return nil
+		}
+		rw = left
 	}
 	switch {
 	case filled(w):
@@ -595,7 +675,24 @@ func (e *engine) wholeSet(db string, s *dbChange) (out []change) {
 			s.wal.phase = s.x.phase
 		}
 	}
+	if e.signs() && s.wal != nil && s.x == nil { // one stamp says that they belong together, so neither goes without the other
+		if s.x = e.putOf(db, name); s.x == nil {
+			e.retryLater(db)
+			return nil
+		}
+		s.wal.phase = s.x.phase
+	}
 	return add()
+}
+
+// renamedHere reports whether the database that s deletes at db got other capitals here. A disk that knows no capitals opens it at its old name
+// too, and there it would go up once more, beside its new name (state.md §5.3). err: the disk does not say it now.
+func (e *engine) renamedHere(db string, s *dbChange) (bool, error) {
+	if isPut(s.x) || isPut(s.wal) {
+		return false, nil // the scan found it by this name
+	}
+	other, err := e.otherName(db)
+	return other != "", err
 }
 
 // putOf is the change that sends the file at p as it is on the disk, local name name; nil when it does not stand still.
@@ -659,8 +756,14 @@ func (e *engine) wholeStill(batch []change) []change {
 		}
 		w, err := e.fs.lstat(walOf(e.localPath(db)))
 		busy := e.dbBusy(db)
+		if err == nil && !busy && !e.theirsWaits(db) {
+			renamed := false
+			if renamed, err = e.renamedHere(db, s); renamed {
+				continue // what stands here is another path's
+			}
+		}
 		if busy || e.theirsWaits(db) || err != nil || isPut(s.x) && moved(s.x) || isPut(s.wal) && moved(s.wal) ||
-			filled(w) && (!isPut(s.x) || !isPut(s.wal)) || !filled(w) && isPut(s.wal) {
+			filled(w) && (!isPut(s.x) || !isPut(s.wal)) || !filled(w) && isPut(s.wal) || e.signs() && (s.x == nil || s.wal == nil && e.walThere(db)) {
 			if broken[db] = true; busy {
 				e.ownWaits(db)
 			} else {
@@ -733,10 +836,10 @@ var serverMarks = [][2]string{{"PG_VERSION", "global/pg_control"}, {"ibdata1", "
 const redisLog, redisList = "appendonlydir", ".manifest"
 
 // serverMark is the path of the file by which folder dir, which has the names present, is told; "": it is none.
-func (e *engine) serverMark(dir string, present map[string]bool) string {
+func serverMark(lstat func(string) (localStat, error), dir string, present map[string]bool) string {
 	files := func(names ...string) bool { // also those that nobody can look at
 		return !slices.ContainsFunc(names, func(n string) bool {
-			st, err := e.lstatPath(joinPath(dir, n))
+			st, err := lstat(joinPath(dir, n))
 			return err == nil && st.Kind != kindFile
 		})
 	}
@@ -761,7 +864,7 @@ func (e *engine) serverMark(dir string, present map[string]bool) string {
 func (e *engine) serverFolder(dir string, present map[string]bool) bool {
 	mark := ""
 	if dir != "" && !present[".git"] {
-		mark = e.serverMark(dir, present)
+		mark = serverMark(e.lstatPath, dir, present)
 	}
 	is := mark != ""
 	if is {

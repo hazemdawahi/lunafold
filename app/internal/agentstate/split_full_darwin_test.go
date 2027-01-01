@@ -2,7 +2,6 @@ package agentstate_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -25,12 +24,12 @@ func TestASplitOnAFullDisk(t *testing.T) {
 		{"create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs", "HFS+", "-volname", "LFTEST", file},
 		{"attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", on, file},
 	} {
-		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
-			t.Skipf("no disk image here: hdiutil %s: %v %s", args[0], err, out)
+		if err := diskimage.Run(args...); err != nil {
+			t.Skip("no disk image here:", err)
 		}
 	}
 	t.Cleanup(func() {
-		detach := func() error { return exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", on).Run() }
+		detach := func() error { return diskimage.Run("detach", "-quiet", "-force", on) }
 		if err := diskimage.LetGo(on, detach); err != nil {
 			t.Errorf("detaching %s: %v", on, err)
 		}

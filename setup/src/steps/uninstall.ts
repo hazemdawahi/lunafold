@@ -2,20 +2,20 @@
 // setup only prints how to delete them.
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { OWN_CONTAINER_NAME, OWN_VOLUME_NAMES } from "../constants.ts";
-import { type Ctx, persist, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, persist, sessionsOn } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import { takeKeys, takePrograms } from "../io/windows.ts";
 import { PATH_MARKER, profiles, takeLineOut, terminalProfiles, tilde } from "../lib/shell-path.ts";
 import { knownServers } from "../lib/which-server.ts";
 import { platformOf } from "../platform/index.ts";
-import { FIRST_AGENT } from "../run/agents.ts";
+import { FIRST_AGENT, toolLines } from "../run/agents.ts";
 import { listed } from "../run/background.ts";
 import { hasHub } from "../state.ts";
 import { oneLine } from "../ui/look.ts";
-import { endLeftSignIns } from "./cloudflare.ts";
+import { deletes, endLeftSignIns } from "./cloudflare.ts";
 import { bigFilesKeysGone } from "./data-key.ts";
 import { toolsOf } from "./finish.ts";
-import { agentsWithTools } from "./laptop.ts";
+import { agentsWithTools, hooksHere } from "./laptop.ts";
 import { checkPlatform, clearLeft, runningSetup } from "./preflight.ts";
 
 /** What install.sh keeps in ~/.lunafold, where this computer is a server too. */
@@ -27,10 +27,26 @@ export const TAKE_BACK =
   `for p in $(ls -r pieces/[0-9][0-9]-*.sh 2>/dev/null); do sh "$p" remove --name ${OWN_CONTAINER_NAME} </dev/null || left=1; done; ` +
   `cd /; [ $left = 1 ] || rm -rf /var/lib/lunafold/${OWN_CONTAINER_NAME}'`;
 
-/** Takes one path away. What cannot be taken is said, and the rest goes on; false: it is still there, or never was. */
-async function takeAway({ io }: Ctx, path: string): Promise<boolean> {
+/** The first link on the way from `from` to the folder of `path`: behind it lies a folder of the person, whatever its name is. */
+async function linkTo({ io }: Pick<Ctx, "io">, from: string, path: string): Promise<string | null> {
+  const ways: string[] = [];
+  for (let up = dirname(path); up.startsWith(from); up = dirname(up)) ways.unshift(up);
+  for (const way of ways) if ((await io.fs.lstat(way))?.isLink === true) return way;
+  return null;
+}
+
+/**
+ * Takes one path away. What cannot be taken is said, and the rest goes on; false: it is still there, or never was. A link goes
+ * by itself, and nothing goes through one that lies between `from` and it.
+ */
+async function takeAway({ io, paths }: Pick<Ctx, "io" | "paths">, path: string, from = paths.dir): Promise<boolean> {
   try {
-    if ((await io.fs.stat(path)) === null) return false;
+    if ((await io.fs.lstat(path)) === null) return false;
+    const link = await linkTo({ io }, from, path);
+    if (link !== null) {
+      io.out.warn(`${tilde(io.sys.home, path)} stays: ${tilde(io.sys.home, link)} is a link to another folder. Look at it, and delete by hand what you do not need.`);
+      return false;
+    }
     await io.fs.remove(path);
     return true;
   } catch (e) {
@@ -77,34 +93,73 @@ async function onOtherDisks({ io, paths }: Ctx): Promise<{ top: string; own: str
   return found;
 }
 
+/** Texts that a change of another machine replaced here. They can stand nowhere else, so no uninstall takes them (config.md §7). */
+const KEPT = ["kept", "files"] as const;
+const KEPT_SHOWN = `~/.lunafold/${KEPT.join("/")}`;
+
+/** How many files are in `path`. What cannot be read counts as one: it stays. */
+async function filesIn(fs: Ctx["io"]["fs"], path: string): Promise<number> {
+  const it = await fs.lstat(path).catch(() => undefined);
+  if (it === null) return 0;
+  const names = it?.isDirectory === true ? await fs.readdir(path).catch(() => null) : null;
+  if (names === null) return 1;
+  let files = 0;
+  for (const name of names) files += await filesIn(fs, join(path, name));
+  return files;
+}
+async function keptFiles({ io, paths }: Ctx): Promise<number> {
+  const top = await io.fs.lstat(join(paths.dir, KEPT[0])).catch(() => undefined);
+  // A link, or what is no folder: nobody looks through it, and it stays.
+  return top === null ? 0 : top?.isDirectory === true ? filesIn(io.fs, join(paths.dir, ...KEPT)) : 1;
+}
+const someFiles = (n: number): string => (n === 1 ? "the file" : `the ${n.toLocaleString("en-US")} files`);
+
 /** `runs`: a program of Lunafold still runs, so its folder stays too. */
 async function purge(ctx: Ctx, runs: boolean, others: readonly { top: string; own: string }[]): Promise<boolean> {
   const { io, paths } = ctx;
   for (const { top, own } of others) {
-    if (!(await takeAway(ctx, own))) continue;
+    if (!(await takeAway(ctx, own, top))) continue;
     // Another computer that had the disk has its own folder in it.
-    if ((await io.fs.readdir(top).catch(() => ["?"])).length === 0) await takeAway(ctx, top);
+    if ((await io.fs.readdir(top).catch(() => ["?"])).length === 0) await takeAway(ctx, top, top);
     io.out.success(`Removed ${tilde(io.sys.home, top)}, where Lunafold kept big files.`);
   }
-  const all = await io.fs.readdir(paths.dir);
+  if ((await io.fs.lstat(paths.dir))?.isLink === true) {
+    io.out.warn("~/.lunafold is a link to another folder, so what is in it stays. Look at it, and delete it by hand.");
+    return false;
+  }
+  let all = await io.fs.readdir(paths.dir);
+  const texts = await keptFiles(ctx);
+  if (texts > 0) {
+    const [top, inside] = KEPT;
+    all = all.filter((name) => name !== top);
+    const inKept = (await io.fs.lstat(join(paths.dir, top)))?.isDirectory === true ? await io.fs.readdir(join(paths.dir, top)) : [];
+    for (const name of inKept) if (name !== inside) await takeAway(ctx, join(paths.dir, top, name));
+    const [stay, them] = texts === 1 ? ["stays", "it"] : ["stay", "them"];
+    const link = await linkTo(ctx, join(paths.dir, top), join(paths.dir, ...KEPT, "a text"));
+    if (link !== null) io.out.warn(`${tilde(io.sys.home, link)} is a link to another folder, so it stays, with what is in it.`);
+    else io.out.info(`${someFiles(texts).replace("t", "T")} in ${KEPT_SHOWN} ${stay}: a newer version took ${texts === 1 ? "its" : "their"} place, and the text may stand nowhere else. Look at ${them}, then delete that folder by hand.`);
+  }
   if (runs) {
     for (const name of all) if (name !== basename(paths.binDir)) await takeAway(ctx, join(paths.dir, name));
     return true;
   }
   const kept = OF_THE_SERVER.filter((name) => all.includes(name));
-  if (kept.length === 0) {
+  if (kept.length === 0 && texts === 0) {
     if (!(await takeAway(ctx, paths.dir))) return false;
     io.out.success("Removed ~/.lunafold.");
     return true;
   }
   let took = true;
   for (const name of all) if (!kept.includes(name)) took = (await takeAway(ctx, join(paths.dir, name))) && took;
-  if (took) io.out.success(`Removed ~/.lunafold, all but ${kept.join(" and ")}: the server on ${platformOf(io).thisComputer} needs them.`);
-  return true;
+  if (kept.length > 0 && took) io.out.success(`Removed ~/.lunafold, all but ${kept.join(" and ")}: the server on ${platformOf(io).thisComputer} needs them.`);
+  else if (took && all.length > 0) io.out.success("Removed the rest of ~/.lunafold.");
+  return kept.length > 0 || all.length > 0;
 }
 
+type HubSays = Awaited<ReturnType<Ctx["io"]["look"]["hub"]>>;
+
 /** What stays at the providers: the key of each server that this computer starts, or that the hub has, by its name alone (power.md §8.1). */
-async function atProviders({ io, paths }: Ctx): Promise<string[]> {
+async function atProviders({ io, paths }: Ctx, hub: HubSays): Promise<string[]> {
   let book: unknown;
   try {
     book = JSON.parse((await io.fs.readText(join(paths.dir, "state", "power.json"))) ?? "{}");
@@ -113,7 +168,6 @@ async function atProviders({ io, paths }: Ctx): Promise<string[]> {
   }
   const servers = { ...(Object(book) as Record<string, { plan?: { provider?: string } } | null>) };
   // Another computer can have made the key.
-  const hub = await io.look.hub(paths.bin);
   for (const { deviceId, power } of (typeof hub === "object" && hub?.machines) || []) {
     if (deviceId && power && power.key !== "none") servers[deviceId] = { plan: { provider: power.provider } };
   }
@@ -141,8 +195,29 @@ async function nothingRuns({ io, paths }: Ctx): Promise<void> {
   throw new SetupError(
     "program_runs",
     `${listed(jobs.map((job) => job.name))} still ${run} on ${here}.`,
-    `wait for ${them}, or stop ${them}: ${jobs.map((job) => `lunafold stop ${job.id}`).join(", ")}. Then run the same command again.`,
+    `wait for ${them}, or stop ${them}: ${jobs.map((job) => `\`lunafold stop ${job.id}\``).join(", ")}. Then run the same command again.`,
   );
+}
+
+/** What the person should know before his yes: work that is only on another machine, and what opens the hub afterwards (config.md, "What uninstall says"). */
+function beforeTheYes({ opts, state }: Ctx, hub: HubSays): string[] {
+  const me = state.bootstrap?.laptopDeviceId;
+  if (typeof hub !== "object" || hub === null || me === undefined) return [];
+  const on = (id: string): string => oneLine(hub.devices.find((d) => d.deviceId === id)?.name ?? "another machine");
+  const lines = (hub.jobs ?? [])
+    .filter((j) => j.from?.deviceId === me && j.deviceId !== me && j.lost !== true && j.notStarted === undefined)
+    .flatMap((j) => {
+      const [name, there] = [oneLine(j.name ?? "a command"), on(j.deviceId)];
+      if (j.endedAt === null) return [`${name} still runs on ${there}. It goes on, and without Lunafold here its results do not come to this computer.`];
+      const stay = j.results?.stays ?? j.behind;
+      const files = stay?.files.map(({ path }) => oneLine(path)) ?? [];
+      const some = files.length === 0 ? "" : `: ${listed([...files.slice(0, 3), ...(stay!.count > 3 ? [`${stay!.count - 3} more`] : [])])}`;
+      return stay !== undefined || j.endSeq === undefined ? [`Results of ${name} are only on ${there}${some}.`] : [];
+    });
+  if (lines.length > 0) lines.push("`lunafold jobs` shows each of them, and how its results come home. Afterwards this computer cannot fetch them.");
+  const others = hub.devices.some((d) => d.kind === "laptop" && d.deviceId !== me && d.revokedAt === null);
+  if (opts.purge && !others && state.done.trust !== undefined) lines.push("This is the only computer of your hub. Afterwards only your recovery code opens it again, with the .env values in it.");
+  return lines;
 }
 
 /** Works after a setup that was cut too: it takes away what is there, says only that, and says what it could not. */
@@ -152,14 +227,21 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   const here = platformOf(io);
   io.out.step(`Remove Lunafold from ${here.thisComputer}`);
   const tools = await agentsWithTools(ctx);
-  const things = ["Lunafold's program", "what starts it", `the hooks for ${FIRST_AGENT.name}`, ...(tools.length === 0 ? [] : [toolsOf(tools)])];
+  // Without agent_state (launch.md §1) only an earlier version can have put hooks here.
+  const hooks = awakeOn(ctx)("agent_state") || (await hooksHere(ctx));
+  const things = ["Lunafold's program", "what starts it", ...(hooks ? [`the hooks for ${FIRST_AGENT.name}`] : []), ...(tools.length === 0 ? [] : [toolsOf(tools)])];
   const others = await onOtherDisks(ctx);
-  const all = ["all of ~/.lunafold", ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
+  const texts = await keptFiles(ctx);
+  const all = [`all of ~/.lunafold${texts === 0 ? "" : ` but ${someFiles(texts)} in ${KEPT_SHOWN}`}`, ...others.map(({ top }) => tilde(io.sys.home, top))].join(", ");
   const what = `${listed(things)}${opts.purge ? `, and ${all}` : ""}`;
   const running = await runningSetup(ctx);
   if (running !== null) throw new SetupError("setup_running", `Setup is running here (pid ${running}).`, "end it with Ctrl-C there, then run the same command again.");
   await nothingRuns(ctx);
-  const yes = await io.prompt.confirm(`Remove ${what}? Your folder and your hub stay.`, false).catch((e: unknown) => {
+  // While the program is there: afterwards nobody here can ask it.
+  const hub = state.bootstrap === undefined ? null : await io.look.hub(paths.bin);
+  const first = beforeTheYes(ctx, hub);
+  if (first.length > 0) io.out.warn(first.join("\n"));
+  const yes = await io.prompt.confirm(`Remove ${what}? Your folder ${hub === "gone" ? "stays" : "and your hub stay"}.`, false).catch((e: unknown) => {
     if (io.prompt.interactive) throw e;
     throw new SetupError("no_terminal", "Nobody could say yes, so nothing was removed.", "run `npx lunafold uninstall` in a terminal.");
   });
@@ -186,6 +268,8 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
       const notes = await io.lunafold.hooksUninstall(paths.bin);
       if (state.done.hooks !== undefined || damaged) io.out.success(`Removed the hooks for ${FIRST_AGENT.name}.`);
       delete state.done.hooks;
+      // A run that is cut after this has no program to ask, and would say that they stay.
+      if (state.setupVersion !== undefined) await persist(ctx);
       for (const line of notes) io.out.warn(line);
     } catch (e) {
       io.out.warn(`${(e as Error).message}\n${byHand}`);
@@ -201,7 +285,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   // The daemon has ended, and the program is still here to reach the servers.
   const onServers = await bigFilesKeysGone(ctx);
   // Only the program can ask the hub. A computer that joined names none of it.
-  const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx);
+  const keys = damaged || state.joined !== undefined ? [] : await atProviders(ctx, hub);
   const windows = here.os === "windows";
   // Windows deletes it without a question, so it goes with the rest (D-869).
   const stored = windows ? await takeKeys({ exec: io.exec, env: io.sys.env }, opts.purge) : { ours: false, stay: false };
@@ -211,7 +295,7 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
     delete state.done.keychain;
     took = true;
   }
-  const runs = windows ? await takePrograms(io.fs, io.clock, paths.binDir) : null;
+  const runs = windows && (await linkTo(ctx, paths.dir, join(paths.binDir, "x"))) === null ? await takePrograms(io.fs, io.clock, paths.binDir) : null;
   const program = runs === null && (await takeAway(ctx, paths.binDir));
   const part = await takeAgents(ctx);
   const tool = await takeAway(ctx, paths.toolsDir);
@@ -223,7 +307,9 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (opts.purge) took = (await purge(ctx, runs !== null, others)) || took;
   else if ((program || part || tool) && !programStays) {
     io.out.success(
-      "Removed Lunafold's program. The rest of ~/.lunafold stays, for a setup that comes later: `npx lunafold uninstall --purge` removes it too.",
+      `Removed Lunafold's program. The rest of ~/.lunafold stays, for a setup that comes later: \`npx lunafold uninstall --purge\` removes it too${
+        texts === 0 ? "" : `, but not ${someFiles(texts)} in ${KEPT_SHOWN}`
+      }.`,
     );
   }
   const files = [...profiles(io.sys.home, io.sys.env), ...terminalProfiles(io.sys.home, io.sys.env)];
@@ -233,38 +319,30 @@ export async function runUninstall(ctx: Ctx): Promise<void> {
   if (!opts.purge && state.setupVersion !== undefined) await persist(ctx);
   if (!took) io.out.info(`There was nothing of Lunafold to remove on ${here.thisComputer}.`);
 
-  const lines = keyStored && !keyGone ? here.keyStays(opts.purge) : [];
+  const lines = keyStored && !keyGone ? here.keyStays(opts.purge, sessionsOn(ctx)) : [];
   // Nothing here tells the hub: it goes on to take this computer's key, and the dashboard goes on to show the computer.
-  // Before the first passkey nobody can open the dashboard. A computer that joined was let in by one.
-  if (keyStored && state.bootstrap !== undefined && (state.done.passkey ?? state.joined) !== undefined) {
-    const still = keyGone ? "still lists this PC" : `still lets ${here.thisComputer} in`;
-    lines.push(`Your hub ${still}. To end that, open your dashboard: Machines → ${oneLine(state.deviceName ?? here.thisComputer)} → Remove this computer.`);
+  // One that is gone lets nobody in, and one that does not know this computer neither.
+  if (keyStored && state.bootstrap !== undefined && state.done.trust !== undefined && hub !== "gone" && hub !== "refused") {
+    const still = keyGone && opts.purge ? "still lists this PC" : `still lets ${here.thisComputer} in`;
+    lines.push(`Your hub ${still}. To end that, run this on another computer of yours: \`lunafold remove "${oneLine(state.deviceName ?? here.thisComputer)}"\``);
+    // With the key that its list names a computer gets a new token by itself (trust.md §10.2).
+    if (!opts.purge) lines.push("Until then the keys that stay in ~/.lunafold are enough to get in. `npx lunafold uninstall --purge` removes them.");
   }
   if (stored.stay) lines.push("A key that you gave an agent stays in Windows Credential Manager. `npx lunafold uninstall --purge` removes it too.");
   if (stays.length > 0) lines.push("Windows did not let setup take this away. It does nothing without the program:", ...stays.map((what) => `  ${what}`));
   lines.push(...cutUploads(ctx));
   if (damaged) lines.push("Setup could not read what it had noted about your hub. If you have one, it is still in your Cloudflare account.");
   else if (state.joined !== undefined) {
-    lines.push("Your hub stays, with everything in it: this computer only joined it.");
+    if (hub !== "gone") lines.push("Your hub stays, with everything in it: this computer only joined it.");
     const n = serversOf(ctx).length;
     if (n === 1) lines.push("The server that you added here stays too. To take Lunafold off it:", ...serverSide(ctx));
     if (n > 1) lines.push("The servers that you added here stay too. To take Lunafold off them:", ...serverSide(ctx));
   } else lines.push(...cloudSide(ctx), ...keys);
-  lines.push(...onServers);
+  lines.push(...onServers, ...(await toolLines(ctx, "remove")));
   if (lines.length > 0) io.out.info(lines.join("\n"));
   if (runs !== null) {
-    throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");
+    throw new SetupError("program_runs", `${runs} still runs, so it is still here.`, "close every agent and end Lunafold in every open window, or sign out of Windows and in again. Then run the same command again.");
   }
-}
-
-/** The line that deletes a Worker, after the sentence on what Cloudflare does then. */
-function deletes({ io }: Ctx, accountId: string | undefined, name: string): string[] {
-  // No shell of Windows sets a variable in front of a command. wrangler asks there which account it is.
-  const account = platformOf(io).os === "windows" ? "" : `CLOUDFLARE_ACCOUNT_ID=${accountId} `;
-  return [
-    "Cloudflare asks you to sign in again for it. It may warn of containers: Lunafold made none.",
-    `  ${account}npx wrangler delete --name ${name}`,
-  ];
 }
 
 /** Each first upload that this computer began and never heard to end can have left its name, in the account that it went into. */
@@ -288,12 +366,19 @@ function cloudSide(ctx: Ctx): string[] {
   // The same for a bucket that the hub does not have yet.
   const has = hub !== undefined && cloudflare?.storage !== "do";
   const files = has || (bucket?.privateCheckedAt !== undefined && !router?.recovering) ? bucket : undefined;
+  // This version shows no conversation, and one of an earlier version can be there alone.
+  const awake = awakeOn(ctx)("agent_state");
+  const older = "files, their older versions, and any conversations of an earlier version";
   if (hub !== undefined || files !== undefined) {
-    lines.push(`To delete the cloud side too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced files and history there):`);
+    lines.push(`To delete your hub too, in your Cloudflare account ${cloudflare?.accountName} (this deletes your synced ${awake ? "files and history" : older} there):`);
   }
   if (hub !== undefined) lines.push(...deletes(ctx, cloudflare?.accountId, hub.workerName));
-  if (hub !== undefined && cloudflare?.ownStorage) lines.push("  That deletes the files, conversations and history in it too, at once.");
+  if (hub !== undefined && cloudflare?.ownStorage) lines.push(`  That deletes the ${awake ? "files, conversations and history" : older} in it too, at once.`);
   if (files !== undefined) lines.push(`  Cloudflare dashboard → R2 → ${files.name} → empty it, then delete it`);
+  // Without a list in the record nobody can say that the next run goes back into this hub: it can be one of an older Lunafold. That run
+  // looks, joins the new one that another computer made meanwhile, or says what to type (contracts/trust.md §20).
+  if (hub !== undefined && state.done.trust === undefined) lines.push("To set Lunafold up again: `npx lunafold`.");
+  else if (hub !== undefined && !ctx.opts.purge) lines.push("To set up in another Cloudflare account instead: `npx lunafold init --new`. `npx lunafold` alone goes back into this hub.");
   if (state.fly?.app !== undefined) lines.push(`  fly apps destroy ${state.fly.app}`);
   if (serversOf(ctx).length > 0) lines.push(...serverSide(ctx));
   if (cloudflare?.addressName !== undefined) lines.push(`Your account keeps its address ${cloudflare.addressName}.workers.dev. It is free.`);
@@ -313,6 +398,8 @@ function serverSide(ctx: Ctx): string[] {
   // docker stop gives the runner its grace period to hand turns back (machine.md §6); never docker rm -f.
   return [
     `  ${which}; where docker says "permission denied" there, put sudo in front of it`,
+    "  some files are only there, such as results that Git ignores, and they are gone after these lines. Copy what you need first:",
+    `    docker cp ${OWN_CONTAINER_NAME}:/Users old-users; docker cp ${OWN_CONTAINER_NAME}:/work old-work`,
     // A server without sessions of our own has no agent, and its lunafold refuses that command (machine.md §1.10).
     ...(sessionsOn(ctx)
       ? [
@@ -324,7 +411,7 @@ function serverSide(ctx: Ctx): string[] {
       : ["  on the Linux machine, stop and remove the container:"]),
     "    docker compose --project-directory ~/.lunafold -f ~/.lunafold/compose.yaml down",
     `    (installed without compose: docker stop -t 30 ${OWN_CONTAINER_NAME} && docker rm ${OWN_CONTAINER_NAME})`,
-    "  then take back what Lunafold set up on the server itself, such as its stop from the app:",
+    `  then take back what Lunafold set up on the server itself${awakeOn(ctx)("power") ? ", such as its stop from the app" : ""}:`,
     `    ${TAKE_BACK}`,
     // -f: a server from before D-356 has only the first volume, and one without root no host.lines.
     `  then delete its data and settings: docker volume rm -f ${OWN_VOLUME_NAMES.join(" ")} && rm -f ~/.lunafold/machine.env ~/.lunafold/compose.yaml ~/.lunafold/host.lines; rm -rf ~/.lunafold/install.*`,

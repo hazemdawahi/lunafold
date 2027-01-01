@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,12 +35,12 @@ func smallDisk(t *testing.T) string {
 			{"create", "-quiet", "-size", "20m", "-type", "SPARSE", "-fs", "APFS", "-volname", "LFTEST", image},
 			{"attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", on, image},
 		} {
-			if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
-				t.Skipf("no disk image here: hdiutil %s: %v %s", args[0], err, out)
+			if err := diskimage.Run(args...); err != nil {
+				t.Skip("no disk image here:", err)
 			}
 		}
 		t.Cleanup(func() {
-			if err := diskimage.LetGo(on, func() error { return exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", on).Run() }); err != nil {
+			if err := diskimage.LetGo(on, func() error { return diskimage.Run("detach", "-quiet", "-force", on) }); err != nil {
 				t.Errorf("detaching %s: %v", on, err)
 			}
 		})
@@ -116,13 +115,14 @@ func TestAFullDisk(t *testing.T) {
 	for stood := 0; ; stood++ {
 		m = w.msg()
 		m.Command = fmt.Sprintf("echo %d %s", stood, strings.Repeat("x", 7000)) // each its own: the same one is refused
-		r := w.ask(m)
-		if r.State == contract.JobStartRefused && r.Why == contract.JobStartDisk {
+		r, err := w.handle(m)
+		if contract.IsCode(err, contract.CodeUnavailable) {
 			if left, err := os.ReadDir(w.notes); err != nil || len(left) != stood || s.Waiting() != stood {
 				t.Fatalf("%d starts stand on the disk, and left are: %v, %v", stood, left, err)
 			}
 			break
 		}
+		must(t, err)
 		// APFS can give room back in this very moment. Then the yes stands on the disk, and the next one is asked once it is full again.
 		b, err := os.ReadFile(filepath.Join(w.notes, m.JobID+".json"))
 		if r.State != contract.JobStartWaits || err != nil || !strings.Contains(string(b), m.Command) || stood == 5 {

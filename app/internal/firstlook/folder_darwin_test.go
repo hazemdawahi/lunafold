@@ -3,7 +3,6 @@
 package firstlook
 
 import (
-	"os/exec"
 	"testing"
 
 	"github.com/hazemdawahi/lunafold/app/internal/diskimage"
@@ -17,15 +16,14 @@ func TestAnotherDisk(t *testing.T) {
 	w := newWorld(t, "darwin")
 	w.make("RS ~/dev/app", "D ~/dev/disk")
 	image, on := w.path("/disk.sparseimage"), w.path("~/dev/disk")
-	hdiutil := func(args ...string) error { return exec.Command("/usr/bin/hdiutil", args...).Run() }
-	if err := hdiutil("create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs", "APFS", "-volname", "LFLOOK", image); err != nil {
+	if err := diskimage.Run("create", "-quiet", "-size", "40m", "-type", "SPARSE", "-fs", "APFS", "-volname", "LFLOOK", image); err != nil {
 		t.Skipf("no disk images here: %v", err)
 	}
-	if err := hdiutil("attach", "-quiet", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", on, image); err != nil {
+	if err := diskimage.Run("attach", "-quiet", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", on, image); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := diskimage.LetGo(on, func() error { return hdiutil("detach", "-quiet", "-force", on) }); err != nil {
+		if err := diskimage.LetGo(on, func() error { return diskimage.Run("detach", "-quiet", "-force", on) }); err != nil {
 			t.Error(err)
 		}
 	})
