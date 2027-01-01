@@ -294,6 +294,30 @@ func TestHelperRests(t *testing.T) {
 	}
 }
 
+// Whoever waits until a new helper has begun gets his answer, however often the device wants to let it go meanwhile.
+func TestNoRestBesideAQuestion(t *testing.T) {
+	s, _ := put(t, "ok 1\n", nil)
+	r, _, starts := remote(t, s.jobs, s.o)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		if got, err := r.List(t.Context()); err != nil || len(got) != 1 {
+			t.Errorf("%d jobs, %v", len(got), err)
+		}
+	}()
+	for {
+		select {
+		case <-over:
+			if r.Rest(); r.h != nil || starts.Load() != 1 {
+				t.Errorf("%d helpers, and the last one stays: %v", starts.Load(), r.h != nil)
+			}
+			return
+		default:
+			r.Rest()
+		}
+	}
+}
+
 // An update can put another version beside a runner that lives: the helper says so and ends, and hangs nobody.
 // A new helper reads no old output again to say what the last one counted. It believes no counts that cannot be, and none of
 // another size.

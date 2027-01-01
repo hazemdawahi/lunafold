@@ -264,7 +264,9 @@ async function setUp(phone: Phone, s: State): Promise<NonNullable<State["hub"]>>
   const device = { appVersion: "0.0.0", os: process.platform === "darwin" ? "darwin" : "linux", arch: process.arch === "arm64" ? "arm64" : "amd64" } as const;
   const boot = await phone.bootstrap(s.keys.bootstrap.token, { laptop: { name: "test-laptop", ...device }, space: { name: "Test", caseInsensitive: process.platform === "darwin" }, machine: { provider: "own", name: "test-server" } });
   const code = (boot.machine as { enrollmentCode?: string } | null)?.enrollmentCode;
-  const server = await requestJson<{ token: string }>(`${s.origin}/v1/enroll`, { body: { code, ...device }, headers: NAME });
+  const server = await requestJson<{ device: { deviceId: string }; token: string }>(`${s.origin}/v1/enroll`, { body: { code, ...device }, headers: NAME });
+  // The owner's yes to the whole folder on it (contracts/whole-folder.md §1): without it the server holds nothing.
+  await phone.bearer(boot.admin.token, "POST", `/v1/devices/${server.body.device.deviceId}/whole-folder`);
   await phone.registerPasskey((await phone.mintSetupCode(boot.admin.token)).code, "test-phone");
   return { boot, serverToken: server.body.token, cookie: phone.sessionCookie! };
 }
