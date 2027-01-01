@@ -308,6 +308,22 @@ describe("an answer", () => {
     expect(await kept(one)).toEqual([]);
   });
 
+  it("that another tab has sent is soon no longer on its way here", async () => {
+    const one = await openPage();
+    let taken!: () => void;
+    hub.refuse = () => new Promise((resolve) => (taken = () => resolve(json(200, { resolved: true }))));
+    void one.allow();
+    await settle();
+    const two = await openPage();
+    await after(D.webSlowAfterMs);
+    expect(Object.keys(two.onWay.get().byId)).toEqual(["per_1"]);
+    taken();
+    await settle();
+    await after(D.webTapWaitMinMs);
+    expect(two.onWay.get().byId).toEqual({});
+    expect(hub.tries).toHaveLength(1);
+  });
+
   it("does not hide the other question of its session", async () => {
     const p = await openPage();
     p.app.set({ sessions: byId(summary({ pendingInputs: 2 })) });
