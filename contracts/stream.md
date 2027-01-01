@@ -144,12 +144,13 @@ authoritative: the device stops driving any session not in it (handoff.md §9). 
 ## 5. Device messages
 
 D→R = device to router, R→D = router to device. "Id" = the message carries `id` and expects a reply.
+What is signed in the messages of commands, and which messages a device refuses, is in §13.
 
 | Type | Dir | Id | Fields (beyond the envelope) | Reply / semantics |
 |---|---|---|---|---|
 | `hello` | D→R | yes | `instanceId`: ULID per process start; `bootId`: string, optional (16–64 chars `[A-Za-z0-9_-]`, §4.1): the running system this process is on; `role`: `laptop`\|`machine`; `appVersion`: semver; `os`: `darwin`\|`linux`\|`windows` (D-420); `arch`: `arm64`\|`amd64`; `agents`: [AgentAuthStatus] (agents.md §3.6); `paths`: PathProfile; `pathMode`: `mirror`\|`rewrite` from machines, null from laptops; `capabilities`: [string] from {`acp`, `tui_hooks`, `wrapper`, `prompt_injection`, `sleep_events` (only from a laptop whose system announces sleep: IOKit on a Mac, logind on Linux; never in WSL 2, D-186), `agent_mode` (the device applies `session.set_mode`, D-143), `owner_yes` (the device checks the owner's yes itself, auth.md §4.5; the router gives a mode of `OWNER_YES_MODES` to no other, modes.md §6.1), `power` (it knows the messages of a stop and a start, power.md §10; a server without it stays always on), `agents` (the device runs the agents of `settings.agents` and says how each stands, agents.md §3.12; the router gives a session of an agent other than Claude to no other), `setup_sync` (a computer merges the setup of the others, and any device reads the lists of each computer, state.md §13.7), `ports` (a machine that reports its listening ports and answers forwarded connections, §12), `forwards` (a laptop that listens for forwards, §12; never on Windows, D-529), `data` (it keeps big files, data-moves.md §2), `values` (a laptop that seals environment files for the owner's other computers and takes them, values.md §10), `jobs` (it keeps commands, lists them and answers for them, jobs.md §12; never on Windows), `job_start` (it takes `job.start`, jobs.md §13; only beside `data`; it alone decides, never `os`), `keep_here` (it takes the list of closed folders, and a computer can keep a project, keep-here.md §6), `data_relay` (a computer that sends and takes big files through the router's tunnel, data-moves.md §5.8; only beside `data`)}; `held`: [{`sessionId`, `epoch`}]; `heads`: {namespace: seq}; `setup`: `running`\|`done`, from machines, optional (absent = `done`): `running` until the runner's start-up set-up has ended (machine.md §1.5); `sealKey`: string, optional: the public half of the device's seal key (values.md §3.1, §10.1); `valuesApart`: `managed`\|`shared`, from laptops, optional: why this computer takes no environment values by itself (values.md §10.4) | `welcome`; `device.copied` when another computer uses this identity; `error unavailable {retryAfterMs}` while the router finds that out (modes.md §2) |
 | `device.copied` | R→D | — | `replyTo`; `deviceName`: the name of the device whose identity this is; `enrollmentCode`: `lfe_…`\|null; `expiresAt`: int\|null (null with no code) | In place of `welcome`, then close `4403` (D-403). This device is a copy of `deviceName`, which is connected and keeps the identity. It ends all it runs (modes.md §5.5). A machine exchanges the code with `POST /v1/enroll` for an identity of its own (machine.md §1.4); a laptop gets no code, stops and reports `duplicate_instance`. |
-| `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`); `owner`?: OwnerProof (auth.md §4.5; absent from an older router); `data`?: `true` (this router keeps the records of big files, data-moves.md §2); `kept`?: {`rev`, `folders`: [KeptFolder]}, for a device with `keep_here` (below) | Device drops every lease not in `leases`. It checks `owner` before it handles anything the router sends next, and keeps what it holds when there is none. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
+| `welcome` | R→D | — | `replyTo`; `deviceId`; `deviceName`; `kind`; `deploymentId`; `serverTime`: int; `protocol`: 1; `routerVersion`: string; `settings`: Settings (config.md §6); `caps`: Caps (config.md §8); `spaces`: [Space] (files-api.md §6); `leases`: [Lease] held by this device; `heads`: {namespace: seq}; `laptopPaths`: PathProfile\|null (sent to machines: the primary laptop's profile for `mirror`); `owner`?: OwnerProof (auth.md §4.5; absent from an older router); `data`?: `true` (this router keeps the records of big files, data-moves.md §2); `kept`?: {`rev`, `folders`: [KeptFolder]}, for a device with `keep_here` (below); `wholeFolder`?: `true`, only for a server: the person said yes to the whole folder there. Without it a server starts no sync and no command (whole-folder.md §2) | Device drops every lease not in `leases`. It checks `owner` before it handles anything the router sends next, and keeps what it holds when there is none. Each `heads` entry is handled like a `sync.head` for that namespace (a syncer that starts after the welcome takes it from the latest welcome): the device pulls a namespace whose head is beyond its applied seq, since commits made while it was away sent it no `sync.head` (state.md §6). |
 | `presence.sleeping` | D→R | yes | `reason`: `system_sleep`\|`shutdown`\|`user`; `flushBudgetMs`: int | ack. Every reason is valid from a laptop; `shutdown` (the laptop shuts down or the daemon gets SIGTERM) is handled like `system_sleep`, but only `system_sleep` makes the laptop's `asleep` true (files-api.md §12). Router marks the laptop not awake; its sessions with work wait for it as `paused(laptop_away)` (handoff.md §3). `flushBudgetMs` also bounds a laptop's leases: they end at the sleep deadline of modes.md §5.5 (D-185). The laptop writes it before any frame of its releases, outside the in-flight limit (§8.8). |
 | `presence.awake` | D→R | yes | — | ack. From a laptop: awake again. From a machine: its start-up set-up has ended; the router marks the machine ready (modes.md §8). A machine sends it again until it is acked. |
 | `presence.owner` | D→R | yes | `active`: bool | ack. From laptops only: whether somebody used the computer within `notifyTouchedMs` (push.md §4). Sent while a session is open in a terminal there, when it changes, and after a `welcome` when `true`. It moves no session: only push notifications read it. |
@@ -168,7 +169,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `session.events` | D→R | yes | `sessionId`; `epoch`; `events`: [CanonicalEventInput] (1–200) | ack `result: {seqs: [int], lastSeq: int}` in input order (existing seq for duplicates). §8. |
 | `session.ephemeral` | D→R | no | `sessionId`; `epoch`; `events`: [EphemeralEvent] (1–200) | Relayed to subscribed viewers; never persisted. Dropped silently on a stale epoch. |
 | `session.create` | R→D | yes | `requestId`: `req_<ulid>`; `agent`; `spaceId`; `cwd` (relative); `agentModeId`: string\|null (from `POST /v1/sessions`; the router always names one, `default` when the request named none; `null`, from an older router, means `default`, D-341); `lease`: Lease (granted with this message; its `sessionId` is the `requestId` until the register below); `prompt`: QueuedPrompt\|null; `trust`?: TrustGrant (§7.5, D-344); `handoverFrom`?: {`agent`, `sessionId`, `transcript`: as in ResumeFrom, `spaceSeqs`?: as in ResumeFrom, `cut`?: bool, `pendingPaths`?: as in Continuation, `earlier`?: [{`agent`, `sessionId`, `transcript`}]}: the session goes on with that conversation (handoff.md §13); with `prompt: null` the device then tells the agent to go on | Device acks, starts the agent with ACP `session/new`, then ACP `session/set_mode` with that mode, then sends `session.register` with `requestId` and delivers `prompt`. That register re-keys the lease from `requestId` to the agent's `sessionId`, keeping `epoch` and `expiresAt`. Until the router acked it, the device names the lease by both ids in `hello.held` and `lease.renew`, since a dropped connection can take the register with it: the router answers `ok: false` for the id it does not know, and an `ok`, or a listed lease, for either id counts. A `session.register` with this `requestId` that arrives before the ack also activates the lease. Before it starts the agent, and before it delivers the prompt, the device has the request's lease confirmed (modes.md §5.2 item 10); without one, or with one that goes back while the agent starts (a sleep, a move, a stop), it starts nothing and answers nothing, since the request goes to another device (D-405). A message whose lease this device has ended already is answered with `error stale_epoch`, as a grant is (modes.md §5.4). A repeat with the same `requestId` carries the newest lease: the device goes on under that one, for the attempt that still runs or the session it already made, and the prompt runs once. On failure: `session.create_failed`. Refused before any agent starts: a mode the device does not take from the web (modes.md §6), with `mode_not_allowed`; a folder whose own files list something nobody trusted (agents.md §3.9 item 3), with `trust_required` (next row). |
-| `job.start` | R→D | yes | `jobId`; `spaceId`; `cwd`: path relative to the space root; `command`: string; `seq`: int; `withoutEnv`?: `true`; `git`?: {`name`, `email`}, only to a server; `from`: {`deviceId`, `agent`?}, made by the router from the caller's token; `trust`?: TrustGrant (§7.5), only to a server | ack `result`: JobStartResult (jobs.md §13.2), within `runAskMs`. Sent once, on an open connection, to a device with the capability `job_start`, and never stored. A device that refuses answers with an `ack` too: `state: "refused"`. An `error` or no answer in time: the router says `503 unavailable` to the caller, who asks again with the same `jobId`. Neither side logs `command` or `git`. |
+| `job.start` | R→D | yes | `jobId`; `spaceId`; `cwd`: path relative to the space root; `command`: string; `seq`: int; `withoutEnv`?: `true`; `live`?: `true`, `olderFiles`?: `true` (jobs.md §13.11); `stays`?: [HomeFiles] (jobs.md §13.2); `git`?: {`name`, `email`}, only to a server; `results`?: 1 to `runResultsMax` space paths (jobs.md §13.12); `from`: {`deviceId`, `agent`?}, made by the router from the caller's token; `trust`?: TrustGrant (§7.5), only to a server | ack `result`: JobStartResult (jobs.md §13.2), within `runAskMs`. Sent once, on an open connection, to a device with the capability `job_start`, and never stored. A device that refuses answers with an `ack` too: `state: "refused"`. An `error` or no answer in time: the router says `503 unavailable` to the caller, who asks again with the same `jobId`. Neither side logs `command` or `git`. |
 | `session.create_failed` | D→R | yes | `requestId`; `error`: ErrorBody | ack. Router marks the request failed (files-api.md §10.3). `trust_required` with `details`: FolderTrust `{items: [TrustItem {group, name, digest}], agentTrusted}` (agents.md §3.9) is no failure: the request stays `pending`, derived as `paused(trust_needed)`, until the owner trusts the folder (files-api.md §10.3). |
 | `session.trust_needed` | D→R | yes | `sessionId`; `epoch`; `trust`: FolderTrust (agents.md §3.9) | ack `result: {paused: true}`. Only the lease holder; else `error stale_epoch`. The holder started no agent for a granted session, or ended it before its first message, since its folder lists something nobody trusted (D-348, D-889): the session waits as `paused(trust_needed)` for the owner (files-api.md §10.3), and the holder sends `lease.release` with the continuation it was granted. A router older than this message acks it with no `result`; the holder then emits `session.error` (`internal`, `details.cause: trust_required`), so that the session stops with the reason instead of being granted again. |
 | `session.prompt` | R→D | yes | `sessionId`; `epoch`; `prompt`: QueuedPrompt | Device acks after it wrote ACP `session/prompt` (or terminal input) for it, or, for a message that waits until its project is ready, once its first `turn.started` (`waits`) is accepted (environment.md §10.1); dedupe by `promptId`. Sent only for an `acp` lease, or a `tui` lease whose wrapper has `prompt_injection` (modes.md §7). |
@@ -199,6 +200,7 @@ D→R = device to router, R→D = router to device. "Id" = the message carries `
 | `data.transfer` | R→D | yes | DataTransferOrder | A transfer that this device gives or takes. The `ack` has a DataTransferResult. It has a secret: never logged (data-moves.md §3.5). |
 | `data.cancel` | R→D | yes | `transferId` | A transfer that nobody wants any more. |
 | `job.read` | R→D | yes | `jobId`; `for`: `owner`\|session id; one of `tail`, `from`, `find`; `waitMs`?: int | ack `result`: JobReadResult: a part of the job's output, masked (jobs.md §12). |
+| `state.compare` | R→D | yes | `spaceId`; `ask`; `after`? | ack `result`: `{answer: Signed}`: which stamps this device knows, for another machine (state.md §18.10). |
 | `job.stop` | R→D | yes | `jobId`; `for`, as above | ack `result`: JobStopResult, once the job has ended or its time is over (jobs.md §12). |
 | `job.ended` | D→R | yes | `jobId`; `sessionId`?; `from`; `size`; `text` | ack. The masked end of an output, for the time when nobody can ask this device (jobs.md §12). |
 
@@ -233,7 +235,8 @@ A device without sessions of our own (config.md §3) says so in its `hello`, wha
 and `capabilities` names none of `acp`, `agent_mode`, `owner_yes`, `agents` and `prompt_injection`. A machine names no
 position of an `agt_*` namespace, and `device.status` has none either (§7.6). What files need is there in both cases:
 `setup_sync`, `data`, `ports`, `forwards`, `power`, `sleep_events`, and a laptop's `tui_hooks` and `wrapper`. A Windows PC
-names `jobs`, `job_start`, `data` and `data_relay` all together or none of them (jobs.md §13.1), in both cases too.
+names `jobs`, `job_start`, `data` and `data_relay` all together or none of them (jobs.md §13.1), in both cases too. Of all
+these, this version leaves out what launch.md §5 names, and refuses the messages of launch.md §4.
 
 While the router runs none (D-1082, D-1083), it answers these messages with `error forbidden`, `details` `{ "reason":
 "sessions_off" }` and the words of files-api.md §2.1, before anything of the session is read. The connection stays.
@@ -451,9 +454,11 @@ the router needs of it to say whether the device is level, stay with the socket,
 slept. A report that counts nothing to fetch while its `appliedSeq` is behind the router's lost a hint: the router sends
 that namespace's `sync.head` again, once for each report.
 
-`SyncWaiting` = `{ "bytes": int, "files": int, "for": "room"|"day", "until"?: int }`: the first copies that wait on this
+`SyncWaiting` = `{ "bytes": int, "files": int, "for": "room"|"day", "until"?: int, "names"?: [path], "more"?: int }`: the first copies that wait on this
 device (state.md §2.5), with the size and the number of their files on its disk. `for` is why: the router has no room
 for them, or its free day is used up; `until` is when that day ends, only with `day`. It is absent when nothing waits.
+`names` are the largest of what waits, at most `syncProblemsMax`: a project by its folder, `""` for files directly in the
+linked folder. `more` counts the others (D-1408).
 What waits counts in `pendingUploads` too, and is no `lastError`. A router passes it on in `storage.waiting`
 (files-api.md §14.1).
 
@@ -1016,3 +1021,82 @@ rest (D-528):
 - at `pausedUntil` the devices go on by themselves.
 
 The Paid plan has no such limit.
+
+## 13. Signed commands and answers
+
+**State: a contract** (trust.md, DECISIONS.md §128). §2 to §12 say what the code does today. Where they say
+something else about who is believed, this section is the one to build, and trust.md stands above it.
+
+### 13.1 Rules for every message with `signed`
+
+- `signed` is a `Signed` (trust.md §2.1). The place where it stands gives its purpose (§13.2): a text that was signed for
+  another purpose does not check out there.
+- **The hub passes it on as it came,** and keeps it so where it keeps it. It reads the text for its own work, and refuses
+  early what an honest sender never sends: `422 invalid_request` when `by` is not the device of the token, or when `job` or
+  `to` in the text are not those of the address; `403 forbidden` when `by` is no computer. It does not check the signature:
+  that would prove nothing to anybody.
+- **A device reads the text alone.** What stands beside it in the message is not read, but for `jobId` and `ask`. What such a
+  message orders does not happen without a `signed` that checks out: the answer is `error forbidden` with `details.reason`.
+- None of these messages is ever in the outbox (§4.1), as today.
+- **`trust.changed`** `{n}` (trust.md §11.1) and **`joins.changed`** (§15.2) go to every device, the second to computers only, and to the pages, with no `id` and no
+  `ack`. They only make a device ask. A device from before does not know them and drops them.
+- No log, on a device or in the hub, holds a `text`. It holds the purpose, `by`, `list`, the id and what became of it.
+- A device takes no order of the older form, whoever asks and whatever version the hub names.
+
+| `details.reason` | Means |
+|---|---|
+| `unsigned` | no signature, a wrong one, or a text that has not the shape, the id or the target of the message |
+| `signer` | `by` is on no list that this device could get, or this device has no list |
+| `lists` | the text names a list that this device has not, a higher one or another one of the same number, and could not get now |
+| `may_not` | `by` is on the list and may not send this: a server, or this device itself, whose signature counts only for a stop (jobs.md §15.5) |
+| `update` | an unknown format or key number, or a field that this device does not know |
+
+These errors are not signed, so they prove nothing to the one who asked. Why there is no signed one: jobs.md §15.2.
+
+### 13.2 The messages
+
+| Message | New | Answer |
+|---|---|---|
+| `job.start` | a second form: `jobId`, `signed` (purpose `start`: StartText), `ask` | ack `result`: `{answer: Signed}`, within `runAskMs` |
+| `job.stop` | a second form: `jobId`, `signed` (purpose `stop`: StopText), `ask` | the same, once the job has ended or its time is over |
+| `job.read` | `ask`?, passed on from a computer's request | with it ack `result`: `{answer: Signed}`; without it, for a page, the JobReadResult of §5 |
+| `job.ended` | a second form: `jobId`, `signed` (purpose `jobs`: ReportText with `end`) | ack |
+| `device.status` | `status.report`?: Signed (purpose `jobs`: ReportText), in the place of `status.jobs` | none |
+| `state.compare` | new, to a device: `spaceId`, `ask`, `after`? (state.md §18.10) | ack `result`: `{answer: Signed}` |
+
+StartText, StopText, AnswerText and ReportText are in jobs.md §15. `ask` is an Ask16 (jobs.md §15.1). The older forms stay in
+the schema, and no device takes one.
+
+```json
+{"v":1,"type":"job.start","id":"r41","ts":1798600001000,"jobId":"job_01kdq0000000000000000000ff","ask":"q7mXv0yJb2n4T8sLwE1cRg",
+ "signed":{"format":1,"key":0,"by":"dev_01kdq0000000000000000000ab","list":7,"chain":"1d3f9479e0934b37","with":"day","text":"{\"job\":\"job_…\",…}","sig":"…"}}
+{"v":1,"type":"ack","ts":1798600001400,"replyTo":"r41",
+ "result":{"answer":{"format":1,"key":0,"by":"dev_01kdq0000000000000000000bb","list":7,"chain":"1d3f9479e0934b37","with":"day","text":"{\"ask\":\"q7mX…\",…}","sig":"…"}}}
+{"v":1,"type":"job.stop","id":"r42","ts":1798603600000,"jobId":"job_…","ask":"…","signed":{…}}
+{"v":1,"type":"job.read","id":"r43","ts":1798603605000,"jobId":"job_…","for":"owner","tail":10000,"ask":"…"}
+{"v":1,"type":"job.ended","id":"d17","ts":1798607200000,"jobId":"job_…","signed":{…}}
+```
+
+### 13.3 Messages of what this version does not have
+
+trust.md §6.1 names them in one table: power and start keys, ports and the tunnel, the separate way for large files,
+sessions, leases and the sign-in of agents. They have no signature, and **a device refuses each of them by itself, whatever
+the hub says or offers.**
+
+- With an `id` the answer is `error not_supported`; without one the message is dropped. Nothing changes before the answer,
+  and nothing of it is written down. An `ack` would say that the work was taken.
+- **An unknown message type** gets the same `error not_supported` when it has a `signed`, in the place of the empty `ack` of
+  §2.
+- The device's own build decides, never a setting or a capability that the hub sends. It names no capability of such a
+  feature in its `hello`.
+- **So no word of the hub ends a reply in a terminal.** `lease.revoke` with `now` and `device.drain` type Esc into `lunafold
+  claude` today, also while Lunafold's own sessions are off. They are in the table, and so is a `welcome` with `leases`: that
+  field is not read.
+- When one of these features comes back, its orders get a signature first.
+
+### 13.4 What a tester tries
+
+With a hub that lies: a message of each row of §13.2 without `signed`, and with one of another purpose; each message of the
+table in trust.md §6.1, with the hub's own settings and capabilities saying that the feature is on; an unknown type with
+`signed`; a `lease.revoke` with `now`, a `device.drain` and a `4409` while a terminal answers. Nothing runs, nothing is
+written, no port opens, and the reply goes on.
