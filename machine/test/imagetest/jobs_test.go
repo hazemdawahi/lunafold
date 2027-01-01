@@ -3,7 +3,6 @@ package imagetest
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -63,19 +62,8 @@ type jobsServer struct {
 // container while a job runs. Without a job everything is as if there was one process.
 func TestAServerKeepsItsJobs(t *testing.T) {
 	r := testRouter(t)
-	hub, _ := r.ForContainers()
-	u, err := url.Parse(r.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := strconv.Itoa(port + 7) // on a Linux computer the container shares its ports
 	s := &jobsServer{router: r}
-	s.name = startRunner(t, runOpts{router: true, script: `node -e "$PROXY" & exec /usr/bin/tini -s -g -- lunafold runner`,
-		env: map[string]string{"PROXY": proxyJS, "PROXY_PORT": proxy, "HUB": hub, "LUNAFOLD_ROUTER_URL": "http://127.0.0.1:" + proxy}})
+	s.name = startRunner(t, behindProxy(t, r, runOpts{router: true}))
 	s.isReady(t)
 	saves := `trap "echo saving; sleep 3; echo saved; exit 0" TERM; echo began; while :; do sleep 0.2; done`
 
@@ -179,17 +167,58 @@ func TestAServerKeepsItsJobs(t *testing.T) {
 		s.listed(t, id, "lost")
 	})
 
-	step("a server that was removed stops its jobs and asks nobody", func(t *testing.T) {
+	// The token of this server signs for its proxy's address, so the hub cannot prove to it that a list took it off (trust.md §10.2). That
+	// is a hub which only says that it does not know the server: it takes nothing away.
+	step("a hub that knows the server no more ends no job, and is asked once an hour", func(t *testing.T) {
 		id := s.job(t, saves)
-		var who struct {
-			Device string `json:"device"`
+		s.removed(t)
+		poll(t, "the server to hear that", 60*time.Second, func() (bool, error) {
+			out, err := docker("logs", s.name)
+			return strings.Contains(out, "no token from the hub; asking again later"), err
+		})
+		asked := s.asked(t)
+		time.Sleep(time.Minute)
+		if later := s.asked(t); later != asked {
+			t.Errorf("it asked the hub again: %d requests, then %d", asked, later)
 		}
-		if err := json.Unmarshal([]byte(s.sh(t, "0", "cat /data/state/who")), &who); err != nil || who.Device == "" {
-			t.Fatalf("the server's id: %+v %v", who, err)
+		if ps := runnerProcesses(t, s.name); !slices.Equal(ps, twoRunners) || s.state(t, id) != "running" {
+			t.Errorf("the processes: %q, and the job is %s", ps, s.state(t, id))
 		}
-		if err := r.Call("removeDevice", map[string]any{"deviceId": who.Device}, nil); err != nil {
-			t.Fatal(err)
+		if s.sh(t, "0", "test -s /data/state/device-token && echo kept") != "kept" {
+			t.Error("the hub cost the server its token")
 		}
+		s.stop(t)
+	})
+
+	// trust.md §18: the commands that run go on, and the server waits for its owner.
+	step("a server that a computer took off its list keeps its job and waits", func(t *testing.T) {
+		s = &jobsServer{router: r, name: startRunner(t, runOpts{router: true})}
+		s.isReady(t)
+		id := s.job(t, saves)
+		s.removed(t)
+		poll(t, "the server to wait for its owner", 60*time.Second, func() (bool, error) {
+			out, err := docker("exec", s.name, "lunafold", "runner", "who")
+			return strings.HasPrefix(out, "state=waits\n"), err
+		})
+		time.Sleep(5 * time.Second)
+		if got := s.state(t, id); got != "running" || inspect(t, s.name, "{{.State.Running}} {{.RestartCount}}") != "true 0" {
+			t.Errorf("the job is %s, or the server ended", got)
+		}
+		if left := s.sh(t, "0", "ls /data/state | grep -x device-token || true"); left != "" {
+			t.Error("a server that was taken off the list still has its token")
+		}
+		if took := s.stop(t); took < 3*time.Second || took > 29*time.Second {
+			t.Errorf("the stop took %s, and the job needs 3 s to save", took)
+		}
+	})
+
+	// A server from before the lists, which the hub alone let in, believes the hub alone: machine.md §1.5, status 3.
+	step("a server without a list that was removed stops its jobs and asks nobody", func(t *testing.T) {
+		hub := hubOfItsOwn(t)
+		s = &jobsServer{router: hub, name: startRunner(t, behindProxy(t, hub, runOpts{hub: hub}))}
+		s.isReady(t)
+		id := s.job(t, saves)
+		s.removed(t)
 		poll(t, "the job to end", 60*time.Second, func() (bool, error) { return s.state(t, id) == "stopped", nil })
 		if out := s.file(t, id, "out.log"); !strings.HasSuffix(out, "saving\nsaved") {
 			t.Errorf("the job wrote %q", out)
@@ -207,6 +236,30 @@ func TestAServerKeepsItsJobs(t *testing.T) {
 			t.Errorf("the stop took %s", took)
 		}
 	})
+}
+
+// behindProxy is a server whose way to the hub is proxyJS.
+func behindProxy(t *testing.T, r *routerfixture.Router, o runOpts) runOpts {
+	t.Helper()
+	hub, _ := r.ForContainers()
+	proxy := strconv.Itoa(routerPort(t) + 7) // on a Linux computer the container shares its ports
+	o.script = `node -e "$PROXY" & exec /usr/bin/tini -s -g -- lunafold runner`
+	o.env = map[string]string{"PROXY": proxyJS, "PROXY_PORT": proxy, "HUB": hub, "LUNAFOLD_ROUTER_URL": "http://127.0.0.1:" + proxy}
+	return o
+}
+
+// removed takes the server off its hub: with a list on a computer, else on the page.
+func (s *jobsServer) removed(t *testing.T) {
+	t.Helper()
+	var who struct {
+		Device string `json:"device"`
+	}
+	if err := json.Unmarshal([]byte(s.sh(t, "0", "cat /data/state/who")), &who); err != nil || who.Device == "" {
+		t.Fatalf("the server's id: %+v %v", who, err)
+	}
+	if err := s.router.Call("removeDevice", map[string]any{"deviceId": who.Device}, nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // twoRunners are the outer and the inner process of a server's runner, as runnerProcesses tells them.
