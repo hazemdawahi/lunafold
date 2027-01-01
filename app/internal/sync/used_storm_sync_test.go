@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -29,14 +30,26 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 )
 
-// Two computers and a server that holds only the projects that are used on it (contracts/server-projects.md), and sixty
-// steps of people, programs, restarts, cut lines, an expired feed and a full disk between them. Whatever their order: no
-// content goes that nobody took away, the server has the hub's tree cut by its list and no record of anything else, and it
-// never sends a delete of what it was never given.
+// Two computers and a server with the whole folder, and sixty steps of people, programs, restarts, cut lines, an expired feed and a
+// full disk between them. Whatever their order: no content goes that nobody took away, the server has the hub's tree, whole, with all
+// that git keeps in it, a restart at rest changes nothing, and it never sends a delete of what it was never given. One part in four has
+// a third computer in the place of the server.
 //
 // LUNAFOLD_TEST_STORM is how long it looks for a seed that fails (2m), LUNAFOLD_TEST_SEED the first seed. A failure prints
 // its seed and the shortest list of steps that still fails.
-func TestServerProjectsStorm(t *testing.T) {
+func TestServerProjectsStorm(t *testing.T) { projectsStorm(t, true) }
+
+// TestServerProjectsListStorm is the same with a server that holds only the projects that are used on it (contracts/server-projects.md):
+// it has the hub's tree cut by its list, and no record of anything else. No server has a list at the launch (D-1369), so only the
+// nightly run plays it, with LUNAFOLD_TEST_LIST_STORM=1.
+func TestServerProjectsListStorm(t *testing.T) {
+	if os.Getenv("LUNAFOLD_TEST_LIST_STORM") == "" {
+		t.Skip("LUNAFOLD_TEST_LIST_STORM is not set: no server has a list of projects at the launch")
+	}
+	projectsStorm(t, false)
+}
+
+func projectsStorm(t *testing.T, whole bool) {
 	long, seed := 2*time.Minute, uint64(1)
 	if testing.Short() {
 		long = 20 * time.Second
@@ -68,14 +81,15 @@ func TestServerProjectsStorm(t *testing.T) {
 			t.Parallel()
 			for i := next.Add(1) - 1; i == 0 || time.Now().Before(end) && !failed.Load(); i = next.Add(1) - 1 {
 				at := seed + uint64(i)
-				w := serverStorm(t, at, nil)
+				how := stormHow{whole: whole, computer: whole && worker%4 == 3}
+				w := serverStorm(t, at, how, nil)
 				done.Add(1)
 				used.Add(int64(w.used))
 				joined.Add(int64(w.joined))
 				out.Add(int64(w.out))
 				if len(w.wrong) > 0 && !failed.Swap(true) { // the first one is enough to read
 					steps, wrong := shortest(t, at, w)
-					t.Fatalf("LUNAFOLD_TEST_SEED=%d breaks a promise:\n- %s\nThe shortest list of steps that still fails:\n%s", at,
+					t.Fatalf("LUNAFOLD_TEST_SEED=%d breaks a promise (%+v):\n- %s\nThe shortest list of steps that still fails:\n%s", at, how,
 						strings.Join(wrong, "\n- "), stepList(steps))
 				}
 			}
@@ -87,6 +101,9 @@ func TestServerProjectsStorm(t *testing.T) {
 var stormDisks gosync.Map
 
 const stormSteps = 60
+
+// stormHow is what the third device of a storm is: a server with the whole folder or with a list, or one more computer.
+type stormHow struct{ whole, computer bool }
 
 // act is one step, complete in itself: the same list of them is the same storm.
 type act struct {
@@ -115,7 +132,7 @@ func shortest(t *testing.T, seed uint64, w *world) ([]act, []string) {
 	for size := len(steps) / 2; size > 0; size /= 2 {
 		for i := 0; i < len(steps) && time.Now().Before(end); {
 			less := slices.Delete(slices.Clone(steps), i, min(i+size, len(steps)))
-			if s := serverStorm(t, seed, less); len(s.wrong) > 0 {
+			if s := serverStorm(t, seed, w.how, less); len(s.wrong) > 0 {
 				steps, wrong = less, s.wrong
 			} else {
 				i += size
@@ -163,6 +180,7 @@ func (c *stormClock) NewTimer(d time.Duration) contract.Timer {
 
 // world is one storm.
 type world struct {
+	how   stormHow
 	t     *stormTB
 	c     *cluster
 	r     *rand.Rand
@@ -190,6 +208,9 @@ type world struct {
 	apart  map[string]bool   // contents and branches that the server made at a place that is not on its list
 	kept   map[string]string // contents that a step took away in what stays out, and where: the hub has them as long as that is there
 
+	ended map[[2]string]stormEnd // the contents that a step took from a path where every device had the same, by both
+	twice map[string]bool        // the paths that a step changed while another device had something else there: two edits can meet
+
 	mu     gosync.Mutex
 	wrong  []string
 	inHub  map[string]bool // contents that the hub had at some time
@@ -211,7 +232,7 @@ func (w *world) bad(format string, args ...any) {
 }
 
 // serverStorm runs one: steps of its own by the seed, or the given ones on the tree of that seed.
-func serverStorm(t *testing.T, seed uint64, steps []act) (w *world) {
+func serverStorm(t *testing.T, seed uint64, how stormHow, steps []act) (w *world) {
 	dir, err := os.MkdirTemp(t.TempDir(), "s")
 	if err != nil {
 		t.Fatal(err)
@@ -220,8 +241,11 @@ func serverStorm(t *testing.T, seed uint64, steps []act) (w *world) {
 		t.Fatal(err)
 	}
 	tb := &stormTB{TB: t, dir: dir}
-	w = &world{t: tb, c: newCluster(tb), r: rand.New(rand.NewPCG(seed, 1050)), must: map[string]bool{}, gone: map[string]bool{},
-		commit: map[string]string{}, roots: map[string]string{}, razed: map[string]bool{}, moved: map[string]bool{}, apart: map[string]bool{}, twins: map[string]bool{}, asked: map[string]int64{}, kept: map[string]string{}, inHub: map[string]bool{}, known: map[string]bool{}, seen: map[string]bool{}, using: "-"}
+	if !how.whole {
+		withoutBook(tb, "a server with a list of projects")
+	}
+	w = &world{how: how, t: tb, c: newCluster(tb), r: rand.New(rand.NewPCG(seed, 1050)), must: map[string]bool{}, gone: map[string]bool{},
+		commit: map[string]string{}, roots: map[string]string{}, razed: map[string]bool{}, moved: map[string]bool{}, apart: map[string]bool{}, twins: map[string]bool{}, asked: map[string]int64{}, kept: map[string]string{}, ended: map[[2]string]stormEnd{}, twice: map[string]bool{}, inHub: map[string]bool{}, known: map[string]bool{}, seen: map[string]bool{}, using: "-"}
 	w.free.Store(-1)
 	defer func() {
 		if why := recover(); why != nil {
@@ -259,18 +283,28 @@ func serverStorm(t *testing.T, seed uint64, steps []act) (w *world) {
 		w.rest()
 		w.look()
 	}
+	if how.whole && len(w.wrong) == 0 { // the server's program ends and begins again: that changes nothing
+		head := w.c.base.Head(testNS)
+		w.devs[2].stop()
+		w.start(w.devs[2])
+		w.rest()
+		w.look()
+		if now := w.c.base.Head(testNS); now != head {
+			w.bad("a restart at rest sent something: the hub was at %d, and is at %d", head, now)
+		}
+	}
 	return w
 }
 
 func (w *world) device(name string, server bool) *device {
 	kind := contract.DeviceLaptop
-	if server {
+	if server && !w.how.computer {
 		kind = contract.DeviceMachine
 	}
-	d := &device{t: w.t, c: w.c, id: "dev_" + strings.ToLower(name), name: name, kind: kind, stateDir: w.t.TempDir(),
+	d := &device{t: w.t, c: w.c, id: "dev_" + strings.ToLower(name), name: name, kind: kind, stateDir: filepath.Join(w.t.TempDir(), "state"),
 		cfg: deviceConfig{debounce: 20 * time.Millisecond, rescan: time.Hour, rules: allowLists{}}}
 	d.root = filepath.Join(w.t.TempDir(), name)
-	if err := os.Mkdir(d.root, 0o755); err != nil {
+	if err := errors.Join(os.Mkdir(d.root, 0o755), os.Mkdir(d.stateDir, 0o700)); err != nil {
 		w.t.Fatal(err)
 	}
 	w.c.mu.Lock()
@@ -294,14 +328,19 @@ func (w *world) device(name string, server bool) *device {
 // start is device.start, for a server that keeps a list.
 func (w *world) start(d *device) {
 	var storage contract.Storage = d.st
-	if d.kind == contract.DeviceMachine {
+	if d.st == w.srv.of() {
 		storage = w.srv
 	}
+	opts := Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: true, gitAsStored: true}
+	if os.Getenv("LUNAFOLD_SYNC_TEST_LOG") != "" {
+		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})).With("device", d.name)
+	}
 	s, err := NewWithOptions(contract.SyncDeps{Storage: storage, Router: d.router, Clock: &w.clock, Role: d.kind,
-		StateDir: d.stateDir, Rules: d.cfg.rules, OnlyUsed: d.kind == contract.DeviceMachine,
+		Book:     w.c.book(d.id, d.name, d.kind),
+		StateDir: d.stateDir, Rules: d.cfg.rules, OnlyUsed: !w.how.whole && d.kind == contract.DeviceMachine,
 		Settings: func() contract.Settings { return contract.Settings{} },
 		Spaces:   func() []contract.LocalSpace { return []contract.LocalSpace{d.localSpace()} }},
-		Options{FileSyncDebounce: d.cfg.debounce, FullRescanInterval: d.cfg.rescan, NoWatcher: true, gitAsStored: true})
+		opts)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -326,6 +365,14 @@ type stormLine struct {
 	atBlob     chan struct{}
 }
 
+// of is the storage of the server; nil before there is one.
+func (l *stormLine) of() *testStorage {
+	if l == nil {
+		return nil
+	}
+	return l.testStorage
+}
+
 func (l *stormLine) cut() error {
 	if l.cutAt.Load() > 0 && l.cutAt.Add(-1) == 0 {
 		return contract.NewError(contract.CodeUnavailable, "the line is cut")
@@ -334,7 +381,11 @@ func (l *stormLine) cut() error {
 }
 
 func (l *stormLine) given(within []string, p string, folder bool) {
-	if within == nil {
+	if l.w.how.whole {
+		if within != nil {
+			l.w.bad("a server with the whole folder asked for %q only", within)
+		}
+	} else if within == nil {
 		l.w.bad("the server asked for the whole folder, and was given %s", p)
 	} else if !contract.NewWithin(within, true).Has(p, folder) {
 		l.w.bad("the server was given %s with the list %q", p, within)
@@ -392,14 +443,24 @@ func (l *stormLine) GetBlob(ctx context.Context, sha string, r *contract.ByteRan
 		<-ctx.Done() // the server stops here
 		return nil, ctx.Err()
 	}
-	// A worktree's .git is only read, before anything is written: that needs no room.
-	if data, _ := l.w.c.base.Blob(sha); l.full.Load() && !strings.HasPrefix(string(data), "gitdir: ") {
+	if l.full.Load() && toDisk() {
 		return nil, &os.PathError{Op: "write", Path: "tmp", Err: syscall.ENOSPC} // as from the disk that the content goes to
 	}
 	if err := l.cut(); err != nil {
 		return nil, err
 	}
 	return l.testStorage.GetBlob(ctx, sha, r)
+}
+
+// toDisk reports whether the content that is asked for goes to a file: one that is only read needs no room on the disk.
+func toDisk() bool {
+	at := make([]uintptr, 32)
+	for frames := runtime.CallersFrames(at[:runtime.Callers(2, at)]); ; {
+		f, more := frames.Next()
+		if strings.Contains(f.Function, "writeTemp") || !more {
+			return more
+		}
+	}
 }
 
 func (l *stormLine) Commit(ctx context.Context, ns string, req contract.CommitRequest) (contract.CommitResult, error) {
@@ -495,6 +556,9 @@ func (w *world) notes(p string, before map[string]contract.Entry, atOrBelow func
 
 // lookAtList looks at each new entry of the server's list: only Use brings a name that the hub has already.
 func (w *world) lookAtList(hub map[string]contract.Entry) {
+	if w.how.whole {
+		return
+	}
 	list := w.list()
 	w.mu.Lock()
 	using := w.using
@@ -540,6 +604,9 @@ func (w *world) lookAtList(hub map[string]contract.Entry) {
 
 // list is the list as the server's status says it. A server that stops has no status any more, and it still sends then.
 func (w *world) list() []string {
+	if w.how.whole {
+		return []string{""}
+	}
 	srv := w.devs[2].s
 	status, e := srv.Status(), srv.engine(testNS)
 	w.mu.Lock()
@@ -714,7 +781,11 @@ func (w *world) plant() {
 	if err := w.devs[2].s.Rescan(testCtx(w.t), testNS); err != nil {
 		w.bad("the first look of an empty server: %v", err)
 	}
-	if left := w.devs[2].names("."); len(slices.DeleteFunc(left, func(n string) bool { return n == ".gitignore" || n == ".lunafoldignore" })) > 0 {
+	if w.how.whole { // it has everything after its first look
+		for p, e := range w.hub() {
+			w.same(w.devs[2], p, e)
+		}
+	} else if left := w.devs[2].names("."); len(slices.DeleteFunc(left, func(n string) bool { return n == ".gitignore" || n == ".lunafoldignore" })) > 0 {
 		w.bad("a new server got %q", left)
 	}
 }
@@ -958,6 +1029,10 @@ func (w *world) change(d *device, a act) {
 	}
 	apart := a.who == 2 && !contract.NewWithin(w.list(), true).Has(a.a, false)
 	mark := fmt.Sprintf("tok-%d-\n", a.n)
+	if w.how.whole {
+		others, seen := w.others(d)
+		defer func() { w.trace(a, d, before, d.stormLook(), others, seen) }()
+	}
 	try := func(dir string, args ...string) bool {
 		_, err := d.tryGit(dir, args...)
 		return err == nil
@@ -1002,7 +1077,7 @@ func (w *world) change(d *device, a act) {
 	clash := func(p, what string) bool {
 		git := what != file || slices.ContainsFunc(repos, func(r string) bool { return inOrAt(r, a.a) })
 		for q := range hub {
-			if a.who < 2 && q != p && strings.EqualFold(q, p) {
+			if (a.who < 2 || w.how.whole) && q != p && strings.EqualFold(q, p) {
 				return true
 			}
 		}
@@ -1210,6 +1285,133 @@ func (w *world) commitsIn(d *device, repo string) (have []string) {
 	return have
 }
 
+// heldRef reports whether the server says of the ref at p that its repository lacks the commit (commit_missing), while every device has that
+// commit in a branch of another one: the server moved a project while its disk was full, and a part of it stayed at the old place.
+func (w *world) heldRef(p string) bool {
+	if !slices.ContainsFunc(w.devs[2].warnings(contract.WarnInvalidName), func(n contract.Warning) bool {
+		return n.Details["path"] == p && n.Details["rule"] == ruleNoCommit
+	}) {
+		return false
+	}
+	id, _ := w.devs[2].read(p)
+	return !slices.ContainsFunc(w.devs[:], func(d *device) bool { return !d.inABranch(strings.TrimSpace(id)) })
+}
+
+// inABranch reports whether a ref of a repository of d leads to the commit id. That of a submodule is one of its own, whose files can be gone.
+func (d *device) inABranch(id string) (found bool) {
+	_ = filepath.WalkDir(d.root, func(at string, de fs.DirEntry, err error) error {
+		if err == nil && !de.IsDir() && de.Name() == "HEAD" {
+			g := filepath.Dir(at)
+			out, err := d.tryGit("", "--git-dir="+g, "--work-tree="+g, "for-each-ref", "--contains="+id)
+			found = found || err == nil && out != ""
+		}
+		return nil
+	})
+	return found
+}
+
+// place is what a tree has at p: a file with its content, a folder, or the file that is where a folder of p would be; "" for nothing.
+func (t stormTree) place(p string) string {
+	if slices.Contains(t.dirs, p) {
+		return p + "/"
+	}
+	for q := p; q != ""; q = parentOf(q) {
+		if text, there := t.files[q]; there {
+			return q + "\n" + text
+		}
+	}
+	return ""
+}
+
+// others tells what d changes on top of, by path: the content that every other device and the hub have there. ok is false when they do not
+// have the same, or d has not heard of the hub's version: what d does there now can meet an edit of another device. seen is the last commit
+// that d has.
+func (w *world) others(d *device) (at func(p string) (mark string, ok bool), seen int64) {
+	entries, hub := w.hub(), stormTree{files: map[string]string{}}
+	for p, e := range entries {
+		switch {
+		case inGit(p) || baseOf(p) == ".git":
+		case e.Kind == contract.EntryDir:
+			hub.dirs = append(hub.dirs, p)
+		default:
+			hub.files[p] = w.text(e)
+		}
+	}
+	trees := []stormTree{}
+	for _, o := range w.devs {
+		if o != d {
+			trees = append(trees, o.stormLook())
+		}
+	}
+	heard := map[string]int64{}
+	d.onEngine(func(_ context.Context, e *engine) error {
+		for p, r := range e.recs {
+			heard[p] = r.Version
+		}
+		seen = e.appliedSeq()
+		return nil
+	})
+	return func(p string) (string, bool) {
+		for up := p; up != ""; up = parentOf(up) {
+			if e := entries[up]; heard[up] != e.Version && (up == p || e.Kind == contract.EntryFile) {
+				return "", false
+			}
+		}
+		if slices.ContainsFunc(trees, func(t stormTree) bool { return t.place(p) != hub.place(p) }) {
+			return "", false
+		}
+		return stormMark.FindString(hub.files[p]), true
+	}, seen
+}
+
+// stormEnd is a step that took a content away from a path: top is what it deleted or moved, by whose step it was, and seen the last commit
+// that this device had then.
+type stormEnd struct {
+	step, top, by string
+	seen          int64
+}
+
+// wrote are the folders that a device wrote, by the hub's history.
+func (w *world) wrote() (folders []stormFolder) {
+	for since, head := int64(0), w.c.base.Head(testNS); since < head; {
+		page, err := w.c.base.Changes(context.Background(), testNS, since, contract.ChangesOptions{})
+		if err != nil || page.NextSince <= since {
+			w.t.Fatalf("the hub's history ends at %d of %d: %v", since, head, err)
+		}
+		for _, rec := range page.Changes {
+			for _, it := range rec.Items {
+				if it.Entry != nil && it.Entry.Kind == contract.EntryDir {
+					folders = append(folders, stormFolder{it.Path, rec.DeviceID, rec.Seq})
+				}
+			}
+		}
+		since = page.NextSince
+	}
+	return folders
+}
+
+// trace notes what step a did to the files of d, on top of what others and seen say.
+func (w *world) trace(a act, d *device, before, now stormTree, others func(string) (string, bool), seen int64) {
+	for _, tree := range []stormTree{before, now} {
+		for _, p := range slices.Concat(tree.dirs, slices.Collect(maps.Keys(tree.files))) {
+			of := inOrAt(p, a.a) || inOrAt(p, a.b) && (a.b != "" || a.what == "move") || inOrAt(a.a, p) || inOrAt(a.b, p) // the folders around it too
+			if !of || before.place(p) == now.place(p) || ignoredName(p) {
+				continue
+			}
+			mark, ok := others(p)
+			if !ok || originalOf(p) != "" { // a copy that a step took along is no new one
+				w.twice[p] = true
+			}
+			delete(w.ended, [2]string{stormMark.FindString(now.files[p]), p})
+			for _, m := range []string{mark, stormMark.FindString(before.files[p])} {
+				if ok && m != "" && !strings.Contains(now.files[p], m) {
+					w.ended[[2]string{m, p}] = stormEnd{a.String(), a.a, d.id, seen}
+				}
+			}
+		}
+	}
+}
+
 func (w *world) setUsing(folder string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1219,6 +1421,10 @@ func (w *world) setUsing(folder string) {
 // use is a job that starts in a folder. When Use says that the project is there, all of it is.
 func (w *world) use(folder string) {
 	srv := w.devs[2]
+	if w.how.whole {
+		w.begins(folder)
+		return
+	}
 	had, before, hub := w.list(), srv.stormLook(), w.hub()
 	w.setUsing(folder)
 	err := srv.s.Use(testCtx(w.t), testNS, folder)
@@ -1276,6 +1482,29 @@ func (w *world) use(folder string) {
 	}
 }
 
+// begins is a job that starts in a folder of a server with the whole one: when nothing of the folder waits there, all of it is there.
+func (w *world) begins(folder string) {
+	srv, hub, head := w.devs[2], w.hub(), w.c.base.Head(testNS)
+	_, err := srv.s.Apply(testCtx(w.t), testNS)
+	w.may(act{2, "use", folder, "", 0}, err)
+	seq, holds := srv.s.AppliedIn(testNS, folder)
+	if refused, _ := srv.s.RefusedIn(testNS, folder); err != nil || holds != "" || seq < head || refused != "" {
+		return
+	}
+	pending := srv.s.PendingPaths(testNS) // what a program there deleted goes up first
+	for p, e := range w.hub() {
+		if hub[p].Version != e.Version || !inOrAt(p, folder) || srv.exists(p) || slices.ContainsFunc(pending, func(q string) bool { return inOrAt(p, q) }) {
+			continue
+		}
+		srv.onEngine(func(_ context.Context, e *engine) error {
+			if r := e.recs[p]; r.remote() && !r.observed() { // it was never here: nobody deleted it here
+				defer w.same(srv, p, hub[p])
+			}
+			return nil
+		})
+	}
+}
+
 // useCut ends the server's program at a content of a project that comes, and starts it again.
 func (w *world) useCut(a act) {
 	srv := w.devs[2]
@@ -1286,7 +1515,11 @@ func (w *world) useCut(a act) {
 	ctx := testCtx(w.t)
 	go func() {
 		defer close(done)
-		_ = srv.s.Use(ctx, testNS, a.a)
+		if w.how.whole {
+			_, _ = srv.s.Apply(ctx, testNS)
+		} else {
+			_ = srv.s.Use(ctx, testNS, a.a)
+		}
 	}()
 	select {
 	case <-w.srv.atBlob:
@@ -1407,7 +1640,9 @@ func (w *world) look() {
 	list := w.list()
 	inside := contract.NewWithin(list, true)
 	out := w.staysOut()
-	w.out += len(out)
+	if w.out += len(out); w.how.whole && len(out) > 0 {
+		w.bad("a server with the whole folder keeps %q to itself", out)
+	}
 	isOut := func(p string) bool {
 		return slices.ContainsFunc(out, func(at string) bool {
 			if runtime.GOOS == "darwin" { // its disk takes both spellings for one name
@@ -1466,7 +1701,7 @@ func (w *world) look() {
 		files, _ := d.s.Unsent(testNS)
 		for _, f := range files {
 			unsent[d.name+":"+strings.TrimSuffix(f.Path, "/")] = true
-			if at := strings.TrimSuffix(f.Path, "/"); f.Held && d == srv && !isOut(at) && !waits(at) {
+			if at := strings.TrimSuffix(f.Path, "/"); f.Held && d == srv && !isOut(at) && !waits(at) && !w.heldRef(at) {
 				w.bad("the server holds %s back and no warning says so", f.Path)
 			}
 		}
@@ -1513,6 +1748,28 @@ func (w *world) look() {
 			w.bad("%s was in the hub, nobody took it away, and it is gone there (it is at %q)", m, at)
 		case !held:
 			w.bad("%s never came to the hub, and no device says so (it is at %q)", m, at)
+		}
+	}
+
+	// And what a step ended stays so, whoever did it: it is not there again, nor beside it in a copy that no two edits explain. Only a folder
+	// that another device wrote again meanwhile is another one, and comes whole (D-382).
+	wrote := w.wrote()
+	for p, e := range hub {
+		m, of := stormMark.FindString(w.text(e)), originalOf(p)
+		if !w.how.whole || e.Kind != contract.EntryFile || inGit(p) || ignoredName(p) || w.twins[m] || of != "" && w.twice[p] {
+			continue
+		}
+		// Known limit: a worktree that a program moves to where another one was gets its file .git as a copy, and nobody else wrote there.
+		if baseOf(of) == ".git" {
+			continue
+		}
+		if end := w.ended[[2]string{m, cmp.Or(of, p)}]; end.step != "" && !slices.ContainsFunc(wrote, func(f stormFolder) bool {
+			return f.by != end.by && f.seq > end.seen && inOrAt(f.path, end.top) && inOrAt(p, f.path)
+		}) {
+			w.bad("%s is back at %s, and this step had ended it there: %s", m, p, end.step)
+		}
+		if of != "" && !slices.ContainsFunc(slices.Collect(maps.Keys(w.twice)), func(q string) bool { return inOrAt(q, of) || inOrAt(of, q) }) {
+			w.bad("no two edits met at %s, and there is a copy: %s", of, p)
 		}
 	}
 
@@ -1682,7 +1939,9 @@ func (w *world) same(d *device, p string, e contract.Entry) {
 // leadsOut reports the .git file of a worktree or a submodule that names a place outside of d's folder, as on another device or
 // after a move, and git's notes of a worktree that is not on d: no device writes one (state.md §12.1).
 func (w *world) leadsOut(d *device, p string, e contract.Entry) bool {
-	if d.notedElsewhere(p) {
+	if entry := treeEntry(p); w.how.whole && entry != "" { // what the notes say themselves, not what the device makes of it
+		return !w.treeHere(d, entry)
+	} else if d.notedElsewhere(p) {
 		return true
 	}
 	at, link := strings.CutPrefix(strings.TrimSpace(w.text(e)), "gitdir: ")
@@ -1692,10 +1951,33 @@ func (w *world) leadsOut(d *device, p string, e contract.Entry) bool {
 	return link && baseOf(p) == ".git" && !strings.HasPrefix(at, d.root+"/")
 }
 
+// treeHere reports whether git's notes of a worktree belong to d: they lead to a folder in the linked one that no rule leaves out, and
+// no other worktree there has their name.
+func (w *world) treeHere(d *device, entry string) bool {
+	en, there := w.hub()[entry+"/gitdir"]
+	if !there {
+		return false // the rest of notes that another device took away
+	}
+	said := strings.TrimSpace(w.text(en))
+	at := said
+	if !filepath.IsAbs(at) {
+		at = filepath.Join(d.root, entry, at)
+	}
+	rel, inside := strings.CutPrefix(filepath.Dir(at), d.root+"/")
+	here, own := d.read(entry + "/gitdir")
+	return inside && !ignoredName(rel) && !strings.Contains("/"+rel+"/", "/.git/") && (!own || strings.TrimSpace(here) == said)
+}
+
 // packed reports a branch or an object that git on d has in a file for many of them (git gc). The hub keeps the single one.
 func (w *world) packed(d *device, p string, e contract.Entry) bool {
 	g, inner, ok := gitDirOf(p)
-	repo := parentOf(g)
+	if inSubmodule(inner) { // a repository of its own, with refs that git packs by themselves (state.md §12.3)
+		at := max(strings.Index(inner, "/refs/"), strings.Index(inner, "/objects/"))
+		if at < 0 {
+			return false
+		}
+		g, inner = joinPath(g, inner[:at]), inner[at+1:]
+	}
 	if ref := strings.TrimPrefix(inner, "refs/"); ok && ref != inner {
 		if e.Kind == contract.EntryDir {
 			return true
@@ -1707,7 +1989,7 @@ func (w *world) packed(d *device, p string, e contract.Entry) bool {
 		if e.Kind == contract.EntryDir {
 			return true
 		}
-		_, err := d.tryGit(repo, "cat-file", "-e", strings.ReplaceAll(name, "/", ""))
+		_, err := d.tryGit("", "--git-dir="+d.abs(g), "cat-file", "-e", strings.ReplaceAll(name, "/", ""))
 		return err == nil
 	}
 	return false

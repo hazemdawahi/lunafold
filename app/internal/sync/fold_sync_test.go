@@ -582,6 +582,7 @@ func TestFoldWideDiskAliasesHeld(t *testing.T) {
 // fold(path), so their alias of a protected path reaches the laptop unchecked: on a disk that folds
 // names it waits for review like a machine's. Their exact protected paths had that check and apply.
 func TestFoldAliasFromWebOrAppPasswordHeld(t *testing.T) {
+	withoutBook(t, "the page and a file app write")
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	l.setFoldFS(true)
@@ -649,6 +650,7 @@ func TestFoldIgnoredFolderAliases(t *testing.T) {
 // the disk folds onto them; only their spelled form re-includes, and force-included names stay
 // included. A disk that keeps names apart matches as spelled.
 func TestIgnoreRulesOnTheDiskFold(t *testing.T) {
+	agentFilesAwake(t)
 	r := newRules(nil, true)
 	cases := []struct {
 		p      string
