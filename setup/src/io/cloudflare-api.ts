@@ -114,6 +114,10 @@ export function cloudflareApi(fetchFn: FetchFn, token: string): CloudflareApi {
       }
     },
     workerSettings,
+    async deleteWorker(accountId, name) {
+      // `force`: its Durable Objects are its own, and go with it.
+      await call("DELETE", `${acct(accountId)}/workers/scripts/${encodeURIComponent(name)}?force=true`);
+    },
     async getWorkersSubdomain(accountId) {
       try {
         const r = asObject(await call("GET", `${acct(accountId)}/workers/subdomain`));
