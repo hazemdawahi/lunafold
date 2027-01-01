@@ -2,6 +2,7 @@ import { D, type Caps } from "../contract.ts";
 import { ApiError } from "../api/errors.ts";
 import { send } from "../api/http.ts";
 import { filesApi } from "../api/routes.ts";
+import { app } from "../state/app.ts";
 import { chunkCount } from "./fileTypes.ts";
 
 // Downloads (files-api.md §9): one file through `GET file` (attachment), a folder through `GET zip`.
@@ -9,7 +10,7 @@ import { chunkCount } from "./fileTypes.ts";
 /** The router refuses files above `downloadMaxChunkReads` chunks before sending a byte (§9.1); say so up front. */
 export function downloadRefusal(size: number, caps: Pick<Caps, "downloadMaxChunkReads"> | null): string | null {
   const max = caps?.downloadMaxChunkReads ?? D.downloadMaxChunkReads;
-  return chunkCount(size) > max ? "This file is too large to download here. Open it on your computer or in a file app." : null;
+  return chunkCount(size) > max ? `This file is too large to download here. Open it on your computer${app.get().status?.awake?.includes("file_apps") ? " or in a file app" : ""}.` : null;
 }
 
 export function triggerDownload(href: string, name: string): void {
