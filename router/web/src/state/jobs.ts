@@ -1,6 +1,5 @@
-import { D, type JobDatabases, type JobNote, type JobNotStarted, type JobOutputResponse, type JobRef, type JobStopper, type JobView, type JobWait } from "../contract.ts";
+import { D, type JobDatabases, type JobNote, type JobNotStarted, type JobOutputResponse, type JobRef, type JobResultStays, type JobStopper, type JobView, type JobWait } from "../contract.ts";
 import { isObject } from "../lib/isObject.ts";
-import { awayWords } from "./words.ts";
 import type { Machine } from "./machines.ts";
 
 // Jobs: commands that run on one of the owner's machines and go on without the page, the computer that asked, and
@@ -34,7 +33,7 @@ export function jobsOf(answer: unknown): JobView[] {
   const jobs = new Map<string, JobView>();
   for (const j of list) {
     if (!isObject(j)) continue;
-    const { jobId, sessionId, spaceId, cwd, deviceId, startedAt, endedAt, asOf, name, done, total, tests, quietSince, stoppedBy, silent, endHeardAt, waits, notStarted, notes, from } = j;
+    const { jobId, sessionId, spaceId, cwd, deviceId, startedAt, endedAt, asOf, name, done, total, tests, quietSince, stoppedBy, silent, endHeardAt, endSeq, waits, notStarted, notes, from } = j;
     // The id goes into an address and into a message to the agent (askWords), so it is an id and nothing else.
     if (typeof jobId !== "string" || !JOB_ID.test(jobId)) continue;
     if (!(sessionId === undefined || typeof sessionId === "string") || typeof spaceId !== "string" || typeof cwd !== "string" || typeof deviceId !== "string") continue;
@@ -51,12 +50,16 @@ export function jobsOf(answer: unknown): JobView[] {
       ...(typeof stoppedBy === "string" && stoppedBy ? { stoppedBy: stoppedBy as JobStopper } : {}),
       ...(silent === true ? { silent } : {}),
       ...(whole(endHeardAt) ? { endHeardAt } : {}),
+      ...(whole(endSeq) ? { endSeq } : {}),
       // A newer hub's word for a wait is one too: it reads as "getting ready".
       ...(typeof waits === "string" ? { waits: waits as JobWait } : {}),
       ...(typeof notStarted === "string" ? { notStarted: notStarted as JobNotStarted } : {}),
       ...(Array.isArray(notes) ? { notes: notes as JobNote[] } : {}),
       ...(isObject(from) && typeof from.deviceId === "string" ? { from: { deviceId: from.deviceId } } : {}),
       ...databasesOf(j.databases),
+      // The hub let only files through that are right.
+      ...(isObject(j.behind) && Array.isArray(j.behind.files) ? { behind: j.behind as unknown as JobResultStays } : {}),
+      ...(isObject(j.results) && Array.isArray(j.results.named) ? { results: j.results as unknown as JobView["results"] } : {}),
     });
   }
   return [...jobs.values()];
@@ -66,7 +69,7 @@ export function jobsOf(answer: unknown): JobView[] {
 export const runs = (job: JobRef): boolean => job.endedAt === null && !job.lost;
 
 /** Whether somebody asked for its end. A machine that stops cuts a job off, as a power cut does (jobs.md §9.1). */
-const wasAsked = (job: JobRef): boolean => job.stoppedBy === "owner" || job.stoppedBy === "agent";
+export const wasAsked = (job: JobRef): boolean => job.stoppedBy === "owner" || job.stoppedBy === "agent";
 
 /** What a session's page knows of its reader and of the reply that runs. */
 export interface Looking {
@@ -104,10 +107,10 @@ export function share(job: JobRef): number | null {
 }
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
+export const HOUR = 60 * MINUTE;
 
 /** "14 min", "2 h 14 min", "3 d 4 h"; null under a minute, and for a time that has not come yet. */
-function longWords(ms: number, locale?: string): string | null {
+export function longWords(ms: number, locale?: string): string | null {
   const min = Math.floor(ms / MINUTE);
   if (!(min >= 1)) return null;
   const n = (v: number, unit: string) => (v > 0 ? [`${v.toLocaleString(locale)} ${unit}`] : []);
@@ -117,7 +120,7 @@ function longWords(ms: number, locale?: string): string | null {
 }
 
 /** "14:02" today, "Dec 16, 14:02" before. */
-function clockWords(at: number, now: number, locale?: string): string {
+export function clockWords(at: number, now: number, locale?: string): string {
   const then = new Date(at);
   const day = then.toDateString() === new Date(now).toDateString() ? "" : `${then.toLocaleDateString(locale, { month: "short", day: "numeric" })}, `;
   return day + then.toLocaleTimeString(locale, { timeStyle: "short" });
@@ -192,7 +195,7 @@ export function jobWords(job: JobView, m: JobMachine, now: number, locale?: stri
     const how = wasAsked(job) ? "stopped" : job.lost || job.stoppedBy === "machine" ? "was cut off" : job.failed ? "failed" : "done";
     return long ? `${how} after ${long}` : how;
   }
-  if (job.waits !== undefined) return job.waits === "env" ? "needs your yes" : job.waits === "data" ? "waiting for data" : "getting ready";
+  if (job.waits !== undefined) return job.waits === "env" ? "waits for its values" : job.waits === "data" ? "waiting for data" : "getting ready";
   const far = share(job) === null ? null : `${job.done!.toLocaleString(locale)} of ${job.total!.toLocaleString(locale)}${job.tests ? " tests" : ""}`;
   if (unheard(job, m)) return `${far ?? "was running"} at ${clockWords(Math.min(now, job.asOf), now, locale)}`;
   const quiet = quietFor(job, now);
@@ -200,7 +203,7 @@ export function jobWords(job: JobView, m: JobMachine, now: number, locale?: stri
 }
 
 /** For how long it has printed nothing: from an hour on its line says so, before that only the open one. */
-const quietFor = (job: JobView, now: number): number => (job.quietSince === undefined ? 0 : now - job.quietSince);
+export const quietFor = (job: JobView, now: number): number => (job.quietSince === undefined ? 0 : now - job.quietSince);
 
 /** When it was, for the open line: "since 14:02", "waits since 14:02", "14:02 to 16:16". */
 export function jobTimes(job: JobView, now: number, locale?: string): string {
@@ -209,62 +212,6 @@ export function jobTimes(job: JobView, now: number, locale?: string): string {
   if (job.notStarted || from === to) return to!;
   // Nobody saw the end of a lost one: only when the job last gave a sign of life is known.
   return `${from} to ${job.lost && !wasAsked(job) ? "about " : ""}${to}`;
-}
-
-const NOTES: Record<JobNote, (machine: string, project: string) => string> = {
-  sleeps: (m) => `${m} can fall asleep by itself. The command then waits, and goes on when it wakes.`,
-  packages: (m, project) => `Lunafold did not install the packages of ${project} on ${m}.`,
-  env: (m, project) => `${m} does not have the .env values of ${project}.`,
-  left: (m) => `Some files that it wrote stay on ${m}: they cannot be read there, or their names do not sync.`,
-};
-
-/** Why a job was cut off; null for one that was not. */
-function cutWords(job: JobView, machine: string): string | null {
-  if (runs(job) || wasAsked(job) || job.notStarted) return null;
-  if (job.stoppedBy === "machine") return `${machine} was stopped or restarted while it ran.`;
-  return job.lost ? `${machine} went away while it ran, so nobody knows how it ended.` : null;
-}
-
-/** The databases that were still open at the end (jobs.md §13.9): true days later too, when they have come. The names are the machine's
- * words, and their folders are left out. */
-function databaseWords({ count, files, unfinished = [] }: JobDatabases, machine: string): string[] {
-  const servers = files.filter((p) => p.endsWith("/"));
-  const killed = files.filter((p) => unfinished.includes(p));
-  const open = files.filter((p) => !servers.includes(p) && !killed.includes(p));
-  // The open ones stand first, and the folders last. So what has no name here is of the kind of the last one that has.
-  const more = count - files.length;
-  const named = (list: string[], n: number): string => {
-    const names = list.slice(0, 2).map((p) => /[^/]+\/?$/.exec(p)?.[0] ?? p);
-    return n > names.length ? `${names.join(", ")} and ${n - names.length} more` : names.join(" and ");
-  };
-  const serve = servers.length > 0 ? servers.length + more : 0;
-  const kills = killed.length > 0 ? killed.length + (serve > 0 ? 0 : more) : 0;
-  const opens = count - serve - kills;
-  const [were, come, it] = opens === 1 ? ["was", "It comes", "it"] : ["were", "They come", "them"];
-  return [
-    ...(opens > 0 ? [`${named(open, opens)} ${were} still open on ${machine} when the command ended. ${come} after that program closes ${it}.`] : []),
-    ...(kills > 0
-      ? [`${named(killed, kills)} did not come. Open ${kills === 1 ? "it" : "them"} once on ${machine}, then ${kills === 1 ? "it comes" : "they come"}.`]
-      : []),
-    ...(serve > 0 ? [`${named(servers, serve)} ${serve === 1 ? "belongs" : "belong"} to a database server on ${machine} and ${serve === 1 ? "stays" : "stay"} there.`] : []),
-  ];
-}
-
-/** What a person should know of the job, a sentence each: where its machine is, why it was cut off, and what the machine said of itself. */
-export function jobNotes(job: JobView, m: JobMachine, project: string, now: number, locale?: string): string[] {
-  const alive = runs(job);
-  const old = unheard(job, m);
-  const quiet = alive && !old && quietFor(job, now) < HOUR ? longWords(quietFor(job, now), locale) : null;
-  const cut = cutWords(job, m.name);
-  const goesOn = m.state === "asleep" && !job.waits ? "It goes on when it wakes." : `This is how it was at ${clockWords(Math.min(now, job.asOf), now, locale)}.`;
-  return [
-    ...(alive && old && m.state !== "online" ? [`${m.name} ${awayWords(m.state)}. ${goesOn}`] : []),
-    ...(quiet ? [`It has been quiet for ${quiet}.`] : []),
-    ...(cut ? [cut] : []),
-    // One that sleeps has said so already, and the end of a job is no time to warn of it.
-    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
-    ...(job.databases ? databaseWords(job.databases, m.name) : []),
-  ];
 }
 
 const LAST_LINES = 20;
@@ -278,9 +225,6 @@ export function lastLines(text: string): string {
   const lines = text.replace(COLOURS, "").replace(/\r+\n/g, "\n").replace(/[\r\n\s]+$/, "").split("\n");
   return lines.slice(-LAST_LINES).map((l) => l.slice(l.lastIndexOf("\r") + 1).replace(CONTROLS, "")).join("\n");
 }
-
-/** Of what the hub's list says and what an answer said, the one that knows more: an answer to Stop can be the first to know the end. */
-export const newestJob = (listed: JobView, answered: JobView | null): JobView => (answered?.jobId === listed.jobId && isOlder(listed, answered) ? answered : listed);
 
 // Not called yet: what stands in a session
 

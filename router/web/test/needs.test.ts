@@ -32,6 +32,13 @@ afterEach(() => {
 });
 
 describe("needsOf", () => {
+  it("a full disk stands above alarms, whenever each of them came", () => {
+    const alarm = (reason: string): Warning => ({ code: "change_not_used", message: "", details: { reason }, deviceId: LAPTOP });
+    const disk: Warning = { code: "unsafe_path", message: "", details: { path: "a", rule: "disk_full" }, deviceId: SERVER };
+    const warnings = placeWarnings(status({ warnings: [alarm("unsigned"), alarm("older"), disk] }), { machines, sessions: {}, now: 1 });
+    expect(needsOf(input({ warnings })).map((n) => n.kind === "warning" && (n.warning.warning.details as { reason?: string; rule?: string }).reason)).toEqual([undefined, "unsigned", "older"]);
+  });
+
   it("lists every kind in its order, the oldest first inside a kind", () => {
     const sessions = byId(
       wait("late", 20),

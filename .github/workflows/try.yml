@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: export LUNAFOLD_E2E_REQUIRE_SCENARIOS 1  set  e  git fetch -", "os": "ubuntu-24.04", "run": "set +e\n( set -e -o pipefail\nexport LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; set +e; git fetch -q --unshallow --tags || git fetch -q --tags; make lane-real; c=$?; mkdir -p kept-logs; for d in e2e/.state/t/*/; do n=$(basename $d); [ -d $d/logs ] && tar czf kept-logs/$n.tgz -C $d logs l/h/.lunafold/logs; done; ls -la kept-logs; exit $c\n)\nLF_END=$?\ncd \"$GITHUB_WORKSPACE\"\npy=python3; command -v python3 > /dev/null || py=python\n$py - kept-logs <<'LF_PACK'\nimport base64, hashlib, io, os, subprocess, sys, tarfile\nsys.stdout.reconfigure(encoding=\"utf-8\", newline=\"\\n\")\npaths = sys.argv[1].split(\",\"); git = lambda *a: [x for x in subprocess.run([\"git\", *a, \"--\", *paths], capture_output=True, encoding=\"utf-8\", check=True).stdout.split(\"\\0\") if x]\ngone = [x for x in git(\"ls-files\", \"-z\", \"-d\")]\nnames = sorted({x for x in git(\"ls-files\", \"-z\", \"-m\") + git(\"ls-files\", \"-z\", \"-o\", \"--exclude-standard\")} - set(gone))\nleft = [x for x in names if os.path.islink(x) or not os.path.isfile(x)]; names = [x for x in names if x not in left]\nb = io.BytesIO()\nwith tarfile.open(fileobj=b, mode=\"w:gz\") as t:\n    for x in names: t.add(x, recursive=False)\nd = b.getvalue()\nif len(d) > 12_000_000: print(f\"@@NOT BROUGHT: {len(names)} files, {len(d)} bytes: at most 12 MB@@\"); sys.exit(0)\nprint(f\"@@BRING {len(names)} {len(d)} {hashlib.sha256(d).hexdigest()}@@\")\nfor x in gone: print(\"@@GONE \" + x + \"@@\")\nfor x in left: print(\"@@LEFT \" + x + \"@@\")\ne = base64.b64encode(d).decode()\nfor i in range(0, len(e), 4000): print(e[i:i + 4000])\nprint(\"@@BROUGHT@@\")\nLF_PACK\nexit $LF_END", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

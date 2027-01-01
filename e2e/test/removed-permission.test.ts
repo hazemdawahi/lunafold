@@ -3,8 +3,9 @@
 // that is allowed on the computer runs on the server without one; once the rule is gone from the computer's
 // settings.json, the next prompt asks; and what was allowed on the server itself still runs without a question. A
 // project's own settings file goes with the files of the workspace, and waits for review once the server wrote it: a
-// rule that is removed there goes all the same (state.md §10.4).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// rule that is removed there goes all the same (state.md §10.4). The server then takes the computer's file as it is, and
+// its own text stays in its kept/files (§18.14, D-1588).
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessEnv } from "../src/paths.ts";
@@ -132,10 +133,14 @@ describe.skipIf(gate.binaries === null)("a permission that is removed on the com
       expect(rules(mine)).toEqual([LS, RM]);
     });
 
-    await step("a rule is removed on the computer: it goes on the server, whose own one stays", "takeBack and putBack (sync/rulefiles.go), the message in the hub's history", async () => {
+    await step("a rule is removed on the computer: it goes on the server, which keeps its own text beside", "takeBack and keepRules (sync/rulefiles.go)", async () => {
+      const text = readFileSync(servers, "utf8");
       allow(mine, LS);
-      await serverAllows(LS, OWN);
+      await serverAllows(LS);
       expect(rules(mine)).toEqual([LS]);
+      const kept = join(runner.stateDir, "kept", "files");
+      const texts = readdirSync(kept, { recursive: true }).map(String).filter((p) => p.endsWith("settings.local.json")).map((p) => readFileSync(join(kept, p), "utf8"));
+      expect(texts, "what was allowed there can be looked up").toContain(text);
     });
   }, 300_000);
 });
