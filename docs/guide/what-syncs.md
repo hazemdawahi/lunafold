@@ -1,49 +1,37 @@
 # What syncs
 
-Your work comes along to every machine: your files, uncommitted changes, settings and conversations. You don't have to
-commit or push first.
+Save a file on one machine, and it's on the others. Changes you make offline sync later. A few kinds of files don't sync.
 
-## On every machine
+## Synced
 
-- **Your files:** everything in your linked folder, untracked files and `.git` too. If that's more than
-  [your hub holds](costs.md), your newest work goes first.
-- **Your conversations:** every session in your linked folder, however old, with Claude's memory, plans and tasks. The
-  values in your `.env` files are taken out first, but not short or simple ones, such as `postgres`.
-- **Keys in a conversation:** another secret that your agent printed can sync too. Only in sessions that were already
-  two weeks old when you set up Lunafold, everything that looks like a key is taken out.
-- **Your settings:** `CLAUDE.md` files, skills, plugins and the rest of your Claude Code setup, without secrets. A
-  change on one computer reaches all your machines.
-- **A list of your tools:** the names, versions and sizes of your npm and Homebrew tools. Your next computer installs
-  them from it.
+- **Your files,** of any kind. Each can be up to 5 GB, if there's [room for it](costs.md). You don't need Git.
+- **Your unfinished work:** changes you didn't commit, and files that Git doesn't track yet.
+- **Your Git repositories:** commits, branches, worktrees and submodules, even unpushed. Keep using Git for your history and team.
+- **Your agent's files in a project,** such as `CLAUDE.md`, `.claude/` and `.mcp.json`, unless Git ignores them.
 
-Two computers changed different settings? Both changes stay. What one replaces on the other is kept there for 30 days, and
-`lunafold back --undo` puts it back.
+## Not synced
 
-A computer keeps the whole folder. A server gets only the projects you use there. Changes you make offline sync when
-you're back online.
+- **What Git ignores,** in a `.gitignore` file. Without Git, you probably have none. The
+  [results of a job](jobs.md#get-the-results) sync back when you name them.
+- **What each machine makes for itself,** such as `node_modules/`, `.venv/`, `__pycache__/`, and an editor's `*.swp` and `*~`.
+  Install packages on each machine.
+- **Files that hold keys,** by their name, such as `*.pem`, `*.key`, `credentials.json` and `*.tfstate`. If you committed
+  one, every machine has it as Git has it. `.env` files have [their own way](env-files.md).
+- **Databases in use.** An open SQLite file waits until its program closes it. The folder of a database server, such as Postgres,
+  never syncs: save a dump instead.
+- **What a link points to,** if that's outside your folder. Only the link syncs.
+- **Git hooks,** because they run programs. Sockets and pipes don't sync either.
+- **What your agent keeps in your home folder:** its settings, sign-in and conversations.
 
-## Big files
+**These files have no second copy.** You copy them and back them up yourself. `lunafold status` names files that hold keys, are too
+big or don't fit. If a `.key` file is just a Keynote talk, it prints the command that syncs it to your computers.
 
-- **Up to 5 GB** they sync like any other file, as long as your hub has room.
-- **Larger ones** go straight between your computer and a server that you added from it. So do data folders that git
-  ignores, such as `data/` and `checkpoints/`. Both machines need to be on.
-- **You can always see where a file is.** If one can't come yet, the app says which machine has it and what it waits for.
-- **Files with a private name** in a data folder, such as `credentials.json`, stay where they are.
-
-## What stays where it is
-
-- **Logins** to your agents, Cloudflare and SSH. You sign in once on each machine.
-- **Secret files,** such as `.env` and `*.pem`. Your projects' `.env` values travel on their own, locked. A server gets
-  them after your yes, and a computer [with the yes that lets it in](environments.md).
-- **A skill or script with a key in it.** Take the key out, and it syncs. On a new computer, `lunafold back` names it.
-- **What `.gitignore` skips,** and what each machine makes itself, such as `node_modules/`. Data folders are the
-  exception (above).
-- **Other changes to your settings on a server.** Text such as `CLAUDE.md` files comes back to you. Commands you allowed
-  there stay there. The rest lasts until you change the same file on a computer.
+**A key inside any other file does sync,** to your hub and every server. Two examples are a token in `.mcp.json` and one in the
+address of a Git remote. `lunafold status` names such a file. Keep keys in `.env` files.
 
 ## Skip more, or less
 
-Add a `.lunafoldignore` file. It works like `.gitignore`, and a `!` line syncs a file that `.gitignore` skips:
+Add a `.lunafoldignore` file. It works like `.gitignore`, and a `!` line syncs what `.gitignore` skips:
 
 ```text
 # stays on this machine
@@ -52,9 +40,21 @@ exports/
 !notes.local.md
 ```
 
-Your global gitignore doesn't count.
+**A new line doesn't remove copies** from your hub and your other machines. For that, delete the file first, and let that sync.
+What you change after the new line has no second copy. Your global gitignore doesn't count.
+
+## Keep a project private
+
+A private project stays on this computer. **What you change in it has no second copy and no older versions, so back it up
+yourself.** Name it before the first sync, when setup asks, or at any time:
+
+```sh
+lunafold projects --keep-here diary
+```
+
+Copies that are already on other machines and in your hub stay there. They just stop syncing. A server that you add later never gets
+its files, but can see its name. To sync it again, use `--sync-again` with its name: every machine gets all of it.
 
 ## Next
 
-- [Get your work back](recovery.md): older versions, deleted files, and a file changed on two machines.
-- [Security](security.md): where your files and logins live, and who can read them.
+- [Get a file back](recovery.md): older versions, deleted files, and a file changed on two machines.

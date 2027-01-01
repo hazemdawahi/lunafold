@@ -17,6 +17,8 @@ export function GpuLine({ m, control }: { m: Machine; control: PowerControl | nu
   const stale = useStore(app, (s) => s.stale);
   const address = useAdds().find((a) => a.deviceId === m.id)?.address;
   const card = gpuCard(m);
+  // Where Lunafold sets up no driver, it says how the card is and offers nothing (contracts/launch.md).
+  const setsUp = useStore(app, (s) => s.status?.awake?.includes("gpu_driver") === true);
   // The button comes by itself: a tap that was meant for what stood there before is not one on it.
   const settled = useSettled(card?.restart ? "restart" : "", true);
   if (!card) return null;
@@ -27,12 +29,12 @@ export function GpuLine({ m, control }: { m: Machine; control: PowerControl | nu
           <RemoteText text={card.title} />
         </p>
         {card.note ? <p className={cn(QUIET_TEXT, "mt-0.5")}>{card.note}</p> : null}
-        {card.line ? (
+        {card.line && setsUp ? (
           <p data-slot="gpu-says" className={cn(QUIET_TEXT, "mt-0.5 [overflow-wrap:anywhere]")}>
             <RemoteText text={card.line} />
           </p>
         ) : null}
-        {card.off ? <CommandLine label="The command that sets up the GPU" where="Run this on your computer" text={`${addCommand(address)} --gpu`} className="mt-3 max-w-xl" /> : null}
+        {card.off && setsUp ? <CommandLine label="The command that sets up the GPU" where="Run this on your computer" text={`${addCommand(address)} --gpu`} className="mt-3 max-w-xl" /> : null}
       </div>
       {card.restart && control ? (
         <Button

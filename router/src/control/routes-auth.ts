@@ -37,6 +37,7 @@ import {
   type Req,
   type Route,
 } from "./http.ts";
+import { LIST_ANEW } from "./lists.ts";
 import { endYes, giveYes, standingYes } from "./owner-yes.ts";
 import { forgetServer } from "./power/host.ts";
 import { removeDevice } from "./routes-misc.ts";
@@ -47,6 +48,8 @@ export interface StoredPasskey extends Passkey {
   credentialId: string;
   publicKey: string;
   counter: number;
+  /** The computer whose code made it, also through another passkey: it ends with that computer (auth.md §13.1, D-1612). */
+  madeBy?: string | undefined;
 }
 
 interface Ceremony {
@@ -202,6 +205,8 @@ async function bootstrap(req: Req) {
     if (dep === null) throw new FilesError("invalid_state", "nothing to recover: the deployment is not set up", { state: "not_bootstrapped" });
     if (used.includes(hash)) throw app.rate.fail("code", req.call.auth.ip, at, codeInvalid());
     const those = optStr(b, "passkeys", { pattern: /^(none|delete)$/ });
+    // Without `passkeys` it takes over, which setup does for `--recover` alone. "none" says that nobody has begun here.
+    if (those === "none" && app.trustList() !== null) throw new FilesError("invalid_state", "a computer of this deployment made its list of machines", { state: "listed" });
     if (those === "none" && passkeys(app).length > 0) {
       throw new FilesError("invalid_state", "somebody has a passkey of this deployment", { state: "passkey_exists" });
     }
@@ -226,7 +231,7 @@ async function bootstrap(req: Req) {
     app.db.setMeta("bootstrap_used", [...used, hash]);
     spaceView = app.files.createSpace({ name: spaceName, caseInsensitive }, at);
     created = app.devices.create("laptop", laptopInfo.name, at, { ...laptopInfo, primary: true });
-    if (provider === "fly") machineDevice = app.devices.create("machine", machineName, at);
+    if (provider === "fly") machineDevice = app.devices.create("machine", machineName, at, { wholeFolder: { at, by: created.deviceId } });
   });
   const laptopToken = await app.auth.issueDeviceToken(created.deviceId, at);
   const admin = await app.auth.issueAdminToken(created.deviceId, at);
@@ -266,6 +271,7 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     app.db.run("DELETE FROM code");
     app.adds.endAll(at);
     app.db.run("DELETE FROM ceremony");
+    app.db.setMeta(LIST_ANEW, at);
     app.notify.wipe();
     app.values.dropYeses(null);
     app.computers.dropYeses(null);
@@ -278,6 +284,9 @@ async function recoverDeployment(req: Req, hash: string, used: string[], laptopI
     // Nothing that the old one had of the values is on it (values.md §10.2).
     else {
       app.computers.startsOver(laptop.deviceId);
+      // Its private projects are on a computer that is no device here any more (keep-here.md §5).
+      app.db.run("UPDATE kept SET data = json_set(data, '$.deviceId', ?) WHERE json_extract(data, '$.deviceId') = ?", newId("dev_", at), laptop.deviceId);
+      app.keep.reset();
       const { sealKey: _key, valuesHeldUntil: _until, valuesApart: _apart, network: _network, ...rest } = laptop;
       app.devices.save({ ...rest, ...laptopInfo, primary: true, bootId: laptop.bootId ?? "", valuesSince: at });
     }
@@ -325,16 +334,22 @@ function mintEnrollmentCode(app: App, name: string, at: number, about: { by: str
 
 function setupCode(req: Req) {
   const { app, at, principal: p } = req;
+  // A computer of the list may ask at any time (auth.md §13.1). Without a list that is the page's and the admin's.
+  if (isDevice(p) && app.lists.newest() === null) forbid("this hub has no list of machines", { required: ["web", "admin"] });
   if (isAdmin(p)) {
     if (passkeys(app).length > 0) forbid("admin tokens mint setup codes only while no passkey exists (auth.md §4.2)");
   } else {
     requireStepUp(req);
   }
-  const by = isAdmin(p) ? p.issuer : currentSession(req).session.passkeyId;
+  const by = isAdmin(p) ? p.issuer : isDevice(p) ? p.id : currentSession(req).session.passkeyId;
+  // Who removes a computer from the list ends what it let in, also with an admin token of its own.
+  const madeBy = isWeb(p) ? makerOf(app, by) : app.lists.newest() === null ? undefined : by;
+  // A computer has one unused code at most: a new one takes the place of the last.
+  if (isDevice(p)) app.db.run("DELETE FROM code WHERE kind = 'setup' AND json_extract(data, '$.by') = ?", by);
   const code = newSecret("lfs_");
   const expiresAt = at + DEFAULTS.setupCodeTtlMs;
-  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'setup', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ by }));
-  app.warnings.security("setup_code_created", {}, at);
+  app.db.run("INSERT INTO code (hash, kind, expires_at, data) VALUES (?, 'setup', ?, ?)", sha256HexSync(code), expiresAt, JSON.stringify({ by, madeBy }));
+  app.warnings.security("setup_code_created", {}, at, by);
   return reply(201, { code, url: `${app.origin}/setup#code=${code}`, expiresAt });
 }
 
@@ -425,9 +440,11 @@ async function registerVerify(req: Req) {
   app.db.tx(() => {
     if (c.setupCodeHash !== undefined) {
       // The setup code is consumed atomically with the passkey insert (auth.md §2).
-      const n = app.db.run("DELETE FROM code WHERE hash = ? AND kind = 'setup' AND expires_at > ?", c.setupCodeHash, at);
-      if (n === 0) throw codeInvalid();
-    }
+      const code = app.db.one<{ data: string }>("SELECT data FROM code WHERE hash = ? AND kind = 'setup' AND expires_at > ?", c.setupCodeHash, at);
+      if (code === null) throw codeInvalid();
+      app.db.run("DELETE FROM code WHERE hash = ?", c.setupCodeHash);
+      passkey.madeBy = (JSON.parse(code.data) as { madeBy?: string }).madeBy;
+    } else passkey.madeBy = makerOf(app, currentSession(req).session.passkeyId);
     app.db.run("INSERT INTO passkey (id, cred_id, data) VALUES (?, ?, ?)", passkey.passkeyId, passkey.credentialId, JSON.stringify(passkey));
     // Every device learns the new key (auth.md §4.5). Inside the transaction: a key that cannot be told to them would
     // keep them all out at their next welcome, so it is not kept.
@@ -621,15 +638,21 @@ function deletePasskey(req: Req) {
   if (all.length === 1 && !queryBool(req.query, "force")) {
     throw new FilesError("invalid_state", "deleting the last passkey needs force=1", { state: "last_passkey" });
   }
+  // auth.md §4.5: devices drop its key, and a yes it gave stands. But a recovery deletes the passkeys that the owner
+  // does not know, and whoever has one could sign in and give a yes until now: that yes goes with it.
+  endPasskey(app, p, at, isAdmin(req.principal) && standingYes(app)?.passkey.passkeyId === p.passkeyId);
+  return reply(204);
+}
+
+/** A passkey ends with all that was opened with it. All of it or nothing. */
+function endPasskey(app: App, p: StoredPasskey, at: number, itsYesToo: boolean): void {
   const sessions = app.auth.webSessions().filter((s) => s.session.passkeyId === p.passkeyId);
   app.db.tx(() => {
     app.db.run("DELETE FROM passkey WHERE id = ?", p.passkeyId);
     for (const s of sessions) app.db.run("DELETE FROM websess WHERE hash = ?", s.hash);
     // Also the addresses of its web sessions that expired before (auth.md §5).
     app.notify.sender.drop((a) => a.passkeyId === p.passkeyId);
-    // auth.md §4.5: devices drop its key, and a yes it gave stands. But a recovery deletes the passkeys that the owner
-    // does not know, and whoever has one could sign in and give a yes until now: that yes goes with it.
-    if (isAdmin(req.principal) && standingYes(app)?.passkey.passkeyId === p.passkeyId) endYes(app, at);
+    if (itsYesToo) endYes(app, at);
     else app.settingsChanged();
     app.values.dropYeses(p.passkeyId); // values.md §5.3
     app.computers.dropYeses(p.passkeyId);
@@ -640,7 +663,22 @@ function deletePasskey(req: Req) {
   });
   for (const s of sessions) app.hub.closeViewer(s.session.webSessionId, 4401, "unauthorized");
   app.warnings.security("passkey_deleted", { passkeyId: p.passkeyId }, at);
-  return reply(204);
+}
+
+const makerOf = (app: App, passkeyId: string): string | undefined => passkeys(app).find((p) => p.passkeyId === passkeyId)?.madeBy;
+
+/** The passkeys of a computer that is removed: they would open the page as before (auth.md §13.1). */
+export function endPasskeysOf(app: App, deviceId: string, at: number): void {
+  for (const p of passkeys(app)) if (p.madeBy === deviceId) endPasskey(app, p, at, false);
+}
+
+/** Every sign-in of the page ends, and its passkeys stay (auth.md §13.1). */
+export function endSignIns(app: App): void {
+  for (const { hash, session } of app.auth.webSessions()) {
+    app.db.run("DELETE FROM websess WHERE hash = ?", hash);
+    app.notify.sender.drop((a) => a.wssId === session.webSessionId);
+    app.hub.closeViewer(session.webSessionId, 4401, "unauthorized");
+  }
 }
 
 /** auth.md §4.5 (D-373): the owner takes his yes back. That grants nothing, so it needs no step-up. */
@@ -664,9 +702,8 @@ function listWebSessions(req: Req) {
 function deleteWebSession(req: Req) {
   const { app, at } = req;
   const p = req.principal;
-  if (!isWeb(p)) forbid("only a web session revokes web sessions");
   const target = app.auth.webSessionById(req.params["id"]!) ?? notFound("no such web session");
-  if (target.session.webSessionId !== p.id) {
+  if (!isWeb(p) || target.session.webSessionId !== p.id) {
     requireStepUp(req);
     app.warnings.security("web_session_revoked", { webSessionId: target.session.webSessionId }, at);
   } else {
@@ -835,7 +872,7 @@ function decideAtr(approve: boolean) {
 export function authRoutes(): Route[] {
   return [
     route("POST", "/v1/bootstrap", ["bootstrap"], bootstrap),
-    route("POST", "/v1/setup-codes", ["web", "admin"], setupCode),
+    route("POST", "/v1/setup-codes", ["web", "admin", "laptop"], setupCode),
     route("POST", "/v1/admin/rotate-token", ["admin"], rotateAdminToken),
     route("POST", "/v1/auth/register/options", ["none"], registerOptions),
     route("POST", "/v1/auth/register/verify", ["none"], registerVerify),
