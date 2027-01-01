@@ -61,9 +61,13 @@
         "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "conflictOf": { "anyOf": [ { "$ref": "#/$defs/ConflictOf" }, { "type": "null" } ] },
         "data": { "const": true, "description": "the router's answers only: the file is a big file by now (data-moves.md §4.5), and this entry stays as it was for devices that do not know those. A device with the capability data leaves it alone" },
+        "dataOn": { "type": "string", "minLength": 1, "description": "the router's answers only, beside data, and only while the way for big files is asleep there (data-moves.md §2.1): the name of the machine that has the newer version of which this entry is an older one" },
         "wasData": { "type": "integer", "minimum": 1, "description": "the router's answers only: a big file had this path, and ended as this version, with this entry or before it (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "a laptop committed this never-synced-list path under its per-space override (state.md §10.3)" },
-        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" }
+        "result": { "const": true, "description": "the result of a command that was asked for by its name: a device writes it although git ignores the path (state.md §10.5)" },
+        "cut": { "const": true, "description": "only with result: its command was cut off soon after it wrote it, so it can be half of a file; a device keeps the one before beside it (state.md §10.5)" },
+        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "whose bytes these are, when the writer only renamed, copied or touched the file (state.md §4.1)" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "what the machine that wrote it signed, as it came (state.md §18). Absent: nothing did" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
@@ -71,7 +75,8 @@
         { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
           "then": { "required": ["contentId", "target"], "properties": { "etag": { "$ref": "common.json#/$defs/Etag" }, "exec": { "const": false }, "chunks": false, "crc32": false } } },
         { "if": { "properties": { "kind": { "const": "dir" } }, "required": ["kind"] },
-          "then": { "properties": { "etag": { "type": "null" }, "size": { "const": 0 }, "exec": { "const": false }, "chunks": false, "crc32": false, "contentId": false, "target": false } } }
+          "then": { "properties": { "etag": { "type": "null" }, "size": { "const": 0 }, "exec": { "const": false }, "chunks": false, "crc32": false, "contentId": false, "target": false, "result": false } } },
+        { "dependentRequired": { "cut": ["result"] } }
       ],
       "unevaluatedProperties": false
     },
@@ -127,13 +132,18 @@
         "conflictOf": { "$ref": "#/$defs/ConflictOf" },
         "fromData": { "type": "integer", "minimum": 1, "description": "the file was a big file until now, at this version (data.md §4.1): with this commit it is an ordinary one again (data-moves.md §4.5)" },
         "neverSyncOverride": { "const": true, "description": "laptops only: the path is on the never-synced list and allowed by this laptop's per-space override (state.md §10.3)" },
-        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "the other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1)" }
+        "result": { "const": true, "description": "devices only: the result of a command that was asked for by its name (state.md §10.5)" },
+        "cut": { "const": true, "description": "only with result: it can be half of a file (state.md §10.5)" },
+        "bytesFrom": { "$ref": "common.json#/$defs/WriterId", "description": "the other writer whose bytes these are, when this device only renamed, copied or touched the file (state.md §4.1)" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "this device's signature over the change (state.md §18.1)" }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "file" } }, "required": ["kind"] },
           "then": { "required": ["chunks", "crc32"], "properties": { "target": false } } },
         { "if": { "properties": { "kind": { "const": "symlink" } }, "required": ["kind"] },
-          "then": { "required": ["target"], "properties": { "chunks": false, "crc32": false } } }
+          "then": { "required": ["target"], "properties": { "chunks": false, "crc32": false } } },
+        { "not": { "required": ["result", "neverSyncOverride"] } },
+        { "dependentRequired": { "cut": ["result"] } }
       ],
       "unevaluatedProperties": false
     },
@@ -148,7 +158,8 @@
         "fromData": { "type": "integer", "minimum": 1, "description": "a big file was at this path until now, at this version (data.md §4.1): with this commit the folder takes its place (data-moves.md §4.5)" },
         "movedFrom": { "$ref": "common.json#/$defs/RelPath", "description": "the path this folder had before it was renamed or moved, on the device's disk or by a WebDAV MOVE in parts; the projects in it keep their ids by this (state.md §4.1, §17.2)" },
         "movedFromVersion": { "type": "integer", "minimum": 1, "description": "the version of this folder's entry at movedFrom, as the device knew it: when another entry is there by now, movedFrom does not count; absent: the folder that is there now" },
-        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with movedFrom: the namespace seq the device had applied; a folder in this one that another writer wrote after it did not move with it" }
+        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with movedFrom: the namespace seq the device had applied; a folder in this one that another writer wrote after it did not move with it" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned" }
       },
       "dependentRequired": { "movedFromVersion": ["movedFrom"], "seenSeq": ["movedFrom"] },
       "unevaluatedProperties": false
@@ -161,7 +172,8 @@
         "path": { "$ref": "common.json#/$defs/RelPath" },
         "base": { "$ref": "#/$defs/Base" },
         "recursive": { "type": "boolean", "default": false },
-        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with recursive: true: the namespace seq the writer had applied; entries written after it stay (state.md §4.1)" }
+        "seenSeq": { "$ref": "common.json#/$defs/Seq", "description": "with recursive: true: the namespace seq the writer had applied; entries written after it stay (state.md §4.1)" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned" }
       },
       "unevaluatedProperties": false
     },
@@ -190,13 +202,26 @@
       },
       "unevaluatedProperties": false
     },
+    "SignAgainChange": {
+      "description": "the entry, or the delete, that is there gets another signature and stays as it is (state.md §18.8)",
+      "type": "object",
+      "required": ["op", "path", "base", "signed"],
+      "properties": {
+        "op": { "const": "sign" },
+        "path": { "$ref": "common.json#/$defs/RelPath" },
+        "base": { "$ref": "#/$defs/Base" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned" }
+      },
+      "unevaluatedProperties": false
+    },
     "Change": {
       "oneOf": [
         { "$ref": "#/$defs/PutChange" },
         { "$ref": "#/$defs/MkdirChange" },
         { "$ref": "#/$defs/DeleteChange" },
         { "$ref": "#/$defs/MoveChange" },
-        { "$ref": "#/$defs/CopyChange" }
+        { "$ref": "#/$defs/CopyChange" },
+        { "$ref": "#/$defs/SignAgainChange" }
       ]
     },
     "CommitRequest": {
@@ -264,7 +289,8 @@
         "op": { "enum": ["put", "mkdir", "delete"] },
         "entry": { "anyOf": [ { "$ref": "#/$defs/EntryWithChunks" }, { "type": "null" } ] },
         "movedFrom": { "anyOf": [ { "$ref": "common.json#/$defs/RelPath" }, { "type": "null" } ] },
-        "wasData": { "type": "integer", "minimum": 1, "description": "of a delete: as wasData of an entry. The big file ended before it (data-moves.md §4.5)" }
+        "wasData": { "type": "integer", "minimum": 1, "description": "of a delete: as wasData of an entry. The big file ended before it (data-moves.md §4.5)" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "of a delete: an entry has its own (state.md §18.6)" }
       },
       "unevaluatedProperties": false
     },
@@ -304,7 +330,8 @@
         "deviceId": { "$ref": "common.json#/$defs/WriterId" },
         "deviceName": { "type": "string" },
         "committedAt": { "$ref": "common.json#/$defs/TimestampMs" },
-        "message": { "type": ["string", "null"] }
+        "message": { "type": ["string", "null"] },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "of a delete: an entry has its own" }
       },
       "unevaluatedProperties": false
     },
@@ -340,7 +367,8 @@
         "deletedSeq": { "type": "integer", "minimum": 1 },
         "deletedAt": { "$ref": "common.json#/$defs/TimestampMs" },
         "deviceName": { "type": "string" },
-        "lastEntry": { "$ref": "#/$defs/Entry" }
+        "lastEntry": { "$ref": "#/$defs/Entry" },
+        "signed": { "$ref": "trust.json#/$defs/ChangeSigned", "description": "the delete's" }
       },
       "unevaluatedProperties": false
     },

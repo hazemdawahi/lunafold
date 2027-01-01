@@ -192,7 +192,7 @@ export function jobWords(job: JobView, m: JobMachine, now: number, locale?: stri
     const how = wasAsked(job) ? "stopped" : job.lost || job.stoppedBy === "machine" ? "was cut off" : job.failed ? "failed" : "done";
     return long ? `${how} after ${long}` : how;
   }
-  if (job.waits !== undefined) return job.waits === "env" ? "needs your yes" : job.waits === "data" ? "waiting for data" : "getting ready";
+  if (job.waits !== undefined) return job.waits === "env" ? "waits for its values" : job.waits === "data" ? "waiting for data" : "getting ready";
   const far = share(job) === null ? null : `${job.done!.toLocaleString(locale)} of ${job.total!.toLocaleString(locale)}${job.tests ? " tests" : ""}`;
   if (unheard(job, m)) return `${far ?? "was running"} at ${clockWords(Math.min(now, job.asOf), now, locale)}`;
   const quiet = quietFor(job, now);
@@ -216,6 +216,7 @@ const NOTES: Record<JobNote, (machine: string, project: string) => string> = {
   packages: (m, project) => `Lunafold did not install the packages of ${project} on ${m}.`,
   env: (m, project) => `${m} does not have the .env values of ${project}.`,
   left: (m) => `Some files that it wrote stay on ${m}: they cannot be read there, or their names do not sync.`,
+  changes: (m) => `Changes made elsewhere wait on ${m} while it runs.`,
 };
 
 /** Why a job was cut off; null for one that was not. */
@@ -262,7 +263,7 @@ export function jobNotes(job: JobView, m: JobMachine, project: string, now: numb
     ...(quiet ? [`It has been quiet for ${quiet}.`] : []),
     ...(cut ? [cut] : []),
     // One that sleeps has said so already, and the end of a job is no time to warn of it.
-    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
+    ...(job.notes ?? []).filter((n) => (n !== "sleeps" || (alive && !old)) && (n !== "changes" || alive) && (n !== "left" || !job.databases || job.databases.others)).flatMap((n) => NOTES[n]?.(m.name, project) ?? []),
     ...(job.databases ? databaseWords(job.databases, m.name) : []),
   ];
 }
@@ -278,9 +279,6 @@ export function lastLines(text: string): string {
   const lines = text.replace(COLOURS, "").replace(/\r+\n/g, "\n").replace(/[\r\n\s]+$/, "").split("\n");
   return lines.slice(-LAST_LINES).map((l) => l.slice(l.lastIndexOf("\r") + 1).replace(CONTROLS, "")).join("\n");
 }
-
-/** Of what the hub's list says and what an answer said, the one that knows more: an answer to Stop can be the first to know the end. */
-export const newestJob = (listed: JobView, answered: JobView | null): JobView => (answered?.jobId === listed.jobId && isOlder(listed, answered) ? answered : listed);
 
 // Not called yet: what stands in a session
 
