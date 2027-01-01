@@ -32,7 +32,7 @@ import type {
   GuardsResponse,
   HistoryPage,
   JobOutputResponse,
-  JobStopResponse,
+  
   KeepAnswer,
   KeepProjectRequest,
   Lock,
@@ -141,13 +141,11 @@ export const addsApi = {
 };
 
 // Jobs (files-api.md §13.2). Their list comes with the status. Nothing is asked twice by itself: the answer of a machine
-// that is away is one too, and a Stop never arrives late (jobs.md §12).
+// that is away is one too. A stop is signed on a computer: the page has none (jobs.md §15.5).
 const job = (deviceId: string, jobId: string) => `/v1/devices/${seg(deviceId)}/jobs/${seg(jobId)}`;
 export const jobsApi = {
   /** The last `tail` bytes of what it printed, or the end that the hub kept of them. */
   output: (deviceId: string, jobId: string, tail: number) => http.get<JobOutputResponse>(`${job(deviceId, jobId)}/output`, { tail }, { retries: 0 }),
-  /** Answers when the job has ended, or when its time to end is over. */
-  stop: (deviceId: string, jobId: string) => http.post<JobStopResponse>(`${job(deviceId, jobId)}/stop`),
 };
 
 // Push notifications (push.md §7)
