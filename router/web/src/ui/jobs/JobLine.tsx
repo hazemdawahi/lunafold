@@ -6,19 +6,19 @@ import type { JobOutputResponse } from "../../contract.ts";
 import { DOT } from "../../lib/format.ts";
 import { escapeRemote, RemoteText } from "../../render/remoteText.tsx";
 import { app } from "../../state/app.ts";
-import { jobNotes, jobTimes, jobWords, lastLines, needsYes, newestJob, runs, share, unheard, wentWrong, type JobMachine, type JobView } from "../../state/jobs.ts";
+import { jobNotes } from "../../state/jobNotes.ts";
+import { jobTimes, jobWords, lastLines, needsYes, runs, share, unheard, wentWrong, type JobMachine, type JobView } from "../../state/jobs.ts";
 import { projectAt, projectInWords, useProjects } from "../../state/projects.ts";
 import { useStore } from "../../state/store.ts";
 import { askValuesFor } from "../../state/values.ts";
 import { awayWords } from "../../state/words.ts";
-import { useFocusKept } from "../focus.ts";
 import { SOON, useJoined } from "../home/motion.tsx";
 import { useSpaces } from "../hooks.ts";
 import { ActionButton } from "../kit.tsx";
 import { href } from "../router.ts";
 import { Sentence } from "../shared/Lines.tsx";
 import { Making } from "../shared/Making.tsx";
-import { Disc, QUIET_TEXT, WordButton } from "../shared/Rack.tsx";
+import { Disc, QUIET_TEXT } from "../shared/Rack.tsx";
 import { cn } from "@/lib/utils";
 
 /** So much of the end of an output is asked for: the last lines are in it, unless they are very long. */
@@ -28,52 +28,30 @@ const LAST_BYTES = 8192;
 const IN_LINE = "relative z-[2] rounded-sm font-medium text-brand-text outline-none after:absolute after:-inset-x-2 after:-inset-y-2.5 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 /**
- * One command on one machine: how it goes, and Stop. A tap on it opens where it runs, who asked for it and its last lines.
+ * One command on one machine: how it goes, and how it is stopped: a stop is signed on a computer, so there is no button
+ * (jobs.md §15.8). A tap on it opens where it runs, who asked for it and its last lines.
  * `place` is the project of one that would read like another line without it. A start that needs the owner's yes leads to
  * the question: with `showYes` on this screen, else on the page of its server.
  */
-export function JobLine({ job: listed, machine, place, now, showYes }: { job: JobView; machine: JobMachine; place: string | null; now: number; showYes?: (job: JobView) => boolean }) {
+export function JobLine({ job, machine, place, now, showYes }: { job: JobView; machine: JobMachine; place: string | null; now: number; showYes?: (job: JobView) => boolean }) {
   const [open, setOpen] = useState(false);
-  const [asks, setAsks] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  /** The last Stop that did not work, and whether its machine was there when it was asked. */
-  const [refused, setRefused] = useState<{ error: unknown; state: JobMachine["state"] } | null>(null);
-  const [answered, setAnswered] = useState<JobView | null>(null);
-  const row = useFocusKept<HTMLLIElement>((el) => el.querySelector<HTMLElement>('[data-slot="job-ask"]') ?? el.querySelector<HTMLElement>("[data-row-link]"));
   const joined = useJoined();
   const details = useId();
 
-  const job = newestJob(listed, answered);
   const name = job.name ?? "A program";
   const plain = escapeRemote(name) + (place === null ? "" : ` in ${escapeRemote(place)}`);
   const on = escapeRemote(machine.name);
   const alive = runs(job);
   const old = unheard(job, machine);
   const works = alive && !old && !job.waits;
-  const ends = alive && (stopping || job.stoppedBy !== undefined);
+  const ends = alive && job.stoppedBy !== undefined;
   // Gold is for what goes on right now: a machine that is away leaves the words.
   const far = old ? null : share(job);
-
-  // What was said of a Stop holds for the machine as it was then. One that has come, or gone, is another matter.
-  useEffect(() => setRefused(null), [machine.state]);
-
-  const stop = async () => {
-    setAsks(false);
-    setStopping(true);
-    setRefused(null);
-    try {
-      setAnswered((await jobsApi.stop(job.deviceId, job.jobId)).job);
-    } catch (error) {
-      setRefused({ error, state: machine.state });
-    } finally {
-      setStopping(false);
-    }
-  };
 
   const icon = needsYes(job) ? KeyRound : alive ? (job.waits ? Clock : SquareTerminal) : wentWrong(job) ? TriangleAlert : job.stoppedBy ? Square : Check;
   const words = jobWords(job, machine, now);
   return (
-    <li ref={row} data-slot="job-line" data-part={job.jobId} aria-label={`${plain} on ${on}`} className={cn("relative isolate rounded-2xl px-2 py-2.5 press-row hover:bg-accent", joined && SOON)}>
+    <li data-slot="job-line" data-part={job.jobId} aria-label={`${plain} on ${on}`} className={cn("relative isolate rounded-2xl px-2 py-2.5 press-row hover:bg-accent", joined && SOON)}>
       <div className="flex min-h-[52px] items-center gap-4">
         <Disc icon={icon} on={works} className={wentWrong(job) ? "text-destructive" : undefined} />
         <div className="min-w-0 flex-1">
@@ -112,60 +90,16 @@ export function JobLine({ job: listed, machine, place, now, showYes }: { job: Jo
           <span role="status" className={cn(QUIET_TEXT, "shrink-0 pr-1")}>
             Stopping
           </span>
-        ) : alive && !asks ? (
-          <span className="relative z-[2] shrink-0">
-            <WordButton
-              label={`Stop ${plain} on ${on}`}
-              onClick={() => {
-                setRefused(null);
-                setAsks(true);
-              }}
-              className="mr-0"
-            >
-              Stop
-            </WordButton>
-          </span>
         ) : null}
       </div>
-      {alive && asks ? (
-        <div data-slot="job-ask" role="group" aria-label={`Stop ${plain}?`} className="relative z-[2] flex flex-wrap items-center justify-end gap-x-2 pt-2.5 pl-[60px] appear">
-          <p className="mr-auto min-w-0 type-row [overflow-wrap:anywhere]">
-            Stop <RemoteText text={name} />
-            {place === null ? null : (
-              <>
-                {" "}
-                in <RemoteText text={place} />
-              </>
-            )}
-            ?
-          </p>
-          <span className="flex">
-            <WordButton onClick={() => setAsks(false)} className="mr-0">
-              Cancel
-            </WordButton>
-            <WordButton tone="danger" onClick={stop} className="mr-0">
-              Stop it
-            </WordButton>
-          </span>
-        </div>
-      ) : null}
-      {alive && refused ? (
-        <p role="alert" className={cn(QUIET_TEXT, "pt-1.5 pl-[60px] text-foreground")}>
-          <Sentence text={refusedWords(refused.error, { ...machine, state: refused.state })} />
+      {alive && !ends ? (
+        <p data-slot="job-stop" className={cn(QUIET_TEXT, "pt-1.5 pl-[60px] [overflow-wrap:anywhere]")}>
+          To stop it, on a computer: <code className="type-code">lunafold jobs stop {job.jobId}</code>
         </p>
       ) : null}
       {open ? <Details id={details} job={job} machine={machine} now={now} /> : null}
     </li>
   );
-}
-
-/**
- * What became of a Stop that did not work. The hub says `unavailable` of a machine that is away and was asked nothing, and
- * of one that was there and whose answer was lost: only of the first is it known that nothing was stopped.
- */
-function refusedWords(e: unknown, m: JobMachine): string {
-  if (!isApiError(e, "unavailable") || e.status === 0) return describeError(e);
-  return m.state === "online" ? `${m.name} did not answer. It can still stop: look again in a moment.` : `${m.name} ${awayWords(m.state)}. Nothing was stopped.`;
 }
 
 /** Why there are no lines to show. */
