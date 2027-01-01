@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Elsewhere } from "../src/elsewhere.ts";
 import type { Laptop } from "../src/instances.ts";
 import { harnessEnv, WINDOWS } from "../src/paths.ts";
 import type { Entry, SessionSummary } from "../src/phone.ts";
@@ -91,9 +92,9 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
       await arrives(join(here, "notes", "from-the-first.md"), "written on the first computer\n");
     });
     await step("aux.c and a:b.txt come from the other side, and the next file still arrives", "state.md §8.1", async () => {
-      expect(await stack().dav.mkcol("names")).toBe(201);
-      for (const name of ["aux.c", "a:b.txt"]) expect((await stack().dav.put(`names/${name}`, "a name\n")).status, name).toBe(201);
-      expect((await stack().dav.put("names/after.md", "behind them\n")).status).toBe(201);
+      const elsewhere = await Elsewhere.add(stack(), "e2e-elsewhere");
+      for (const name of ["aux.c", "a:b.txt"]) await elsewhere.saves(`names/${name}`, "a name\n");
+      await elsewhere.saves("names/after.md", "behind them\n");
       await arrives(join(here, "names", "after.md"), "behind them\n");
       put(here, "names/back.md", "and back\n");
       await arrives(join(there, "names", "back.md"), "and back\n");
@@ -361,11 +362,13 @@ describe.skipIf(gate.binaries === null)("one day of a PC", () => {
   });
 
   it("set up again, it loses its programs to a virus scanner, and uninstall still takes away what starts them", async () => {
-    await pc.joins(stack(), "dev-2"); // the folder from before has files, and stays as it is
+    // The folder from before has files, and stays as it is. The name from before stays on the list: an uninstall takes nothing off
+    // it, and --purge left nothing that says who this PC was (trust.md §15.3, §18).
+    await pc.joins(stack(), "dev-2", `${pc.o.deviceName} 2`);
     pc.used();
     await pc.cut();
     rmSync(dirname(pc.lunafold), { recursive: true, maxRetries: 20, retryDelay: 250 }); // Windows holds an ended program for a moment
-    const said = await pc.uninstall();
+    const said = (await pc.uninstall()).replace(/\s+/g, " "); // a real terminal breaks its lines
     expect(said).toContain("Lunafold's program is gone, so the hooks for Claude Code stay.");
     if (WINDOWS) expect(said).toContain("A key that you gave an agent stays in Windows Credential Manager.");
     pc.nothingStarts();
