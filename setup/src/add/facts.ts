@@ -84,7 +84,7 @@ const KEYS = {
   volumes: /^(yes|no|unknown)?$/,
   version: TEXT,
   hub_there: ADDRESS,
-  who: /^(connecting|asks|connected|refused|expired)?$/,
+  who: /^(connecting|waits|asks|connected|refused|expired)?$/,
   device: TEXT,
   busy: /^(yes|no)?$/,
   home_ip: ADDRESS,
