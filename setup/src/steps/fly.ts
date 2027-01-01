@@ -3,7 +3,7 @@
 // token with expiry `flyTokenExpiryHours`; after bootstrap the app secrets.
 import { DASHBOARD, FLY_TOKEN_WARN_MS } from "../constants.ts";
 import { DEFAULT_SIZE, DEFAULTS, FLY_SIZES, MACHINE_IMAGE, ProviderError, sameImage, type Plan, type SetupMachine } from "../contract.ts";
-import { type Ctx, persist, routerUrl } from "../context.ts";
+import { awakeOn, type Ctx, persist, routerUrl } from "../context.ts";
 import { SetupError } from "../errors.ts";
 import type { Choice, FlyLogin, SetupFly } from "../io/types.ts";
 import { rand6 } from "../lib/names.ts";
@@ -319,7 +319,7 @@ async function ensureMachine(ctx: Ctx, token: string, f: FlyState, image: string
 /** Before bootstrap: everything the Worker's vars and FLY_API_TOKEN need, and the pinned image on the live machine. */
 export async function flyResources(ctx: Ctx): Promise<void> {
   const { io, opts, state, session } = ctx;
-  if (state.machine?.provider !== "fly") return;
+  if (state.machine?.provider !== "fly" || !awakeOn(ctx)("fly")) return;
   const image = machineImage(ctx);
   const now = io.clock.now();
   const f0 = state.fly;
@@ -421,7 +421,7 @@ async function checkRouterToken(ctx: Ctx, f: FlyState, token: string): Promise<v
  */
 export async function flyFirstStart(ctx: Ctx): Promise<void> {
   const { io, state } = ctx;
-  if (state.machine?.provider !== "fly" || state.done.machineSecrets === undefined) return;
+  if (state.machine?.provider !== "fly" || state.done.machineSecrets === undefined || !awakeOn(ctx)("fly")) return;
   const f = need(state.fly, "Fly state");
   const image = machineImage(ctx);
   if (f.firstStartImage === image) return;
@@ -446,7 +446,7 @@ export async function flyFirstStart(ctx: Ctx): Promise<void> {
  */
 export async function flySecrets(ctx: Ctx): Promise<void> {
   const { io, state, session } = ctx;
-  if (state.machine?.provider !== "fly") return;
+  if (state.machine?.provider !== "fly" || !awakeOn(ctx)("fly")) return;
   const values: Record<string, string> = {};
   if (session.machineToken !== undefined) values.LUNAFOLD_MACHINE_TOKEN = session.machineToken;
   const { apiKey } = session;
