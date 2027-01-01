@@ -39,10 +39,15 @@ type here struct {
 // Came is an environment file that another computer sealed for this one, and what became of it here.
 type Came struct {
 	contract.ValuesFileRef
-	// Taken is the version of the last copy that was taken, and At when the router got that one: the versions of a place can
-	// start again. Both are 0 when none came since another project was there.
+	// Taken is the highest version that was taken, 0 for none. It stays for good, also when another project came to that place:
+	// else an old copy would count as a new one (values.md §12.2).
 	Taken int64 `json:"taken"`
-	At    int64 `json:"at"`
+	// By is the computer that signed that one.
+	By string `json:"by,omitempty"`
+	// Far is that version when it was ahead of the clock here: it counts only while By is on the list.
+	Far int64 `json:"far,omitempty"`
+	// Ended: the project went from there. Nothing else of this record is about the one that comes next.
+	Ended bool `json:"ended,omitempty"`
 	// From is the name of the computer that sealed it, "" when nobody knows it.
 	From string `json:"from,omitempty"`
 	// Differ are the names that have another value here, which stays.
@@ -163,6 +168,20 @@ func (c *Computer) Take(ctx context.Context, projects []contract.Project, spaces
 	return came, unlessBusy(err)
 }
 
+// given is a text that is about to come into a file here, and what its computer signed about it.
+type given struct {
+	text    []byte
+	from    string // the name of the computer
+	by      string // its id
+	version int64
+	edited  int64
+	out     []string
+	// adds: the recovery code opened it. It only adds what a file lacks, and never takes the place of one.
+	adds bool
+	// heard is what the router has as the time of that edit, only to say the same to it; nil: it is no copy of the router.
+	heard *int64
+}
+
 // take is Take, and errBusy when only that failed. With apart nothing comes here, and it only hears which projects went from
 // their places.
 func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces []contract.LocalSpace, apart bool) (came []Came, err error) {
@@ -173,37 +192,9 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 	} else if err != nil {
 		return nil, err
 	}
-	mine, err := c.API.MyValues(ctx, nil) // a computer has every project
-	if contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeForbidden) {
-		return nil, nil // a router from before this
+	if _, err := ownfile.Read(c.hereFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err // without what was taken an old copy would count as a new one, and be written over that record
 	}
-	if apart {
-		mine.Files = nil
-	}
-	mine.Files = slices.DeleteFunc(mine.Files, func(f contract.MyValuesFile) bool { return outside(spaces, f.ValuesFileRef) })
-	mine.Ended = slices.DeleteFunc(mine.Ended, func(f contract.ValuesFileRef) bool { return outside(spaces, f) })
-	if err != nil || len(mine.Files)+len(mine.Ended) == 0 {
-		return nil, err
-	}
-	l, err := c.look(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer l.release()
-	h := c.cameHere()
-	if err := l.end(ctx, &h, mine.Ended, spaces); err != nil || len(mine.Files) == 0 {
-		return nil, err
-	}
-	if l.view, err = c.API.Values(ctx); err != nil {
-		return nil, err
-	}
-	l.heard = c.Now().UnixMilli()
-	if l.devices, err = c.API.Devices(ctx); err != nil {
-		return nil, err
-	}
-	// Where two projects name one path, the longer root counts.
-	slices.SortStableFunc(mine.Files, func(a, b contract.MyValuesFile) int { return cmp.Compare(len(b.Root), len(a.Root)) })
-	var have []contract.ValuesHere
 	var failed, busy error
 	fail := func(err error) {
 		if c.again = c.again || passing(err); errors.Is(err, errBusy) {
@@ -212,6 +203,43 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 			failed = errors.Join(failed, err)
 		}
 	}
+	if !apart {
+		back, err := c.takeRecovered(ctx, private, projects, spaces, fail)
+		if came = back; err != nil {
+			return came, err
+		}
+	}
+	if c.Book == nil || c.Book.Me() != c.DeviceID {
+		return came, cmp.Or(failed, busy) // nobody could check what comes
+	}
+	mine, err := c.API.MyValues(ctx, nil) // a computer has every project
+	if contract.IsCode(err, contract.CodeNotFound) || contract.IsCode(err, contract.CodeForbidden) {
+		return came, cmp.Or(failed, busy) // a router from before this
+	}
+	if apart {
+		mine.Files = nil
+	}
+	mine.Files = slices.DeleteFunc(mine.Files, func(f contract.MyValuesFile) bool { return outside(spaces, f.ValuesFileRef) })
+	mine.Ended = slices.DeleteFunc(mine.Ended, func(f contract.ValuesFileRef) bool { return outside(spaces, f) })
+	if err != nil || len(mine.Files)+len(mine.Ended) == 0 {
+		return came, cmp.Or(errors.Join(failed, err), busy)
+	}
+	l, err := c.look(ctx)
+	if err != nil {
+		return came, err
+	}
+	defer l.release()
+	h := c.cameHere()
+	if err := l.end(ctx, &h, mine.Ended, spaces); err != nil || len(mine.Files) == 0 {
+		return came, cmp.Or(errors.Join(failed, err), busy)
+	}
+	if l.view, err = c.view(ctx); err != nil {
+		return came, err
+	}
+	// Where two projects name one path, the longer root counts.
+	slices.SortStableFunc(mine.Files, func(a, b contract.MyValuesFile) int { return cmp.Compare(len(b.Root), len(a.Root)) })
+	book := &asksOnce{Book: c.Book}
+	var have []contract.ValuesHere
 	for _, f := range mine.Files {
 		if ctx.Err() != nil {
 			return came, ctx.Err()
@@ -222,18 +250,18 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 			fail(contract.NewError(contract.CodeInvalidPath, "the router named an environment file that has no place here"))
 			continue
 		}
-		was, sealed, version := h.of(ref), l.sealed(ref), f.Version
-		done, text := Came{ValuesFileRef: ref}, []byte(nil)
+		was, done, g := h.of(ref), Came{ValuesFileRef: ref}, given{version: f.Version}
 		over := func(o contract.ValuesFileRef) bool {
 			return o.SpaceID == ref.SpaceID && len(o.Root) > len(ref.Root) && path.Join(o.Root, o.Name) == path.Join(ref.Root, ref.Name)
 		}
 		switch {
-		case was.Taken >= version && was.At >= sealed.At: // the router did not hear of it, or has an old copy
-			if was.Why != WhyOpenText {
-				have = append(have, l.says(space, was, version, nil))
+		case counts(c.Book, was.Taken, was.Far, was.By) >= f.Version: // the router did not hear of it, or has an old copy
+			if was.Why != WhyOpenText && !was.Ended {
+				have = append(have, l.says(space, was, given{version: f.Version}))
 			}
 			continue
-		case slices.ContainsFunc(h.Files, func(o Came) bool { return o.Taken > 0 && over(o.ValuesFileRef) }):
+		case slices.ContainsFunc(h.Files, func(o Came) bool { return max(o.Taken, o.Far) > 0 && !o.Ended && over(o.ValuesFileRef) }):
+			done.Taken, done.Far, done.By = was.Taken, was.Far, was.By // nothing of it is here
 		case slices.ContainsFunc(mine.Files, func(o contract.MyValuesFile) bool { return over(o.ValuesFileRef) }):
 			continue // it is not there yet, and comes first
 		default:
@@ -242,73 +270,102 @@ func (c *Computer) take(ctx context.Context, projects []contract.Project, spaces
 				continue
 			}
 			copied, err := c.API.MyValuesCopy(ctx, ref)
-			if err == nil && copied.Version != version {
-				err = errBusy // a newer one came just now: what the router said of it is about the one before
-			}
 			if err != nil {
 				fail(err)
 				continue
 			}
-			text, err = contract.OpenSealed(private, contract.EnvSealContext(c.DeploymentID, c.DeviceID, ref, version), copied.Sealed)
-			if err == nil && (len(text) > contract.ValueFileMaxBytes || bytes.IndexByte(text, 0) >= 0) {
-				err = errors.New("no environment file is in it")
-			}
-			if err != nil { // the router has something else than what was sealed: asking again does not help
-				fail(contract.NewError(contract.CodeInvalidRequest, "a sealed environment file does not open here"))
-				continue
-			}
-			c.keepOut(envfile.SecretValues(onDisk(space, ref), text)...) // out of chats before any session can read it
-			c.tell()
-			wrote := false
-			if done, wrote, err = l.bring(space, text, was, sealed); err != nil {
+			if g, err = c.open(ctx, book, private, copied.Signed, counts(c.Book, was.Taken, was.Far, was.By), ref); err != nil {
+				if !book.silent() {
+					c.notUsed().add(ref, max(was.Taken, was.Far) > 0 || slices.ContainsFunc(l.seen.Files, func(s seenFile) bool { return s.ValuesFileRef == ref }), leftBy(c.Book, copied.Signed, c.DeviceID, ref))
+				}
 				fail(err)
 				continue
+			}
+			c.notUsed().drop(ref)
+			g.heard = heardEdit(l.view, ref, c.DeviceID)
+			wrote := false
+			if done, wrote, err = l.bring(space, g, was); err != nil {
+				fail(err)
+				continue
+			}
+			if done.Taken, done.By = g.version, g.by; isFar(g.version, c.Now().UnixMilli()) {
+				done.Taken, done.Far = was.Taken, g.version
 			}
 			if wrote || done.Why != "" {
 				came = append(came, done)
 			}
 		}
-		done.Taken, done.At = version, sealed.At
 		h.drop(ref)
 		h.Files = append(h.Files, done)
 		if err := c.saveHere(h); err != nil {
 			return came, err
 		}
 		if done.Why != WhyOpenText { // the next copy may end the quote
-			have = append(have, l.says(space, done, version, text))
+			have = append(have, l.says(space, done, g))
 		}
 	}
 	return came, cmp.Or(errors.Join(failed, l.tellHave(ctx, have, nil), l.save()), busy)
 }
 
-// says is what the router hears of a file whose copy of this version was taken (values.md §10.5): the names in it now, with
-// those that were to come out of text, and when it got what it has. Of one that stayed as it was, or is gone, it hears
-// neither.
-func (l *look) says(space contract.LocalSpace, f Came, version int64, text []byte) contract.ValuesHere {
-	h := contract.ValuesHere{ValuesFileRef: f.ValuesFileRef, Version: &version}
+// open checks a copy that this computer asked for, in the order of values.md §12.2, and opens it. All that counts of it is from
+// the text that a computer of the list signed.
+func (c *Computer) open(ctx context.Context, b Book, private string, s *contract.Signed, taken int64, ref contract.ValuesFileRef) (given, error) {
+	t, from, err := checked(ctx, b, s, c.DeviceID, ref)
+	if err != nil {
+		if b.Fresh(ctx) != nil { // without the newest list nobody can say that it is wrong
+			return given{}, err
+		}
+		return given{}, contract.NewError(contract.CodeInvalidRequest, err.Error())
+	}
+	if t.Version <= taken {
+		return given{}, contract.NewError(contract.CodeInvalidRequest, "the hub gave an older copy of an environment file")
+	}
+	g := given{from: from.Name, by: from.ID, version: t.Version, edited: max(min(t.Edited, c.Now().UnixMilli()), 1), out: t.Out}
+	if t.Found && taken > 0 && t.Edited > taken {
+		g.edited = 1 // its computer could not know what is here: a router can hide it
+	}
+	if g.text, err = openText(private, contract.EnvSealContext(c.DeploymentID, c.DeviceID, ref, t.Version), t.Sealed); err != nil {
+		return given{}, err
+	}
+	return g, nil
+}
+
+// openText opens a sealed environment file.
+func openText(private string, at contract.SealContext, sealed string) ([]byte, error) {
+	text, err := contract.OpenSealed(private, at, sealed)
+	if err != nil || len(text) > contract.ValueFileMaxBytes || bytes.IndexByte(text, 0) >= 0 { // asking again does not help
+		return nil, contract.NewError(contract.CodeInvalidRequest, "a sealed environment file does not open here")
+	}
+	return text, nil
+}
+
+// heardEdit is what the router has as the time of the edit of the copy for id; nil: nothing.
+func heardEdit(view contract.ValuesView, ref contract.ValuesFileRef, id string) *int64 {
+	for _, h := range fileOf(view, ref).Copies {
+		if h.To == id {
+			return h.Edited
+		}
+	}
+	return nil
+}
+
+// says is what the router hears of a file whose copy g was taken (values.md §10.5): the names in it now, with those that were to
+// come out of the text, and when it got what it has. Of one that stayed as it was, or is gone, it hears neither.
+func (l *look) says(space contract.LocalSpace, f Came, g given) contract.ValuesHere {
+	h := contract.ValuesHere{ValuesFileRef: f.ValuesFileRef, Version: &g.version}
 	has, st := l.c.text(onDisk(space, f.ValuesFileRef), false)
 	if f.Why != "" || st == nil {
 		return h
 	}
-	now := l.c.Now().UnixMilli()
-	l.seen.file(f.ValuesFileRef).has(sumOf(has), min(st.ModTime().UnixMilli(), now), now)
+	now, s := l.c.Now().UnixMilli(), l.seen.file(f.ValuesFileRef)
+	s.has(has, min(st.ModTime().UnixMilli(), now), now)
 	edited := l.newest(f.ValuesFileRef)
-	came := slices.DeleteFunc(envfile.Parse(text).Names(), l.takenOut(f.ValuesFileRef, l.c.DeviceID, has, text))
+	if edited == g.edited && g.heard != nil {
+		edited = *g.heard // the whole text of the copy, as the router knows it
+	}
+	came := slices.DeleteFunc(envfile.Parse(g.text).Names(), func(n string) bool { return slices.Contains(s.Out, n) })
 	h.Names, h.Edited = envfile.Listed(slices.Concat(envfile.Parse(has).Names(), came)), &edited
 	return h
-}
-
-// takenOut tells which names of text do not go into has, the text of the computer id. The router knows that file, and that it
-// had them before, or that the latest edit took them out (values.md §10.5).
-func (l *look) takenOut(ref contract.ValuesFileRef, id string, has, text []byte) func(name string) bool {
-	on, names := onOf(fileOf(l.view, ref), id), envfile.Listed(envfile.Parse(text).Names())
-	knows := on != nil && len(envfile.Listed(envfile.Parse(has).Names())) < contract.ValueNamesMax // else not all names there
-	if id != l.c.DeviceID {
-		knows = knows && !on.AsIs && l.seen.file(ref).Told == told(names) // text is the file here, and the router heard of it
-	}
-	return func(name string) bool {
-		return knows && slices.Contains(names, name) && !slices.Contains(on.Lacks, name)
-	}
 }
 
 // end is about places whose project went elsewhere (values.md §10.5). The file sync takes no environment file along, so one can
@@ -318,22 +375,41 @@ func (l *look) end(ctx context.Context, h *here, ended []contract.ValuesFileRef,
 		return nil
 	}
 	for _, ref := range ended {
-		was, left := h.of(ref), Came{ValuesFileRef: ref, Why: WhyPast}
+		was := h.of(ref)
+		if space, ok := placeIn(spaces, ref); ok && max(was.Taken, was.Far) == 0 && works(filepath.Join(space.Path, filepath.FromSlash(ref.Root))) {
+			continue // his own file, in a project that is here as before: the router's word takes no file from its project
+		}
+		left := Came{ValuesFileRef: ref, Taken: was.Taken, Far: was.Far, By: was.By, Ended: true}
 		h.drop(ref)
 		if space, ok := placeIn(spaces, ref); ok {
 			left.Past = l.c.read(onDisk(space, ref))
 		}
 		if left.Past != "" {
-			if was.Text == left.Past {
+			if left.Why = WhyPast; was.Text == left.Past {
 				left.Text = was.Text
 			}
-			h.Files = append(h.Files, left)
 		}
+		h.Files = append(h.Files, left)
 	}
 	if err := l.c.saveHere(*h); err != nil {
 		return err
 	}
 	return l.tellHave(ctx, nil, ended)
+}
+
+// works reports whether a project's folder holds more than environment files and what never syncs. The file sync takes everything
+// else along when a project goes.
+func works(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	return slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		if builtIn.LeavesOut(e.Name()) {
+			return false
+		}
+		if e.IsDir() {
+			return works(filepath.Join(dir, e.Name()))
+		}
+		return !contract.IsValuesFile(e.Name())
+	})
 }
 
 // placeIn is the space of a place that the router may name at all: a path of an environment file in a linked folder.
@@ -361,21 +437,6 @@ func placed(space contract.LocalSpace, f contract.ValuesFileRef, projects []cont
 	}
 }
 
-// sealed is what the router says of the copy for this computer: who sealed it, and Edited, when the file got that text there.
-func (l *look) sealed(ref contract.ValuesFileRef) (h contract.ValuesCopy) {
-	f := fileOf(l.view, ref)
-	if i := slices.IndexFunc(f.Copies, func(h contract.ValuesCopy) bool { return h.To == l.c.DeviceID }); i >= 0 {
-		h = f.Copies[i]
-	}
-	edited := h.At
-	if h.Edited != nil {
-		edited = *h.Edited
-	}
-	edited, h.By = max(edited, 1), cmp.Or(h.By, f.By)
-	h.Edited = &edited
-	return h
-}
-
 // heading is the line above the names that were added. It is a comment whatever the computer is called.
 func heading(from string) string {
 	from = strings.Map(func(r rune) rune {
@@ -388,14 +449,14 @@ func heading(from string) string {
 }
 
 // bring writes one text into its file, of which was is the record: whole where none is; in the place of what is there when all
-// of that came from other computers and this is the later edit, with the names that only the file has; else only the names that
-// the file lacks. An error is one that may be gone the next time; what stays as it is for good is said in came.
-func (l *look) bring(space contract.LocalSpace, text []byte, was Came, sealed contract.ValuesCopy) (came Came, wrote bool, err error) {
-	ref, edited := was.ValuesFileRef, *sealed.Edited
-	came = Came{ValuesFileRef: ref}
-	if i := slices.IndexFunc(l.devices, func(d contract.Device) bool { return d.DeviceID == sealed.By && sealed.By != l.c.DeviceID }); i >= 0 {
-		came.From = l.devices[i].Name
-	}
+// of that came from other computers and this is the later edit, with the names that only the file has, but for those that its
+// computer signed as taken out; else only the names that the file lacks. An error is one that may be gone the next time; what
+// stays as it is for good is said in came.
+func (l *look) bring(space contract.LocalSpace, g given, was Came) (came Came, wrote bool, err error) {
+	ref, text, edited := was.ValuesFileRef, g.text, g.edited
+	l.c.keepOut(envfile.SecretValues(onDisk(space, ref), text)...) // out of chats before any session can read it
+	l.c.tell()
+	came = Came{ValuesFileRef: ref, From: g.from}
 	left := func(why string) (Came, bool, error) { came.Why = why; return came, false, nil }
 	rel := path.Join(ref.Root, ref.Name)
 	d, err := lfsync.OpenConfinedDir(space.Path, false, nil)
@@ -407,7 +468,7 @@ func (l *look) bring(space contract.LocalSpace, text []byte, was Came, sealed co
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		st = nil
-		if was.Taken > 0 && was.Why == "" && onOf(fileOf(l.view, ref), l.c.DeviceID) != nil {
+		if max(was.Taken, was.Far) > 0 && !was.Ended && was.Why == "" && onOf(fileOf(l.view, ref), l.c.DeviceID) != nil {
 			return came, false, nil // it came and was deleted here, and stays deleted
 		}
 	case lfsync.IsUnsafePath(err) || err == nil && st.Mode()&fs.ModeSymlink != 0:
@@ -454,28 +515,28 @@ func (l *look) bring(space contract.LocalSpace, text []byte, was Came, sealed co
 				return came, false, err
 			}
 		}
-		s.has(sum, min(st.ModTime().UnixMilli(), now), now)
+		s.has(cur, min(st.ModTime().UnixMilli(), now), now)
 		own = l.edited(ref)
 		if theirs {
 			came.Text = sum
 		}
-		if whole = theirs && (was.Past != "" || edited > own); !whole {
-			out, came.Differ, err = envfile.Add(cur, text, heading(came.From), l.takenOut(ref, l.c.DeviceID, cur, text))
+		if whole = theirs && edited > own && !g.adds; !whole {
+			out, came.Differ, err = envfile.Add(cur, text, heading(came.From), func(n string) bool { return slices.Contains(s.Out, n) })
 			if errors.Is(err, envfile.ErrOpenText) {
 				return left(WhyOpenText)
 			} else if err != nil {
 				return left(WhyOpen)
 			}
-			if sum == was.Past {
-				came.Past = sumOf(out)
-			}
-		} else if was.Past == "" {
+		} else {
 			// What only the text here has goes along, but for what was taken out where the edit was made.
-			out, _, err = envfile.Add(text, cur, heading(was.From), l.takenOut(ref, sealed.By, text, cur))
+			out, _, err = envfile.Add(text, cur, heading(was.From), func(n string) bool { return slices.Contains(g.out, n) })
 			if err != nil && !errors.Is(err, envfile.ErrOpenText) {
 				return left(WhyOpenText) // the quote is open in the edit, and the next one may end it
 			}
 			whole = bytes.Equal(out, text)
+		}
+		if sum == was.Past && !whole { // values of the project before are in it, so it does not go out as this one's
+			came.Past = sumOf(out)
 		}
 		if theirs {
 			came.Text = sumOf(out)
@@ -508,7 +569,7 @@ func (l *look) expect(ref contract.ValuesFileRef, out []byte, edited, own int64,
 		newest = max(edited-1, own, s.Newest)
 		edited = max(edited-2*contract.ValuesLookIntervalMs, 1)
 	}
-	s.Comes = &comes{Text: sumOf(out), Edited: min(edited-(l.now()-l.heard), l.c.Now().UnixMilli()), Came: edited, Newest: newest, Mode: mode}
+	s.Comes = &comes{Text: sumOf(out), Edited: min(edited, l.c.Now().UnixMilli()), Came: edited, Newest: newest, Mode: mode}
 	if !whole && own > edited {
 		s.Comes.Edited, s.Comes.Came = s.Edited, s.Came
 	}
