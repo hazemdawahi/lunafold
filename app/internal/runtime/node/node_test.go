@@ -18,6 +18,7 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/wsclient"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
 )
 
 const testToken = "lfd_FAKE-node-token"
@@ -83,6 +84,7 @@ func newNode(t *testing.T, edit func(*Config)) (*Node, *parts) {
 		TuneWS: func(c *wsclient.Config) {
 			c.ReconnectBase, c.ReconnectMax = 5*time.Millisecond, 20*time.Millisecond
 		}}
+	cfg.Book = signing.Open(cfg.StateDir)
 	if edit != nil {
 		edit(&cfg)
 	}

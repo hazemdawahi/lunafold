@@ -3,6 +3,7 @@ package sync
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 )
@@ -34,7 +35,9 @@ type change struct {
 	recursive  bool
 	conflictOf *contract.ConflictOf
 	override   bool
-	phase      int
+	// result: a command was asked for it by its name, and cut: that one was cut off soon after it wrote it (results.go).
+	result, cut bool
+	phase       int
 	// counted: file and symlink entries this change deletes (mass-delete guard, state.md §9).
 	counted int64
 	// affected: index entries a recursive delete removes, itself included (commitMaxAffectedEntries).
@@ -58,6 +61,12 @@ type change struct {
 	fromData *int64
 	// bytesFrom is the other writer whose bytes this file has (nameWriters).
 	bytesFrom string
+	// k is what this device knows of the path once the router has stored the change as it was signed (signBatch).
+	k known
+	// over is the stamp of a version that this device did not take and that the owner refused (review.go): the change goes on top of it.
+	over int64
+	// again: the hub showed less than this device knows, and the file goes up on top of that (sendAgain). Its record went only for it.
+	again bool
 }
 
 // since is the version of the path that the change was made on, 0 when there was none.
@@ -79,11 +88,22 @@ func (c change) affectedEntries() int { return max(c.affected, 1) }
 
 func gitUploadPhase(p string) int {
 	_, inner, ok := gitDirOf(p)
+	repo, _ := objectsOf(p)
 	switch {
-	case !ok || inner == "" || inner == "objects" || strings.HasPrefix(inner, "objects/"):
+	case !ok || inner == "" || repo != "": // the objects of a submodule go before its refs too
 		return phaseMain
 	case inner == "packed-refs" || inner == "refs" || strings.HasPrefix(inner, "refs/"):
 		return phaseRefs
+	case inner == stashLog || strings.HasSuffix(inner, "/"+stashLog):
+		return phaseRefs // right before its ref, as git writes the two and takes them away: who has the ref alone begins a new list
+	case inSubmodule(inner): // as in the .git around it: an index that went up before its branch could not say who moved that (checkedOutBy)
+		switch refs := strings.Contains(inner+"/", "/refs/") || baseOf(inner) == "packed-refs"; {
+		case refs && isRefFile(inner):
+			return phaseRefs
+		case isIndex(inner):
+			return phaseIndex
+		}
+		return phaseGitTop
 	case inner == "worktrees" || strings.HasPrefix(inner, "worktrees/"):
 		return phaseRefs // with the branch: whoever sees that it moved sees in which worktree (letBranchGo)
 	case inner == "index":
@@ -109,7 +129,11 @@ func gitObject(p string) bool {
 
 // createChange makes the put or mkdir that uploads a local item.
 func (e *engine) createChange(it *localItem, base *contract.Base) (change, bool) {
-	c := change{path: it.path, name: it.name, st: it.st, base: base, override: it.override, phase: gitUploadPhase(it.path)}
+	top, again := e.onTop[it.path]
+	if again {
+		base = top.base // what the router shows there is older than what this device knows, or nobody signed it
+	}
+	c := change{path: it.path, name: it.name, st: it.st, base: base, again: again, override: it.override, phase: gitUploadPhase(it.path)}
 	switch it.kind() {
 	case contract.EntryDir:
 		c.op, c.kind = contract.OpMkdir, contract.EntryDir
@@ -124,6 +148,9 @@ func (e *engine) createChange(it *localItem, base *contract.Base) (change, bool)
 	if co, ok := e.meta.ConflictOf[it.path]; ok && c.op == contract.OpPut {
 		co := co
 		c.conflictOf = &co
+	}
+	if len(e.inPlaceOf(c)) > 0 {
+		c.base = contract.BaseAbsent()
 	}
 	return c, true
 }
@@ -158,6 +185,10 @@ func (e *engine) diff(out *scanOut) []change {
 		e.nameCommits(out)
 	}
 	e.unpackScanned(out)
+	if !out.peek {
+		e.mendStashes(out)
+		e.usedAgain(out)
+	}
 	held := e.whatWaits(out)
 	for p, it := range out.big {
 		if held.inPlace(p) {
@@ -174,6 +205,9 @@ func (e *engine) diff(out *scanOut) []change {
 	sort.Strings(paths)
 	for _, p := range paths {
 		it := out.items[p]
+		if !it.unstable && !out.peek && e.reviewHeld(p) {
+			e.nameHeld(p)
+		}
 		if it.unstable || e.reviewHeld(p) || underAny(p, out.torn) || out.leftAlone(p) || it.st.Kind != kindDir && e.aboveKept(p) {
 			continue
 		}
@@ -194,8 +228,10 @@ func (e *engine) diff(out *scanOut) []change {
 		kind := it.kind()
 		if rec.left() {
 			if it.st.Kind == kindDir && it.st.Ino == rec.Local.Ino {
-				if e.handing && !out.peek && e.removeDir(e.localPath(p)) == nil {
-					e.delRec(p) // the last big file in it is gone too
+				// With signatures its delete does not come a second time. Git needs empty folders, too: without refs/ it finds no repository.
+				goes := e.handing || e.signs() && !(inGit(p) && e.isRepo(e.repoIn(p)))
+				if goes && !out.peek && e.removeDir(e.localPath(p)) == nil {
+					e.delRec(p) // the last one in it is gone too, a big file or a mark
 				}
 				continue // with something in it that syncs the router makes it again, as that one's parent
 			}
@@ -216,7 +252,7 @@ func (e *engine) diff(out *scanOut) []change {
 		switch {
 		case rec == nil:
 			if c, ok := e.createChange(it, contract.BaseAbsent()); ok {
-				changes = append(changes, c)
+				changes = append(append(changes, e.inPlaceOf(c)...), c)
 			}
 		case !rec.observed():
 			// A remote entry not materialized here (excluded before, restored, or a copy pending).
@@ -227,6 +263,10 @@ func (e *engine) diff(out *scanOut) []change {
 			if inGit(p) {
 				if e.refetch[p] || e.deferred[p].force {
 					continue // lost to the git authority: the remote version is on its way (gitLoser)
+				}
+				if isPackedRefs(p) && !out.peek {
+					e.refetch[p] = true // it names refs that this device never saw: they come first, and what is only here gets its files (unpack)
+					continue
 				}
 				if c, ok := e.createChange(it, contract.BaseVersion(rec.Version)); ok && rec.Kind == kind {
 					changes = append(changes, c)
@@ -288,6 +328,13 @@ func (e *engine) diff(out *scanOut) []change {
 		}
 	}
 	for _, p := range conflicts {
+		if rec := e.recs[p]; e.isStill(p) { // the file here stays, and both versions are made when the command ended (state.md §8.4)
+			e.waitStill(p, stillName{seq: rec.Version, writer: rec.Writer, file: rec.Kind != contract.EntryDir})
+			if c, ok := e.createChange(out.items[p], contract.BaseVersion(rec.Version)); ok {
+				changes = append(changes, c)
+			}
+			continue
+		}
 		if e.copyLater(p) {
 			continue // a database: its other version makes the copy when it is here
 		}
@@ -311,7 +358,7 @@ func (e *engine) diff(out *scanOut) []change {
 	pruned, waits, awaited := e.pruned(out), e.waitForHeld(), e.rulesAwaited()
 	for p, rec := range e.recs {
 		inSwapped := underAny(p, swapped)
-		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || out.unseen[p] || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
+		if !rec.observed() || out.items[p] != nil || out.big[p] != nil || out.over[p] || out.unseen[p] || !(out.covers(p) || inSwapped) || e.reviewHeld(p) || underAny(p, out.torn) || e.packedAway(p) {
 			continue
 		}
 		if aboveAny(p, out.torn) {
@@ -333,6 +380,9 @@ func (e *engine) diff(out *scanOut) []change {
 		if out.excludedAt(p) || e.rules.keptHome(p, rec.NSO) {
 			// Not synced here, or gone from this disk while the list grew.
 			r := *rec
+			if rec.Kind != contract.EntryDir {
+				r.Got = &gotResult{V: rec.Version, St: rec.Local} // git ignores it from now on, and a result can take its place
+			}
 			if r.Local = (localStat{}); e.handing && rec.Kind == contract.EntryFile {
 				r.Was = &rec.Local // the data layer asks whether the file is still the entry's (Entry)
 			}
@@ -369,19 +419,26 @@ func (e *engine) diff(out *scanOut) []change {
 	if e.handing {
 		deletes = e.keepBigFolders(deletes, swapped)
 	}
-	refsTogether(deletes, changes)
-	changes = append(e.shapeDeletes(deletes), changes...)
+	e.refsTogether(deletes, changes)
+	if !out.peek {
+		e.fetchPassed()
+	}
+	changes = append(e.shapeDeletes(e.withResults(deletes)), changes...)
 	if e.handing && !out.peek {
 		changes = e.foldersOverBig(changes)
 	}
 	e.nameMoved(out, changes)
+	if e.signs() {
+		e.newNamesFirst(changes)
+	}
 	markFolders(out, changes)
 	return e.leaveKept(changes)
 }
 
 // refsTogether has a branch that went go up with the one that took its place and the HEAD that left it. A folder, or a branch,
-// with something new below its name goes before them, as ever: the router takes no commit that has both.
-func refsTogether(deletes, changes []change) {
+// with something new below its name goes before them, as ever: the router takes no commit that has both. What goes with its repository
+// stays with that one's HEAD: another device takes a branch that the router still has then for one that nobody saw (refStays).
+func (e *engine) refsTogether(deletes, changes []change) {
 	taken := map[string]bool{}
 	for _, c := range changes {
 		for a := parentOf(c.path); c.phase == phaseRefs && a != "" && !taken[a]; a = parentOf(a) {
@@ -392,8 +449,12 @@ func refsTogether(deletes, changes []change) {
 	for _, c := range deletes {
 		before[c.path] = taken[c.path]
 	}
+	var whole []string
+	if e.signs() { // without a Book it goes as one delete
+		whole = wholeRepos(deletes)
+	}
 	for i, c := range deletes {
-		goes := c.phase == phaseMain && gitUploadPhase(c.path) == phaseRefs
+		goes := c.phase == phaseMain && gitUploadPhase(c.path) == phaseRefs && !underAny(c.path, whole)
 		for a := c.path; goes && a != ""; a = parentOf(a) {
 			goes = !before[a]
 		}
@@ -440,11 +501,14 @@ func (e *engine) adopt(p string, it *localItem) {
 // unwritten lists the paths of the remote changes this device read from the feed and did not write
 // to its disk: those that wait to be applied or fetched, those that wait for a folder nobody may
 // read here (D-706), those a laptop holds for review (state.md §10.4) and those this disk refused
-// (unsafe_path). The local tree does not show them, so a delete of a folder above one must not name
-// it as seen.
+// (unsafe_path), and those inside a .git whose file had changed here (spaceMeta.Passed). The local tree does not show them, so a
+// delete of a folder above one must not name it as seen.
 func (e *engine) unwritten() []string {
 	var out []string
 	for q := range e.deferred {
+		out = append(out, q)
+	}
+	for q := range e.stand.still {
 		out = append(out, q)
 	}
 	for q := range e.meta.Shut {
@@ -458,7 +522,42 @@ func (e *engine) unwritten() []string {
 			out = append(out, q)
 		}
 	}
+	for q, seq := range e.meta.Passed {
+		if r := e.recs[q]; r != nil && r.Version >= seq {
+			delete(e.meta.Passed, q)
+			e.metaDirty = true
+		} else {
+			out = append(out, q)
+		}
+	}
 	return append(out, e.warnedKeys(contract.WarnUnsafePath)...)
+}
+
+// fetchPassed has a version of spaceMeta.Passed come again that no change of this device will meet: the router never had a file of this
+// device there and it is gone, or it is once more as it was when the two last agreed. A ref can be that in packed-refs too. One that is no
+// branch and that both made has only this name for what it is here, so that is kept first.
+func (e *engine) fetchPassed() {
+	for p, seq := range e.meta.Passed {
+		r := e.recs[p]
+		st, err := e.lstatPath(p)
+		if err != nil || r != nil && r.Version >= seq {
+			continue
+		}
+		g, inner := e.repoPath(p)
+		f, _ := e.packedRefs(g)
+		id := f.refs[inner]
+		packed := st.Kind == kindNone && id != "" && e.synced(g, inner, id)
+		if packed && r == nil {
+			if err := e.keepCommit(p, id, e.deviceName(), time.Unix(0, f.st.MtimeNs)); err != nil {
+				e.retryLater(p)
+				continue
+			}
+		}
+		if st.Kind == kindNone && r == nil && !e.packedAway(p) || packed || e.asSynced(p, st, r) {
+			delete(e.meta.Passed, p)
+			e.refetch[p], e.metaDirty = false, true
+		}
+	}
 }
 
 // holdsAny reports whether one of paths is p or below it.
@@ -479,7 +578,7 @@ func holdsAny(p string, paths []string) bool {
 // than the feed position (a version taken from the index or from a conflict, whose commit the
 // pull has not read): the router would keep that entry, which this device had and its owner
 // deleted, and bring it back. Otherwise the entries and the directory go as separate deletes, each
-// with its own base, and the router answers dir_not_empty when something else is inside.
+// with its own base, and the router answers dir_not_empty when something else is inside. So they always do on a device that signs.
 func (e *engine) shapeDeletes(deletes []change) []change {
 	if len(deletes) == 0 {
 		return nil
@@ -490,7 +589,7 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 		deleted[c.path] = true
 		hasDir = hasDir || c.kind == contract.EntryDir
 	}
-	if hasDir && e.feedPos >= e.headSeq() {
+	if hasDir && e.feedPos >= e.headSeq() && !e.signs() { // one signature is for one path
 		total, gone, files := map[string]int{}, map[string]int{}, map[string]int64{}
 		newer := map[string]bool{} // a record at or below the path is newer than the feed position
 		for q, r := range e.recs {
@@ -552,6 +651,9 @@ func (e *engine) shapeDeletes(deletes []change) []change {
 	for i, c := range deletes {
 		if c.phase != phasePre {
 			deletes[i].phase = max(c.phase, last[c.path])
+			if dir := parentOf(c.path); isRuleFile(c.path) && deleted[dir] && !inGit(c.path) { // after every other file in it (sortChanges)
+				deletes[i].phase = max(c.phase, last[dir])
+			}
 		}
 	}
 	sort.SliceStable(deletes, func(i, j int) bool {

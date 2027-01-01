@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { type End, lookReader, plainWords, reportReader } from "../../src/add/facts.ts";
 import { DEFAULTS } from "../../src/add/io.ts";
 import { STOPS } from "../../src/add/words.ts";
-import { CODE, World } from "./world.ts";
+import { CODE, KEY, World } from "./world.ts";
 
 const GOOD = "check=1\nos=linux\narch=amd64\nsystem=Ubuntu 24.04\ndocker=missing\nfamily=apt\nroot=sudo\noutcome=docker_missing\nend=1\n";
 const look = (text: string) => {
@@ -163,7 +163,7 @@ describe("a run on a server that means no good", () => {
     w.server.says = () => answer;
     expect(await w.add({ verbose: true })).toBe(1);
     expect(w.lines()).toEqual([STOPS.no_answer.line.replace("{address}", "sam@build-box"), "ssh sam@build-box uname"]);
-    expect(w.hub.codes).toEqual([]);
+    expect(w.hub.asks).toEqual([]);
     expect(w.record).toEqual({ done: {} });
   });
 
@@ -171,12 +171,13 @@ describe("a run on a server that means no good", () => {
     ["nothing", "", "sam@build-box answers, but not as a server does. This must print Linux:"],
     ["words that are no report", "\u001b[2Jhello\noutcome=you_won\n", "sam@build-box answers, but not as a server does. This must print Linux:"],
     ["a report without an end", "step=docker\nstep=\u001b[2J\nstep=constructor\n", "The connection to build-box was lost. The setup goes on there. Add the server again to see how it ended."],
-    ["a reason full of tricks", `step=image\nreason=\u001b[2J{name} \u202e${CODE.slice(0, -2)}01\noutcome=image_failed\n`, "The download of Lunafold stopped: name (hidden). Add the server again to go on."],
+    ["a reason full of tricks", `step=image\nreason=\u001b[2J{name} \u202e${KEY}\noutcome=image_failed\n`, "The download of Lunafold stopped: name (hidden). Add the server again to go on."],
   ])("gives up on an install that says %s", async (_, answer, line) => {
     const w = new World();
     w.answers = [""];
     w.server.says = (what) => (what === "install" ? answer : null);
-    expect(await w.add()).toBe(1);
+    w.env = { ANTHROPIC_API_KEY: KEY };
+    expect(await w.add({ key: true })).toBe(1);
     expect(w.lines()).toContain(line);
     expect(w.text()).not.toMatch(/\u001b|\u202e/);
     // Tried again, and not for ever.
