@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { OFF_MS, ownServer } from "../src/own-server.ts";
 import { releaseBinaries, releaseSource } from "../src/binaries.ts";
-import { requestJson } from "../src/http.ts";
 import { ended, run, runs, starts, takesJobs } from "../src/job.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { sessionsOn } from "../src/position.ts";
 import type { OwnServerOptions } from "../src/provider-tools.ts";
@@ -123,8 +123,8 @@ describe.skipIf(gate.binaries === null)("stop and start of a server at AWS", () 
     const { phone, server, machineId, root, s } = t.parts();
     // It costs money: a page that nobody unlocked starts nothing.
     await phone.signIn();
-    // Without a session of ours what waits for the server is a file, which the owner put into the folder with an app.
-    if (!sessionsOn) expect((await s.dav.put("stop/waited.txt", "it waited")).status).toBe(201);
+    // Without a session of ours what waits for the server is a file, which another computer saved before it went off.
+    if (!sessionsOn) await (await Elsewhere.add(s, "e2e-elsewhere")).saves("stop/waited.txt", "it waited");
     expect((await phone.startServer(machineId, [403])).status).toBe(403);
     expect(server.count("key start")).toBe(0);
     await phone.stepUp();
@@ -258,12 +258,11 @@ describe.skipIf(gate.binaries === null)("a server of two computers, removed and 
   });
 
   it("removed, it stays on, its key and its tag go, and nothing can stop it any more; added again it is a new server", async () => {
-    const { s, phone, server, machineId } = t.parts();
+    const { s, phone, server, laptop, machineId } = t.parts();
     await phone.offerKey(machineId);
     await t.power("the key works", (p) => p.key === "ready");
     expect(server.iam().keys).toHaveLength(1);
-    await phone.stepUp();
-    await phone.web("DELETE", `/v1/devices/${machineId}`);
+    await laptop.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", MACHINE_NAME);
     await waitFor("its key and its tag are gone", (seen) => {
       seen.value = { keys: server.iam().keys.map((k) => k.id), tag: server.tag() };
       return server.iam().keys.length === 0 && server.tag() === "" ? true : undefined;
@@ -273,14 +272,17 @@ describe.skipIf(gate.binaries === null)("a server of two computers, removed and 
     const calls = [server.count("tool stop"), server.count("key stop")];
     expect(server.on, "a removal stops nothing").toBe(true);
 
-    const { code } = await phone.createEnrollmentCode(s.boot.admin.token, MACHINE_NAME);
-    const added = await requestJson<{ device: { deviceId: string }; token: string }>(`${s.router.url}/v1/enroll`, { body: { code, appVersion: "0.0.0", os: "linux", arch: "arm64" } });
-    expect(added.body.device.deviceId).not.toBe(machineId);
-    await server.addAgain(added.body.token);
+    let added = "";
+    await server.addAgain(async () => {
+      const [made] = await s.list!.add({ name: MACHINE_NAME, kind: "server", state: s.runner!.stateDir, files: true });
+      added = made!.id;
+      return made!.token;
+    });
+    expect(added).not.toBe(machineId);
     await waitFor("the new server is connected", async (seen) => {
       const m = await phone.machine();
       seen.value = m;
-      return m.deviceId === added.body.device.deviceId && m.state === "ready" ? true : undefined;
+      return m.deviceId === added && m.state === "ready" ? true : undefined;
     }, { timeoutMs: 60_000 });
     // Its tag is gone, so whose it is has to be said on a computer once more: until then it is always on.
     const m = await phone.machine();
