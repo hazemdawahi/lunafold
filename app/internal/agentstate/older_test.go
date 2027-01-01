@@ -594,6 +594,32 @@ func TestOlderSessionsLeaveRoomOnTheDisk(t *testing.T) {
 	}
 }
 
+// A computer that was set up once before still has a conversation of its folder of then. Nothing is written over it, so the stored one
+// does not come, and nobody waits for it.
+func TestNobodyWaitsForAConversationOfAnotherFolderHere(t *testing.T) {
+	w := newWorld()
+	lap, _ := w.watched(t, laptopID, "MacBook")
+	lap.session(t, oldSid, 90, prompt(t, "u1", lap.space, 1, "long ago")) // the first pass of a computer brings none so old
+	lap.sync(t)
+	mini, _ := w.watched(t, otherID, "mini")
+	before := filepath.Join(filepath.Dir(mini.space), "before")
+	must(t, os.MkdirAll(before, 0o755))
+	copyHere := filepath.Join(mini.cfg, "projects", mini.a.ProjectDirName(before), oldSid+".jsonl")
+	text := strings.ReplaceAll(prompt(t, "u1", before, 1, "long ago")+prompt(t, "u2", before, 2, "only here"), sid, oldSid)
+	writeFile(t, copyHere, text)
+	mini.sync(t)
+	if _, err := os.Stat(mini.pathOf(oldSid)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the stored one came: %v", err)
+	}
+	b := mini.s.Restore()
+	if len(b.Sessions) != 0 || len(b.Cannot) != 1 || b.Cannot[0].What != "1 session" {
+		t.Errorf("Restore = %+v", b)
+	}
+	if got := read(t, copyHere); got != text {
+		t.Errorf("the copy of before is %q", got)
+	}
+}
+
 // An agent that deletes after 30 days gets no session of 90, but one of 20. What it deletes stays in the hub and does not
 // come again by itself.
 func TestWhatTheAgentDeletesStaysInTheHub(t *testing.T) {
