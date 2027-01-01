@@ -40,6 +40,13 @@ if [ -n "${SERVERBOX_DNS:-}" ]; then
   printf '{"dns": ["%s"]}\n' "$SERVERBOX_DNS" > /etc/docker/daemon.json
 fi
 
+# For a test in which something is awake (contracts/launch.md §2): every login and every unit has the switches.
+if [ -n "${SERVERBOX_SWITCHES:-}" ]; then
+  printf 'SetEnv %s\n' "$SERVERBOX_SWITCHES" > /etc/ssh/sshd_config.d/05-switches.conf
+  mkdir -p /etc/systemd/system.conf.d
+  printf '[Manager]\nDefaultEnvironment=%s\n' "$SERVERBOX_SWITCHES" > /etc/systemd/system.conf.d/switches.conf
+fi
+
 # The stage server: its init system starts the SSH server, and Docker once that is installed.
 if [ -x /sbin/init ]; then exec /sbin/init; fi
 
