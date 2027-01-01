@@ -1,0 +1,79 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index e6f5d8e4f..0952f9479 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -902,6 +902,8 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 			it.force = it.force || (old.force && inGit(it.path) && !e.reviewable(ctx, it.path, it.writer, it.entry))
+ 			if old.refetch {
+ 				again = append(again, it)
++			} else { // the feed brings what came now once more, and this one no more: where the way to it began would be forgotten (shownFrom)
++				again = append(again, old)
+ 			}
+ 		}
+ 		delete(e.meta.Passed, it.path)
+diff --git a/app/internal/sync/signed_ahead.go b/app/internal/sync/signed_ahead.go
+index 75eafd709..83df7fc2a 100644
+--- a/app/internal/sync/signed_ahead.go
++++ b/app/internal/sync/signed_ahead.go
+@@ -43,7 +43,7 @@ func (e *engine) loadAhead() map[string]passedAhead {
+ 
+ // shownFrom is where the way to a change begins that was shown here in an earlier pull, when it or the one in front of it waits here since then
+ // (state.md §18.5). Each of them was checked when it came. 0: neither waits.
+-func (e *engine) shownFrom(it applyItem, c checked, sum string) int64 {
++func (e *engine) shownFrom(it applyItem, c checked, sum string, here known) int64 {
+ 	if it.from > 0 {
+ 		return it.from
+ 	}
+@@ -61,6 +61,9 @@ func (e *engine) shownFrom(it applyItem, c checked, sum string) int64 {
+ 	}
+ 	begins := int64(0)
+ 	for _, p := range e.ways[it.path] {
++		if p.K.Stamp <= here.Stamp { // it has landed
++			continue
++		}
+ 		if p.K.Sum == sum {
+ 			return p.From
+ 		}
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index 793e9d5de..8a45d00e8 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -282,7 +282,7 @@ func (e *engine) useSigned(ctx context.Context, items []applyItem) ([]applyItem,
+ 		}
+ 		if lands {
+ 			use = append(use, it)
+-		} else {
++		} else if !e.stand.unread[p] {
+ 			delete(e.deferred, p)
+ 		}
+ 	}
+@@ -323,7 +323,7 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	for i, c := range checks {
+ 		if c.Signed != nil {
+ 			sums[i] = sumOf(e.ns, c.entry(), *c.Signed)
+-			checks[i].From = e.shownFrom(list[i], c, sums[i])
++			checks[i].From = e.shownFrom(list[i], c, sums[i], k)
+ 		}
+ 	}
+ 	h, _ := e.hereAt(p, k, sums...) // what cannot be looked at now waits: what applies the change says why
+@@ -357,8 +357,9 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 			e.askFor(p) // what is there now?
+ 		}
+ 	}
+-	if n := len(plan.Steps); n > 0 && plan.Steps[n-1].Hidden && last.now && last.refetch && !last.force && e.stand.unread[p] {
+-		e.askFor(p) // the steps that are missing can still come with the pull of this round
++	if n := len(plan.Steps); n > 0 && plan.Steps[n-1].Hidden && last.now && last.refetch && !last.force && (e.stand.unread[p] || last.seq > e.feedPos) {
++		e.stand.unread[p], e.pullForced = true, true // what waits here stays too (useSigned)
++		e.askFor(p)                                  // the steps that are missing can still come with the pull of this round
+ 		return last, false, nil
+ 	}
+ 	plan.Not = slices.DeleteFunc(plan.Not, func(c checked) bool { // its database says it, or the folder says whose it is
+@@ -911,7 +912,7 @@ func (e *engine) askHalf(ctx context.Context, p string, db known) (half *applyIt
+ 	same := en != nil && r.remote() && !r.OfServer && r.ContentID == en.ContentID // a server that signs a computer's text did not write it
+ 	it.ofServer = c.By.Kind == contract.KindServer && !same
+ 	sum := sumOf(e.ns, c.entry(), *c.Signed)
+-	c.From = e.shownFrom(it, c, sum)
++	c.From = e.shownFrom(it, c, sum, k)
+ 	it.hidden, it.from = k.is() && here{K: k}.hidden(c), c.From
+ 	it.k, it.writer, it.keep = c.K, c.By.ID, it.hidden || k.is() && it.ofServer && (r == nil || !r.OfServer)
+ 	h, _ := e.hereAt(p, k, sum)
