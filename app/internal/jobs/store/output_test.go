@@ -104,6 +104,75 @@ func TestReadParts(t *testing.T) {
 	}
 }
 
+func follow(at int64) contract.JobRead { return contract.JobRead{From: &at, Follow: true} }
+
+// Whoever goes on at To has every byte, once: no part has a hole, none stands still, and none ends in a character.
+func TestFollowParts(t *testing.T) {
+	for name, text := range map[string]string{
+		"lines":                    strings.Repeat("line of the output\n", 5000),
+		"one line without an end":  strings.Repeat("漢字 🙂 ", 9000),
+		"lines longer than a part": strings.Repeat(strings.Repeat("ä", 7000)+"\n", 5),
+		"the end of a line apart":  strings.Repeat("a", contract.JobToolChars) + "\nb",
+	} {
+		s, id := put(t, text, nil)
+		at, size := int64(0), int64(len(text))
+		for at < size {
+			out := read(t, s, id, follow(at))
+			if out.From > at || out.To <= at || out.Size != size || out.To-at > contract.JobToolChars || out.Gone != nil || out.Text != text[out.From:out.To] {
+				t.Fatalf("%s, from %d: %d to %d of %d, %d characters, gone %v", name, at, out.From, out.To, out.Size, len(out.Text), out.Gone)
+			}
+			at = out.To
+		}
+	}
+
+	// A character that is there only in part: its rest comes, or the output is over.
+	j := storetest.Start(t, filepath.Join(t.TempDir(), "jobs"), contract.JobRecord{Command: "npm test", Cwd: t.TempDir()})
+	s := New(filepath.Dir(j.Folder()), Options{})
+	j.Print("ab\xf0\x9f")
+	if out := read(t, s, j.ID, follow(0)); out.To != 2 || out.Text != "ab" || out.Size != 4 {
+		t.Errorf("half a character: %+v", out)
+	}
+	if out := read(t, s, j.ID, follow(2)); out.To != 2 || out.Size != 4 {
+		t.Errorf("nothing but half a character: %+v", out)
+	}
+	j.Print("\x99\x82\xf0\x9f")
+	if out := read(t, s, j.ID, follow(2)); out.From != 0 || out.To != 6 || out.Text != "ab🙂" {
+		t.Errorf("its rest: %+v", out)
+	}
+	j.End(0)
+	if out := read(t, s, j.ID, follow(6)); out.To != 8 {
+		t.Errorf("at the end: %+v", out)
+	}
+}
+
+// What the keeper keeps of the beginning can end inside a character. The rest of it is gone, so nobody waits for it.
+func TestFollowOverAMissingMiddle(t *testing.T) {
+	for cut := range 3 {
+		first := strings.Repeat("a", cut) + strings.Repeat("漢", contract.JobOutputHeadBytes/3+1)
+		s, id := put(t, first[:contract.JobOutputHeadBytes], nil)
+		f, err := os.OpenFile(filepath.Join(s.jobs, id, "out.log"), os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Truncate(9 << 20); err == nil {
+			_, err = f.WriteString("newest\n")
+		}
+		if err := errors.Join(err, f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		at, size := int64(contract.JobOutputHeadBytes-300), int64(9<<20+7)
+		for at < size {
+			out := read(t, s, id, follow(at))
+			if out.To <= at {
+				t.Fatalf("cut %d, from %d nothing comes any more: %+v", cut, at, out)
+			}
+			if at = out.To; at == size && !strings.HasSuffix(out.Text, "newest\n") {
+				t.Errorf("cut %d: %+v", cut, out)
+			}
+		}
+	}
+}
+
 // What a keeper gave back to the disk is named, and nobody reads its zeros.
 func TestReadAcrossTheMissingMiddle(t *testing.T) {
 	s, id := put(t, "first\n", nil)
@@ -130,6 +199,14 @@ func TestReadAcrossTheMissingMiddle(t *testing.T) {
 	}
 	if out := read(t, s, id, from(2<<30)); out.Text != "of a line\nnot ok 7\nlast\n" {
 		t.Errorf("from the middle on: %+v", out)
+	}
+	// Whoever follows hears of the hole with the part behind it, and gets no part over it.
+	head := read(t, s, id, follow(0))
+	if head.Gone != nil || head.To < 6 || head.To >= head.Size || !strings.HasPrefix(head.Text, "first\n") {
+		t.Errorf("the part in front of it: %+v", head)
+	}
+	if out := read(t, s, id, follow(head.To)); out.Gone == nil || out.Gone.From != head.To || out.Gone.To != out.From || out.To != out.Size || !strings.HasSuffix(out.Text, "of a line\nnot ok 7\nlast\n") {
+		t.Errorf("the part behind it: %+v", out)
 	}
 	if out := read(t, s, id, contract.JobRead{Find: "ok"}); !strings.HasSuffix(out.Text, ": not ok 7\n") || strings.Count(out.Text, "\n") != 1 {
 		t.Errorf("a text behind it: %q", out.Text)

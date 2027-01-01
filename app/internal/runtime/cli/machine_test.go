@@ -201,7 +201,7 @@ func TestMachineSizeListsTheOptionsLikeThePage(t *testing.T) {
 	if purposes, posts := m.calls(); len(purposes) != 0 || len(posts) != 0 {
 		t.Fatalf("asked for approval: %v %v", purposes, posts)
 	}
-	if code, _, errOut := r.run(t, "", "help"); code != 0 || !strings.Contains(errOut, "lunafold machine [status|start|stop|size [small|medium|large]] [--yes] [--json]") {
+	if code, _, errOut := r.run(t, "", "help", "--all"); code != 0 || !strings.Contains(strings.Join(strings.Fields(errOut), " "), "lunafold machine [status|start|stop|size [small|medium|large]] [--yes] [--json]") {
 		t.Fatalf("help: %d %s", code, errOut)
 	}
 }
