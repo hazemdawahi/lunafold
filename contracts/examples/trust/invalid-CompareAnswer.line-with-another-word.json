@@ -1,0 +1,17 @@
+{
+  "ask": "q7mXv0yJb2n4T8sLwE1cRg",
+  "of": "compare",
+  "spaceId": "spc_01kdq0000000000000000000dd",
+  "after": "",
+  "at": 1798603605000,
+  "result": {
+    "lines": [
+      [
+        "work/shop/a.txt",
+        1798600000000,
+        "here"
+      ]
+    ],
+    "more": false
+  }
+}

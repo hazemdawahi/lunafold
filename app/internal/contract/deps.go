@@ -10,6 +10,10 @@ import (
 // Wiring between builders (architecture.md §5): A3 constructs every component through these
 // dependency structs and constructor types, so A1 and A2 can be built and tested in isolation.
 
+// ServerProjectLists: a server holds only the projects that are used on it (server-projects.md). It is off: a server holds
+// the whole folder, and the code of the lists sleeps. Only the tests of that code turn it on.
+var ServerProjectLists = false
+
 // SyncDeps are the dependencies of A1's Syncer.
 type SyncDeps struct {
 	Storage Storage
@@ -24,8 +28,8 @@ type SyncDeps struct {
 	Settings func() Settings
 	// Spaces returns this laptop's spaces with their neverSyncOverrides (machine: nil).
 	Spaces func() []LocalSpace
-	// OnlyUsed: this device holds only the projects that are used on it (server-projects.md). True only for a server where
-	// BackgroundOnly is; false: the whole linked folder.
+	// OnlyUsed: this device holds only the projects that are used on it (server-projects.md). True only while
+	// ServerProjectLists is, for a server where BackgroundOnly is; false: the whole linked folder.
 	OnlyUsed bool
 	// Overrides are the laptop's config.md §1 overrides (fileSyncDebounceMs,
 	// fullRescanIntervalS, uploadConcurrency; downloads use uploadConcurrency too); nil fields
@@ -42,12 +46,56 @@ type SyncDeps struct {
 	// InUse says which programs have a file open, for a SQLite database that another device's version is about to replace
 	// (state.md §8.3). nil: only SQLite's own locks are asked.
 	InUse DataUse
+	// Held are the folders of ns in which a command runs that keeps the files of its project (state.md §8.4, SyncerHold). It is
+	// asked at the beginning of each round, under no lock of the Syncer, and has the right answer from the first one on. It must
+	// not call the Syncer. nil: nothing is ever held.
+	Held func(ns string) []string
+	// Book has this device's day key and the list of machines: every change that comes is checked with it, and every one that
+	// goes out is signed (state.md §18). nil: neither, as before there was a list. The launch always has one.
+	Book ChangeBook
+	// Runs reports whether a command of a start runs in the project around path: a result that came for a place there waits for its
+	// end (state.md §10.5). nil: none does.
+	Runs func(ns, path string) bool
+	// HoldsKey reports whether the text of a file with this name has a key in it: such a file does not come home as a result when
+	// only the folder around it was named (state.md §10.5). The text can be the bytes of a model. nil: only the names of files are looked at.
+	HoldsKey func(name, text string) bool
 	// Logger receives the Syncer's log lines (paths and codes, never file contents or tokens): the
 	// daemon's or the runner's log, with the component set (D-324). nil discards them.
 	Logger *slog.Logger
 	// OnStatus is called after what Status, Warnings or Guards says of ns has changed, at once for a state and at most
 	// once a second for counts. It runs outside every lock of the Syncer and must not block. nil: nobody listens.
 	OnStatus func(ns string)
+}
+
+// ChangeBook is what the Syncer asks of the keys and the lists. signing.Disk is one.
+type ChangeBook interface {
+	// Me is this machine's id; "" while it is on no list. Then nothing is taken and nothing sent.
+	Me() string
+	// List is the newest list that was taken; one with N 0: none.
+	List() MachineList
+	// Place is how many machines came onto the lists before this one. It stays the same for good, also when one of them leaves.
+	Place() int
+	// Since gives the lists that this machine follows from the one with this number and hash on, that one first; nil: it is none
+	// of them, or they cannot be read now. 0 and "" give all of them.
+	Since(n int64, hash string) []TakenList
+	// Fresh asks the hub for newer lists. An error leaves what is known.
+	Fresh(ctx context.Context) error
+	// SignChangeAt signs an entry, or a delete (an entry with its path and the kind ChangeGone), over what had the stamp before.
+	SignChangeAt(ns string, e Entry, before, stamp int64) (ChangeSigned, error)
+	// CheckChange gives the machine that made a change. Its stamps are for the caller to compare.
+	CheckChange(ns string, e Entry, s ChangeSigned) (Machine, error)
+	// Ever reports whether a machine of any list that this one follows signed the change, also one that has left since.
+	Ever(ns string, e Entry, s ChangeSigned) bool
+	// Sign and Check are for texts: the comparison with another machine, and the owner's yes to many deletes.
+	Sign(purpose SignedPurpose, text string) (Signed, error)
+	Check(purpose SignedPurpose, s Signed) (Machine, error)
+}
+
+// TakenList is a list of machines that was taken, with the hash of its signed bytes and the machine that signed it.
+type TakenList struct {
+	MachineList
+	Hash string
+	By   string
 }
 
 // RuleFiles is implemented by the adapter of an agent that keeps what its owner allows it in files of the project
