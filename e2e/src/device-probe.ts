@@ -13,6 +13,9 @@ export interface DeviceHello {
   arch: "arm64" | "amd64";
   paths: { home: string; spaces: Record<string, string>; tmpRoot: string; claudeConfigDir: string; uid: number };
   pathMode: "mirror" | "rewrite" | null;
+  /** Without it those of a device that takes no values. */
+  capabilities?: string[];
+  sealKey?: string;
 }
 
 export async function deviceHello(url: string, token: string, ca: string, h: DeviceHello): Promise<Frame> {
@@ -49,7 +52,8 @@ export async function deviceHello(url: string, token: string, ca: string, h: Dev
         agents: [],
         paths: h.paths,
         pathMode: h.pathMode,
-        capabilities: h.role === "machine" ? ["acp"] : ["acp", "sleep_events"],
+        capabilities: h.capabilities ?? (h.role === "machine" ? ["acp"] : ["acp", "sleep_events"]),
+        ...(h.sealKey !== undefined && { sealKey: h.sealKey }),
         held: [],
         heads: {},
       }),
