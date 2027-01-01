@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { HAS } from "./commands.ts";
-import { MACHINE_IMAGE_REF, type Plan } from "./contract.ts";
+import { type Awake, MACHINE_IMAGE_REF, type Plan } from "./contract.ts";
 import { SetupError } from "./errors.ts";
 import { validateHost, validateSubdomain, validateWorkerName } from "./lib/names.ts";
 import type { MachineChoice, Storage } from "./state.ts";
@@ -21,6 +21,8 @@ export interface Options {
   folder?: string;
   /** What stays on this computer only, a project each, by its name or its path in the folder. */
   keepHere?: string[];
+  /** What fits at Cloudflare goes up although not everything does, or a file is too large (run/room.ts). */
+  sendWhatFits: boolean;
   spaceName?: string;
   deviceName?: string;
   plan?: Plan;
@@ -51,14 +53,16 @@ export interface Options {
  * sessions of our own (config.md §3).
  */
 export const usage = (sessions: boolean): string => `Usage:
-  npx lunafold [init] [options]      set up this computer (safe to run again)
-${HAS.join ? "  npx lunafold join <workspace>      add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold add <user@server>     add a server\n" : ""}  npx lunafold --recover             take your hub back; connect devices again
+  npx lunafold [init] [options]      set up this computer, or add it to the
+                                     workspace you have (safe to run again)
+${HAS.join ? "  npx lunafold join [<workspace>]    add this computer to a workspace\n" : ""}${HAS.add ? "  npx lunafold [add] <user@server>   add a server\n" : ""}  npx lunafold --recover             take your hub back without your code
   npx lunafold init --new            make a second hub, separate from the first
 ${sessions ? "  npx lunafold init --adapter        install or repair only Claude's part here\n" : ""}  npx lunafold uninstall [--purge]   remove Lunafold from this computer
 
 Options:
   --folder <path>        the folder to link (default: setup finds it)
   --keep-here <name>     a project that stays on this computer only
+  --send-what-fits       go on although not everything has room at Cloudflare
   --space-name <name>    the workspace's name (default: the folder's name)
   --device-name <name>   this computer's name (default: its host name)
   --account-id <id>      the Cloudflare account, when you have several
@@ -80,6 +84,7 @@ export const initOptions = (): Options => ({
   verbose: false,
   adapter: false,
   modifyPath: true,
+  sendWhatFits: false,
   ownOneLiner: false,
   purge: false,
 });
@@ -92,8 +97,8 @@ const oneOf = <T extends string>(flag: string, value: string | undefined, allowe
   return value as T;
 };
 
-/** `--adapter` is there only with `sessions` of our own. */
-export function parseOptions(argv: readonly string[], sessions = true): Options {
+/** `--adapter` is there only with `sessions` of our own, and what is about Fly only while `fly` is `awake` (launch.md §7). */
+export function parseOptions(argv: readonly string[], sessions = true, awake: Awake = () => true): Options {
   let parsed;
   try {
     parsed = parseArgs({
@@ -109,6 +114,7 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
         "no-modify-path": { type: "boolean" },
         folder: { type: "string" },
         "keep-here": { type: "string", multiple: true },
+        "send-what-fits": { type: "boolean" },
         "space-name": { type: "string" },
         "device-name": { type: "string" },
         plan: { type: "string" },
@@ -133,7 +139,8 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
     throw new SetupError("usage", (e as Error).message, "run `npx lunafold --help`.");
   }
   const v = parsed.values;
-  if (v.adapter && !sessions) throw new SetupError("usage", "Unknown option '--adapter'", "run `npx lunafold --help`.");
+  const unknown = v.adapter && !sessions ? "adapter" : awake("fly") ? undefined : (["fly-plan", "region"] as const).find((flag) => v[flag] !== undefined);
+  if (unknown !== undefined) throw new SetupError("usage", `Unknown option '--${unknown}'`, "run `npx lunafold --help`.");
   const [command, ...rest] = parsed.positionals;
   if (rest.length > 0) throw new SetupError("usage", `Unexpected argument: ${rest[0]}`);
   let cmd: Options["command"];
@@ -176,6 +183,9 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
     }
     if (v["keep-here"].some((name) => name.trim() === "")) throw new SetupError("usage", "--keep-here needs the name of a project.");
   }
+  if (v["send-what-fits"] && (v.adapter || cmd === "uninstall")) {
+    throw new SetupError("usage", "--send-what-fits goes with init: `npx lunafold init --send-what-fits`.");
+  }
   if (v["own-host"] !== undefined && v["own-one-liner"]) {
     throw new SetupError("usage", "Use either --own-host or --own-one-liner.");
   }
@@ -199,6 +209,7 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
   set("purge", v.purge);
   set("folder", v.folder);
   set("keepHere", v["keep-here"]);
+  set("sendWhatFits", v["send-what-fits"]);
   set("spaceName", v["space-name"]);
   set("deviceName", v["device-name"]);
   set("plan", oneOf("plan", v.plan, ["free", "paid"] as const));
@@ -207,7 +218,7 @@ export function parseOptions(argv: readonly string[], sessions = true): Options 
   set("subdomain", v.subdomain);
   set("domain", v.domain?.toLowerCase());
   set("storage", oneOf("storage", v.storage, ["do", "r2", "s3"] as const));
-  set("machine", oneOf("machine", v.machine, ["fly", "own", "none"] as const));
+  set("machine", oneOf("machine", v.machine, awake("fly") ? (["fly", "own", "none"] as const) : (["own", "none"] as const)));
   set("flyPlan", oneOf("fly-plan", v["fly-plan"], ["free", "paid"] as const));
   set("region", v.region);
   set("ownHost", v["own-host"]);
