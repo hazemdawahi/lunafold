@@ -36,7 +36,7 @@ func (d *device) texts(rel string) map[string]string {
 // Many ways through a click and back, in any order: a kept folder is never named, nothing of it leaves its disk but what its
 // owner deletes, and in the end both computers have the same.
 func TestKeepAndLiftInAnyOrder(t *testing.T) {
-	for seed := int64(1); seed <= 40; seed++ {
+	for seed := int64(firstSeed()) + 1; seed <= int64(firstSeed())+40; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			rnd := rand.New(rand.NewSource(seed))
 			c := newCluster(t)
@@ -162,7 +162,7 @@ func TestKeepAndLiftInAnyOrder(t *testing.T) {
 // again" in the end, and the other one may open it before. In any order, on or off: no text that only one disk has is lost, both
 // have the same in the end, nothing comes back that the owner deleted, and the router hears of no name between.
 func TestAPrivateProjectAndASecondComputer(t *testing.T) {
-	for seed := int64(1); seed <= 40; seed++ {
+	for seed := int64(firstSeed()) + 1; seed <= int64(firstSeed())+40; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			rnd := rand.New(rand.NewSource(seed))
 			c := newCluster(t)
