@@ -73,15 +73,16 @@ describe.skipIf(gate.binaries === null)("Claude's setup with two computers", () 
       await holds("its three files", { "CLAUDE.md": one, "skills/pdf/SKILL.md": one, "skills/both/SKILL.md": one });
     });
 
-    const added = await phone.bearer<{ device: typeof boot.laptop.device; token: string }>(boot.admin.token, "POST", "/v1/devices", { kind: "laptop", name: two });
-    const second = new Laptop({ ...laptop.o, dir: join(s.runDir, "l2"), logFile: join(s.logsDir, "daemon2.log"), boot: { ...boot, laptop: added.body }, deviceName: two });
+    const second = new Laptop({ ...laptop.o, dir: join(s.runDir, "l2"), logFile: join(s.logsDir, "daemon2.log"), deviceName: two });
+    const added = await s.device(two, second);
+    second.o.boot = { ...boot, laptop: added };
     try {
       const union = { "CLAUDE.md": two, "skills/pdf/SKILL.md": one, "skills/both/SKILL.md": one, "skills/web/SKILL.md": two };
       const merged = { "CLAUDE.md": "be brief\nbe kind\n", "skills/pdf/SKILL.md": "# pdf\n", "skills/both/SKILL.md": "# both\n", "skills/web/SKILL.md": "# web\n" };
       await step("a second laptop with another setup: both have the setup of both, and are quiet", "D-871, D-874", async () => {
         write(second.claudeConfigDir, { "CLAUDE.md": "be brief\nbe kind\n", "skills/both/SKILL.md": "# both\n", "skills/web/SKILL.md": "# web\n" });
         second.writeConfig();
-        await second.storeToken(added.body.token);
+        await second.storeToken(added.token);
         await second.start();
         await holds("the union", union);
         await has(second, merged);
