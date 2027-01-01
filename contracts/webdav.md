@@ -326,3 +326,12 @@ per-commit guard threshold (returns `mass_delete_guard`; the windowed sums, mass
 are B1's), never-synced paths (every namespace) and protected paths (`isNeverSyncedIn`, `isProtectedIn`: folded in
 case-insensitive spaces, every member of a subtree change, web step-up), `parent_not_dir`, and caps from its
 constructor. Blobs are kept as `Uint8Array` by SHA-256.
+
+## 13. Not in this version
+
+File apps are asleep. The hub makes no app password, and everything under `/dav` answers `501` without a challenge (launch.md §3). Where a test wakes file apps, it
+answers `404` once there is a list of machines. The code and its tests stay.
+
+**The reason is not only the scope.** A file app has no key, so nobody can prove who wrote what comes from it. No machine takes a change without the signature of a
+machine on the list (trust.md §3.6), so what a file app had written would be seen in the hub and on no disk. Before this comes back, such changes need a yes on a computer that
+signs them.
