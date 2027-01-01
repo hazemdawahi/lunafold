@@ -36,6 +36,30 @@ func (d *device) refusals() []string {
 	return out
 }
 
+// What the disk of a PC cannot hold is named, and is no part of what still comes: a computer that joins would wait for it for ever.
+func TestNothingWaitsForANameThatTheDiskCannotHold(t *testing.T) {
+	c := newCluster(t)
+	for _, p := range []string{"src/aux.c", "src/ok.c", "con/deep/f.txt", "con/g.txt"} {
+		c.commitAs("dev_mac", "Mac", c.fileChange(p, "a", contract.BaseAbsent()))
+	}
+	pc := c.device("PC", contract.DeviceLaptop, onWindowsDisk()) // on a real clock: a count is a second older than the next
+	var got []contract.ProjectRestore
+	eventually(t, 10*time.Second, "all that can come is counted as here", func() bool {
+		projects, listed := pc.s.RestoreProjects()
+		got = projects
+		return listed && len(projects) == 2 && !slices.ContainsFunc(projects, func(p contract.ProjectRestore) bool { return p.Here != p.Files || p.Left != 0 })
+	})
+	for _, p := range got {
+		want, files := []string(nil), int64(1)
+		if p.Path == "" {
+			want, files = []string{"con", "src/aux.c"}, 0
+		}
+		if p.Files != files || !slices.Equal(p.Refused, want) {
+			t.Errorf("%+v", p)
+		}
+	}
+}
+
 func TestWindowsDiskSkipsNamesItCannotHold(t *testing.T) {
 	refused := map[string]string{"src/aux.c": "a", "a:b.txt": "stream", "x.": "dot", "sp ": "space", "con/deep/f.txt": "f", "con/g.txt": "g"}
 	files := map[string]string{"src/ok.c": "ok", "top.txt": "t", "node_modules/aux.js": "ignored"}
