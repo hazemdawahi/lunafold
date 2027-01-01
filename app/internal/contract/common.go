@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"runtime"
+	"strings"
 )
 
 // Optional is an optional, nullable field: absent, null, or a value. Declare it with `omitzero`:
@@ -103,12 +104,14 @@ func HostOS() OS {
 	return OSLinux
 }
 
-// SetupCommand is what a person types on this computer for a command of the setup package, such as "init" (D-862).
+// SetupCommand is what a person types on this computer for a command of the setup package, such as "init" (D-862); "": the
+// package alone, which looks what this computer needs.
 func SetupCommand(command string) string {
+	npx := "npx"
 	if HostOS() == OSWindows {
-		return "npx.cmd lunafold " + command
+		npx = "npx.cmd"
 	}
-	return "npx lunafold " + command
+	return strings.TrimSpace(npx + " lunafold " + command)
 }
 
 // Arch (common.json Arch).
