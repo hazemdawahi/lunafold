@@ -1,0 +1,54 @@
+diff --git a/app/internal/sync/signed_kept.go b/app/internal/sync/signed_kept.go
+index 3f5434c84..fbd36e7ec 100644
+--- a/app/internal/sync/signed_kept.go
++++ b/app/internal/sync/signed_kept.go
+@@ -373,15 +373,16 @@ const keyReplaced = "replaced"
+ // keyEmptied is where those lie that a lost machine deleted, by its name.
+ const keyEmptied = "emptied"
+ 
+-// replacedWork is what put kept, for one line of `lunafold status`: until the person saw it, and for jobReportMs at least.
++// replacedWork is what put kept, for one line of `lunafold status`, until the person saw it.
+ type replacedWork struct {
+ 	At    int64    `json:"at"`
+ 	Count int64    `json:"count"`
+ 	Paths []string `json:"paths"`
+ }
+ 
+-func (w replacedWork) over(now, seen int64) bool {
+-	return now-w.At >= contract.JobReportMs && w.At <= seen
++// over: he saw it. What came in the last moment before he looked can be on no screen yet, so its line stays for the next look.
++func (w replacedWork) over(seen int64) bool {
++	return seen-w.At >= contract.ValuesLookIntervalMs
+ }
+ 
+ // replaced notes files that put kept and that newer ones took the place of. seen is when he saw the line last.
+@@ -394,9 +395,10 @@ func (s *stampBook) replaced(now, seen int64, paths ...string) error {
+ }
+ 
+ func (w replacedWork) with(now, seen int64, paths ...string) replacedWork {
+-	if w.over(now, seen) {
++	if w.over(seen) {
+ 		w = replacedWork{}
+ 	}
++	paths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(w.Paths, p) }) // once each
+ 	w.At, w.Count = now, w.Count+int64(len(paths))
+ 	w.Paths = append(w.Paths, paths[:min(len(paths), reportPaths-len(w.Paths))]...)
+ 	return w
+@@ -416,7 +418,7 @@ func (s *stampBook) emptiedLines(now, seen int64, place string) (lines []signedC
+ 	all := map[string]replacedWork{}
+ 	_, err = s.getWork(keyEmptied, &all)
+ 	for _, by := range slices.Sorted(maps.Keys(all)) {
+-		if w := all[by]; !w.over(now, seen) {
++		if w := all[by]; !w.over(seen) {
+ 			lines = append(lines, signedCount{Reason: reasonReplaced, Machine: by, Count: w.Count, Paths: w.Paths, Place: place})
+ 		}
+ 	}
+@@ -426,7 +428,7 @@ func (s *stampBook) emptiedLines(now, seen int64, place string) (lines []signedC
+ // replacedLine is that line; place is the folder as the person reads it.
+ func (s *stampBook) replacedLine(now, seen int64, place string) (c signedCount, ok bool, err error) {
+ 	var w replacedWork
+-	if ok, err := s.getWork(keyReplaced, &w); err != nil || !ok || w.over(now, seen) {
++	if ok, err := s.getWork(keyReplaced, &w); err != nil || !ok || w.over(seen) {
+ 		return c, false, err
+ 	}
+ 	return signedCount{Reason: reasonReplaced, Count: w.Count, Paths: w.Paths, Place: place, Seen: w.At <= seen}, true, nil
