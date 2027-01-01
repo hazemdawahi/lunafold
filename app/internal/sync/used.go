@@ -162,9 +162,7 @@ func (e *engine) setUsed(used, coming []string) error {
 func (e *engine) readIndex(ctx context.Context, within []string, limit int, more func([]contract.Entry) bool) error {
 	rule, cursor := contract.NewWithin(within, e.s.id.caseInsensitive(e.ns)), ""
 	for {
-		cctx, cancel := context.WithTimeout(ctx, opTimeout)
-		page, err := e.s.deps.Storage.Index(cctx, e.ns, contract.IndexOptions{Cursor: cursor, Limit: limit, Within: within})
-		cancel()
+		page, err := e.hubIndex(ctx, contract.IndexOptions{Cursor: cursor, Limit: limit, Within: within})
 		if err != nil {
 			return err
 		}
@@ -567,8 +565,11 @@ func (e *engine) onlyHere(ctx context.Context, folder string) error {
 // lacking are the bytes of the entries that this disk does not have, but for what the data layer brings.
 func (e *engine) lacking(entries []contract.Entry) (n int64) {
 	for _, en := range entries {
+		if e.private(en.Path) {
+			continue // it never comes
+		}
 		if r := e.recs[en.Path]; en.Kind == contract.EntryFile && !(en.Data && e.handing) && !(r.observed() && r.Version == en.Version) {
-			n += en.Size
+			n += en.Size - e.partSize(en)
 		}
 	}
 	return n
@@ -786,7 +787,7 @@ func (e *engine) trimUsed(cut bool) {
 	e.dropLeftRules(func(p string) bool {
 		file, err := e.lstatPath(p)
 		dir, err2 := e.lstatPath(ruledBy(p))
-		return err == nil && err2 == nil && (file.Kind != kindNone || dir.Kind == kindNone)
+		return err == nil && err2 == nil && (file.Kind != kindNone && e.mine() != nil || dir.Kind == kindNone)
 	})
 	u := e.mine()
 	if u == nil {
@@ -864,8 +865,8 @@ func (e *engine) nothingSyncs(p string) bool {
 }
 
 // What git ignored in a folder that another device deleted stays on this disk, and stays out of the sync: the text of the rule files
-// that went with the folder goes on counting for uploads (ruleData), until a file is there again, the folder is gone, or the next job
-// brings a project there.
+// that went with the folder goes on counting for uploads (ruleData), until the folder is gone or something of the space is there again
+// (leftout.go). On a server with a list of projects: until a file is there again, or the next job brings a project there.
 
 // ruledBy is the folder that rule file p speaks of.
 func ruledBy(p string) string {
@@ -877,40 +878,65 @@ func ruledBy(p string) string {
 
 // leaveRules keeps the text of the rule files whose folder goes with these changes.
 func (e *engine) leaveRules(items []applyItem) {
-	var dirs []string
+	var dirs, rules, ruled, others []string
+	gone, has := map[string]bool{}, map[string]bool{} // has: the folders that still have a file of the space after these changes
 	for _, it := range items {
-		if it.op == contract.OpDelete {
-			dirs = append(dirs, it.path)
+		if gone[it.path] = it.op == contract.OpDelete; gone[it.path] {
+			if dirs = append(dirs, it.path); isRuleFile(it.path) && ruledBy(it.path) != "" {
+				rules, ruled = append(rules, it.path), append(ruled, ruledBy(it.path))
+			}
+		} else if e.replaces(it) {
+			others = append(others, it.path)
+		}
+	}
+	if len(others) > 0 {
+		for p := range e.recs {
+			if isRuleFile(p) && underAny(p, others) {
+				dirs = append(dirs, ruledBy(p))
+			}
 		}
 	}
 	e.leaveRulesOf(dirs)
+	if len(rules) == 0 || e.mine() != nil {
+		return
+	}
+	note := func(p string, kind contract.EntryKind) {
+		for d := parentOf(p); kind != contract.EntryDir && !isRuleFile(p) && !gone[p] && d != "" && !has[d]; d = parentOf(d) {
+			has[d] = true
+		}
+	}
+	for p, r := range e.recs {
+		if r.remote() && underAny(p, ruled) && !e.lineKeeps(p, r.Kind == contract.EntryDir) { // what synced before a line named it is not of the space here any more
+			note(p, r.Kind)
+		}
+	}
+	for _, it := range items {
+		if it.entry != nil {
+			note(it.path, it.entry.Kind)
+		}
+	}
+	// One that goes alone was deleted for itself, and says nothing any more. But a folder can go in several changes, with hours in between,
+	// and then its rule files come after every other file in it (shapeDeletes). .git/info/exclude goes with its .git.
+	news := false
+	for _, p := range rules {
+		if gone[p] && (baseOf(p) == baseOf(gitExcludeRel) || !has[ruledBy(p)]) {
+			news = e.leaveRule(p) || news
+		}
+	}
+	if news {
+		e.persist()
+	}
 }
 
 // leaveRulesOf keeps the text of the rule files in those of paths that are folders here.
 func (e *engine) leaveRulesOf(paths []string) {
-	if e.mine() == nil {
-		return
-	}
 	news := false
 	for _, dir := range paths {
 		if r := e.recs[dir]; !r.observed() || r.Kind != contract.EntryDir {
 			continue
 		}
 		for _, name := range []string{gitignoreName, lunafoldignoreName, gitExcludeRel} {
-			p := joinPath(dir, name)
-			text := e.ruleLooks[p].was // it went a moment ago, in a commit before this one
-			if e.recs[p].observed() {
-				if data, err := e.fs.readFile(e.localPath(p), maxRuleBytes); err == nil {
-					text = data
-				}
-			}
-			if len(text) == 0 || string(text) == unknownRules {
-				continue
-			}
-			if e.meta.LeftRules == nil {
-				e.meta.LeftRules = map[string]string{}
-			}
-			e.meta.LeftRules[p], e.metaDirty, news = string(text), true, true
+			news = e.leaveRule(joinPath(dir, name)) || news
 		}
 	}
 	if news {
@@ -918,9 +944,37 @@ func (e *engine) leaveRulesOf(paths []string) {
 	}
 }
 
+// leaveRule keeps the text of rule file p, and reports whether it says anything.
+func (e *engine) leaveRule(p string) bool {
+	text := e.ruleLooks[p].was // it went a moment ago, in a commit before this one
+	if string(text) == unknownRules {
+		text = nil
+	}
+	if e.recs[p].observed() {
+		if data, err := e.fs.readFile(e.localPath(p), maxRuleBytes); err == nil {
+			text = data
+		}
+	}
+	if len(text) == 0 {
+		return false
+	}
+	if e.meta.LeftRules == nil {
+		e.meta.LeftRules = map[string]string{}
+	}
+	e.meta.LeftRules[p], e.metaDirty = string(text), true
+	return true
+}
+
 func (e *engine) dropLeftRules(when func(p string) bool) {
 	n := len(e.meta.LeftRules)
-	if maps.DeleteFunc(e.meta.LeftRules, func(p, _ string) bool { return when(p) }); len(e.meta.LeftRules) < n {
+	maps.DeleteFunc(e.meta.LeftRules, func(p, _ string) bool {
+		if !when(p) {
+			return false
+		}
+		delete(e.ruleLooks, p) // what it said before counts no more either (steady)
+		return true
+	})
+	if len(e.meta.LeftRules) < n {
 		e.metaDirty = true
 		e.rulesChanged()
 	}
