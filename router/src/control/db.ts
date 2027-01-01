@@ -11,6 +11,7 @@ export type Row = Record<string, SqlValue>;
 const LATER_COLUMNS = [
   ["ns", "proj_seq", "INTEGER NOT NULL DEFAULT 0"],
   ["ns", "changes", "INTEGER NOT NULL DEFAULT 0"],
+  ["log", "signs", "TEXT"],
   ["value_file", "edited", "INTEGER"],
   ["value_file", "stays", "TEXT"],
   ["value_copy", "edited", "INTEGER"],
