@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do TRACE=work/\\* /tmp/s.test -test.v -test.run '^TestAHubThatGoesBackAgainAndAgain$' > /tmp/b.log 2>&1; echo round $i; grep -a -E '^ +--- FAIL' /tmp/b.log || echo green; if [ $(cat /tmp/all.log 2>/dev/null | wc -c) -lt 120000 ]; then for n in $(grep -a -E '^ +--- FAIL' /tmp/b.log | sed -E 's/.*Again\\/([0-9]+) .*/\\1/' | head -3); do { echo \"=== story $n\"; grep -a -v 'level=\\|=== \\|TRACE\\|--- PASS' /tmp/b.log | grep -a -A45 \"^ *--- FAIL: .*Again/$n \" | cut -c1-500; echo --- traces; grep -a \"^TRACE\" /tmp/b.log | grep -a \"Again$n[0-9]\\{6,\\}/0\" | cut -c1-900 | tail -110; } >> /tmp/all.log; done; fi; done; head -c 200000 /tmp/all.log; exit 0", "shell": "bash"}, {"name": "linux 2: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; /tmp/s.test -test.count=3 -test.timeout 20m -test.run 'Signed|Back|Pair|Wal|Recover|Restore|Bring|TakeOver' 2>&1 | grep -a -v level= | cut -c1-500 | tail -60; exit 0", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
