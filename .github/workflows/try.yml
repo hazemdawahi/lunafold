@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cd app   bash zz_m.sh  TestZDataTwoComputersCloseOneDatabase", "os": "ubuntu-24.04", "run": "cd app && bash zz_m.sh '^TestZDataTwoComputersCloseOneDatabase' '401918 400946 600140 300201'", "shell": "bash"}, {"name": "linux 2: git apply app/zz_fix.patch   cd app    go test -count 1 -tim", "os": "ubuntu-24.04", "run": "git apply app/zz_fix.patch && cd app && (go test -count=1 -timeout 5m -v -run '^TestZData|^TestSignedRules|^TestMeet' ./internal/sync 2>&1 | grep -a 'zz_story\\|^--- \\|^ *--- FAIL\\|^ok\\|_test.go' | cut -c1-300 || true); bash zz_m.sh '^TestZDataResultsAndAHubThatGoesBack' '401918 400946 401670 400170 400518 400470 401970 600140 600224 600285 600253 300201 100496 101124'", "shell": "bash"}, {"name": "linux 3: cd app    for s in 400838 401694 401914 500215 501687 502275", "os": "ubuntu-24.04", "run": "cd app && (for s in 400838 401694 401914 500215 501687 502275 400158 500379; do LUNAFOLD_TEST_SEED=$s LUNAFOLD_TEST_SEEDS=1 go test -count=1 -timeout 3m -run '^TestStoryData$' ./internal/sync | grep -a 'RED\\|LOST\\|SENDS\\|BUSY\\|SAID\\|^ok' | cut -c1-200 || true; done); LUNAFOLD_TEST_STORM=6m LUNAFOLD_TEST_SEED=700000 LUNAFOLD_TEST_REDS=30 go test -count=1 -timeout 15m -v -run '^TestStoryData$' ./internal/sync", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

@@ -1,0 +1,72 @@
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index cba1a79f0..0652d918b 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -598,7 +598,8 @@ func (e *engine) resultChange(l *resultLook, f resultFile) (c change, ok bool, e
+ 		l.Waits = true // another device's version came since the look, and the file of this one can have the name of a copy
+ 		return c, false, nil
+ 	}
+-	if l.end.On && e.clock().Now().Sub(wroteAt(f.st)).Abs() < resultSettle {
++	on := l.end.On || e.s.deps.Runs != nil && e.s.deps.Runs(e.ns, f.path) // one can have begun since the look
++	if on && e.clock().Now().Sub(wroteAt(f.st)).Abs() < resultSettle {
+ 		l.moves(f)
+ 		return c, false, nil
+ 	}
+@@ -625,6 +626,15 @@ func (e *engine) resultChange(l *resultLook, f resultFile) (c change, ok bool, e
+ 		it.digest = &d
+ 		e.unsentResults[f.path] = localItem{st: it.st, digest: &d}
+ 	}
++	if _, part := dbOf(f.path); part == dbMain && f.st.Kind == kindFile { // a program can have opened it since the look: what was read is whole only when nothing lies beside it now
++		if now, err := e.fs.lstat(f.name); err != nil || !now.sameFile(it.st) {
++			l.moves(f)
++			return c, false, nil
++		} else if e.notClosed(f.path) {
++			l.stays(f.path, f.st, contract.JobResultDatabase)
++			return c, false, nil
++		}
++	}
+ 	if f.st.Kind == kindFile && !slices.Contains(l.names, f.path) && !copyOfAny(f.path, l.names) { // only the folder around it was named
+ 		key, err := e.looksLikeKey(f.path, f.name)
+ 		if err != nil {
+@@ -1009,6 +1019,14 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 		return e.landRule(p, err)
+ 	}
+ 	aside := joinPath(parentOf(name), baseOf(cp))
++	if beside { // killed between the two names, the next start gives the -wal its own (startDBs)
++		if e.meta.ConflictOf == nil {
++			e.meta.ConflictOf = map[string]contract.ConflictOf{}
++		}
++		e.meta.ConflictOf[walOf(cp)], e.metaDirty = contract.ConflictOf{Path: walOf(p)}, true
++		e.persist()
++		defer func() { delete(e.meta.ConflictOf, walOf(cp)); e.metaDirty = true }()
++	}
+ 	var moved []string
+ 	for _, end := range dbSuffixes {
+ 		if was, lerr := e.fs.lstat(name + end); end != "" && !beside || lerr == nil && was.Kind == kindNone {
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index 197dada1e..e60a8ea0b 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -366,6 +366,9 @@ func (e *engine) usePath(p string, list []applyItem) (it applyItem, lands bool,
+ 	if plan.Send && h.Is == standsTaken && !e.private(p) && !e.isResult(p) && !e.fromWhoLeft(k, checks) {
+ 		e.sendAgain(p, checks, plan.Base)
+ 	}
++	if plan.Send && last.absent && h.Is == standsTaken && e.isResult(p) { // the hub lost it: it goes again when its command asks, and nobody counts it as there
++		e.delRec(p)
++	}
+ 	if plan.Send && h.Is == standsNone && k.Gone && len(plan.Steps) == 0 && last.entry != nil && !e.private(p) {
+ 		e.deleteAgain(p, k, last.entry)
+ 	}
+diff --git a/app/internal/sync/signedrules.go b/app/internal/sync/signedrules.go
+index 04ae4995c..fe4e5aba0 100644
+--- a/app/internal/sync/signedrules.go
++++ b/app/internal/sync/signedrules.go
+@@ -348,6 +348,8 @@ func judge(h here, c checked) deed {
+ 		switch {
+ 		case !h.unseen(c) || same || h.Sent != "" && c.K.Sum == h.Sent: // its own, which something else took the place of here
+ 			return deedNone
++		case h.Is == standsNone && c.Entry == nil && h.K.Gone: // two machines deleted it: nothing is left to do, or to ask for
++			return deedNone
+ 		case h.Is == standsNone:
+ 			return deedLand
+ 		}

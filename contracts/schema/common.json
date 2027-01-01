@@ -50,7 +50,9 @@
         "bytes": { "$ref": "#/$defs/Bytes" },
         "files": { "$ref": "#/$defs/Count" },
         "for": { "enum": ["room", "day"] },
-        "until": { "$ref": "#/$defs/TimestampMs", "description": "when the used-up day ends" }
+        "until": { "$ref": "#/$defs/TimestampMs", "description": "when the used-up day ends" },
+        "names": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/RelPathOrRoot" }, "description": "the projects that wait, and files that wait alone, the largest first" },
+        "more": { "$ref": "#/$defs/Count", "description": "those that are not in names" }
       },
       "if": { "required": ["until"] }, "then": { "properties": { "for": { "const": "day" } } },
       "unevaluatedProperties": false
@@ -117,6 +119,13 @@
         "invalid_message", "not_lease_holder", "replay_too_large", "unknown_request"
       ]
     },
+    "SleepingFeature": {
+      "description": "what sleeps in this version (launch.md §1)",
+      "enum": [
+        "sessions", "agent_state", "power", "ports", "file_apps", "page_files", "push", "ready", "gpu_driver", "copies", "fly",
+        "budgets"
+      ]
+    },
     "WarningCode": {
       "description": "device and status warning codes (files-api.md §3.2), never HTTP errors",
       "enum": [
@@ -128,7 +137,7 @@
         "lease_lost_edits", "delete_kept", "conflict_branch", "agent_auth_failed", "protected_change_pending",
         "project_file_contains_secret", "security_event", "unsafe_path", "gitdir_outside_space", "auth_failures_high",
         "app_password_exposed", "storage_over_budget", "cleanup_failing", "start_key_failed", "projects_too_many",
-        "values_not_written", "setup_held", "setup_conflict", "stays_on_server"
+        "values_not_written", "setup_held", "setup_conflict", "stays_on_server", "change_not_used"
       ]
     },
     "ErrorBody": {
