@@ -1,12 +1,13 @@
 // Router entry (B1): WebDAV first (webdav.md §1), then device and viewer WebSockets, the share target, the JSON API
 // and finally the web app's static assets.
 import { FilesError } from "../../contracts/ts/src/files-service.ts";
+import { awakeIn, NOT_IN_THIS_VERSION } from "../../contracts/ts/src/launch.ts";
 import type { Env } from "./env.ts";
 import { emptyResponse, errorResponse } from "./lib/http.ts";
 import { handleWebDav } from "./webdav/index.ts";
 import { handleApi } from "./worker/api.ts";
 import { davContext } from "./worker/files-service.ts";
-import { control, unreachable } from "./worker/rpc.ts";
+import { control, unreachable, unwrap } from "./worker/rpc.ts";
 
 export { Blobs } from "./blobs/shard.ts";
 export { Control } from "./control/control.ts";
@@ -39,8 +40,11 @@ export default {
   async fetch(request, env, ctx): Promise<Response> {
     const path = new URL(request.url).pathname;
     const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
-    if (isDav(path)) return handleWebDav(request, davContext(env, waitUntil));
+    const awake = awakeIn(env);
+    // launch.md §3: nobody is asked for a password, and nothing of the request is read.
+    if (isDav(path) && !awake("file_apps")) return new Response(NOT_IN_THIS_VERSION, { status: 501, headers: { "Content-Type": "text/plain; charset=utf-8" } });
     try {
+      if (isDav(path)) return (await unwrap(control(env).davSleeps())) ? emptyResponse(404) : await handleWebDav(request, davContext(env, waitUntil));
       if (path.startsWith("/v1/ws/")) {
         try {
           return await control(env).fetch(request);
@@ -48,7 +52,7 @@ export default {
           return errorResponse(unreachable(err));
         }
       }
-      if (path === "/share-target") return shareTarget(request);
+      if (path === "/share-target") return awake("page_files") ? shareTarget(request) : emptyResponse(303, { Location: "/" });
       if (path === "/v1" || path.startsWith("/v1/")) return await handleApi(request, env, ctx);
       return await asset(request, env);
     } catch (err) {
