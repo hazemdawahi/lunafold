@@ -2,8 +2,8 @@
 // at once, while kills, sleeps and broken lines fall on each of them and on the hub.
 //
 // The work: four conversations, three of Claude Code and one of Codex, that somebody carries from computer to computer
-// (lib/talk.ts); a person on each computer who edits own files and shared ones, renames folders and deletes; a file app
-// over WebDAV; a program that writes all the time; git commits in one project from both sides; and in that project two
+// (lib/talk.ts); a person on each computer who edits own files and shared ones, renames folders and deletes; another
+// computer that saves files; a program that writes all the time; git commits in one project from both sides; and in that project two
 // commands at once, one on the server and one on the other computer (lib/jobs.ts).
 //
 // At the end, with everything healed: both computers and the hub have the same files, and the server has those of the one
@@ -23,6 +23,7 @@ import { busyProgram } from "../chaos/lib/busy-program.ts";
 import { groupsOf, processTree, signalGroups } from "../chaos/lib/power-faults.ts";
 import { startProxy, type FaultProxy } from "../chaos/lib/proxy.ts";
 import { wordsOnce } from "../chaos/lib/typed-world.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { holding } from "../src/holding.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { SessionSummary } from "../src/phone.ts";
@@ -71,6 +72,7 @@ const LEAST = {
   files: 100,
   "shared files with two writers": 3,
   jobs: 2, // one on the server and one on a computer, in the calm after the storm at the latest
+  "sides with a command that ran when a fault fell on it": 2, // the server and a computer
 };
 
 let lines: FaultProxy[] = [];
@@ -122,6 +124,7 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
   mkdirSync(codexHome(b), { recursive: true, mode: 0o700 });
   await b.start();
   await serverHolds(s, `${PROJECT}/job.sh`);
+  const third = await Elsewhere.add(s, "Study");
   await waitFor("the project is on the desktop", () => (existsSync(join(b.spacePath, PROJECT, ".git/index")) ? true : undefined), { timeoutMs: 60_000 });
   const machineRoot = s.runner!.spaceRoot(s.space.davName);
   const server: Target = { name: "server", machine: MACHINE_NAME, deviceId: s.machine.device.deviceId, restarts: [] };
@@ -214,12 +217,21 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
       "server's network": (f) => network(f, lines[1]!, chance(`${f.lane} ${f.at}`)),
     };
     const fell = new Map<string, number>();
+    /** Where a command ran when a fault fell on its machine, on that machine's line or on the hub. */
+    const under = new Set<"the server" | "a computer">();
+    const runsAt = (lane: string): Start[] => jobs.starts.filter((x) => (lane === "hub" || lane.startsWith(x.on.name)) && jobs.runs(x));
+    /** One fell on this lane's side already; the hub's lane has both. */
+    const fellOn = (lane: string): boolean => (lane === "hub" ? under.size === 2 : under.has(lane.startsWith(server.name) ? "the server" : "a computer"));
     const strike = async (f: Fault): Promise<void> => {
       const which = f.lane;
       const seat = seats.find((x) => which.startsWith(x.name));
+      const running = runsAt(which);
       const hit = await (seat === undefined ? strikes[which]!(f) : seat.strike(f, chance(`${f.lane} ${f.at}`), finds));
       if (hit === false) noted("a fault that found nobody", `${f.lane} ${f.what}`);
-      else fell.set(f.what, (fell.get(f.what) ?? 0) + 1);
+      else {
+        fell.set(f.what, (fell.get(f.what) ?? 0) + 1);
+        for (const x of running) under.add(x.on === server ? "the server" : "a computer");
+      }
     };
     const lane = async (which: string): Promise<void> => {
       await strikeAll(t0, faults.filter((x) => x.lane === which), strike);
@@ -227,6 +239,8 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
       const r = stream(`round ${round} ${which}, later`);
       while (on()) {
         for (const end = Date.now() + between(r, from, to) * RARER * 1000; on() && Date.now() < end; ) await sleep(100);
+        // Most starts find the other machine away, so few commands run. While none was hit on this side, a later fault waits for the next one.
+        for (const end = Date.now() + 30_000; on() && !fellOn(which) && runsAt(which).length === 0 && Date.now() < end; ) await sleep(100);
         if (!on()) return;
         const what = pick(r, Object.keys(kinds));
         const f: Fault = { at: (Date.now() - t0) / 1000, lane: which, what, hold: between(r, ...kinds[what]!), session: 0 };
@@ -253,6 +267,7 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
         files: written.own.size,
         "shared files with two writers": [...writers.values()].filter((x) => x.size > 1).length,
         jobs: counts.jobs,
+        "sides with a command that ran when a fault fell on it": under.size,
       };
     };
     const lacks = (had: ReturnType<typeof work>): string[] => [
@@ -278,7 +293,7 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
       ]),
       ...talks.map((t): [string, Promise<unknown>] => [t.name, t.run(on)]),
       ["the round's end", clock()],
-      ["the file app", written.phone(s.dav, chance("phone"))],
+      ["another computer", written.elsewhere(third, chance("phone"))],
       ...Object.keys(LANES).map((x): [string, Promise<unknown>] => [`the faults of the ${x}`, lane(x)]),
     ];
     await Promise.all(parts.map(([what, part]) => finds.ends(what, part, MOST * ROUND_S * 1000 + PART_MS)));
@@ -360,8 +375,8 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
     // ---- The files: the same everywhere, and every text is somewhere ----
     const { hub, differs } = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "desktop", root: b.spacePath }, EQUAL_MS);
     if (differs !== "") find(`the computers and the hub differ ${since()}: ${differs}`);
-    // The server holds the one project in which commands ran there.
-    const onServer = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "server", root: machineRoot }, EQUAL_MS, PROJECT);
+    // The server holds the whole folder.
+    const onServer = await equalSides(phone, ns, { name: "laptop", root: a.spacePath }, { name: "server", root: machineRoot }, EQUAL_MS);
     if (onServer.differs !== "") find(`the server differs ${since()}: ${onServer.differs}`);
     const equalS = since();
     for (const [path, e] of hub) {
@@ -399,6 +414,13 @@ it.skipIf(stack === null)(`the storm of typed conversations, seed ${SEED}`, { ti
     }
     if (existsSync(s.agentStarts)) find(`an agent was started: ${readFileSync(s.agentStarts, "utf8").trim()}`);
 
+    const why = new Map<string, number[]>(); // PROOF, temporary
+    for (const x of jobs.starts.filter((y) => y.at >= t0)) {
+      const key = `${x.on.name}, ${Jobs.refused(x) ? `refused: ${(/Nothing was started: (.*)/.exec(x.said)?.[1] ?? x.said.trim()).slice(-400, 260)}` : "taken"}`.replace(/\d\d:\d\d/g, "hh:mm").slice(0, 300);
+      why.set(key, [...(why.get(key) ?? []), Math.round((x.at - t0) / 1000)]);
+    }
+    for (const [key, at] of why) say(`PROOF round ${round} starts on the ${key}: ${at.length} times, at ${at.length > 24 ? `${at.slice(0, 12).join(" ")} ... ${at.slice(-12).join(" ")}` : at.join(" ")} s`);
+    say(`PROOF round ${round} a fault fell on a command of: ${[...under].join(", ")}`);
     const had = {
       ...work({ ...counts, jobs: done }),
       "copies of a conflict": [...hub.keys()].filter((p) => CONFLICT_COPY.test(p)).length,

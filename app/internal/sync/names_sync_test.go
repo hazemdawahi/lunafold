@@ -248,13 +248,15 @@ func TestSyncRouterRefusedPaths(t *testing.T) {
 
 // A store that sends paths outside the namespace syntax (a hostile or broken router) never makes a
 // device write outside its root (state.md §5.1, §5.4).
-func TestSyncRefusesUnsafeRemotePaths(t *testing.T) {
+func TestSyncRefusesUnsafeRemotePaths(t *testing.T) { asThePage(t, testSyncRefusesUnsafeRemotePaths) }
+
+func testSyncRefusesUnsafeRemotePaths(t *testing.T, web string) {
 	c := newCluster(t)
 	// The fake store refuses such paths, so the devices read them under another spelling.
 	c.hostile = map[string]string{"evil.txt": "../evil.txt", "evil2.txt": "sub/../../evil2.txt"}
 	b := c.device("Beta", contract.DeviceLaptop)
 	b.flush()
-	c.commitAs("wss_web", "Web",
+	c.commitAs(web, "Web",
 		c.fileChange("evil.txt", "escaped", contract.BaseAbsent()),
 		c.fileChange("evil2.txt", "escaped", contract.BaseAbsent()),
 		c.fileChange("fine.txt", "fine", contract.BaseAbsent()))
@@ -271,6 +273,9 @@ func TestSyncRefusesUnsafeRemotePaths(t *testing.T) {
 		t.Fatalf("root entries %v", names)
 	}
 	want := []string{"../evil.txt", "sub/../../evil2.txt"}
+	if c.signs != nil {
+		want = nil // nobody signed these names, so the door does not let them in: they are noted, as in TestHackedHubNamesAnotherPath
+	}
 	warned := func() []string {
 		var out []string
 		for _, w := range b.warnings(contract.WarnUnsafePath) {
@@ -294,7 +299,7 @@ func TestSyncRefusesUnsafeRemotePaths(t *testing.T) {
 		t.Fatalf("Beta committed %+v", reqs)
 	}
 	// The remote delete clears the warning.
-	c.commitAs("wss_web", "Web", contract.Delete("evil.txt", contract.BaseAny(), false))
+	c.commitAs(web, "Web", contract.Delete("evil.txt", contract.BaseAny(), false))
 	b.apply()
 	if got := warned(); slices.Contains(got, "../evil.txt") {
 		t.Fatalf("unsafe_path warnings after the delete %v", got)
