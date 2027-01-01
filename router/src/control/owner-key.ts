@@ -11,7 +11,7 @@ import type { Db } from "./db.ts";
 import type { StoredDevice } from "./devices.ts";
 import { bodyOf, int, invalid, notFound, reply, route, str, type Req, type Route } from "./http.ts";
 import { currentSession } from "./routes-auth.ts";
-import { SEALED, tellValuesChanged } from "./values.ts";
+import { beforeTheList, SEALED, tellValuesChanged } from "./values.ts";
 
 const WRAPPED = /^[A-Za-z0-9_-]{100,400}$/;
 
@@ -139,7 +139,7 @@ function putOwnerCopies(req: Req) {
 
 export function ownerKeyRoutes(): Route[] {
   return [
-    route("GET", "/v1/values/owner/copies", ["web"], ownerCopies),
-    route("POST", "/v1/values/owner/copies", ["web"], putOwnerCopies),
+    route("GET", "/v1/values/owner/copies", ["web"], beforeTheList(ownerCopies)),
+    route("POST", "/v1/values/owner/copies", ["web"], beforeTheList(putOwnerCopies)),
   ];
 }

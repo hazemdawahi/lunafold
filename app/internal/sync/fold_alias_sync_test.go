@@ -156,7 +156,7 @@ func TestRejectRestoreFailsAfterHeldDelete(t *testing.T) {
 	c.commitAs("dev_mach", "Mach", contract.Delete(p, contract.BaseVersion(held.Version), false))
 	c.commitAs("dev_mach", "Mach", contract.Mkdir(p, contract.BaseAbsent(), time.Now().UnixMilli()))
 	l.apply()
-	l.st.FailNext("Restore", contract.NewError(contract.CodeUnavailable, "network"))
+	l.failsToRestore(p)
 	if err := l.s.RejectReview(testCtx(t), testNS, p); !contract.IsCode(err, contract.CodeUnavailable) {
 		t.Fatalf("reject = %v, want unavailable", err)
 	}
@@ -185,7 +185,9 @@ func TestRejectRestoreFailsAfterHeldDelete(t *testing.T) {
 // A held machine edit is stale once a newer version is applied (the owner's web session edits the
 // file): its review is dropped, so reject cannot fail on it forever and accept cannot write the
 // stale version over the newer one.
-func TestStaleHeldChangeDropped(t *testing.T) {
+func TestStaleHeldChangeDropped(t *testing.T) { asThePage(t, testStaleHeldChangeDropped) }
+
+func testStaleHeldChangeDropped(t *testing.T, web string) {
 	c := newCluster(t)
 	l := c.device("Laptop", contract.DeviceLaptop)
 	c.device("Mach", contract.DeviceMachine)
@@ -198,7 +200,7 @@ func TestStaleHeldChangeDropped(t *testing.T) {
 		t.Fatalf("reviews %+q, want .mcp.json", got)
 	}
 	v1 := c.mustEntry(".mcp.json")
-	c.commitAs("wss_web", "Web", c.fileChange(".mcp.json", "web v2", contract.BaseVersion(v1.Version)))
+	c.commitAs(web, "Web", c.fileChange(".mcp.json", "web v2", contract.BaseVersion(v1.Version)))
 	l.apply()
 	if got := reviewPaths(l); len(got) > 0 {
 		t.Errorf("reviews %+q after the newer web edit, want none", got)
