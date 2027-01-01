@@ -191,6 +191,20 @@ describe("how far a device is behind", () => {
     expect((await syncOf(laptop)).state).toBe("in_sync");
   });
 
+  it("a computer hears what kind of trouble a server has and how many files it is about, and no name", async () => {
+    await report(await connectServer(), [level(0)], {
+      warnings: [
+        { code: "change_not_used", message: "gpu-box deleted 51 files in salary", details: { spaceId: ns, reason: "deletes", count: 51, paths: ["salary-2027.xlsx"], place: "salary" }, deviceId: null },
+        { code: "unsafe_path", message: "salary-2027.xlsx", details: { path: "salary-2027.xlsx", rule: "salary-2027.xlsx", count: "many" }, deviceId: null },
+      ],
+    });
+    const heard = (await ok(call("GET", "/v1/status", { token: dep.laptop.token }))).warnings.filter((w: Json) => w.deviceId === server.device.deviceId);
+    expect(heard).toEqual([
+      { code: "change_not_used", message: "", details: { reason: "deletes", count: 51 }, deviceId: server.device.deviceId },
+      { code: "unsafe_path", message: "", details: null, deviceId: server.device.deviceId },
+    ]);
+  });
+
   it("a server hears of a computer's warnings no more than their codes", async () => {
     const mac = await connectLaptop();
     const secret = { code: "invalid_name", message: "salary-2027.xlsx is too big", details: { spaceId: ns, path: "salary-2027.xlsx", rule: "maxFileBytes" }, deviceId: null };
