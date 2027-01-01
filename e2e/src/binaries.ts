@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { homeEnv, program, REPO_ROOT, WINDOWS, type HarnessEnv } from "./paths.ts";
+import { packedRelease } from "./release.ts";
 
 const run = promisify(execFile);
 
@@ -39,6 +40,13 @@ export const REQUIRED_TEST_HOOKS: Record<string, string> = {
 
 export async function ensureBinaries(env: HarnessEnv): Promise<Binaries> {
   if (env.binDir !== null) return binariesIn(env.binDir);
+  const release = packedRelease(env.stateDir);
+  if (release !== null) {
+    // Only the stand-ins of the test are built: no release has them.
+    await run("go", ["build", "-o", join(release.bin, program("fake-acp-agent")), "./cmd/fake-acp-agent"], { cwd: join(REPO_ROOT, "app"), timeout: 600_000 });
+    if (WINDOWS) await buildUnixProxy(release.bin);
+    return binariesIn(release.bin);
+  }
   return build(env, join(REPO_ROOT, "app"), join(env.stateDir, "bin"));
 }
 
