@@ -111,7 +111,7 @@ export function statusRoutes(st: State, r: ApiReq, ws: WebSessionRec | null, vie
   const key = `${r.method} ${r.path}`;
   const power = powerRoutes(st, r, ws, (at, s, patch) => sessionChanged(at, viewers, s, patch), () => push(st, viewers));
   if (power) return power;
-  const jobs = jobsRoutes(st, r, () => push(st, viewers));
+  const jobs = jobsRoutes(st, r);
   if (jobs) return jobs;
   switch (key) {
     case "GET /v1/status":

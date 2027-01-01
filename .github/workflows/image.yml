@@ -97,11 +97,13 @@ jobs:
         with:
           node-version: 22.22.1
 
-      # The image tests' router: wrangler (router/) and the e2e harness library (e2e/), from their lockfiles.
-      - name: Install the router and the e2e harness
+      # The image tests' router: wrangler (router/), the e2e harness library (e2e/) and setup's own code (setup/), from their
+      # lockfiles.
+      - name: Install what the image tests need
         run: |
           (cd router && npm ci --no-audit --no-fund)
           (cd e2e && npm ci --no-audit --no-fund)
+          (cd setup && npm ci --ignore-scripts --no-audit --no-fund)
 
       - name: Test the image with the real runner
         env:
