@@ -186,7 +186,7 @@ func TestATokenThatIsRefusedForGood(t *testing.T) {
 func ofTheOldHub(t *testing.T, state, deployment string) []string {
 	t.Helper()
 	for name, text := range map[string]string{"sync.db": "old", "sync.db-wal": "old", "agentstate/base/x": "old", "leases.json": "{}", "owner.json": "{}",
-		"agent-sign-in.json": "{}", "values/key": "mine", "claim": "damaged", "who": `{"state":"connected","device":"dev_old"}`} {
+		"agent-sign-in.json": "{}", "values/key": "mine", "kept/files/2026-12-30 114912/notes.md": "kept for a person", "claim": "damaged", "who": `{"state":"connected","device":"dev_old"}`} {
 		writeTestFile(t, filepath.Join(state, name), text)
 	}
 	if err := saveWelcome(filepath.Join(state, "welcome.json"), welcomeState{Spaces: []contract.Space{}, DeploymentID: deployment, DeviceID: "dev_old"}); err != nil {
@@ -248,7 +248,7 @@ func TestAnotherHubStartsWithAnEmptyState(t *testing.T) {
 				}
 				// The health loop of this test's fast runner can write its file once more.
 				got := slices.DeleteFunc(atExit.Load().([]string), func(n string) bool { return strings.Contains(n, "health.json") })
-				if !slices.Equal(got, []string{"claim", "device-token", "values", "who"}) {
+				if !slices.Equal(got, []string{"claim", "device-token", "kept", "values", "who"}) {
 					t.Fatalf("at the exit: %q", got)
 				}
 				return
@@ -261,7 +261,7 @@ func TestAnotherHubStartsWithAnEmptyState(t *testing.T) {
 			}
 			after := namesIn(t, state)
 			for _, n := range before {
-				keeps := !another || n == "claim" || n == "who" || n == "values" || n == "welcome.json"
+				keeps := !another || n == "claim" || n == "who" || n == "values" || n == "kept" || n == "welcome.json"
 				if n == "leases.json" || n == "owner.json" || n == "agentstate" {
 					continue // the runner may make its own again
 				}
@@ -302,7 +302,7 @@ func TestACutWhileTheOldHubsStateGoes(t *testing.T) {
 	if err := forgetHub(state); err != nil {
 		t.Fatal(err)
 	}
-	if got := namesIn(t, state); !slices.Equal(got, []string{"claim", "values", "who"}) {
+	if got := namesIn(t, state); !slices.Equal(got, []string{"claim", "kept", "values", "who"}) {
 		t.Fatalf("left %q", got)
 	}
 }
