@@ -26,6 +26,7 @@ import { newId } from "../lib/ids.ts";
 import { sha256HexSync } from "../lib/sha256.ts";
 import type { App } from "./app.ts";
 import type { StoredDevice } from "./devices.ts";
+import { JoinSteps, type JoinAsk } from "./join-steps.ts";
 import { notFound } from "./http.ts";
 import { ownerProof } from "./owner-yes.ts";
 import { dropYesCeremonies, passkeys } from "./routes-auth.ts";
@@ -89,12 +90,46 @@ const ring = (j: StoredJoin) => `join:${j.requestId}`;
 const typedIn = (yes: JoinYes) => parseJoin(yes.statement)!.number;
 
 export class Joins {
-  constructor(private readonly app: App) {}
+  /** The way with signatures (trust.md §15). What stands below it is for a workspace without a list of machines. */
+  readonly steps: JoinSteps;
+
+  constructor(private readonly app: App) {
+    this.steps = new JoinSteps(app, (proof, at) => this.takeProof(proof, at));
+  }
+
+  private takeProof(proof: string, at: number): boolean {
+    const key = sha256HexSync(proof);
+    if (!this.proves(proof, key, at)) return false;
+    this.use(key, Number(PROOF.exec(proof)![1]) + DEFAULTS.joinDoorTtlMs, at);
+    return true;
+  }
+
+  /** `POST /v1/join-requests` of a computer with keys. */
+  askWithKeys(b: JoinAsk, ip: string | null, at: number): Record<string, unknown> {
+    const made = this.steps.ask(b, at);
+    if (made !== null) return made;
+    this.app.quota.check(at); // a stranger writes nothing after the hub's day
+    return this.fail(ip, at);
+  }
+
+  /** With a list a passkey of the hub's page lets nobody in: no machine would believe that computer. */
+  private onlyOld(): void {
+    if (this.steps.on()) throw refused("update");
+  }
+
+  /** What a computer that is in reads of the workspace: hints, to choose its folder and to say who made it. */
+  about(): Pick<JoinDeviceResponse, "space" | "place" | "plan" | "madeOn" | "madeAt"> {
+    const { app } = this;
+    const first = this.firstComputer();
+    const space = app.files.firstSpace()!;
+    return { space, place: placeOf(first.paths, space.spaceId), plan: app.plan, madeOn: first.name, madeAt: app.deployment()!.createdAt };
+  }
 
   // -- the computer that asks --------------------------------------------------------------------
 
   /** `POST /v1/join-doors`. The code is in this answer and nowhere else. */
   openDoor(at: number): JoinDoorResponse {
+    this.onlyOld();
     if (passkeys(this.app).length === 0) throw refused("no_passkey");
     const code = newUserCode();
     const expiresAt = at + DEFAULTS.joinDoorTtlMs;
@@ -107,6 +142,7 @@ export class Joins {
 
   /** `POST /v1/join-requests`. Whatever is wrong with a door or a proof has one answer. */
   ask(b: CreateJoinRequest, ip: string | null, at: number): JoinOpenResponse {
+    this.onlyOld();
     const { door, accountProof, name, os, arch, appVersion, claimSha256, numberSha256, sealKey, roomBytes } = b;
     const key = door === undefined ? sha256HexSync(accountProof!) : codeHash(door);
     const out = this.app.run(() => {
@@ -125,7 +161,7 @@ export class Joins {
       }
       this.needRoom(rows, at);
       if (passkeys(this.app).length === 0) throw refused("no_passkey");
-      if (roomBytes !== undefined && (this.app.files.firstSpace()?.totalBytes ?? 0) > roomBytes) throw refused("disk_too_small");
+      if (roomBytes !== undefined && this.app.keep.bytesFor(this.app.files.firstSpace()) > roomBytes) throw refused("disk_too_small");
       if (door !== undefined) this.app.db.deleteMeta(DOOR);
       else this.use(key, Number(PROOF.exec(accountProof!)![1]) + DEFAULTS.joinDoorTtlMs, at);
       const via = door === undefined ? "account" : "line";
@@ -239,6 +275,7 @@ export class Joins {
    * the new one's.
    */
   letIn(id: string, { claim, oldTokenSha256 }: JoinDeviceRequest, { ip, network }: Pick<AuthInput, "ip" | "network">, at: number): JoinDeviceResponse {
+    this.onlyOld();
     const out = this.app.run(() => {
       const j = this.find(id);
       if (j === null || sha256HexSync(claim) !== j.claimSha256) return null;
@@ -260,10 +297,7 @@ export class Joins {
       app.db.run("DELETE FROM cred WHERE kind = 'device' AND subject = ?", d.deviceId);
       app.db.run("INSERT INTO cred (hash, kind, subject, state, created_at, expires_at) VALUES (?, 'device', ?, 'current', ?, NULL)", sha256HexSync(token), d.deviceId, at);
       app.statusChanged();
-      const { deploymentId, createdAt: madeAt } = app.deployment()!;
-      const first = this.firstComputer();
-      const space = app.files.firstSpace()!;
-      return { deploymentId, device: app.deviceView(d), token, space, place: placeOf(first.paths, space.spaceId), plan: app.plan, madeOn: first.name, madeAt };
+      return { deploymentId: app.deployment()!.deploymentId, device: app.deviceView(d), token, ...this.about() };
     });
     if (out instanceof FilesError) throw out;
     return out ?? this.fail(ip, at);
@@ -381,6 +415,7 @@ export class Joins {
   /** A recovery ends every door and request (auth.md §6), and a proof that was not used yet. */
   wipe(at: number): void {
     this.app.db.run("DELETE FROM joins");
+    this.steps.wipe();
     this.app.db.deleteMeta(DOOR);
     const secret = this.app.env.LUNAFOLD_JOIN_SHA256;
     // The time in a proof can be joinDoorTtlMs ahead, and it counts for as long after that.
@@ -408,15 +443,18 @@ export class Joins {
 
   /** `DeploymentStatus.connects`. */
   connects(): string[] {
-    return passkeys(this.app).length === 0 ? [] : ["computer"];
+    return passkeys(this.app).length === 0 || this.steps.on() ? [] : ["computer"];
   }
 
   /** `DeploymentStatus.joins`, the newest first. */
   list(at: number): JoinRequest[] {
+    return [...this.old(at), ...this.steps.waiting(at)].reverse();
+  }
+
+  private old(at: number): JoinRequest[] {
     return this.rows()
       .filter((j) => at < j.expiresAt && !["denied", "in"].includes(this.stands(j)))
-      .map((j) => this.view(j))
-      .reverse();
+      .map((j) => this.view(j));
   }
 
   private stands(j: StoredJoin): Stands {
