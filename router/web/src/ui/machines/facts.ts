@@ -35,7 +35,7 @@ export interface Fact {
  * All that is known of a machine, each with a small word over it. `coming`: the page still shows its copy of last time,
  * which does not have the system, so its place waits for it.
  */
-export function factsOf(m: Pick<Machine, "kind" | "device" | "server">, coming = false): Fact[] {
+export function factsOf(m: Pick<Machine, "kind" | "device" | "server">, coming = false, agents = true): Fact[] {
   const { device: d, server: s } = m;
   const k = knownOf(d);
   const { free, size } = k.disk;
@@ -49,7 +49,7 @@ export function factsOf(m: Pick<Machine, "kind" | "device" | "server">, coming =
     ["Graphics", cards.length === 1 ? cards[0]! : null],
     ["Xcode", k.xcode ? "Installed" : null],
     ["Free disk", free === null ? null : size === null ? formatBytes(free) : `${formatBytes(free)} of ${formatBytes(size)}`],
-    ["Claude Code", d?.claudeCodeVersion ?? s?.claudeCodeVersion ?? null],
+    ["Claude Code", agents ? (d?.claudeCodeVersion ?? s?.claudeCodeVersion ?? null) : null],
     ["Lunafold", d?.appVersion ?? null],
   ];
   return all.flatMap(([label, value, waits, wide]) => (value !== null || (coming && waits) ? [{ label, value, wide }] : []));
