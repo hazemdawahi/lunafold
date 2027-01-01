@@ -12,7 +12,7 @@
       "pendingUploads": 41200,
       "pendingDownloads": 0,
       "lastSyncAt": 1797431405000,
-      "waiting": { "bytes": 940000000, "files": 8100, "for": "day", "until": 1797465600000 }
+      "waiting": { "bytes": 940000000, "files": 8100, "for": "day", "until": 1797465600000, "names": ["demo"] }
     },
     {
       "spaceId": "spc_01m5aksdy83s8z8vrksxg7ecky",
@@ -33,5 +33,6 @@
       "deleteCount": 75,
       "confirmationId": "cnf_01m9zm3fv8q9wxf149zqpz9r1a"
     }
-  ]
+  ],
+  "hub": { "usedBytes": 1200000000, "limitBytes": 3500000000 }
 }
