@@ -15,5 +15,12 @@
     "path": "/private/tmp/claude-501/-Users-sam-Projects-lunafold/5c8e2f1a-9b3d-4e7f-a6c2-0d1e4b8f9a73/tasks/ba2bh8fz1.output",
     "dev": 16777234,
     "ino": 48213377
+  },
+  "masked": {
+    "key": "B4GVNH/RlQ18SVj60tPyzPOD5YN89junXlpJtbV/jOA=",
+    "values": [
+      { "bytes": 20, "sum": 1874, "mac": "6lw226Ocb/loumb4GhnoWhjC7mHhvJaKYeGvzahGHdc=" },
+      { "bytes": 18, "sum": 1770, "mac": "jyfScLrc/PZNPELRVk+ATtYnHgy0czBIUuooszR2FAY=" }
+    ]
   }
 }

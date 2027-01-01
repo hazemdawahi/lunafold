@@ -17,9 +17,9 @@ import (
 // the router says that something changed. joinValues gives it the node that is built with it.
 func (d *Daemon) makeValues(clock contract.Clock) {
 	c := &values.Computer{Dir: d.opts.Paths.Root, DeploymentID: d.cfg.DeploymentID, DeviceID: d.cfg.DeviceID, Now: clock.Now,
-		Typed: d.opts.BackgroundOnly}
+		Book: d.book, Typed: d.opts.BackgroundOnly}
 	d.values = values.NewWatch(c, d.spaces, clock, slog.New(logsafe.Handler(d.log.Handler())).With("component", "values"))
-	d.values.System, d.values.Reconnect = d.opts.Apart, func() { d.Node.WS.Reconnect() }
+	d.values.System, d.values.Reconnect, d.values.Moved = d.opts.Apart, func() { d.Node.WS.Reconnect() }, d.waitsChanged
 }
 
 // sealKey is the public half of this computer's key for its hello (values.md §10.1), made at the first start without one.
@@ -74,7 +74,7 @@ func (d *Daemon) keepSignIn() {
 // of chats: the first conversation can go up before the router answered.
 func (d *Daemon) joinValues() {
 	c, api := d.values.Computer, d.Node.API
-	c.API, c.Check, c.Signed = api, d.Node.CheckValuesYes, d.Node.CheckSigned
+	c.API = api
 	c.Secrets = func(list []string) {
 		if err := d.Node.Tokenizer.SetSecrets(list); err != nil {
 			d.log.Error("the values of environment files are not kept out of chats", "err", logsafe.Err(err))
