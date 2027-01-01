@@ -1,5 +1,7 @@
 # Auth and security
 
+With signed commands and changes (trust.md) §13 takes the place of much of this.
+
 Implemented by: B1 (all checks, storage of hashes, rate limits), B2 (passkey ceremonies in the page, CSRF header), B3
 (Basic auth through B1's lookup), A3 (device tokens, Keychain), C2 (bootstrap, setup codes),
 C1 (machine secrets). Routes and bodies are in files-api.md §15; limits are config.md §9 names.
@@ -67,7 +69,8 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
   deployment has no passkey, §4.2; or a signed-in owner with a step-up); valid `setupCodeTtlMs`, single use; shown as
   the URL `https://<host>/setup#code=<code>` and a QR code in the terminal. The code sits in the URL fragment so it
   never reaches server logs; the page reads it, removes the fragment with `history.replaceState` before any request,
-  and sends it in the JSON body.
+  and sends it in the JSON body. A browser can keep the address that it opened in its own history all the same: the code is
+  worth nothing there once it was used, or after `setupCodeTtlMs`.
 - **Where the first passkey is made** (D-1089): on this computer. Setup opens the link in its browser once, in a way
   that puts the code into no list of processes, and waits; the owner confirms there with his fingerprint, face, screen
   lock or security key. On Linux setup names a phone, a security key or a password manager. Enter at the terminal prints
@@ -78,13 +81,13 @@ NIST SP 800-63B look-up secret rule: ≥ 112 bits may use a plain approved hash)
 - **Who made the passkey** (SEC-16, D-643): setup polls `GET /v1/passkeys` until the first passkey appears, then says in
   one line of its terminal which device made it and when, and how to shut it out: `Not you? Run npx lunafold --recover`
   (§6). It asks nothing. The name comes from the page, so setup prints one line of it without control characters. A
-  code works once: when somebody else was faster, the owner's own try is refused, and the page then says to look at
-  that line. Every passkey registration raises `security_event`.
+  code works once: when somebody else was faster, the owner's own try is refused, and the page then says how to get a new
+  code, and to delete the passkey that he does not know (§13.1). Every passkey registration raises `security_event`.
 - **A code that is used, or a page without one** (D-1125): the page offers the sign-in of this device beside those words. The
   answer to a passkey that was made can get lost on its way; the router has the passkey then, and that sign-in lets it in.
   It is the ordinary one of §2: no new right and no new route. A page that sent a passkey and heard no yes and no no of the
   router's own says in place of the words about a used code: "Your passkey may be there already. Sign in with it.", and
-  under it: "Does that not work? Somebody else may have used the code. Run `npx lunafold --recover` on your computer." No
+  under it: "Does that not work? Somebody else may have used the code." and how to get a new one (§13.1). No
   answer counts so, every `5xx` but `platform_quota_exceeded`, and `400 invalid_request` with `field: "ceremonyId"`: a
   browser may send one request twice by itself, and the router refuses the second.
 - **What waits for the passkey** (D-642): setup opens or shows the link only when this computer's token and settings are
@@ -152,6 +155,9 @@ a page with `403`.
 | `ssh` | a computer: its device token, or an admin token, which counts as the computer it was issued to | the code. The computer reaches the server over the owner's own SSH, so nothing is typed on the phone |
 | `line` | the web app, after a step-up | the owner's yes to the word below: whoever saw the line could have used it first |
 
+- **The yes to the whole folder** (whole-folder.md §1). A code with `via: "ssh"` and `wholeFolder: true` gives it to the server that
+  it lets in. Any other server waits for it and gets nothing of the folder: one of a line, of an admin's code above, or
+  one that is there from before.
 - **A new server only.** No device that exists ever gets a token through such a code. A router whose machine a provider
   runs (`fly`, `local`) takes no new server: `409 invalid_state {state: "other_provider"}`.
 - **Room for `machinesMax`** (D-616): all servers that are not removed count, also one that is off. With no room left
@@ -237,7 +243,7 @@ so a page that was loaded again offers a new one, which ends the old one.
   it was issued, cannot open WebSockets, and is used by the CLI and setup only. Bootstrap returns one, which the setup run
   keeps in memory and drops at exit. Later CLI owner commands (`lunafold devices revoke`, `lunafold machine start`,
   `stop` and `size <size>`, files-api.md §13, and `lunafold sync confirm <confirmationId>`, files-api.md §8.8) get one
-  through the device-authorization flow (§4.1).
+  through the device-authorization flow (§4.1). With a list of machines none of them does (§13.1).
   `POST /v1/admin/rotate-token` (SHOULD) returns a new token with the same expiry and revokes the old one at once.
   Revoking a laptop device revokes the admin tokens issued to it. Admin tokens are not listed or revoked one by one
   (they live at most `adminTokenTtlMs`).
@@ -450,7 +456,7 @@ for it, in one of two ways:
   `joinRequestTtlMs` after it was made. Without a passkey there is nobody to say yes: `409 invalid_state {state:
   "no_passkey"}`.
 - **The disk.** The computer sends what its disk can take, `roomBytes`: what is free, less `joinDiskFreePercent` of the
-  disk and at most `diskReserveMaxBytes`. When the space is bigger, the answer is `409 invalid_state {state: "disk_too_small"}`, without the size.
+  disk and at most `diskReserveMaxBytes`. When the space is bigger, without its private projects (whole-folder.md §3), the answer is `409 invalid_state {state: "disk_too_small"}`, without the size.
 - **Only a `201` uses up** a door or a proof: after every other answer the same one counts again while it lives.
 - **An answer that was lost.** The same door or proof with the same two hashes is the same computer: while its request
   asks it gets that one again, and nothing opens or counts twice. The same holds for `again`.
@@ -734,7 +740,7 @@ lunafold init` on the computer that made the deployment updates it.
 
 | Secret | Rotate | Revoke | Effect |
 |---|---|---|---|
-| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; revoked → its socket and its tunnels closed `4401`, every forward that names it deleted (stream.md §12) |
+| Device token | `POST /v1/devices/{id}/rotate-token` by that device, or by an admin token for a machine device (never a web session, SEC-3): a pending token; the daemon stores it in the Keychain, then reconnects; the runner rotates its own token once after enrollment or first start and keeps it only in `/data/state` (SHOULD, SEC-8); an admin rotation of a machine token is setup's recovery path (§6), which writes the Fly secret; the laptop CLI does not rotate machine tokens in v1 | `DELETE /v1/devices/{id}` (deletes its locks too, CR-25); the router keeps the hashes of its tokens, so that they go on answering `401 {reason: "revoked"}` (D-546) | the old token stays valid until the new one is first used, at most `tokenRotationOverlapMs`; `security_event`; what stays on a machine that was removed: whole-folder.md §4; revoked → its socket and its tunnels closed `4401`, every forward that names it deleted (stream.md §12) |
 | Admin token | `POST /v1/admin/rotate-token` (SHOULD; same expiry) | expiry (`adminTokenTtlMs`), revoking its laptop device, recovery (§6) | immediate |
 | Web session | idle and absolute expiry (§5) | logout, `DELETE /v1/web-sessions/{id}` (step-up for other sessions), passkey deletion | immediate |
 | Door and proof of a new computer (§4.7) | a newer one | used once, `joinDoorTtlMs`; a door also after `joinDoorMaxTries` wrong codes; recovery (§6) | immediate |
@@ -790,6 +796,7 @@ lunafold init` on the computer that made the deployment updates it.
 | Devices: rename, revoke | no | no | yes (revoke: step-up) | yes | no |
 | Own token rotation | yes | yes | — | yes (same expiry) | — |
 | A machine device's token rotation | no | no | no (SEC-3) | yes | no |
+| A server's yes to the whole folder (whole-folder.md §1): give | yes | no | no | yes | no |
 | Start key of a machine (power.md §8.5): add | with a permit, once, for one machine (power.md §8.6) | no | no | yes | no |
 | Start key of a machine: have one made (power.md §8.6) | no | no | yes (step-up) | yes | no |
 | Start key of a machine: state, never the key; remove | state only | no | yes (remove: step-up) | yes | no |
@@ -847,3 +854,164 @@ the hub changes it. The switch is about commands alone: with `data_relay` such a
 **An admin token starts nothing itself, but it can make the token of a new computer** (`POST /v1/devices`), and that one can.
 So whoever has one while it lives (`adminTokenTtlMs`, §4) can start commands until the owner removes that computer. Each device
 token that is made raises `security_event`.
+
+## 13. With the list of machines (D-1228, D-1229)
+
+**State: built.** With a list of machines at the hub it counts before §1 to §12. trust.md says who is believed, how a
+machine comes in and what the owner's yes is. Two sentences hold for everything below:
+
+- **What the hub gives out opens the hub, and no machine.** A token, a session of the page, a passkey of the page, an admin token: with
+  each of them somebody can read what the hub stores. With none of them a machine runs a command, takes a change, lets a
+  machine in or gives a value away.
+- **The page of the hub shows, and changes nothing** but its own sign-ins and the hub's own settings (config.md §6), which wake nothing on a
+  machine (trust.md §6.1).
+
+### 13.1 What becomes of each section
+
+| Section | Then |
+|---|---|
+| §1 principals | `laptop` and `machine` are the computers and servers of the newest list. `app_password` is refused. `code` is only a setup code, `join` only a claim with its proof |
+| §2 passkeys | stay, for signing in to the page. None is a yes for a machine |
+| §3 setup codes | stay. A computer's token may ask for one too, at any time, for "The page, opened by a computer" below. The page shows nothing that this computer could not read. The first setup makes no passkey for the page any more |
+| §3 enrollment codes, §3.1 a code for a new server | go, with the line, the claim and the word of a server. A server comes in by trust.md §17 |
+| §4 device tokens | the token goes to a key of the list (trust.md §10.2). `lfd_…`, its hash and its overlap stay. `rotate-token` goes: a machine asks for a new one with its signature |
+| §4.1 an admin token for the command line | goes: a computer answers with its own token, and nothing is left that needs another one (D-1591) |
+| §4.2 admin tokens | stay: that of the first setup, and that of `--recover`. It reads what §13.2 says. It makes no device, no code for a machine and no join |
+| §4.3 bring-back; §4.5, §4.6 the owner's yes at the hub | go. The yes is that of trust.md §5 |
+| §4.4 step-up | stays for the page's own sign-ins: passkeys and web sessions |
+| §4.7 a new computer | `via: "account"` with proof and claim stays, with the steps of trust.md §15. The door, the number of `joinNumberDigits`, the owner's typing, the statement, `again` and `POST …/device` go |
+| §5, §8, §9, §10 | stay. A wrong signature for a token counts as a wrong code |
+| §6 bootstrap and recovery | §13.3 |
+| §7 app passwords | asleep: `/dav` answers `501` (launch.md §3), and none can be made. Where a test wakes file apps, `/dav` answers `404` once there is a list (webdav.md §13) |
+| §11 rotation and revocation | a machine is removed by a new list alone. What it had is ended in the same transaction (trust.md §10.2) |
+| §12 scope matrix | §13.2 |
+
+**The page, opened by a computer** (D-1612, D-1613). `lunafold open` opens the page of the hub in this computer's browser, and so does
+`Open Lunafold` at the icon.
+
+| Who asks | The hub has no passkey | It has one |
+|---|---|---|
+| a click at the icon | the page with a code; when the hub gives none or does not answer, the plain page | the plain page, and the hub is asked for no code |
+| `lunafold open` | the person's yes (trust.md §13.7), then the page with a code | the plain page, no yes |
+| `lunafold open --new` | the same | the person's yes, then the page with a code |
+| over SSH, or without a screen | prints the plain address, and asks the hub for nothing | the same |
+
+- **The address** is made on this computer: `routerUrl` of its config.json, `/setup#code=` and the code, and `&has=passkey` when
+  `DeploymentStatus.passkeys` names one. The code must be `lfs_` and 43 characters. The `url` of the hub's answer is neither opened nor
+  shown: a hub in the wrong hands could name any address.
+- **The code** opens the hub for whoever has it, from anywhere, for as long as a sign-in lasts. It stands in no list of processes
+  (trust.md §13.1), no log, no answer of the background program and no output. A computer has one unused code at most: a new one
+  takes the place of the last, and stands in the way of no other computer's. One that nobody used ends after `setupCodeTtlMs`. The `security_event`
+  `setup_code_created` has one place for each that asks, so many of them push no other warning out.
+- **With its computer everything ends that it let in:** its code, each passkey that was made with one of its codes, or further with such a passkey, and their
+  sign-ins. A list that leaves the computer out ends them in the same transaction, and `DELETE /v1/devices/{id}` does too. A copy of such a passkey on another
+  computer, which a password manager made, ends with it: `lunafold open --new` makes a new one there.
+- **The newest passkey** and when it was made stand in what `lunafold open` says, with the way to delete it: `Newest passkey: MacBook Air, made Dec 28, 14:02. Not yours?
+  Delete it on the page: Settings, Passkeys.`
+- **A no of the hub** is said in words of our own with its code. No text of the hub's answer is shown.
+- **Without a list of machines** a computer gets no code: `403 forbidden`, `required: ["web", "admin"]`. A server never gets one.
+- **At the page:** a browser that is signed in shows the page at once, uses no code, and has `/` as its address. With
+  `has=passkey` the sign-in is the first button and `Make a passkey for this browser` the second. Without it there is the one button of §3.
+  `has` with another word is as if it was not there. It only chooses the order of two buttons, so a false one gives nobody a right.
+- **How to get in** stands on the sign-in page and beside a code that is used, damaged or gone: `Type lunafold open --new on a computer with
+  Lunafold.` Somebody else used the code? The page says to sign in and
+  delete the passkey that one does not know. It does not name `--recover`: that ends the workspace, and with it the hub's `.env` values.
+- **A passkey that was removed** says after the finger: `This passkey does not work here any more. Make a new one.`
+
+### 13.2 Who may do what at the hub
+
+What is not here is refused for everybody: `403 forbidden` with `reason: "list"`, and nothing is changed. Who has no credential gets `401 unauthorized`
+as ever where one is needed: the claim of a join is none, but at its own routes. Every row is a wall of an honest hub. What holds against a hub in the wrong hands
+is the signature that the machine checks.
+
+| | Computer | Server | Page | Admin token | Join request |
+|---|---|---|---|---|---|
+| Files: feed, entries, history, pieces | yes | with `files` in the list | read | no | no |
+| Files: the whole index, many pieces in one answer | yes | with `files` | no | no | no |
+| Files: commit | signed | signed, with `files` | no | no | no |
+| Files: restore, purge, a lock | no | no | no | no | no |
+| Lists of machines: read | yes | yes | yes | yes | yes, by its own route (trust.md §11.1) |
+| Lists of machines: send one | one that a yes signed | no | no | `POST /v1/trust/new`, once after a recovery; the same list again is fine | one that the recovery code signed, by its own route |
+| A token | with a signature by a key of the list | the same | not needed | not needed | no |
+| Join: ask, `commit`, `open`, `ready` | not needed | no | no | no | yes, its own |
+| Join: `answer`, `no` | yes | no | no | no | `no`, its own |
+| Commands: start, stop, read with an answer | signed | no | no | no | no |
+| Jobs: list, and an output as the hub has it | yes | those of a session that it holds: none in this version | read | no | no |
+| `.env` copies: names, versions, times | yes | its own | read, never a value | no | no |
+| `.env` copies: send, forget, say which files are here | signed, but for the two last ones | no | no | no | no |
+| `.env` copies: get | its own; the ones for `recovery` | its own | no | no | no |
+| Comparison (state.md §18.10): ask | yes | no | no | no | no |
+| A folder that stays on one computer: close, open | yes | no | no | no | no |
+| Devices, status, projects, settings: read | yes | yes | yes | yes | no |
+| Settings: change | no | no | yes, with a step-up, but for the two that need none (§4.4: `newSessionModes` to a mode that asks, `olderWork`) | no | no |
+| The hub's own guard for a server (state.md §18.7): see | yes | yes | yes | yes | no |
+| The same: confirm, reject, whichever server wrote it | yes | no | no | no | no |
+| Setup codes for the page | yes | no | with a step-up | no | no |
+| Passkeys and sessions of the page: list, end | yes | no | yes, with a step-up | yes; it ends a passkey only after a recovery (§4.2) | no |
+| Signing in to the page; a new passkey with a setup code | no | no | yes | no | yes: whoever has no credential |
+| The page's own session, the name of a passkey | no | no | yes | no | no |
+| What an earlier version gave (launch.md §3): see it, take it back | no | no | yes | no | no |
+| A first setup, a recovery (§6, §13.3) | no | no | no | no | with the bootstrap token |
+| An admin token: another one in its place | no | no | no | yes | no |
+| `/v1/ws/device` | yes | yes | no | no | no |
+| `/v1/ws/view` | no | no | yes | no | no |
+
+- **A computer that is gone from the list** has no row any more: `401 unauthorized`. The lists it gets when it asks for a token (trust.md
+  §11.1).
+- What the machines of the launch refuse by themselves (trust.md §6.1) the hub refuses too, with `501 not_supported`, for everybody: power, start keys,
+  ports, the tunnel, big files, sessions, agent namespaces, push.
+- **A server without `files` in the list** gets of its column the lists, settings, mode, devices, its token and its line, and nothing that names a project or a file
+  (whole-folder.md §2). It hears of each new list. `lunafold add` makes no such server.
+- **A join that is over** (`no`, `ended`) reads no list with its claim and hears of nobody who is on (trust.md §15.2).
+- **Two calls at once:** no other call comes in between while the hub checks a sign-in, a new passkey, an admin token, a request for a token, a list or a change,
+  and then gives something for it. So nothing that a list has just ended is given out behind it. That rests on how the Workers runtime answers `crypto.subtle` today; a test watches it.
+- `security_event` stays for what an honest hub sees: a new list, a join that was asked for, a wrong claim, a refused token, a recovery.
+- **A device that somebody took off by hand,** on the page of an earlier version, while the newest list names the machine: no machine believed it, so it was
+  never gone. At the hub's next start it is a device again, without a token, and the page shows it. The machine gets a new one with its key. Whoever wants it gone types
+  `lunafold remove "<name>"` on a computer (trust.md §18).
+
+#### The routes
+
+Each route of this version once. Those of a feature that sleeps are in launch.md §6 and files-api.md §2.1: they answer `501`, and so
+does a route that changes files, to a page. `join` is whoever has no
+credential.
+
+| Who | Routes |
+|---|---|
+| computer, server, page, admin, join | `GET /v1/health` |
+| computer, server, page, admin | `GET /v1/status`, `GET /v1/settings`, `GET /v1/mode`, `GET /v1/devices`, `GET /v1/machine`, `GET /v1/spaces`, `GET /v1/projects`, `GET /v1/guards`, `GET /v1/trust` |
+| computer, server, page | `GET /v1/ns/{ns}/entries`, `GET /v1/ns/{ns}/entry`, `GET /v1/ns/{ns}/changes`, `GET /v1/ns/{ns}/history`, `GET /v1/ns/{ns}/deleted`, `GET /v1/ns/{ns}/locks`, `GET /v1/ns/{ns}/conflicts`, `GET /v1/ns/{ns}/file`, `GET /v1/ns/{ns}/zip`, `GET /v1/blobs/{sha256}`, `GET /v1/jobs`, `GET /v1/devices/{deviceId}/jobs/{jobId}/output`, `POST /v1/data/bring` |
+| computer, server | `GET /v1/ns/{ns}/index`, `POST /v1/blobs/batch-get`, `POST /v1/ns/{ns}/commit`, `PUT /v1/blobs/{sha256}`, `POST /v1/blobs/batch`, `POST /v1/blobs/missing`, `GET /v1/values/mine`, `GET /v1/values/mine/copy`, `GET /v1/data/missing` |
+| nobody | `POST /v1/ns/{ns}/restore`, `POST /v1/ns/{ns}/purge`, `POST /v1/ns/{ns}/locks`, `POST /v1/ns/{ns}/locks/{lockId}/refresh`, `POST /v1/devices`, `PATCH /v1/devices/{id}`, `DELETE /v1/devices/{id}`, `POST /v1/devices/{id}/rotate-token`, `POST /v1/devices/{id}/whole-folder`, `POST /v1/enrollment-codes`, `POST /v1/enroll`, `POST /v1/enroll/check`, `POST /v1/adds/{id}/answer`, `POST /v1/adds/{id}/stopped`, `DELETE /v1/adds/{id}`, `POST /v1/admin-token-requests`, `GET /v1/admin-token-requests/{id}`, `POST /v1/admin-token-requests/{id}/approve`, `POST /v1/admin-token-requests/{id}/deny`, `POST /v1/spaces`, `PATCH /v1/spaces/{spaceId}`, `PATCH /v1/projects/{projectId}`, `POST /v1/projects/{projectId}/keep`, `POST /v1/join-doors`, `POST /v1/join-requests/{id}/again`, `POST /v1/join-requests/{id}/device`, `POST /v1/join-requests/{id}/withdraw`, `POST /v1/join-requests/{id}/yes/options`, `POST /v1/join-requests/{id}/yes`, `POST /v1/join-requests/{id}/deny`, `POST /v1/values/again`, `POST /v1/values/yes/options`, `POST /v1/values/yes`, `DELETE /v1/values/yes/{id}`, `POST /v1/values/hold/end`, `POST /v1/values/refused`, `GET /v1/values/owner/copies`, `POST /v1/values/owner/copies` |
+| computer | `POST /v1/guards/{id}/confirm`, `POST /v1/guards/{id}/reject`, `PUT /v1/ns/{ns}/keep/{id}`, `DELETE /v1/ns/{ns}/keep/{id}`, `PUT /v1/trust/{n}`, `PUT /v1/devices/{deviceId}/jobs/{jobId}`, `POST /v1/devices/{deviceId}/jobs/{jobId}/stop`, `POST /v1/devices/{deviceId}/compare`, `PUT /v1/values/files`, `DELETE /v1/values/files`, `POST /v1/values/mine/have`, `GET /v1/values/recovery` |
+| admin | `POST /v1/trust/new`, `POST /v1/admin/rotate-token` |
+| join | `POST /v1/trust/token`, `POST /v1/bootstrap`, `POST /v1/join-requests`, `GET /v1/join-requests/{id}/trust`, `PUT /v1/join-requests/{id}/trust/{n}` |
+| computer, join | `GET /v1/join-requests/{id}`, `PUT /v1/join-requests/{id}/steps/{step}` |
+| computer, page | `GET /v1/values`, `GET /v1/data`, `GET /v1/data/only`, `POST /v1/data/forget`, `POST /v1/setup-codes` |
+| page | `PATCH /v1/settings`, `POST /v1/auth/logout`, `GET /v1/auth/me`, `PATCH /v1/passkeys/{id}`, `GET /v1/app-passwords`, `DELETE /v1/app-passwords/{id}`, `DELETE /v1/push/addresses/{pushId}`, `GET /v1/devices/{id}/start-key`, `DELETE /v1/devices/{id}/start-key`, `DELETE /v1/owner-yes`, `DELETE /v1/ns/{ns}/locks/{lockId}` |
+| page, join | `POST /v1/auth/register/options`, `POST /v1/auth/register/verify`, `POST /v1/auth/login/options`, `POST /v1/auth/login/verify` |
+| computer, page, admin | `GET /v1/passkeys`, `DELETE /v1/passkeys/{id}`, `GET /v1/web-sessions`, `DELETE /v1/web-sessions/{id}` |
+
+### 13.3 `--recover`
+
+For the case that no computer and no code is left (trust.md §16.4). §6 stays with these changes:
+
+- It deploys the hub of its own package first, as today, and says what is lost **before** it changes anything: `.env` values.
+- `POST /v1/bootstrap {recover: true}` ends every token, session and passkey as today, and gives an admin token and a device token. The devices of before
+  stay in the hub until the new first list is there. The device token reads the files before that list. So can whoever has the Cloudflare sign-in, which a recovery
+  needs (trust.md §8): it opens nothing more. No machine takes anything for it.
+- The computer makes its keys, the new code and list 1, sends it with `POST /v1/trust/new`, and gets its token by trust.md §10.2.
+- Nothing is made anew for a server. It is added again over SSH.
+- While the first list is missing, a run that was cut goes on where it was. It asks for no second recovery.
+- **Whether a first setup was cut says the list alone:** a hub without one, **and a computer that has no `lists.json` of its own.** A passkey of the
+  page that is missing says nothing, since the first setup makes none. So D-644, the recovery that goes on without a word, holds for the two together.
+- **A computer that has a list never goes there by itself,** whatever the hub says: after a recovery files are taken without a signature (state.md §18.8), and a
+  hub that lies, or that lost its storage, says "no list" too. It sends its own lists again (trust.md §11.3). Only `--recover` that the owner typed ends its workspace.
+- `recover: true` with `passkeys: "none"`, at a hub that has a list: `409 invalid_state {state: "listed"}`. Only `passkeys: "delete"`, which `--recover` sends, takes a hub
+  with a list back.
+
+### 13.4 What a tester breaks
+
+A page session, an admin token, a server's token and an open join, each at every route of §13.2 that is not theirs; an old token after a removal; a request for
+a token with another host, an older time, a key that is not in the list, or the key of a removed machine; a join with a claim of another one. Every
+one is refused, and no machine hears of it.
