@@ -1,0 +1,16 @@
+diff --git a/app/internal/sync/apply.go b/app/internal/sync/apply.go
+index 4b31c8d32..6cd59a31f 100644
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -871,8 +871,9 @@ func (e *engine) applyItems(ctx context.Context, items []applyItem) (err error)
+ 				// it is not fetched again (D-320). Read from the feed, the waiting copy holds the
+ 				// applied position from now on, and the pull is done: failing it would read the same
+ 				// page again after every backoff while the copy waits.
+-				if it.block && !old.block {
+-					old.block = true
++				if it.block && !old.block || len(it.then) > 0 {
++					old.block = old.block || it.block
++					old.then = it.then // what came after it meanwhile, such as its delete
+ 					e.deferred[it.path] = old
+ 				}
+ 				full = full || (e.noSpace[it.path] && !old.block)

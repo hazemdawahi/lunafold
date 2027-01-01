@@ -1,0 +1,13 @@
+{
+  "lists": [
+    {
+      "format": 1,
+      "key": 0,
+      "by": "recovery",
+      "list": 1,
+      "with": "recovery",
+      "text": "{\"at\":1798500000000,\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}}],\"n\":1,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}",
+      "sig": "fUJeT-XHoYEGdXB2alDhMgDDO9BRvnfbFyBKHAQXyg-pN3RsVWNgoAhCHN8nuXgaVvzxlLPvfb2K6wIzc_1MBA"
+    }
+  ]
+}
