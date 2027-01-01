@@ -1,17 +1,26 @@
 // Namespaces, reads and paging over the index (state.md §1, §3, §6; files-api.md §6, §7, §8).
-import { DEFAULTS, type ChangeRecord, type Entry, type Space } from "../../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type ChangeRecord, type Entry, type SignedGone, type Space } from "../../../../contracts/ts/src/index.ts";
 import { FilesError, validatePath, type FilesPrincipal } from "../../../../contracts/ts/src/files-service.ts";
+import type { Awake } from "../../../../contracts/ts/src/launch.ts";
 import { newId } from "../../lib/ids.ts";
 import { isAgentNs, sessionsOff } from "../background.ts";
 import type { Db } from "../db.ts";
+import { refusal } from "../launch.ts";
 import { CommitLog } from "./log.ts";
 import { Locks } from "./locks.ts";
 import { Props } from "./props.ts";
-import { cmpCodePoints, inSubtree, joinPath, parentOf, Tree } from "./tree.ts";
-import { carries, within } from "./within.ts";
+import { cmpCodePoints, inSubtree, joinPath, nameOf, parentOf, Tree, type Item } from "./tree.ts";
+import { carries, within, type Sight } from "./within.ts";
 
-/** An entry for a server with a list: a conflict copy names its file only where the server may hear of that (server-projects.md §2). */
+/** Which paths a server hears of: those of its list, if it has one, and none that is hidden from it (keep-here.md §5). */
+function hearsOf(n: NsRow, list: readonly string[] | null): ReturnType<typeof within> {
+  const belongs = within(list, n.case_insensitive === 1);
+  return n.sight === undefined ? belongs : (path, folder) => !hides(n, path) && belongs(path, folder);
+}
+/** An entry for a server: a conflict copy names its file only where the server may hear of that (server-projects.md §2). */
 const heard = (e: Entry, belongs: ReturnType<typeof within>): Entry => (!e.conflictOf || belongs(e.conflictOf.path, false) ? e : { ...e, conflictOf: null });
+/** Beside what was left out: a device that does not know yet that these are closed uses none of it (keep-here.md §6). */
+const closedIn = (n: NsRow): { kept?: string[] } => (n.sight === undefined ? {} : { kept: n.sight.closed });
 
 /** The namespace of an agent's sessions and state (state.md §13.2); it is there once a session of the agent registered. */
 export const agentNs = (kind: string): string => `agt_${kind}`;
@@ -32,7 +41,15 @@ export interface NsRow {
   changes: number;
   /** The last commit that the list of projects took in (state.md §17.3): a router from before projects leaves it behind. */
   proj_seq: number;
+  /** What the caller of `access` does not see; in no table. */
+  sight?: Sight;
 }
+
+/** Whether the caller that `n` was given to does not see this path. */
+export const hides = (n: NsRow, path: string): boolean => n.sight?.hides(path) ?? false;
+
+/** An entry as that caller sees it. */
+export const shownTo = (n: NsRow, e: Entry): Entry => heard(e, hearsOf(n, null));
 
 export const withoutChunks = (e: Entry): Entry => {
   const { chunks: _c, ...rest } = e;
@@ -61,6 +78,8 @@ export function defaultDavName(name: string): string {
 
 export class FilesEngine {
   readonly tree: Tree;
+  /** The newest signed delete of each path, for good (state.md §18.2). It stays while something is there again. */
+  readonly gone: Tree<SignedGone>;
   readonly log: CommitLog;
   readonly locks: Locks;
   readonly props: Props;
@@ -70,8 +89,11 @@ export class FilesEngine {
     onLockChanged: (ns: string, path: string, lock: import("../../../../contracts/ts/src/index.ts").Lock | null) => void,
     sessionVersionsMax?: number,
     private readonly sessionsOn = true,
+    private readonly awake: Awake = () => true,
+    private readonly sight: (p: FilesPrincipal & { deviceKind?: string }, ns: string) => Sight | undefined = () => undefined,
   ) {
     this.tree = new Tree(db);
+    this.gone = new Tree<SignedGone>(db, "gone");
     this.log = new CommitLog(db, sessionVersionsMax);
     this.locks = new Locks(db, onLockChanged);
     this.props = new Props(db);
@@ -105,7 +127,7 @@ export class FilesEngine {
   createSpace(input: { name: string; davName?: string; caseInsensitive: boolean }, at: number): Space {
     const davName = input.davName ?? defaultDavName(input.name);
     if (!DAV_NAME.test(davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
-    if (this.davTaken(davName, null)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: davName });
+    if (this.davTaken(davName, null)) throw new FilesError("already_exists", "another workspace already has this name", { path: davName });
     const id = newId("spc_", at);
     this.db.run(
       "INSERT INTO ns (id, kind, name, dav_name, case_insensitive, created_at) VALUES (?, 'space', ?, ?, ?, ?)",
@@ -124,7 +146,7 @@ export class FilesEngine {
     if (n === null || n.kind !== "space") throw new FilesError("not_found", "no such space", { spaceId: id });
     if (patch.davName !== undefined) {
       if (!DAV_NAME.test(patch.davName)) throw new FilesError("invalid_request", "invalid davName", { field: "davName", reason: "format" });
-      if (this.davTaken(patch.davName, id)) throw new FilesError("already_exists", "a space already has this WebDAV name", { path: patch.davName });
+      if (this.davTaken(patch.davName, id)) throw new FilesError("already_exists", "another workspace already has this name", { path: patch.davName });
       this.db.run("UPDATE ns SET dav_name = ? WHERE id = ?", patch.davName, id);
     }
     if (patch.name !== undefined) this.db.run("UPDATE ns SET name = ? WHERE id = ?", patch.name, id);
@@ -142,7 +164,7 @@ export class FilesEngine {
     );
   }
 
-  /** Scope (auth.md §12, webdav.md §12): admin reaches no files; only devices reach agent namespaces, and a server only with sessions of our own. */
+  /** Scope (auth.md §12, webdav.md §12): admin reaches no files; only devices reach agent namespaces, and a server only with sessions of our own. In this version nobody does (launch.md §4). */
   access(p: FilesPrincipal, ns: string, write: boolean): NsRow {
     if (p.kind === "admin") throw new FilesError("forbidden", "admin tokens do not reach files (auth.md §12)");
     // state.md §4.2: scope (step 1) comes before "namespace exists" (step 2), so a restricted app password learns
@@ -152,10 +174,12 @@ export class FilesEngine {
       if (write && p.readOnly) throw new FilesError("read_only", "read-only app password");
     }
     if (!this.sessionsOn && isAgentNs(ns) && p.kind === "device" && p.deviceKind === "machine") throw sessionsOff();
+    if (isAgentNs(ns) && p.kind === "device" && !this.awake("agent_state")) throw refusal("agent_state"); // launch.md §4
     const n = this.nsRow(ns);
     if (n === null) throw new FilesError("not_found", "no such namespace", { namespace: ns });
     if (n.kind === "agent" && p.kind !== "device") throw new FilesError("forbidden", "only devices reach agent namespaces");
-    return n;
+    const sight = this.sight(p, ns);
+    return sight === undefined ? n : { ...n, sight };
   }
 
   rootEntry(n: NsRow): Entry {
@@ -180,12 +204,18 @@ export class FilesEngine {
   stat(n: NsRow, path: string, atSeq?: number): Entry | null {
     validatePath(path, true);
     if (path === "") return this.rootEntry(n);
+    if (hides(n, path)) return null;
     const current = this.tree.get(n.id, path);
-    if (atSeq === undefined) return current;
+    if (atSeq === undefined) return current && shownTo(n, current);
     if (atSeq < 0 || atSeq > n.head_seq) return null;
     const e = this.log.stateAt(n.id, path, atSeq, current, this.log.oldestSeq(n.id, n.head_seq));
-    if (e != null && this.log.hidden(n.id, n.head_seq, e)) return null;
-    return e ?? null;
+    if (e == null || this.log.hidden(n.id, n.head_seq, e) || this.wasHidden(n, e)) return null;
+    return shownTo(n, e);
+  }
+
+  /** A version from when a project that is hidden from this caller now had another name; what is there today is no such one (keep-here.md §5). */
+  wasHidden(n: NsRow, e: Entry): boolean {
+    return n.sight !== undefined && n.sight.was(e) && this.tree.get(n.id, e.path)?.version !== e.version;
   }
 
   /**
@@ -194,10 +224,13 @@ export class FilesEngine {
    */
   listDir(n: NsRow, dir: string, cursor: string | null, limit: number): { dir: Entry; entries: Entry[]; nextCursor: string | null; asOfSeq: number } {
     validatePath(dir, true);
-    const d = dir === "" ? this.rootEntry(n) : this.tree.get(n.id, dir);
+    const d = dir === "" ? this.rootEntry(n) : hides(n, dir) ? null : this.tree.get(n.id, dir);
     if (d === null || d.kind !== "dir") throw new FilesError("not_found", "no such directory", { path: dir });
+    const belongs = hearsOf(n, null);
     const kids = this.tree
       .children(n.id, dir)
+      .filter((e) => !hides(n, e.path))
+      .map((e) => heard(e, belongs))
       .sort((a, b) => ((a.kind === "dir") !== (b.kind === "dir") ? (a.kind === "dir" ? -1 : 1) : cmpCodePoints(a.path, b.path)));
     let start = 0;
     if (cursor !== null) {
@@ -212,26 +245,45 @@ export class FilesEngine {
 
   /**
    * Full index in UTF-8 byte (code point) order, `cursor` = last path returned (files-api.md §7.1). With a server's list
-   * only what belongs to it comes, and a folder without any of that is not read.
+   * only what belongs to it comes, and a folder without any of that is not read. `gone`: the signed deletes of the paths that
+   * the page covers and that have no entry; a page is full when both together have `limit` lines (state.md §18.6). `left`:
+   * the entry is of a machine that is not on the list any more, so nobody counts it, and the delete below it comes too.
    */
-  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null): { asOfSeq: number; entries: Entry[]; nextCursor: string | null } {
+  indexPage(n: NsRow, prefix: string, cursor: string | null, limit: number, list: readonly string[] | null = null, left: (e: Entry) => boolean = () => false): { asOfSeq: number; entries: Entry[]; gone?: SignedGone[]; nextCursor: string | null; kept?: string[] } {
     validatePath(prefix, true);
-    const out: Entry[] = [];
+    const out: (Entry | SignedGone)[] = [];
     const after = (p: string) => cursor === null || cmpCodePoints(p, cursor) > 0;
-    const belongs = within(list, n.case_insensitive === 1);
-    const walk = (dir: string): boolean => {
-      const keys: { key: string; entry: Entry; subtree: boolean }[] = [];
-      for (const e of this.tree.children(n.id, dir)) {
-        if (!belongs(e.path, e.kind === "dir")) continue;
-        const name = e.path.slice(dir === "" ? 0 : dir.length + 1);
-        keys.push({ key: name, entry: e, subtree: false });
-        if (e.kind === "dir") keys.push({ key: name + "/", entry: e, subtree: true });
+    const belongs = hearsOf(n, list);
+    // The folders with a signed delete somewhere below, by the folder above them: their own entries can be gone too.
+    const deleted = new Map<string, Set<string>>();
+    const withGone = new Set(this.gone.dirs(n.id, prefix));
+    for (const dir of withGone) {
+      for (let d = dir; d !== ""; d = parentOf(d)) {
+        const all = deleted.get(parentOf(d));
+        if (all?.has(d)) break;
+        if (all === undefined) deleted.set(parentOf(d), new Set([d]));
+        else all.add(d);
       }
+    }
+    const walk = (dir: string): boolean => {
+      const keys: { key: string; entry: Item; subtree: boolean }[] = [];
+      const below = new Set(deleted.get(dir));
+      const there = this.tree.children(n.id, dir);
+      for (const e of there) {
+        if (!belongs(e.path, e.kind === "dir")) continue;
+        keys.push({ key: nameOf(e.path), entry: e, subtree: false });
+        if (e.kind === "dir") below.add(e.path);
+      }
+      if (withGone.has(dir)) {
+        const names = new Set(there.map((e) => e.path));
+        for (const g of this.gone.children(n.id, dir)) if (!names.has(g.path) && belongs(g.path, true)) keys.push({ key: nameOf(g.path), entry: g, subtree: false });
+      }
+      for (const path of below) if (belongs(path, true)) keys.push({ key: nameOf(path) + "/", entry: { path }, subtree: true });
       keys.sort((a, b) => cmpCodePoints(a.key, b.key));
       for (const k of keys) {
         if (!k.subtree) {
           if (after(k.entry.path)) {
-            out.push(k.entry);
+            out.push(k.entry as Entry | SignedGone);
             if (out.length > limit) return false;
           }
           continue;
@@ -243,23 +295,27 @@ export class FilesEngine {
       return true;
     };
     if (prefix !== "") {
-      const top = this.tree.get(n.id, prefix);
-      if (top !== null && belongs(prefix, top.kind === "dir")) {
-        if (after(prefix)) out.push(top);
-        if (top.kind === "dir") walk(prefix);
+      const top = this.tree.get(n.id, prefix) ?? this.gone.get(n.id, prefix);
+      const dir = top === null || !("kind" in top) || top.kind === "dir";
+      if (belongs(prefix, dir)) {
+        if (top !== null && after(prefix)) out.push(top);
+        if (dir) walk(prefix);
       }
     } else {
       walk("");
     }
     const more = out.length > limit;
-    const page = out.slice(0, limit).map((e) => heard(e, belongs));
-    return { asOfSeq: n.head_seq, entries: page, nextCursor: more ? page[page.length - 1]!.path : null };
+    const page = out.slice(0, limit);
+    const entries = page.filter((e): e is Entry => "kind" in e).map((e) => heard(e, belongs));
+    const gone = page.flatMap((e) => (!("kind" in e) ? e : left(e) ? (this.gone.get(n.id, e.path) ?? []) : []));
+    return { asOfSeq: n.head_seq, entries, ...(gone.length > 0 && { gone }), nextCursor: more ? page[page.length - 1]!.path : null, ...closedIn(n) };
   }
 
   conflicts(n: NsRow, cursor: string | null, limit: number): { items: Entry[]; nextCursor: string | null } {
     const all = this.tree
       .descendants(n.id, "")
-      .filter((e) => e.conflictOf !== null)
+      .filter((e) => e.conflictOf !== null && !hides(n, e.path))
+      .map((e) => heard(e, hearsOf(n, null)))
       .sort((a, b) => cmpCodePoints(a.path, b.path));
     const start = cursor === null ? 0 : all.findIndex((e) => cmpCodePoints(e.path, cursor) > 0);
     const from = start < 0 ? all.length : start;
@@ -271,23 +327,23 @@ export class FilesEngine {
    * The feed (state.md §6). With a server's list only what belongs to it; the position counts the rest too, and a page ends
    * with the delete of a project's folder (server-projects.md §2).
    */
-  changes(n: NsRow, since: number, limit: number, compact: boolean, list: readonly string[] | null = null): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean } {
+  changes(n: NsRow, since: number, limit: number, compact: boolean, list: readonly string[] | null = null): { head: number; changes: ChangeRecord[]; nextSince: number; hasMore: boolean; kept?: string[] } {
     const oldest = this.log.oldestSeq(n.id, n.head_seq);
     if (since < n.head_seq && since + 1 < oldest) throw new FilesError("feed_expired", "the change feed no longer reaches that seq", { oldestSeq: oldest });
-    if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false };
+    if (since >= n.head_seq) return { head: n.head_seq, changes: [], nextSince: Math.max(since, n.head_seq), hasMore: false, ...closedIn(n) };
     const { records, more } = this.log.after(n.id, since, limit, 4 * 1024 * 1024);
     let changes = records.map(CommitLog.toChangeRecord);
     let [nextSince, hasMore] = [records.at(-1)?.seq ?? since, more];
-    if (list !== null) {
-      const belongs = within(list, n.case_insensitive === 1);
+    if (list !== null || n.sight !== undefined) {
+      const belongs = hearsOf(n, list);
       changes = changes.flatMap((c) => {
         const items = c.items
-          .filter((it) => belongs(it.path, it.entry === null || it.entry.kind === "dir"))
+          .filter((it) => belongs(it.path, it.entry === null || it.entry.kind === "dir") && (it.entry === null || !this.wasHidden(n, it.entry)))
           .map((it) => ({ ...it, movedFrom: it.movedFrom === null || belongs(it.movedFrom, true) ? it.movedFrom : null, entry: it.entry && heard(it.entry, belongs) }));
         return items.length === 0 ? [] : [{ ...c, items, message: items.length === c.items.length ? c.message : null }];
       });
       // What comes to the place of a project that went can be another one: the server asks for it with its list as it is then.
-      const carrying = carries(list, n.case_insensitive === 1);
+      const carrying = carries(list ?? [""], n.case_insensitive === 1);
       const end = changes.findIndex((c) => c.items.some((it) => it.op === "delete" && carrying(it.path)));
       if (end >= 0 && changes[end]!.seq < nextSince) {
         [nextSince, hasMore] = [changes[end]!.seq, true];
@@ -302,16 +358,16 @@ export class FilesEngine {
         .map((c, i) => ({ ...c, items: c.items.filter((it) => latest.get(it.path) === i) }))
         .filter((c) => c.items.length > 0 || c === changes[changes.length - 1]);
     }
-    return { head: n.head_seq, changes, nextSince, hasMore };
+    return { head: n.head_seq, changes, nextSince, hasMore, ...closedIn(n) };
   }
 
   /** Locks on `dir` and its direct children (files-api.md §7.2). */
   dirLocks(n: NsRow, dir: string, p: FilesPrincipal, at: number) {
-    return this.locks.list(n.id, at, (l) => l.path === dir || parentOf(l.path) === dir, p);
+    return this.locks.list(n.id, at, (l) => (l.path === dir || parentOf(l.path) === dir) && !hides(n, l.path), p);
   }
 
   locksUnder(n: NsRow, prefix: string, p: FilesPrincipal, at: number) {
-    return this.locks.list(n.id, at, (l) => prefix === "" || inSubtree(prefix, l.path), p);
+    return this.locks.list(n.id, at, (l) => (prefix === "" || inSubtree(prefix, l.path)) && !hides(n, l.path), p);
   }
 
   /** Deletes the locks, lock tombstones and seen records of a principal (auth.md §7, §11). */

@@ -422,6 +422,10 @@ describe("what goes on after the hub's own day (D-1129)", () => {
     // A computer that asks to sign in is a stranger, and those wait for the next day.
     const signIn = Object.fromEntries(["options", "verify"].map((step) => [`POST /v1/auth/login/${step}`, "503 platform_quota_exceeded"]));
     expect(after[1]).toEqual({ ...before[1], ...signIn });
-    expect(Object.values(before[1]).filter((a) => a === "403 forbidden").length, JSON.stringify(before[1])).toBeGreaterThanOrEqual(LATE.size - 5);
+    // Only these are for a computer too; its list of machines counts with a signed yes alone (contracts/trust.md §11.1).
+    expect(Object.keys(before[1]).filter((name) => before[1][name] !== "403 forbidden").sort()).toEqual([
+      "POST /v1/auth/login/options", "POST /v1/auth/login/verify", "POST /v1/devices/{deviceId}/jobs/{jobId}/stop",
+      "POST /v1/machines/{id}/stop", "PUT /v1/ns/{ns}/keep/{id}", "PUT /v1/trust/{n}",
+    ]);
   });
 });
