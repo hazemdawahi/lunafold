@@ -60,6 +60,7 @@
     ],
     "secretEnv": ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]
   },
+  "toolServer": { "add": ["mcp", "add"], "remove": ["mcp", "remove"] },
   "home": { "dir": "~/.codex", "dirEnv": "CODEX_HOME", "credentialFiles": ["~/.codex/auth.json"] },
   "settings": {
     "value": {
@@ -102,6 +103,7 @@
     { "fields": ["find", "install.machine", "signIn.status", "sessions", "readsMcpJson"], "url": "https://www.npmjs.com/package/@openai/codex/v/0.179.0", "read": "2026-12-21", "how": "run" },
     { "fields": ["signIn", "home.credentialFiles"], "url": "https://learn.chatgpt.com/docs/auth", "read": "2026-12-21", "how": "docs" },
     { "fields": ["signIn.ways"], "url": "https://learn.chatgpt.com/docs/environments/dev-box", "read": "2026-12-21", "how": "docs" },
+    { "fields": ["toolServer"], "url": "https://github.com/openai/codex/blob/main/codex-rs/cli/src/mcp_cmd.rs", "read": "2026-12-30", "how": "code" },
     { "fields": ["home", "sessions"], "url": "https://learn.chatgpt.com/docs/config-file/environment-variables", "read": "2026-12-21", "how": "docs" },
     { "fields": ["settings"], "url": "https://learn.chatgpt.com/docs/config-file/config-reference", "read": "2026-12-21", "how": "docs" },
     { "fields": ["instructions", "projectFiles"], "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md", "read": "2026-12-21", "how": "docs" },

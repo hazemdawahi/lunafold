@@ -1,0 +1,17 @@
+--- a/app/internal/sync/apply.go
++++ b/app/internal/sync/apply.go
+@@ -1387,6 +1387,14 @@
+ 		return false
+ 	}
+ 	held, local, _, collision, err := e.diskName(it.path)
++	if r := e.recs[held]; err == nil && !collision && held != it.path && !inGit(held) && r.remote() && r.observed() {
++		// The space has one name for this place, and the delete of the one that is here did not come yet: a list was read while another device gave it the new one, or the
++		// hub hides it. Recorded for both, the file would be missing at one of them, and the next scan would send that as a delete by somebody here.
++		if collision = true; e.mayGoAgain(held) {
++			e.askFor(held)
++			e.askFor(it.path)
++		}
++	}
+ 	_, lands := e.meta.Landing[held]
+ 	comes := collision || err == nil && held != it.path && !e.recs[it.path].observed() && it.writer != e.deviceID() // else a person gave it other capitals since
+ 	if comes && !lands && e.recs[held] == nil && !it.isDir() && !inGit(held) && parentOf(held) == parentOf(it.path) {
