@@ -129,7 +129,7 @@ func TestJoinCheck(t *testing.T) {
 	if code, a := check(input(same), false); code != exitError || a.Result != "" {
 		t.Fatalf("a broken record: exit %d %+v", code, a)
 	}
-	if _, _, errOut := r.run(t, "", "help"); strings.Contains(errOut, "join-check") {
+	if _, _, errOut := r.run(t, "", "help", "--all"); strings.Contains(errOut, "join-check") {
 		t.Fatal("the help lists it")
 	}
 }
