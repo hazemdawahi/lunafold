@@ -46,8 +46,8 @@ func TestGitLeftLockHoldsNoLaterDeleteUp(t *testing.T) {
 	}
 }
 
-// A server commits in a linked worktree or in a submodule. Git's files of those are protected, so a computer asks its owner before it takes
-// them (state.md §10.4), and the owner may never answer. The deletes of a git gc wait for no such answer, wherever it ran.
+// A server commits in a linked worktree or in a submodule, and something of it is what git can run: so a computer asks its owner before it
+// takes that (state.md §10.4), and the owner may never answer. The deletes of a git gc wait for no such answer, wherever it ran.
 func TestGitReviewHoldsNoLaterDeleteUp(t *testing.T) {
 	for _, what := range []string{"a linked worktree", "a submodule"} {
 		for _, where := range []string{"the server", "the computer"} {
@@ -58,7 +58,9 @@ func TestGitReviewHoldsNoLaterDeleteUp(t *testing.T) {
 				pc, in := r.d, "wt"
 				pc.write("proj/a.txt", "one\n")
 				pc.gitIn("proj", "init", "-q", "-b", "main")
-				pc.gitIn("proj", "config", "worktree.useRelativePaths", "true")
+				if what == "a linked worktree" {
+					pc.relativePaths("proj") // so that the entry leads to the same folder on both
+				}
 				pc.commitIn("proj", "one")
 				if what == "a submodule" {
 					in = "proj/sub"
@@ -67,6 +69,7 @@ func TestGitReviewHoldsNoLaterDeleteUp(t *testing.T) {
 					pc.commitIn("../src", "src")
 					pc.gitIn("proj", "-c", "protocol.file.allow=always", "submodule", "add", "-q", pc.abs("../src"), "sub")
 					pc.commitIn("proj", "with a submodule")
+					pc.gitIn(in, "switch", "-q", "-c", "config") // git can read settings from such a name, so the server's commit waits
 				} else {
 					pc.gitIn("proj", "worktree", "add", "-q", "-b", "train", "../wt")
 				}
@@ -84,6 +87,9 @@ func TestGitReviewHoldsNoLaterDeleteUp(t *testing.T) {
 				}
 
 				srv.commitIn(in, "an agent on the server")
+				if what == "a linked worktree" {
+					srv.write("proj/.git/worktrees/wt/config.worktree", "[user]\n\tname = Agent\n") // its commit comes at once, this waits
+				}
 				comes("the commit of the server", 5*time.Minute)
 				if len(pc.s.Reviews(testNS)) == 0 {
 					t.Fatal("nobody asks the owner")
