@@ -1,3 +1,5 @@
 # Written by scripts/package-assets.mjs and scripts/write-release-digests.mjs in the release job.
 /assets/
 /release-digests.json
+# Written by scripts/from-source.mjs.
+/source-version
