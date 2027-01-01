@@ -29,7 +29,7 @@ const maxRuleBytes = 1 << 20
 // restored, re-created) drops the per-path state: the space is materialized again without
 // inferring deletes (state.md §9, CR-1).
 func (e *engine) ensureRoot() error {
-	if e.fs != nil && e.fs.stale() {
+	if e.fs != nil && (e.fs.stale() || mayLook(e.fs.root) != nil) {
 		e.closeRoot()
 	}
 	if e.fs == nil {
@@ -39,8 +39,13 @@ func (e *engine) ensureRoot() error {
 			e.warn(contract.WarnUnsafePath, "", "the space root or a folder above it is a symlink; the space is not synced until it is a folder again",
 				map[string]any{"path": "", "root": e.root})
 		}
+		if err == nil {
+			if err = mayLook(fs.root); err != nil {
+				fs.Close()
+			}
+		}
 		if err != nil {
-			e.rootIssue = "missing"
+			e.rootIssue, e.noRight = "missing", noRight(err)
 			return errRootMissing
 		}
 		// The root's own warning only: the remote changes not written here keep theirs, so the full
@@ -55,7 +60,7 @@ func (e *engine) ensureRoot() error {
 		id, err := fs.identity()
 		if err != nil {
 			fs.Close()
-			e.rootIssue = "missing"
+			e.rootIssue, e.noRight = "missing", noRight(err)
 			return errRootMissing
 		}
 		e.fs = fs
@@ -75,12 +80,13 @@ func (e *engine) ensureRoot() error {
 		e.settleLanding()
 		e.fullDue = true
 		if e.rootIssue == "missing" {
-			e.rootIssue = ""
+			e.rootIssue, e.noRight = "", ""
 		}
 		e.startWatch()
 	}
 	e.watchAgain()
 	e.newDevice()
+	e.keepCase()
 	if e.rootIssue == "empty" {
 		names, err := readDirNames(e.fs.fd)
 		if err != nil || len(names) == 0 {
@@ -94,6 +100,46 @@ func (e *engine) ensureRoot() error {
 		return e.ensureRoot() // what is on the drive may be older than its records: that is asked when the root is opened
 	}
 	return nil
+}
+
+// mayLook is why this program may not look into a folder that is there; nil when it may, and for any other fault. An open handle
+// tells nothing: it goes on after the right is gone, and what is below then looks gone. Not asked on Windows, where nobody can
+// rename a folder in the moment in which it is open here: there only the opening of the root tells it.
+func mayLook(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err == nil {
+		_, err = f.Readdirnames(1)
+		f.Close()
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		_, err = os.Lstat(dir + string(filepath.Separator) + ".")
+	}
+	if noRight(err) != "" {
+		return err
+	}
+	return nil
+}
+
+// noRight is who keeps a folder from this program: the system itself, as macOS does with Documents until the owner allows it, or
+// the rights of the folder; "" for any other error.
+func noRight(err error) string {
+	switch {
+	case !errors.Is(err, os.ErrPermission):
+		return ""
+	case errors.Is(err, syscall.EPERM):
+		return contract.NoRightSystem
+	}
+	return contract.NoRightUser
+}
+
+// errNoRight is the last error of a folder that is there and may not be read.
+func errNoRight(who string) *contract.ErrorBody {
+	b := contract.NewError(contract.CodeForbidden, "sync: the space root may not be read").
+		WithDetails(map[string]any{"state": string(contract.SyncPausedRootMissing), "noRight": who}).Body()
+	return &b
 }
 
 // welcomed reports whether the hub said who this device is, and the round began after it. The welcome can come in the middle of
@@ -127,6 +173,7 @@ func (e *engine) newDevice() {
 		}
 	}
 	e.meta.HadFiles, e.meta.Guards, e.meta.Landing, e.fullDue = false, nil, nil, true
+	e.dropHeld()
 	if e.rootIssue == "empty" {
 		e.rootIssue = ""
 	}
@@ -199,8 +246,9 @@ func (e *engine) resetTree() {
 	clear(e.dirtyFormer)
 	clear(e.unreadRules)
 	e.deferred = map[string]applyItem{}
+	clear(e.stand.still) // the first copy brings all of it
 	e.meta.Materialized, e.meta.Tree, e.meta.HadFiles = false, nil, false
-	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs, e.meta.Landing, e.meta.Shut = nil, nil, nil, nil, nil
+	e.meta.ConflictOf, e.meta.HalfDBs, e.meta.BesideDBs, e.meta.Landing, e.meta.Shut, e.meta.Passed = nil, nil, nil, nil, nil, nil
 	// A laptop's own rules and their reviews stay: another folder makes no other principal's rules its own.
 	maps.DeleteFunc(e.meta.Reviews, func(_ string, r reviewItem) bool { return r.Kind != reviewRules })
 	e.metaDirty = true
@@ -363,10 +411,14 @@ type ruleView struct {
 	down   bool // what comes down: of a folder that is stopping, what is missing here still does (engine.keptOut)
 	frames map[string]*frame
 	excl   map[string]bool
+	// noGit: what git leaves out counts for nothing (results.go).
+	noGit bool
+	// leftOnly: only the rule files that went with their folder count (endLeftRules).
+	leftOnly bool
 }
 
 func (v *ruleView) reset() {
-	v.frames, v.excl, v.e.trees.stays = nil, nil, nil
+	v.frames, v.excl, v.e.trees.stays, v.e.leftKeys = nil, nil, nil, nil
 	v.e.keepAgain()
 }
 
@@ -390,7 +442,7 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 	parent.down = v.down
 	if dir != "" {
 		pf, ex := v.frame(parentOf(dir))
-		if ex || v.e.rules.decide(pf, dir, true).excluded {
+		if ex || v.e.rules.decide(pf, dir, true).excluded || v.own && !v.noGit && v.e.staysBack(dir) {
 			v.excl[dir] = true
 			return nil, true
 		}
@@ -407,6 +459,15 @@ func (v *ruleView) frame(dir string) (f *frame, excluded bool) {
 // files are not read; else heldNames looks them up. It is nil for uploads while one of them cannot be
 // read (ruleData): what must stay on this device is not known then.
 func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) *frame {
+	if v.leftOnly {
+		left := func(name string) []byte {
+			if text := v.e.meta.LeftRules[joinPath(dir, name)]; text != "" {
+				return []byte(text)
+			}
+			return nil
+		}
+		return parent.child(left(gitignoreName), left(lunafoldignoreName), left(gitExcludeRel), dir)
+	}
 	if names == nil {
 		names = v.e.heldNames(dir, gitignoreName, lunafoldignoreName, ".git")
 	}
@@ -414,6 +475,9 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 	changing := parent.was != nil
 	for i, name := range []string{gitignoreName, lunafoldignoreName, gitExcludeRel} {
 		first, _, _ := strings.Cut(name, "/")
+		if v.noGit && name != lunafoldignoreName {
+			continue
+		}
 		p := joinPath(dir, name)
 		var err error
 		if now[i], was[i], err = v.e.ruleData(p, names == nil || names[first], v.own); err != nil {
@@ -429,7 +493,7 @@ func (v *ruleView) childFrame(parent *frame, dir string, names map[string]bool) 
 			v.e.takesIn.Store(true)
 		}
 	}
-	if v.own && v.e.unreadRules[dir] != "" {
+	if v.own && !v.noGit && v.e.unreadRules[dir] != "" {
 		delete(v.e.unreadRules, dir)
 		v.e.notify(nil, true) // what waited there, below it too
 	}
@@ -478,6 +542,9 @@ func (v *ruleView) decideIn(f *frame, p string, isDir bool) decision {
 	if entry := treeEntry(p); entry != "" && v.own && !d.excluded && v.e.staysHere(entry) {
 		return decision{excluded: true, reason: "worktree"}
 	}
+	if v.own && !v.noGit {
+		return v.e.orLeft(p, d)
+	}
 	return d
 }
 
@@ -525,7 +592,9 @@ func (e *engine) ruleData(p string, held, own bool) (now, was []byte, err error)
 	case !kept && own && e.deferred[p].entry != nil:
 		err = errors.New("the space's version is not on this disk yet")
 	}
-	if text, left := e.meta.LeftRules[p]; left && own && err == nil && st.Kind == kindNone {
+	text, left := e.meta.LeftRules[p]
+	left = left && own
+	if left && err == nil && st.Kind == kindNone {
 		now = []byte(text)
 	}
 	last := e.ruleLooks[p]
@@ -542,6 +611,8 @@ func (e *engine) ruleData(p string, held, own bool) (now, was []byte, err error)
 	now, was = e.steady(p, now, st, err)
 	if kept && r.More != "" {
 		was = []byte(r.More)
+	} else if left && st.Kind != kindNone && e.mine() == nil {
+		was = []byte(text) // the new one is not in the space yet, so both count (goesAgain)
 	}
 	return now, was, nil
 }
@@ -774,7 +845,7 @@ func (e *engine) copyIsOver(r ownRule) bool {
 func (e *engine) rulesChanged() {
 	e.upRules.reset()
 	e.downRules.reset()
-	e.fullDue = true
+	e.fullDue, e.saidKeys = true, false
 }
 
 // localPath maps a space path to its local relative path (local spellings of NFD names, §5.2).
