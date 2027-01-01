@@ -55,6 +55,16 @@ it("leaves out what is wrong, and what says that nothing waits", () => {
   for (const sync of [null, 5, {}, { namespaces: "x" }, { namespaces: [null, 3] }]) expect(takeReport({ sync }).waiting).toBeUndefined();
 });
 
+it("names what waits, the first of all folders together, and counts the others", () => {
+  const one = { bytes: 5, files: 2, for: "room", names: ["video", ""], more: 3 };
+  expect(kept(one)).toEqual(one);
+  expect(kept(one, null, { bytes: 1, files: 1, for: "room", names: ["demo"] })).toEqual({ bytes: 6, files: 3, for: "room", names: ["video", "", "demo"], more: 3 });
+  const many = Array.from({ length: 30 }, (_, i) => `p${i}`);
+  expect(kept({ ...one, names: many })).toEqual({ ...one, names: many.slice(0, 20), more: 3 });
+  expect(kept({ ...one, names: many.slice(0, 15) }, { ...one, names: many.slice(15) })).toEqual({ ...one, bytes: 10, files: 4, names: many.slice(0, 20), more: 16 });
+  expect(kept({ ...one, names: [5, "demo", null, "x".repeat(2000)], more: -1 })).toEqual({ bytes: 5, files: 2, for: "room", names: ["demo"] });
+});
+
 it("shows the computer on which most waits, tells the pages, and forgets it when nothing waits or it is removed", async () => {
   expect(await shown()).toBeUndefined();
   const mac = (await device(dep.laptop.token, "laptop")).peer;
@@ -75,6 +85,13 @@ it("shows the computer on which most waits, tells the pages, and forgets it when
   expect((await shown()).bytes).toBe(5_000_000_000);
   await says(macId, mac, { bytes: 4_400_000_000, files: 30_000, for: "room" });
   expect(await shown()).toEqual({ bytes: 4_500_000_000, files: 50_000, for: "day", until: 5000, deviceId: second.id });
+  // The names are for the owner's page. Another device hears how much.
+  await says(macId, mac, { bytes: 4_600_000_000, files: 3, for: "room", names: ["secret-plan"], more: 1 });
+  expect(await shown()).toEqual({ bytes: 4_600_000_000, files: 3, for: "room", names: ["secret-plan"], more: 1, deviceId: macId });
+  const others = await ok(call("GET", "/v1/status", { token: second.token }));
+  expect(others.storage.waiting).toEqual({ bytes: 4_600_000_000, files: 3, for: "room", deviceId: macId });
+  expect(JSON.stringify(others)).not.toContain("secret-plan");
+  await says(macId, mac, { bytes: 4_400_000_000, files: 30_000, for: "room" });
 
   // Its last word stays while it sleeps, also when the hub starts anew.
   pc.close();
