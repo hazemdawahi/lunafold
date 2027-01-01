@@ -1,11 +1,13 @@
 // One day of a PC that takes commands (contracts/jobs.md §13, §14), with the real hub, setup's own join and uninstall, the real
-// programs and a real Python (train.py). From MacBook Air a training starts on the PC with the data that git ignores, the
-// laptop goes away, and the checkpoints are in its folder when it is back. The training goes on when Lunafold on the PC is
+// programs and a real Python (train.py). From MacBook Air a training starts on the PC with data that git ignores, the laptop
+// goes away, and jobs says how it went and where the checkpoints are when it is back. The training goes on when Lunafold on the PC is
 // stopped, killed and updated; a stop lets it save; two run at once; and no save of a training may fail because Lunafold
 // reads its files (D-1144): neither one that Lunafold started nor one that the person starts in his own terminal.
 //
-// GitHub's Windows machine runs it (.github/workflows/windows.yml). There the first computer is a PC as well, and what git
-// ignores does not leave one (jobs.md §14.3): so the person has put his data on the one that trains himself. On a Mac or on
+// GitHub's Windows machine runs it (.github/workflows/windows.yml). As people get it, what git ignores stays where it is
+// (jobs.md §14.3): the person has put his data on the PC himself, and the checkpoints that git ignores stay there. At night the
+// separate way for very large files is awake: then the checkpoints come home, and the data goes unless the first computer is a
+// PC as well, which there it is. On a Mac or on
 // Linux the PC is one more computer in a folder of the run: that proves the scenes, and nothing about Windows.
 //
 // While a training runs, this file never opens or even looks at what it saves on the PC: Windows would then refuse a save, and
@@ -19,7 +21,9 @@ import { GIB, lookNow, MIB, noise, SaidDisk, writeOld } from "../src/big-files.t
 import type { Laptop } from "../src/instances.ts";
 import { McpClient } from "../src/mcp-client.ts";
 import { E2E_ROOT, harnessEnv, WINDOWS } from "../src/paths.ts";
+import { bigFilesOn } from "../src/position.ts";
 import { sha256 } from "../src/scenario.ts";
+import { serverIsUp } from "../src/server-holds.ts";
 import { LAPTOP_NAME, MACHINE_NAME, startStack } from "../src/stack.ts";
 import { scenarioGate, useStack } from "../src/use-stack.ts";
 import { sleep, waitFor } from "../src/wait.ts";
@@ -37,7 +41,9 @@ const LONG_MS = 5 * 60_000;
 const QUIET_MS = 3_000;
 
 const CLOSE = "You can close this computer.";
-const HOME_NOW = /(The results are|What it wrote is) in your folder\./;
+const HOME_NOW = /(The results are|What it wrote is|The results that git does not ignore are) in your folder\./;
+/** The person has put what git ignores on the PC himself. */
+const BY_HAND = WINDOWS || !bigFilesOn;
 const RESTS = "(nothing|no command of Lunafold) runs there";
 const NOTHING = "Nothing was started";
 const JOB_ID = /job_[0-9a-hjkmnp-tv-z]{26}/;
@@ -216,6 +222,11 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     clock.add(`the results of "${name}" are on ${LAPTOP_NAME}`);
     const there = tree(join(pc.spacePath, where, out));
     expect(Object.keys(there), `${PC} has what "${name}" saved`).toEqual(expect.arrayContaining(["last.bin", "best.bin", "state.json"]));
+    if (!bigFilesOn && out.startsWith("checkpoints")) {
+      expect(text, "it says where they are").toContain(`What git ignores stays on ${PC}.`);
+      expect(existsSync(join(first().spacePath, where, out)), "nobody named it, so it stays there").toBe(false);
+      return text;
+    }
     expect(tree(join(first().spacePath, where, out)), `jobs said that the results of "${name}" are here`).toEqual(there);
     return text;
   }
@@ -253,7 +264,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
       await waitFor(`${p} is on the PC`, () => (existsSync(join(pc.spacePath, p, "train.py")) ? true : undefined), { timeoutMs: SYNC_MS });
     }
     await waitFor("the values of .env are on the PC", () => (existsSync(join(pc.spacePath, "my model", ".env")) ? true : undefined), { timeoutMs: SYNC_MS });
-    if (WINDOWS) {
+    if (BY_HAND) {
       for (const [p, its] of Object.entries({ "my model": data, "search-model": set })) {
         const at = (path: string): string => join(pc.spacePath, p, path);
         await waitFor(`the PC knows what git ignores in ${p}`, () => ([".gitignore", ".git/index"].every((f) => existsSync(at(f))) ? true : undefined), { timeoutMs: SYNC_MS });
@@ -281,7 +292,24 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     } else expect(text).not.toContain("cmd.exe");
   }, LONG_MS);
 
-  it("trains with 200 MB of data while the first computer is away, and the checkpoints come home", async () => {
+  it("reads what was saved on the first computer right before the start: a changed file, a new one and a large one", async () => {
+    const where = "search-model";
+    const paths = ["note.txt", "right-before.txt", "set.dat"];
+    const read = `python -c "import hashlib; print('read', *[hashlib.sha256(open(p, 'rb').read()).hexdigest() for p in ('${paths.join("', '")}')])"`;
+    for (const round of [1, 2, 3]) {
+      const texts = [Buffer.from(`changed in round ${round}\n`), Buffer.from(`round ${round}, and in no commit\n`), noise(`right before/${round}`, 8 * MIB)];
+      for (const [i, path] of paths.entries()) writeFileSync(join(first().spacePath, where, path), texts[i]!);
+      const asked = Date.now();
+      const { code, text } = await said(where, "run", PC, "--", read); // at once: nothing waits for the sync here
+      expect(code, text).toBe(0);
+      const all = DONE.test(text) ? text : await jobs(where, JOB_ID.exec(text)![0], "it ended", (t) => ENDED.test(t));
+      clock.add(`round ${round}: the command has read what was saved right before it`, Date.now());
+      console.info(`[pc] round ${round}: saved, started and read in ${Date.now() - asked} ms`);
+      expect(all, "never an older file").toContain(`read ${texts.map((t) => sha256(t)).join(" ")}`);
+    }
+  }, 2 * LONG_MS);
+
+  it("trains with 200 MB of data while the first computer is away, and says where the checkpoints are when it is back", async () => {
     const name = "a b";
     trainings.add(name);
     const t = type("my model", "run", PC, "--", 'python -m venv .venv && python train.py --name "a b"');
@@ -293,7 +321,8 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     await first().daemon!.wait();
     clock.add(`${LAPTOP_NAME} is away`);
     console.info(`[pc] run said:\n${t.text}`);
-    expect(t.text.includes("Files that git ignores, such as data/, do not go from this PC."), "what a PC keeps for itself").toBe(WINDOWS);
+    expect(t.text.includes("Files that git ignores, such as data/, do not go from this PC."), "what a PC keeps for itself").toBe(WINDOWS && bigFilesOn);
+    expect(t.text.includes("Ignored files stay on this computer: my model/data/."), "what each computer keeps for itself").toBe(!bigFilesOn);
     const id = JOB_ID.exec(t.text)![0];
 
     const [start] = await waitFor("the training begins", () => (started(name).length > 0 ? started(name) : undefined), { timeoutMs: LONG_MS });
@@ -367,7 +396,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     wentWell(name);
   }, 4 * LONG_MS);
 
-  it("a stop lets it save, and its last checkpoint comes home", async () => {
+  it("a stop lets it save, and its last checkpoint is there", async () => {
     const [where, name] = ["search-model", "stopped"];
     const id = await run(where, name, training(name));
     await goesOn(name);
@@ -378,7 +407,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     expect([stop.code, stop.text]).toEqual([0, expect.stringContaining("stopped")]);
     expect(await over(name), "it heard the interrupt and went by itself").toBe(130);
     expect(await home(where, name, id)).toContain("stopped");
-    expect(readFileSync(join(first().spacePath, where, "checkpoints", name, "interrupted.txt"), "utf8")).toMatch(/^saved at step \d+\s*$/);
+    expect(readFileSync(join((bigFilesOn ? first() : pc).spacePath, where, "checkpoints", name, "interrupted.txt"), "utf8")).toMatch(/^saved at step \d+\s*$/);
     wentWell(name);
   }, 2 * LONG_MS);
 
@@ -403,13 +432,13 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     }
   }, 3 * LONG_MS);
 
-  it("trains once more with changed data and over checkpoints that came home: it reads the new data, and the newer ones come home too", async () => {
+  it("trains once more with changed data and over older checkpoints: it reads the new data, and the newer ones are there", async () => {
     const [where, name, out] = ["search-model", "again", "checkpoints/long"];
-    const here = join(first().spacePath, where, out);
+    const here = join((bigFilesOn ? first() : pc).spacePath, where, out);
     const before = tree(here);
     expect(before["best.bin"], "the training of before is here").toBeDefined();
     const changed = noise("train/changed", 2 * MIB);
-    writeFileSync(join((WINDOWS ? pc : first()).spacePath, where, "data", "set.bin"), changed);
+    writeFileSync(join((BY_HAND ? pc : first()).spacePath, where, "data", "set.bin"), changed);
     const id = await run(where, name, training(name, out));
     expect(started(name)[0]!.data, "never the data of the last time").toEqual({ files: 1, bytes: changed.length, sha256: sha256(changed) });
     await goesOn(name);
@@ -423,7 +452,6 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
   // jobs.md §14.7. lunafold runner is a server, and a server runs Linux: with a PC as the desktop router/test/data-missing.test.ts
   // has the same three machines.
   it(`train the model on my desktop${WINDOWS ? "" : " and run the backend tests on my cloud server"}: old files that only the desktop has hold nothing up`, async () => {
-    const { phone, machine } = stack();
     const [where, name] = ["backend", "sentence"];
     trainings.add(name);
     project(where, { "tests.sh": readFileSync(join(E2E_ROOT, "test", "fixtures", "tests.sh")) });
@@ -432,14 +460,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     const old = ["checkpoints/old/last.bin", "models/old.bin"];
     for (const path of old) writeOld(join(pc.spacePath, where, path), noise(path, 20 * MIB));
     await lookNow(pc);
-    if (!WINDOWS) {
-      await phone.machineAction("start", {}, [200, 202, 409]);
-      await waitFor("the server takes commands", async (seen) => {
-        const [state, devices] = [await phone.machine(), (await phone.devices()) as { deviceId: string; capabilities?: string[] }[]];
-        seen.value = [state, devices];
-        return (state as { state: string }).state === "ready" && devices.find((d) => d.deviceId === machine.device.deviceId)?.capabilities?.includes("job_start") ? true : undefined;
-      }, { timeoutMs: LONG_MS });
-    }
+    if (!WINDOWS) await serverIsUp(stack());
     const agent = await McpClient.start(first(), join(first().spacePath, where));
     const folder = join(first().spacePath, where);
     const asked = Date.now();
@@ -465,7 +486,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
       const id = JOB_ID.exec(tests.text)![0];
       // The harness gives this server no ssh, so its big files have no way to the first computer, and jobs says where they are.
       // How they come home over ssh is proved in app/internal/runtime/datapipe.
-      expect(await jobs(where, id, "where the results are", (t) => t.includes(`results/ (`) && t.includes(`is on ${MACHINE_NAME}`))).toMatch(DONE);
+      expect(await jobs(where, id, "where the results are", (t) => (bigFilesOn ? t.includes(`results/ (`) && t.includes(`is on ${MACHINE_NAME}`) : t.includes(`What git ignores stays on ${MACHINE_NAME}.`)))).toMatch(DONE);
       expect(readFileSync(join(box.spaceRoot(stack().space.davName), where, "results", "junit.xml"), "utf8")).toContain('tests="20" failures="0"');
     }
     finish(name);
@@ -525,12 +546,34 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     await home(where, name, id, "weights");
   }, 3 * LONG_MS);
 
-  it(`a training that he starts on the PC himself is left alone${WINDOWS ? ", and nothing of it goes anywhere" : ""}`, async () => {
+  // `run` names results in some builds only (jobs.md §14.3): its own line of usage says so, and the log of a run says which it was.
+  it("results that git ignores come home when they are named, and the others stay", async () => {
+    const [where, name] = ["search-model", "named"];
+    const byName = (await first().cli("run")).stderr.includes("--results");
+    console.info(`[pc] run ${byName ? "takes" : "does not take"} --results`);
+    trainings.add(name);
+    const t = type(where, "run", PC, ...(byName ? ["--results", `checkpoints/${name}`] : []), "--", `${training(name)} && echo stays> checkpoints/unnamed.txt`);
+    await t.says(RUNS);
+    expect(await t.end, t.text).toBe(0);
+    await goesOn(name);
+    finish(name);
+    expect(await over(name)).toBe(0);
+    const text = await jobs(where, JOB_ID.exec(t.text)![0], "it ended, and where the results are", (said) => (byName ? new RegExp(`checkpoints/${name}/? is here[:.]`).test(said) : said.includes(`stays on ${PC}.`) || HOME_NOW.test(said)));
+    expect(text).toMatch(DONE);
+    const [here, there] = [first(), pc].map((l) => tree(join(l.spacePath, where, "checkpoints", name)));
+    expect(Object.keys(there!)).toEqual(expect.arrayContaining(["last.bin", "best.bin", "state.json"]));
+    if (byName || bigFilesOn) expect(here, "each file as the PC has it").toEqual(there);
+    else expect(here, "nobody named them, so they stay there").toEqual({});
+    if (!bigFilesOn) expect(existsSync(join(first().spacePath, where, "checkpoints", "unnamed.txt")), "nobody named this one").toBe(false);
+    wentWell(name);
+  }, 3 * LONG_MS);
+
+  it(`a training that he starts on the PC himself is left alone${BY_HAND ? ", and nothing of it goes anywhere" : ""}`, async () => {
     const [where, name] = ["my model", "by hand"];
     trainings.add(name);
     const [here, there] = [join(first().spacePath, where, "checkpoints"), join(pc.spacePath, where)];
     const before = tree(here);
-    expect(Object.keys(before).length, "the first training left its checkpoints here").toBeGreaterThan(3);
+    if (bigFilesOn) expect(Object.keys(before).length, "the first training left its checkpoints here").toBeGreaterThan(3);
     const python = join(there, ".venv", ...(WINDOWS ? ["Scripts", "python.exe"] : ["bin", "python"]));
     // Python writes UTF-8 to a terminal window. Where nobody reads along it takes the PC's old code page, which has no arrow.
     const child = spawn(python, ["train.py", "--name", name], { cwd: there, env: { ...pc.env(), PYTHONIOENCODING: "utf-8" }, stdio: "ignore", windowsHide: true });
@@ -547,7 +590,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     await lookNow(pc);
     await sleep(4 * QUIET_MS);
     // A Mac or a Linux computer sends its big files also without a command. A PC opens none of them then (data.md §5.2).
-    if (WINDOWS) expect(tree(here), "the first computer keeps what it had").toEqual(before);
+    if (BY_HAND) expect(tree(here), "the first computer keeps what it had").toEqual(before);
     expect(tree(join(there, "checkpoints")), "and the PC has the newer ones").not.toEqual(before);
   }, 2 * LONG_MS);
 
@@ -557,7 +600,7 @@ describe.skipIf(gate.binaries === null)("one day of a PC that takes commands", (
     await goesOn(name);
     const refused = pc.uninstalls("--purge");
     expect(await refused.end(), refused.screen).not.toBe(0);
-    expect(refused.screen).toMatch(/train\.py still runs on this /);
+    expect(refused.screen).toMatch(/train\.py" still runs on this /);
     expect(refused.screen).toContain(`lunafold stop ${id}`);
     expect(refused.screen).not.toMatch(/Removed|Stopped/);
     expect([existsSync(pc.lunafold), existsSync(pc.configPath), pc.running().length > 0], "nothing changed").toEqual([true, true, true]);
