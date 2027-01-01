@@ -37,6 +37,8 @@ type Projects struct {
 	d     Daemon
 	now   func() time.Time
 	after func(time.Duration) <-chan time.Time
+	// OpenYes opens the page of what waits for the person; nil: nothing does.
+	OpenYes func()
 
 	mu      sync.Mutex
 	asked   time.Time
@@ -228,7 +230,14 @@ func (p *Projects) Click(ctx context.Context, r Row) {
 			text = "" // its line says it
 		}
 	case r.Ask != "":
-		if err := p.d.SyncAgain(ctx, req); err != nil {
+		err := p.d.SyncAgain(ctx, req)
+		var said *contract.Error
+		if errors.As(err, &said) && said.Details["rule"] == contract.RuleNeedsYes { // a click is no yes: the page asks for it
+			if _, err = p.d.AskHere(ctx, contract.HereAsk{Kind: contract.HereSyncAgain, SpaceID: req.SpaceID, Path: req.Path}); err == nil && p.OpenYes != nil {
+				p.OpenYes()
+			}
+		}
+		if err != nil {
 			text = failed(err)
 		}
 	default:
