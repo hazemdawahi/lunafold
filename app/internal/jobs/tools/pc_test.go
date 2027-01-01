@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -128,14 +129,19 @@ func TestTheCardBehindAFailedCommand(t *testing.T) {
 				})
 				there, last := thereOf(t, w, func(o *ThereOptions) { o.Patient = typed }), ""
 				text, err := there.Run(t.Context(), trainAsk, func(s string) { last = s })
-				if err != nil {
+				if typed != errors.Is(err, ErrEnded) || !typed && err != nil {
 					t.Fatal(err)
 				}
 				if typed { // a person reads each state, and the last one is the end
 					text = last
 				}
 				m := there.machine(devPC)
-				want := output(contract.JobOutputResponse{Text: c.output, To: int64(len(c.output)), Size: int64(len(c.output))}, m)
+				want := output(contract.JobOutputResponse{Text: c.output, To: int64(len(c.output)), Size: int64(len(c.output))}, m, nil)
+				if typed { // it ended at once, so nothing in front of it named the id
+					want = " Its id is " + w.sent()[0].id + "." + want
+				} else {
+					want = " The folder model goes along, nothing beside it." + want
+				}
 				switch {
 				case c.cmd && c.card:
 					want += "\n" + m.forCmd() + " " + m.forCard()
@@ -246,7 +252,7 @@ func TestResultsWhileAnotherCommandRunsOnAPC(t *testing.T) {
 			return contract.JobOutputResponse{Job: job, Text: "epoch 3\n", Size: 8, To: 8}, nil
 		}
 		there := thereOf(t, w, nil)
-		const waits, still = "The results come when nothing runs in model on My PC any more.", "The results are still on their way. Keep My PC on."
+		const waits, still = "The results come when nothing runs in model on My PC any more.", "Files that it wrote can still be on their way. Keep My PC on."
 		look := func(want string) {
 			t.Helper()
 			for _, a := range []JobsAsk{{ID: id}, {Folder: "/dev/model"}} {

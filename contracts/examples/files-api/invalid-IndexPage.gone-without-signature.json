@@ -1,0 +1,10 @@
+{
+  "asOfSeq": 4812,
+  "entries": [],
+  "gone": [
+    {
+      "path": "work/shop/old.txt"
+    }
+  ],
+  "nextCursor": null
+}
