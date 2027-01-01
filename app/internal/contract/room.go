@@ -104,12 +104,46 @@ type SyncWaiting struct {
 	For   WaitReason `json:"for"`
 	// Until is when the used-up day ends; only with WaitForDay.
 	Until *int64 `json:"until,omitempty"`
+	// Names are the projects that wait, and files that wait alone, by their paths ("": the linked folder itself), the
+	// largest first, at most syncProblemsMax, and More the others.
+	Names []string `json:"names,omitempty"`
+	More  *int64   `json:"more,omitempty"`
 }
 
 // StorageWaiting is StorageStatus.Waiting: what waits on the device on which most of it waits.
 type StorageWaiting struct {
 	SyncWaiting
 	DeviceID string `json:"deviceId"`
+}
+
+// ownRoom: the files are in the hub's own storage, and it has no bucket for what comes.
+func (s *DeploymentStatus) ownRoom() bool {
+	return s.Storage != nil && s.Storage.Kind == StorageOwn && !s.Storage.Own
+}
+
+// Limit is the most that stored files may take: the owner's number, and never more than the hub's own storage has.
+func (s *DeploymentStatus) Limit() int64 {
+	switch {
+	case s.ownRoom():
+		return min(s.Settings.StorageBudgetBytes, DoRoomBytes)
+	case s.Storage != nil && s.Storage.Kind == StorageOwn: // its bucket is there, and the first upload begins to use it
+		return max(s.Settings.StorageBudgetBytes, StorageBudgetBytes)
+	}
+	return s.Settings.StorageBudgetBytes
+}
+
+// FirstRoom is what first copies can still take (files-api.md §3.3): known is false for a hub that does not say.
+func (s *DeploymentStatus) FirstRoom() (free int64, known bool) {
+	if s.Storage == nil || s.Settings.StorageBudgetBytes <= 0 {
+		return 0, false
+	}
+	if free = s.Limit() - max(s.Storage.UsedBytes, 0); s.ownRoom() {
+		free -= DoRoomReserveBytes
+	}
+	if s.Storage.Full {
+		free = 0
+	}
+	return max(free, 0), true
 }
 
 // OlderWork is the owner's answer to where work goes that the router has no room for (config.md §6).

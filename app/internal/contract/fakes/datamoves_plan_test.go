@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -151,8 +152,9 @@ func TestDataMovesAFolderThatWaits(t *testing.T) {
 
 func TestDataMovesLoses(t *testing.T) {
 	movesWorld(t, func(t *testing.T, m *DataMoves, mac, _, gpu *movesDevice) {
-		loss := DataUnheard
-		m.Lose = func(string, string) DataLoss { return loss }
+		var loss atomic.Int64 // the devices read it on their own time
+		loss.Store(int64(DataUnheard))
+		m.Lose = func(string, string) DataLoss { return DataLoss(loss.Load()) }
 		one := []contract.DataChange{{SpaceID: movesSpace, Path: "runs/a", Kind: contract.DataFileSet, Op: contract.DataPut, ManifestID: contract.SHA256Hex(nil), Size: new(int64), Files: new(int64)}}
 		*one[0].Files = 1
 		for _, heard := range []bool{false, true} {
@@ -162,9 +164,9 @@ func TestDataMovesLoses(t *testing.T) {
 			if _, ok := m.Hub.Get(movesSpace, "runs/a"); ok != heard {
 				t.Errorf("the router has it: %v", ok)
 			}
-			loss = DataUnanswered
+			loss.Store(int64(DataUnanswered))
 		}
-		loss = DataHeard
+		loss.Store(int64(DataHeard))
 		gpu.Disconnect()
 		if err := gpu.Report(context.Background(), contract.DataReport{}); !contract.IsCode(err, contract.CodeUnavailable) {
 			t.Errorf("a device that is away is heard: %v", err)

@@ -21,6 +21,7 @@ import (
 // A person restores, moves or uploads a database and its -wal one by one, as the web app and WebDAV do, or the database alone. The
 // rows in the -wal stay, at the router and on every device, whoever looks in between.
 func TestDBWalByItself(t *testing.T) {
+	withoutBook(t, "the page and a file app write a database and its -wal one by one")
 	put := func(c *cluster, p, text string) {
 		c.commitAs("web", "Web", c.fileChange(p, text, contract.BaseAbsent()))
 	}
@@ -471,7 +472,9 @@ func TestDBManyInOneCommit(t *testing.T) {
 
 // A rule that names only the database leaves its -wal out too: beside a database that stays on its device nothing is written, and
 // nothing is taken away. A computer that does not have the database gets no -wal alone.
-func TestDBLeftOutComes(t *testing.T) {
+func TestDBLeftOutComes(t *testing.T) { asThePage(t, testDBLeftOutComes) }
+
+func testDBLeftOutComes(t *testing.T, web string) {
 	put := func(c *cluster, p, text string) contract.Change {
 		base := contract.BaseAbsent()
 		if e, ok := c.entry(p); ok {
@@ -512,7 +515,7 @@ func TestDBLeftOutComes(t *testing.T) {
 				b.putDB("app.db", "1", more)
 				b.flush()
 			}
-			c.commitAs("web", "Web", put(c, ".gitignore", "app.db\n"))
+			c.commitAs(web, "Web", put(c, ".gitignore", "app.db\n"))
 			b.apply()
 			if !tc.synced {
 				more = ""
@@ -521,7 +524,7 @@ func TestDBLeftOutComes(t *testing.T) {
 			}
 			g := c.device("Gamma", contract.DeviceLaptop, withFiles(map[string]string{".gitignore": "app.db\n"}))
 			g.flush()
-			c.commitAs("web", "Web", tc.come(c)...)
+			c.commitAs(web, "Web", tc.come(c)...)
 			for range 2 {
 				b.apply()
 				b.holdsDB("app.db", "1", more)
@@ -777,4 +780,32 @@ func TestDBOrdinaryWal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A version of another computer waits since a program here has the database open. Its delete comes before the wait is over, and is not
+// forgotten: at the end only the copy of what was made here is left.
+func TestADeleteBehindAVersionThatWaits(t *testing.T) {
+	c := newCluster(t)
+	r := newRig(t, c)
+	b := c.device("Beta", contract.DeviceLaptop)
+	r.d.putDB("app.db", "of Alpha", "")
+	closes := r.d.opens("app.db")
+	b.write("other.txt", "stays")
+	b.putDB("app.db", "of Beta", "")
+	b.flush()
+	r.hears()
+	b.remove("app.db")
+	b.flush()
+	r.hears()
+	r.d.mustRead("app.db", dbText("of Alpha"))
+	closes()
+	r.advance(3*time.Minute, 5*time.Second)
+	if x, there := r.d.read("app.db"); there {
+		t.Errorf("the deleted database is here with the rows %q: %q", rowsOf(x), r.d.names(""))
+	}
+	copies := slices.DeleteFunc(r.d.conflictCopies("", "app.db"), func(n string) bool { return !strings.HasSuffix(n, ".db") })
+	if len(copies) != 1 {
+		t.Fatalf("it has %q", r.d.names(""))
+	}
+	r.d.mustRead(copies[0], dbText("of Alpha"))
 }

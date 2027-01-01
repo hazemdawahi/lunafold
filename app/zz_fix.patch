@@ -1,0 +1,31 @@
+diff --git a/app/internal/sync/results.go b/app/internal/sync/results.go
+index 7bdd79c7d..2bba8c36c 100644
+--- a/app/internal/sync/results.go
++++ b/app/internal/sync/results.go
+@@ -773,6 +773,7 @@ func (e *engine) takeCurrent(ctx context.Context, err error, batch []change) (bo
+ 			if i >= 0 {
+ 				sent = batch[i]
+ 			} else if ci.Current == nil || ci.Current.Kind != contract.EntryDir { // nothing of the hub's word counts before the door saw it
++				delete(e.onTop, ci.Path)
+ 				e.askFor(ci.Path)
+ 				continue
+ 			}
+@@ -1042,7 +1043,8 @@ func (e *engine) landResult(ctx context.Context, p string, en *contract.Entry, r
+ 		_ = e.fs.remove(job.name, false)
+ 		for _, end := range moved { // a database first, and what lies beside it only with it
+ 			if e.fs.rename(aside+end, name+end) != nil {
+-				return e.landRule(p, err) // the next start does the rest
++				e.dbs.started = false
++				return e.landRule(p, err) // startDBs does the rest
+ 			}
+ 		}
+ 		e.forgetRest(cp)
+@@ -1188,7 +1190,7 @@ func (e *engine) withResults(deletes []change) []change {
+ 	var add, folders []string
+ 	projects := e.projects()
+ 	for p, r := range e.recs {
+-		if gone[p] || r.observed() || !r.remote() || !underAny(p, dirs) {
++		if gone[p] || r.observed() || !r.remote() && !r.had() || !underAny(p, dirs) {
+ 			continue
+ 		}
+ 		if r.Kind == contract.EntryDir {
