@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: cat   app/internal/sync/asleep_probe_test.go  ENDPROBE packa", "os": "ubuntu-24.04", "run": "cat > app/internal/sync/asleep_probe_test.go <<'ENDPROBE'\npackage sync\n\nimport (\n\t\"slices\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"github.com/hazemdawahi/lunafold/app/internal/contract\"\n)\n\n// where says in which places this device has a text: in the folder, beside it as a copy, in kept/files.\nfunc (d *device) where(text string) (out []string) {\n\td.t.Helper()\n\tfor _, n := range d.names(\"p\") {\n\t\tif got, ok := d.read(\"p/\" + n); ok && got == text {\n\t\t\tout = append(out, n)\n\t\t}\n\t}\n\tif d.keptTexts()[text] > 0 {\n\t\tout = append(out, \"kept/files\")\n\t}\n\treturn out\n}\n\nfunc settle(ds ...*device) {\n\tfor range 4 {\n\t\tfor _, d := range ds {\n\t\t\td.apply()\n\t\t\td.flush()\n\t\t}\n\t}\n}\n\n// A line that a person takes out of a protected file while a server's version of it waits for a yes.\nfunc TestProbeALineTakenOutWhileAServersVersionWaits(t *testing.T) {\n\tconst (\n\t\tp      = \"p/.mcp.json\"\n\t\tboth   = \"one\\ntwo\\n\"\n\t\tserver = \"one\\ntwo\\nserver\\n\"\n\t\tmine   = \"one\\n\"\n\t)\n\tstart := func(t *testing.T) (*cluster, *device, *device, *device) {\n\t\tc := newCluster(t)\n\t\tl, l2, m := c.device(\"Laptop\", contract.DeviceLaptop), c.device(\"Desktop\", contract.DeviceLaptop), c.device(\"Mach\", contract.DeviceMachine)\n\t\tl.puts(\"p/main.go\", \"package main\")\n\t\tl.puts(p, both)\n\t\tl2.apply()\n\t\tm.apply()\n\t\tm.puts(p, server)\n\t\tl.apply()\n\t\tl2.apply()\n\t\tl.held(1)\n\t\tl2.held(1)\n\t\tl.write(p, mine)\n\t\tfor range 3 {\n\t\t\tl.flush()\n\t\t\tl.apply()\n\t\t}\n\t\tl.mustRead(p, mine)\n\t\tl.held(1)\n\t\tif got := c.remoteContent(p); got != server {\n\t\t\tt.Fatalf(\"the hub has %q\", got)\n\t\t}\n\t\treturn c, l, l2, m\n\t}\n\tsay := func(t *testing.T, text string, ds ...*device) {\n\t\tfor _, d := range ds {\n\t\t\tgot := d.where(text)\n\t\t\tt.Logf(\"%s has %q in %q\", d.name, text, got)\n\t\t\tif len(got) == 0 {\n\t\t\t\tt.Errorf(\"%s has %q nowhere\", d.name, text)\n\t\t\t}\n\t\t}\n\t}\n\tyes := func(t *testing.T, d *device) {\n\t\tif err := d.s.AcceptReview(testCtx(t), testNS, p); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\tno := func(t *testing.T, d *device) {\n\t\tif err := d.s.RejectReview(testCtx(t), testNS, p); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t}\n\tt.Run(\"yes\", func(t *testing.T) {\n\t\t_, l, l2, m := start(t)\n\t\tyes(t, l)\n\t\tl.mustRead(p, server)\n\t\tsay(t, mine, l)\n\t\tsettle(l, l2, m)\n\t\tsay(t, mine, l)\n\t})\n\tt.Run(\"no\", func(t *testing.T) {\n\t\tc, l, l2, m := start(t)\n\t\tno(t, l)\n\t\tsettle(l, l2, m)\n\t\tfor _, d := range []*device{l, l2, m} {\n\t\t\td.mustRead(p, mine)\n\t\t}\n\t\tt.Logf(\"the server's text on the server: %q, versions at the hub: %d\", m.where(server), len(c.versions(t, p)))\n\t})\n\tt.Run(\"no, and the server has one more line that it did not send\", func(t *testing.T) {\n\t\t_, l, l2, m := start(t)\n\t\tm.write(p, server+\"more\\n\")\n\t\tno(t, l)\n\t\tsettle(m, l, l2)\n\t\tsay(t, server+\"more\\n\", m)\n\t\tgot, _ := l.read(p)\n\t\tt.Logf(\"the laptop reads %q, %d wait\", got, len(l.s.Reviews(testNS)))\n\t\tsay(t, mine, l)\n\t})\n\tt.Run(\"yes on the other computer\", func(t *testing.T) {\n\t\t_, l, l2, m := start(t)\n\t\tyes(t, l2)\n\t\tl2.mustRead(p, server)\n\t\tsettle(l, l2, m)\n\t\tsay(t, mine, l)\n\t\tgot, _ := l.read(p)\n\t\tt.Logf(\"the laptop reads %q, %d wait\", got, len(l.s.Reviews(testNS)))\n\t})\n\tt.Run(\"no on the other computer\", func(t *testing.T) {\n\t\t_, l, l2, m := start(t)\n\t\tno(t, l2)\n\t\tsettle(l, l2, m)\n\t\tsay(t, mine, l)\n\t\tgot, _ := l.read(p)\n\t\tt.Logf(\"the laptop reads %q, %d wait\", got, len(l.s.Reviews(testNS)))\n\t})\n\tt.Run(\"the file is removed\", func(t *testing.T) {\n\t\tfor _, accept := range []bool{true, false} {\n\t\t\t_, l, l2, m := start(t)\n\t\t\tl.remove(p)\n\t\t\tl.flush()\n\t\t\tl.apply()\n\t\t\tl.held(1)\n\t\t\tif accept {\n\t\t\t\tyes(t, l)\n\t\t\t\tl.mustRead(p, server)\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tno(t, l)\n\t\t\tsettle(l, l2, m)\n\t\t\tt.Logf(\"after a no: laptop %v, desktop %v, server %v; the server's text there: %q\", l.exists(p), l2.exists(p), m.exists(p), m.where(server))\n\t\t}\n\t})\n}\n\n// The same for the files that takeBack is for.\nfunc TestProbeARuleTakenOut(t *testing.T) {\n\tanywhere := func(t *testing.T, d *device, text string) {\n\t\tt.Helper()\n\t\tvar at []string\n\t\tfor _, n := range d.names(\"shop/.claude\") {\n\t\t\tif got, ok := d.read(\"shop/.claude/\" + n); ok && got == text {\n\t\t\t\tat = append(at, n)\n\t\t\t}\n\t\t}\n\t\tif d.keptTexts()[text] > 0 {\n\t\t\tat = append(at, \"kept/files\")\n\t\t}\n\t\tt.Logf(\"%s has %q in %q\", d.name, text, at)\n\t\tif len(at) == 0 {\n\t\t\tt.Errorf(\"%s has %q nowhere\", d.name, text)\n\t\t}\n\t}\n\tt.Run(\"the server's own was never sent\", func(t *testing.T) {\n\t\t_, l, m := shop(t)\n\t\tm.write(shopRules, allowing(ls, rm, npm))\n\t\tl.puts(shopRules, allowing(ls))\n\t\tm.apply()\n\t\tanywhere(t, m, allowing(ls, rm, npm))\n\t\tsettle(m, l)\n\t\tanywhere(t, m, allowing(ls, rm, npm))\n\t\tgot, _ := m.read(shopRules)\n\t\tmine, _ := l.read(shopRules)\n\t\tt.Logf(\"server %q, laptop %q, %d wait\", got, mine, len(l.s.Reviews(testNS)))\n\t\tif strings.Contains(mine, rm) {\n\t\t\tt.Error(\"the rule is back on the laptop\")\n\t\t}\n\t})\n\tt.Run(\"one more on the server, not sent\", func(t *testing.T) {\n\t\t_, l, m := shop(t, npm)\n\t\tm.write(shopRules, allowing(ls, rm, npm, makeRule))\n\t\tl.puts(shopRules, allowing(ls))\n\t\tm.apply()\n\t\tm.mustRead(shopRules, allowing(ls))\n\t\tanywhere(t, m, allowing(ls, rm, npm, makeRule))\n\t})\n\tt.Run(\"the file is removed\", func(t *testing.T) {\n\t\t_, l, m := shop(t, npm)\n\t\tl.remove(shopRules)\n\t\tl.flush()\n\t\tm.apply()\n\t\tif m.exists(shopRules) {\n\t\t\tt.Error(\"the server has the file\")\n\t\t}\n\t\tif m.keptTexts()[allowing(ls, rm, npm)] == 0 {\n\t\t\tt.Errorf(\"the server's text is in no kept/files: %v\", m.keptTexts())\n\t\t}\n\t})\n\tt.Run(\"the other computer has an edit too\", func(t *testing.T) {\n\t\tc, l, m := shop(t, npm)\n\t\tl2 := c.device(\"Desktop\", contract.DeviceLaptop)\n\t\tl2.mustRead(shopRules, allowing(ls, rm))\n\t\tl2.write(shopRules, allowing(ls, rm, makeRule))\n\t\tl.puts(shopRules, allowing(ls))\n\t\tsettle(l2, m, l)\n\t\tanywhere(t, l2, allowing(ls, rm, makeRule))\n\t\tfor _, d := range []*device{l, l2, m} {\n\t\t\td.mustRead(shopRules, allowing(ls))\n\t\t}\n\t})\n\tt.Run(\"only another line is taken out\", func(t *testing.T) {\n\t\twithEnv := func(env string, rules ...string) string {\n\t\t\ts := allowing(rules...)\n\t\t\treturn strings.Replace(s, \"{\", `{\"env\":{`+env+`},`, 1)\n\t\t}\n\t\tc, l, m := shop(t)\n\t\tl.puts(shopRules, withEnv(`\"A\":\"1\",\"B\":\"2\"`, ls))\n\t\tm.apply()\n\t\tm.puts(shopRules, withEnv(`\"A\":\"1\",\"B\":\"2\"`, ls, npm))\n\t\tl.apply()\n\t\tl.held(1)\n\t\tl.write(shopRules, withEnv(`\"A\":\"1\"`, ls))\n\t\tfor range 3 {\n\t\t\tl.flush()\n\t\t\tl.apply()\n\t\t}\n\t\tl.held(1)\n\t\tl.mustRead(shopRules, withEnv(`\"A\":\"1\"`, ls))\n\t\tif err := l.s.AcceptReview(testCtx(t), testNS, shopRules); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t\tanywhere(t, l, withEnv(`\"A\":\"1\"`, ls))\n\t\tif got := c.takenBack(); slices.Contains(got, true) {\n\t\t\tt.Errorf(\"went over: %v\", got)\n\t\t}\n\t})\n}\n\nfunc (c *cluster) versions(t *testing.T, p string) []contract.HistoryVersion {\n\tpage, err := c.base.History(testCtx(t), testNS, contract.HistoryOptions{Path: p})\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\treturn page.Versions\n}\nENDPROBE\nset +e; (cd app && go test -count=1 -v -run '^TestProbe' ./internal/sync); a=$?; rm app/internal/sync/asleep_probe_test.go; export LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; make e2e-part SESSIONS=on E2E_TESTS=test/removed-permission.test.ts; b=$?; echo \"RESULT probe $a e2e $b\"; exit $((a+b))", "shell": "bash"}, {"name": "linux 2: set  e  export LUNAFOLD_E2E_REQUIRE_SCENARIOS 1  make e2e-pa", "os": "ubuntu-24.04", "run": "set +e; export LUNAFOLD_E2E_REQUIRE_SCENARIOS=1; make e2e-part BIG_FILES=on E2E_TESTS=test/big-files.test.ts; a=$?; make e2e-part BIG_FILES=on SESSIONS=on E2E_TESTS=test/big-files.test.ts; b=$?; echo \"RESULT off $a on $b\"; exit $((a+b))", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
