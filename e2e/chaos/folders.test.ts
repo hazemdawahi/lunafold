@@ -2,10 +2,11 @@
 // the real router. A folder delete removes what its writer saw: a file another side put into the folder between the
 // laptop's pull and its commit stays (C7), and a folder with an entry the laptop does not keep on disk is deleted
 // entry by entry in a commit the router takes, so nothing else waits behind it (C8). The laptop reaches the router
-// through a TCP fault proxy, which holds its commit back while the phone writes.
+// through a TCP fault proxy, which holds its commit back while another computer writes.
 import { existsSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Binaries } from "../src/binaries.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import { step } from "../src/scenario.ts";
 import { scenarioGate } from "../src/use-stack.ts";
@@ -28,22 +29,21 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
 
   /**
    * The laptop's `delete_kept` warning for `path`, once its status reached the router (the phone's status page), with
-   * `reason`. The page shows the message only, so the message must name the folder and what stayed.
+   * `reason`. The page shows the message only, so the message must name the folder and what stayed. With signatures the hub names
+   * nothing when it refuses the delete of a folder: the first notice has no names, and the one after the next pull has them.
    */
-  async function toldAboutKept(path: string, reason: string): Promise<string[]> {
+  async function toldAboutKept(path: string, reason: string, want: string[]): Promise<void> {
     const found = await waitFor(
       `the phone shows the laptop's delete_kept warning for ${path}`,
       async (seen) => {
         const all = await warnings(w);
-        seen.value = all.map((x) => [x.code, x.details?.["path"], x.details?.["reason"]]);
-        return all.find((x) => x.code === "delete_kept" && x.deviceId === w.laptopId && x.details?.["path"] === path && x.details?.["reason"] === reason);
+        seen.value = all.map((x) => [x.code, x.details?.["path"], x.details?.["reason"], x.details?.["kept"]]);
+        return all.find((x) => x.code === "delete_kept" && x.deviceId === w.laptopId && x.details?.["path"] === path && x.details?.["reason"] === reason && String(x.details?.["kept"]) === String(want));
       },
       { timeoutMs: 90_000, intervalMs: 1_000 },
     );
-    const kept = (found.details?.["kept"] as string[] | undefined) ?? [];
     expect(found.message, "the message names the folder").toContain(`Deleting ${path} `);
-    for (const p of kept) expect(found.message, "the message names what stayed").toContain(p);
-    return kept;
+    for (const p of want) expect(found.message, "the message names what stayed").toContain(p);
   }
 
   it("the other side runs and follows the laptop", async () => {
@@ -56,6 +56,7 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
     const { laptopProxy } = rig();
     const upBytes = () => laptopProxy.links().reduce((n, l) => n + l.bytes.up, 0);
     for (const [p, text] of [["c7/a.md", "a\n"], ["c7/b.md", "b\n"], ["c7/sub/c.md", "c\n"]] as const) writeAt(w.laptopRoot, p, text);
+    const elsewhere = await Elsewhere.add(w.s, "e2e-elsewhere");
     await converged(w, "c7 seeded", (t) => t.has("c7/a.md") && t.has("c7/b.md") && t.has("c7/sub/c.md"));
     await sleep(DEFAULTS.fileSyncDebounceMs + 500); // the laptop's round that seeded c7 has ended
 
@@ -79,9 +80,9 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
         expect(await entryAt(w, "c7-big.bin"), "the batch is not committed yet").toBeNull();
         expect(await entryAt(w, "c7/a.md"), "the folder delete has not reached the router").not.toBeNull();
       });
-      await step("the phone adds a file to the folder", "WebDAV PUT", async () => {
-        expect((await w.s.dav.put("c7/new.md", "from the phone\n", { ifNoneMatch: "*" })).status).toBe(201);
-        expect(await entryAt(w, "c7-big.bin"), "the laptop's commit is still to come: the phone's file landed first").toBeNull();
+      await step("another computer adds a file to the folder", "state.md §18.1", async () => {
+        await elsewhere.saves("c7/new.md", "from elsewhere\n");
+        expect(await entryAt(w, "c7-big.bin"), "the laptop's commit is still to come: the other file landed first").toBeNull();
       });
     } finally {
       laptopProxy.heal();
@@ -89,9 +90,9 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
 
     const tree = await converged(w, "c7 after the delete", (t) => t.has("c7-big.bin") && !t.has("c7/a.md"), 180_000);
     expect([...tree.keys()].filter((p) => p.startsWith("c7/")), "what is left of c7 on three sides").toEqual(["c7/new.md"]);
-    expect(readAt(w.laptopRoot, "c7/new.md")?.toString(), "the laptop has the phone's file").toBe("from the phone\n");
-    expect(readAt(w.other.root, "c7/new.md")?.toString(), "the other side has the phone's file").toBe("from the phone\n");
-    expect(await toldAboutKept("c7", "newer"), "the owner is told what the delete kept").toEqual(["c7/new.md"]);
+    expect(readAt(w.laptopRoot, "c7/new.md")?.toString(), "the laptop has the new file").toBe("from elsewhere\n");
+    expect(readAt(w.other.root, "c7/new.md")?.toString(), "the other side has the new file").toBe("from elsewhere\n");
+    await toldAboutKept("c7", "newer", ["c7/new.md"]);
     removeAt(w.laptopRoot, "c7-big.bin");
     await converged(w, "c7 cleaned up", (t) => !t.has("c7-big.bin"));
   });
@@ -140,6 +141,6 @@ describe.skipIf(gate.binaries === null)("folder deletes against what the deletin
     // The folder is back on the laptop, empty: it could not be deleted everywhere, and the owner is told why.
     await waitFor("pkg is back on the laptop", () => (existsSync(local(w.laptopRoot, "pkg")) ? true : undefined), { timeoutMs: 60_000 });
     expect(readdirSync(local(w.laptopRoot, "pkg")), "the laptop's pkg").toEqual([]);
-    expect(await toldAboutKept("pkg", "not_synced"), "the owner is told what stayed").toEqual(["pkg/dist/app.js"]);
+    await toldAboutKept("pkg", "not_synced", ["pkg/dist/app.js"]);
   });
 });
