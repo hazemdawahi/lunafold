@@ -350,6 +350,9 @@ jobs:
             package/assets/deploy/install.sh; do
             grep -qx "$f" "$RUNNER_TEMP/contents.txt" || { echo "::error::$f missing from the package"; exit 1; }
           done
+          # Before anything is published: one version in every program, the hub and the package, and the sums of these archives.
+          cp "$tarball" "$RUNNER_TEMP/release/"
+          node ../tools/release/check.mjs "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
