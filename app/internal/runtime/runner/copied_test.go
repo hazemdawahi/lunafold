@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 const (
@@ -128,39 +131,103 @@ func TestACopiedServerWhoseCodeIsRefusedStops(t *testing.T) {
 	}
 }
 
-// The copy has the first server's disk, and so its seal key and the values that the owner allowed there. Both are gone
-// before it is a server of its own: its hello brings another key, and its files hold only what that disk's machine made
-// for itself (values.md §6.4).
-func TestACopiedServerKeepsNoValueAndNoKeyOfTheFirst(t *testing.T) {
+// A server on its owner's list that hears of the hub that it is a copy (values.md §12.5, trust.md §3.5): only a computer makes it a
+// server of its own, by a new list. Until then nothing here changes, and no code of the hub's is used.
+func TestACopiedServerOfAListKeepsAll(t *testing.T) {
 	g, _, shop, _ := valuesRig(t)
 	env, key := filepath.Join(shop, ".env"), filepath.Join(g.data, "state", "values", "key")
 	cancel, done := g.run(t)
-	eventually(t, "the first server's file", fileIs(env, "A=s3cret-1\n"))
+	eventually(t, "the file", fileIs(env, "A=s3cret-1\n"))
 	cancel()
 	<-done
-	first := g.router.Hellos()[0].SealKey
 	writeTestFile(t, env, "A=s3cret-1\nOWN=s3cret-own\n")
+	before, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	atExchange := make(chan bool, 1)
-	copied, _ := g.onACopy(t, 1, func() {
-		_, err := os.Stat(key)
-		atExchange <- os.IsNotExist(err) && fileIs(env, "OWN=s3cret-own\n")()
-	})
+	copied, enrolls := g.onACopy(t, 1, func() {})
 	copied()
+	_, done = g.run(t)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrStopped) || !strings.Contains(err.Error(), "add") {
+			t.Errorf("it ended with %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it goes on beside the first one")
+	}
+	if after, err := os.ReadFile(key); err != nil || !bytes.Equal(before, after) || enrolls.Load() != 0 || !fileIs(env, "A=s3cret-1\nOWN=s3cret-own\n")() {
+		t.Errorf("the hub's word changed something: the key %v, %d codes used", err, enrolls.Load())
+	}
+	if token, _ := os.ReadFile(filepath.Join(g.data, "state", "device-token")); string(token) != firstToken {
+		t.Error("the token is another one")
+	}
+}
+
+// trust.md §17: a server that was told that it is a copy waits for its owner, also when the first one is off, and nothing of it changes. When
+// `add` asks for its keys it makes its own, and what only the first one may use goes. With the list that names them it is a new server: its
+// token is its own, and the values that the first one was given go out of its files.
+func TestACopiedServerComesInAsOneOfItsOwn(t *testing.T) {
+	g, h, shop, _ := valuesRig(t)
+	state := filepath.Join(g.data, "state")
+	env, token := filepath.Join(shop, ".env"), filepath.Join(state, "device-token")
+	cancel, done := g.run(t)
+	eventually(t, "the file", fileIs(env, "A=s3cret-1\n"))
+	cancel()
+	<-done
+	writeTestFile(t, env, "A=s3cret-1\nOWN=s3cret-own\n")
+	first, err := signing.LoadKeys(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, _ := g.onACopy(t, 1, func() {})
+	copied()
+	_, done = g.run(t)
+	if err := <-done; !errors.Is(err, ErrStopped) {
+		t.Fatalf("it ended with %v", err)
+	}
+
+	g.router.Refuse(nil) // the first one is off now, and the hub would take this one in its place
+	hellos := len(g.router.Hellos())
 	g.run(t)
-	eventually(t, "the new device at work", func() bool {
-		toks, h := g.router.Tokens(), g.health(t)
-		return toks[len(toks)-1] == ownToken && h.State == StateReady && h.RouterConnected
+	who := func() string { b, _ := os.ReadFile(filepath.Join(state, "who")); return string(b) }
+	eventually(t, "it waits", func() bool { return strings.Contains(who(), `"`+WhoWaits+`"`) })
+	time.Sleep(1500 * time.Millisecond) // it looks each second
+	if len(g.router.Hellos()) != hellos {
+		t.Error("it came in under the name of the first one")
+	}
+	if keys, err := signing.LoadKeys(state); err != nil || keys.Day() != first.Day() || !fileIs(token, firstToken)() || !fileIs(env, "A=s3cret-1\nOWN=s3cret-own\n")() {
+		t.Errorf("the hub's word alone changed something: %v", err)
+	}
+
+	keys, err := AskedKeys(t.Context(), state, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := AskedKeys(t.Context(), state, false) // an add that was cut asks once more
+	if err != nil || keys.Day() == first.Day() || keys.Seal() == first.Seal() || same.Day() != keys.Day() || same.Seal() != keys.Seal() {
+		t.Errorf("its own keys: %v", err)
+	}
+	if _, err := os.Stat(token); !os.IsNotExist(err) {
+		t.Errorf("it still has the token of the first one: %v", err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if len(g.router.Hellos()) != hellos {
+		t.Error("it came in with keys that no list names")
+	}
+	const id = "dev_01kdq00000000000000000new1"
+	l := h.by.Change(func(l *contract.MachineList) {
+		l.Machines = append(l.Machines, contract.Machine{ID: id, Name: "gpu-box 2", Kind: contract.KindServer, Since: 1, Day: keys.Day(), Seal: keys.Seal(),
+			Files: contract.FilesAll, Values: contract.ValuesScope{Only: []contract.ValuesProject{}}})
 	})
-	if !<-atExchange {
-		t.Error("the first server's key or a value of its files was still here when this one joined")
+	if err := signing.Open(state).Begin(signtest.Workspace, l); err != nil {
+		t.Fatal(err)
 	}
-	hs := g.router.Hellos()
-	if own := hs[len(hs)-1].SealKey; own == first || own == "" {
-		t.Errorf("the new device's key is %q, the first one's %q", own, first)
-	}
-	if !fileIs(env, "OWN=s3cret-own\n")() {
-		data, _ := os.ReadFile(env)
-		t.Errorf("the copy's file is %q", data)
+	eventually(t, "its own token", fileIs(token, machineToken))
+	eventually(t, "a connection", func() bool { return len(g.router.Hellos()) > hellos })
+	eventually(t, "the values of the first one are out", fileIs(env, "OWN=s3cret-own\n"))
+	if book := signing.Open(state); book.Me() != id || book.CopyOf().ID != "" {
+		t.Errorf("it is %q, a copy of %q", book.Me(), book.CopyOf().ID)
 	}
 }

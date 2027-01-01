@@ -21,6 +21,7 @@ const (
 	launching = "launching"
 	started   = "started"
 	ended     = "ended"
+	refused   = "refused" // it did nothing: the note only keeps the id, so that a start that comes again does nothing either
 )
 
 // The steps, as contract.JobWaits has them.
@@ -30,6 +31,8 @@ const (
 	setup = "setup"
 	data  = "data"
 )
+
+const results = "results" // after the end, before what the start named goes
 
 // The two reasons of an end that are no step.
 const (
@@ -45,15 +48,26 @@ type note struct {
 	Cwd     string `json:"cwd"`
 	Dir     string `json:"dir"`
 	// Command and Git go with the start of the command, and with an end without it. Name is what is left.
-	Command    string               `json:"command,omitempty"`
-	Git        *contract.GitAuthor  `json:"git,omitempty"`
-	Name       string               `json:"name,omitempty"`
-	Seq        int64                `json:"seq"`
-	WithoutEnv bool                 `json:"withoutEnv,omitempty"`
-	From       contract.JobFrom     `json:"from"`
-	Trust      *contract.TrustGrant `json:"trust,omitempty"`
-	AskedAt    int64                `json:"askedAt"`
-	BootID     string               `json:"bootId"`
+	Command string              `json:"command,omitempty"`
+	Git     *contract.GitAuthor `json:"git,omitempty"`
+	Name    string              `json:"name,omitempty"`
+	Seq     int64               `json:"seq"`
+	// Keeps: the command keeps the files that it started with (jobs.md §13.11). A note of an older release has no such field, and its
+	// command was told that it sees each edit.
+	Keeps bool `json:"keeps,omitempty"`
+	// TakesOlder is JobStartMsg.OlderFiles: the caller knows that newer files wait here for another command.
+	TakesOlder bool             `json:"takesOlder,omitempty"`
+	WithoutEnv bool             `json:"withoutEnv,omitempty"`
+	From       contract.JobFrom `json:"from"`
+	// By signed the start, under the list List, good until ValidUntil. Same is the other job of a start that was refused for it.
+	By         string `json:"by,omitempty"`
+	List       int64  `json:"list,omitempty"`
+	ValidUntil int64  `json:"validUntil,omitempty"`
+	Same       string `json:"same,omitempty"`
+	// Stays is JobStartMsg.Stays. It goes with Command.
+	Stays   []contract.HomeFiles `json:"stays,omitempty"`
+	AskedAt int64                `json:"askedAt"`
+	BootID  string               `json:"bootId"`
 
 	State string `json:"state"`
 	// Over are the steps that are over, and Notes the JobNotes that each gave, with those of the job's end as `end`.
@@ -69,12 +83,29 @@ type note struct {
 	EndedAt   int64               `json:"endedAt,omitempty"` // of the job, or of a start without one
 	Lost      bool                `json:"lost,omitempty"`    // nobody saw the job's end
 	Gone      bool                `json:"gone,omitempty"`    // and its folder is not there any more
+	Well      bool                `json:"well,omitempty"`    // it ended by itself with exit code 0
 	Why       string              `json:"why,omitempty"`
 	Text      string              `json:"text,omitempty"`
+	Older     bool                `json:"older,omitempty"` // JobRef.OlderFiles, with State ended
 	StoppedBy contract.JobStopper `json:"stoppedBy,omitempty"`
 	EndSeq    int64               `json:"endSeq,omitempty"`
 	// Databases are those that did not go with the results, with EndSeq.
 	Databases *contract.JobDatabases `json:"databases,omitempty"`
+	// Behind is JobRef.Behind.
+	Behind *contract.JobResultStays `json:"behind,omitempty"`
+	// Results are the space paths that the start named (jobs.md §13.12), and Sent is what became of them after the end. Went: nothing of
+	// them waits any more.
+	Results []string             `json:"results,omitempty"`
+	Sent    *contract.JobResults `json:"sent,omitempty"`
+	Went    bool                 `json:"went,omitempty"`
+}
+
+// results is JobRef.Results; nil: the start named none.
+func (n *note) results() *contract.JobResults {
+	if len(n.Results) == 0 || n.Sent != nil {
+		return n.Sent
+	}
+	return &contract.JobResults{Named: n.Results}
 }
 
 func (n *note) isOver(step string) bool { return slices.Contains(n.Over, step) }
@@ -169,10 +200,13 @@ func (s *Starts) write(n note) (err error) {
 	return syncFolder(s.o.Notes)
 }
 
-// forget takes a note from the disk for good.
-func (s *Starts) forget(id string) bool {
-	err := os.Remove(s.path(id))
-	return (err == nil || errors.Is(err, fs.ErrNotExist)) && syncFolder(s.o.Notes) == nil
+// empty leaves only the name of a note on the disk, for which a full one has room.
+func (s *Starts) empty(id string) bool {
+	f, err := os.OpenFile(s.path(id), os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return false
+	}
+	return errors.Join(f.Sync(), f.Close()) == nil
 }
 
 func syncFolder(dir string) error {
@@ -212,6 +246,11 @@ func (s *Starts) read() error {
 			return err
 		}
 		var n note
+		if st, err := e.Info(); len(b) == 0 && err == nil { // empty did it: the start is over, and its end had no room
+			s.all[id] = &one{note: note{V: 1, JobID: id, State: refused, Why: string(contract.JobStartOver), EndedAt: st.ModTime().UnixMilli()},
+				says: map[string]said{}, resumed: true, disk: refused, over: closed}
+			continue
+		}
 		if err := json.Unmarshal(b, &n); err != nil || n.JobID != id || n.V != 1 {
 			s.o.Logger.Error("the note of a start is none, so its id is refused", "job", id) // Handle finds the file
 			continue
