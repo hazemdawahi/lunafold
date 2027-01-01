@@ -1,0 +1,125 @@
+// The computer with everything on it is gone, and its owner has the recovery code (contracts/trust.md §16.1, state.md §18.8), with
+// the real programs, setup's own join and a real hub. He takes the lost one out, as the question asks him, and says that he lost it: what
+// it had sent is on the new computer, its files and its commits. The same when another computer was off in that moment and comes back later.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Laptop } from "../src/instances.ts";
+import type { NewComputer } from "../src/new-computer.ts";
+import { git } from "../src/old-laptop.ts";
+import { harnessEnv } from "../src/paths.ts";
+import { LAPTOP_NAME, SPACE_NAME, startStack } from "../src/stack.ts";
+import { joinsWithAYes } from "../src/trust.ts";
+import { scenarioGate, useStack } from "../src/use-stack.ts";
+import { waitFor } from "../src/wait.ts";
+
+const env = harnessEnv();
+const gate = await scenarioGate(env);
+if (gate.binaries === null) it.skip(`the lost computer waits for: ${gate.missing.join("; ")}`, () => {});
+
+const SYNC_MS = 120_000;
+const LOST = [new RegExp(`^Take out ${LAPTOP_NAME}$`), /^I lost it, or it broke$/, /^All of these are mine$/];
+
+const put = (root: string, path: string, text: string): void => {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+};
+
+const plain = { env, binaries: gate.binaries, sessions: "off", list: true, laptopFolder: "dev", laptopRoom: true } as const;
+
+/** The work of the owner on it, at the hub: a repository with a commit, and an edit that is in no commit. Answers the commit. */
+async function works(c: Laptop): Promise<string> {
+  put(c.spacePath, "shop/README.md", "shop\n");
+  put(c.spacePath, "notes/plan.md", "the plan\n");
+  git(c.home, join(c.spacePath, "shop"), "init", "--quiet", "--template=", "--initial-branch=main");
+  git(c.home, join(c.spacePath, "shop"), "add", "--all");
+  git(c.home, join(c.spacePath, "shop"), "commit", "--quiet", "--message", "the work of the lost computer");
+  put(c.spacePath, "shop/README.md", "shop, not committed yet\n");
+  return git(c.home, join(c.spacePath, "shop"), "rev-parse", "HEAD").trim();
+}
+const stored = (c: Laptop): Promise<true> => {
+  let since = 0;
+  return waitFor("the hub has all of it", async (seen) => {
+    const space = (await c.control.status()).spaces[0];
+    seen.value = space;
+    if (space?.state !== "idle" || space.pendingUploads > 0 || space.pendingDownloads > 0) since = 0;
+    else since ||= Date.now();
+    return since > 0 && Date.now() - since > 3000 ? true : undefined;
+  }, { timeoutMs: SYNC_MS });
+};
+const has = (c: Laptop, path: string, text: string): boolean => existsSync(join(c.spacePath, path)) && readFileSync(join(c.spacePath, path), "utf8") === text;
+const itsWorkIsOn = async (c: Laptop, commit: string): Promise<void> => {
+  await waitFor("the work of the lost computer", () => {
+    const head = join(c.spacePath, "shop", ".git", "HEAD");
+    if (!has(c, "notes/plan.md", "the plan\n") || !has(c, "shop/README.md", "shop, not committed yet\n") || !existsSync(head)) return undefined;
+    try {
+      return git(c.home, join(c.spacePath, "shop"), "rev-parse", "main").trim() === commit ? true : undefined;
+    } catch {
+      return undefined; // its objects still come
+    }
+  }, { timeoutMs: SYNC_MS });
+  expect(git(c.home, join(c.spacePath, "shop"), "fsck", "--connectivity-only")).not.toMatch(/missing|broken|error/);
+  expect(git(c.home, join(c.spacePath, "shop"), "status", "--porcelain")).toBe(" M README.md\n");
+};
+const comes = async (c: NewComputer, code: string): Promise<void> => {
+  c.person = { code, presses: LOST };
+  await c.join(SPACE_NAME).ok();
+  expect(c.asked.replace(/\s+/g, " ")).toContain(`Did you lose ${LAPTOP_NAME}, or did it break?`);
+};
+const saysNothingOfIt = async (c: Laptop): Promise<void> => {
+  await stored(c);
+  const { stdout } = await c.cli("status");
+  expect(stdout).toContain("in sync");
+  expect(stdout).not.toMatch(/not on your list|no machine took/);
+};
+
+describe.skipIf(gate.binaries === null)("the only computer is lost", () => {
+  const stack = useStack(() => startStack(plain));
+
+  it("what it had sent is on the new one, and on the next one too", async () => {
+    const s = stack();
+    const lost = s.laptop!;
+    const commit = await works(lost);
+    await stored(lost);
+    await lost.stop();
+
+    const fresh = s.newComputer("New-Mac.local");
+    await comes(fresh, s.recoveryCode);
+    await itsWorkIsOn(fresh, commit);
+    await saysNothingOfIt(fresh);
+
+    // It stands for all of that by itself now: the next one that joins needs no word about the lost one.
+    const next = s.newComputer("Desk.local");
+    await joinsWithAYes(next, fresh);
+    await itsWorkIsOn(next, commit);
+    await saysNothingOfIt(next);
+  }, 600_000);
+});
+
+describe.skipIf(gate.binaries === null)("a computer is lost while another one is off", () => {
+  const stack = useStack(() => startStack(plain));
+
+  it("what it had sent is on both in the end", async () => {
+    const s = stack();
+    const lost = s.laptop!;
+    put(lost.spacePath, "shop/README.md", "shop\n");
+    const desk = s.newComputer("Desk.local");
+    await joinsWithAYes(desk, lost);
+    await waitFor("the first file on both", () => (has(desk, "shop/README.md", "shop\n") ? true : undefined), { timeoutMs: SYNC_MS });
+    await desk.stop();
+    const commit = await works(lost); // the desk never saw any of it
+    await stored(lost);
+    await lost.stop();
+
+    const fresh = s.newComputer("New-Mac.local");
+    await comes(fresh, s.recoveryCode);
+    await itsWorkIsOn(fresh, commit);
+    desk.launch();
+    await desk.waitConnected();
+    await itsWorkIsOn(desk, commit);
+    put(desk.spacePath, "notes/plan.md", "the plan, changed on the desk\n");
+    await waitFor("an edit of the desk", () => (has(fresh, "notes/plan.md", "the plan, changed on the desk\n") ? true : undefined), { timeoutMs: SYNC_MS });
+    await saysNothingOfIt(fresh);
+    await saysNothingOfIt(desk);
+  }, 600_000);
+});
