@@ -109,7 +109,14 @@ func TestConflictNames(t *testing.T) {
 	}
 }
 
+// agentFilesAwake lets the agents' own files along although git ignores them (contract.IgnoredAgentFiles), as before the launch.
+func agentFilesAwake(t testing.TB) {
+	contract.IgnoredAgentFiles = true
+	t.Cleanup(func() { contract.IgnoredAgentFiles = false })
+}
+
 func TestIgnoreRules(t *testing.T) {
+	agentFilesAwake(t)
 	root := (&frame{}).child([]byte("build/\n*.log\n!keep.log\nCLAUDE.md\n/top.txt\ndist/\n# comment\n\\#hash\n"),
 		[]byte("notes/\n!dist/\n"), []byte("*.bak\n!important.bak\n"), "")
 	sub := root.child([]byte("*.tmp\n"), nil, nil, "sub")
@@ -247,8 +254,58 @@ func TestSecretScanners(t *testing.T) {
 		t.Errorf("opencode.jsonc keys %s", got)
 	}
 	toml := []byte("model = \"x\"\n[mcp_servers.gh.env]\nGITHUB_TOKEN = \"fake-token-value\"\n")
-	if got := fmt.Sprint(projectSecretScanner(".codex/config.toml")(toml)); got != "[mcp_servers.gh.env.github_token]" {
+	if got := fmt.Sprint(projectSecretScanner(".codex/config.toml")(toml)); got != "[/mcp_servers/gh/env/GITHUB_TOKEN]" {
 		t.Errorf("config.toml keys %s", got)
+	}
+	// Codex takes a variable by its name, and a table can stand on one line. What does not parse is read by its lines.
+	for text, want := range map[string]string{
+		"[mcp_servers.gh]\ncommand = \"gh\"\nenv = { API_KEY = \"fake\", HOME = \"/h\" }\n":                                         "[/mcp_servers/gh/env/API_KEY]",
+		"[mcp_servers.a]\nurl = \"https://a.invalid\"\nbearer_token_env_var = \"MY_TOKEN\"\nenv_vars = [\"API_KEY\"]\n":             "[]",
+		"[mcp_servers.a]\nenv_http_headers = { Authorization = \"MY_AUTH\" }\nhttp_headers = { Authorization = \"Bearer fake\" }\n": "[/mcp_servers/a/http_headers/Authorization]",
+		"[mcp_servers.gh.env]\nAPI_KEY = \"fake\"\nhalf = \"\n":                                                                     "[mcp_servers.gh.env.api_key]",
+		"[mcp_servers.a]\nbearer_token_env_var = \"ghp_FAKEfakeFAKEfakeFAKEfakeFAKEfake01\"\n":                                      "[/mcp_servers/a/bearer_token_env_var]", // the key itself, by mistake
+		"cli_auth_credentials_store = \"keyring\"\n":                                                                                "[]",
+	} {
+		if got := fmt.Sprint(projectSecretScanner("a/.codex/config.toml")([]byte(text))); got != want {
+			t.Errorf("%s: keys %s, want %s", text, got, want)
+		}
+	}
+	// A reference in .mcp.json keeps the key at home. A value that stands in for it does not.
+	refs := []byte(`{"mcpServers":{"a":{"env":{"API_KEY":"${API_KEY}","B_TOKEN":"${B_TOKEN:-}","C_TOKEN":"${C_TOKEN:-fake}"},"headers":{"Authorization":"Bearer ${D}"}}}}`)
+	if got := fmt.Sprint(projectSecretScanner("a/.mcp.json")(refs)); got != "[/mcpServers/a/env/C_TOKEN]" {
+		t.Errorf("references in .mcp.json: keys %s", got)
+	}
+	// A number, a switch and the place of a file are no keys, whatever their name says.
+	for file, text := range map[string]string{
+		"a/.mcp.json":   `{"mcpServers":{"a":{"env":{"MAX_MCP_OUTPUT_TOKENS":"25000","USE_AUTH":"true","TOKEN_FILE":"~/.token","KEY_SECRET":"/home/ada/k.json","A_CREDENTIALS":"${HOME}/key.json","B_TOKEN":"C:\\k.txt"}}}}`,
+		"a/.git/config": "[http]\n\tcookieFile = cookies.txt\n\tsslCertPasswordProtected = true\n\tproxyAuthMethod = basic\n",
+	} {
+		if got := projectSecretScanner(file)([]byte(text)); len(got) > 0 {
+			t.Errorf("%s: no key is in it, and %q is named", file, got)
+		}
+	}
+	// What a file holds is in no key path: not where a name is an address with a password, and not where a line is no name and value.
+	for _, x := range []struct{ file, text, want string }{
+		{"a/.mcp.json", `{"mcpServers":{"https://ada:fakepass@a.invalid/":{"headers":{"Authorization":"x"}},"my own":{"env":{"Fake Pass Token":"x"}}}}`, "[/mcpServers/0/headers/Authorization /mcpServers/1/env/0]"},
+		{"a/.mcp.json", `{"mcpServers":{"a":{"env":{"ghp_FAKEfakeFAKEfakeFAKEfakeFAKEfake01":"sk-ant-FAKE"}}}}`, "[/mcpServers/a/env/0]"},
+		{"a/.claude/settings.json", `{"env":{"Fake Pass Token":"x"}}`, "[/env/0]"},
+		{"a/.codex/config.toml", "[mcp_servers.\"https://ada:fakepass@a.invalid/\".env]\nAPI_KEY = \"x\"\n", "[/mcp_servers/0/env/API_KEY]"},
+		{"a/.codex/config.toml", "[mcp_servers.\"https://ada:fakepass@a.invalid/\".env]\nAPI_KEY = \"x\"\nhalf = \"\n", "[mcp_servers.url mcp_servers.api_key]"},
+		{"a/.codex/config.toml", "[mcp_servers.a]\nargs = [\n  \"--header\",\n  \"Authorization: Basic ZmFrZTpmYWtl==\",\n]\nhalf = \"\n", "[mcp_servers.a.line 4]"},
+		{"a/.codex/config.toml", "[mcp_servers.a]\nargs = [\n  \"https://x-access-token:fakepass@git.invalid/?a=b\",\n]\nhalf = \"\n", "[mcp_servers.a.line 3]"},
+		{"a/.git/config", "[http \"https://fakepass@a.invalid/\"]\n\textraheader = x\n[remote \"origin\"]\n\turl = https://ada:fakepass@a.invalid/x?y=z\n", "[http.extraheader remote.origin.url]"},
+	} {
+		keys, _ := settingsSecretKeys([]byte(x.text))
+		if scan := projectSecretScanner(x.file); scan != nil {
+			keys = scan([]byte(x.text))
+		}
+		if got := fmt.Sprint(keys); got != x.want {
+			t.Errorf("%s\n%s\nkeys %s, want %s", x.file, x.text, got, x.want)
+		}
+	}
+	// The address can be the name of a section, and no key path has it.
+	if got := fmt.Sprint(gitConfigSecretKeys([]byte("[url \"https://ada:fakepass@git.invalid/\"]\n\tinsteadOf = https://git.invalid/\n[url \"https://b.invalid/\"]\n\tinsteadOf = b:\n"))); got != "[url.url]" {
+		t.Errorf("a section with a password: keys %s", got)
 	}
 	gitcfg := []byte("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://ada:fakepass@git.invalid/x.git\n[http]\n\textraHeader = AUTHORIZATION: basic ZmFrZQ==\n[user]\n\tname = Ada\n")
 	if got := fmt.Sprint(gitConfigSecretKeys(gitcfg)); got != "[remote.origin.url http.extraheader]" {
@@ -258,7 +315,7 @@ func TestSecretScanners(t *testing.T) {
 		t.Error("isClaudeSettings")
 	}
 	for p, want := range map[string]bool{"x/.mcp.json": true, ".git/config": true, "a.json": false, "app/config": false, ".git/refs/heads/config": false,
-		"x/.git/modules/lib/config": true, ".git/worktrees/w/config.worktree": true, // a submodule's and a worktree's own
+		"x/.mcp (conflict from Air 2026-12-31 100000).json": true, "x/.git/modules/lib/config": true, ".git/worktrees/w/config.worktree": true, // a submodule's and a worktree's own
 		"opencode.json": true, "a/.opencode/opencode.jsonc": true, ".gemini/settings.json": true, "gemini/settings.json": false, ".codex/config.toml": true} {
 		if got := projectSecretScanner(p) != nil; got != want {
 			t.Errorf("projectSecretScanner(%q) = %v", p, got)
