@@ -1,0 +1,11 @@
+{
+  "state": "asks",
+  "expiresAt": 1798600600000,
+  "deviceId": "dev_01kdq0000000000000000000ee",
+  "on": [
+    "MacBook Air"
+  ],
+  "steps": {
+    "approve": {}
+  }
+}
