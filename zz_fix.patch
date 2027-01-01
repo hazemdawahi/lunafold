@@ -1,0 +1,123 @@
+diff --git a/app/internal/sync/git.go b/app/internal/sync/git.go
+index 180d4dc7e..665323fa9 100644
+--- a/app/internal/sync/git.go
++++ b/app/internal/sync/git.go
+@@ -36,6 +36,9 @@ func gitApplyPhase(it applyItem) int {
+ 	if it.op == contract.OpDelete && isGitHead(it.path) {
+ 		return applyRefs // before the branches: git makes no commit without a HEAD, and one without a branch would have no history
+ 	}
++	if _, inner, _ := gitDirOf(it.path); it.op != contract.OpDelete && isIndex(inner) {
++		return applyIndex // a linked worktree's too, though it goes up with the branch: the HEAD and the gitdir beside it say whose files it names (giveListed)
++	}
+ 	switch gitUploadPhase(it.path) {
+ 	case phaseRefs:
+ 		return applyRefs
+diff --git a/app/internal/sync/gitreach.go b/app/internal/sync/gitreach.go
+index 715d6bacc..818fa28ae 100644
+--- a/app/internal/sync/gitreach.go
++++ b/app/internal/sync/gitreach.go
+@@ -163,47 +163,72 @@ func (e *engine) whatStays(repo string, led ledTo, look func() (map[string]bool,
+ // usedAgain sends the objects that this device alone still has (record.Alone) once more, when something that git made or moved here since the last
+ // look leads to them: the text of a stash that a server dropped, say, which somebody commits here after all. git finds the file of such an object and
+ // writes none anew, so no look would ever see a change, and the commit would lack it on every other device (D-1670). They go in front of what names
+-// them.
++// them. So do all those that the router has from a machine that left the list alone: nobody else takes them from it (D-1737).
+ func (e *engine) usedAgain(out *scanOut) {
+-	alone := map[string]map[string]bool{} // by repository
++	lone := map[string]map[string]bool{} // by repository, true: on this device alone
++	gone := map[string]bool{"": false, e.deviceID(): false}
++	ofWhoLeft := func(r *record) bool {
++		if _, asked := gone[r.Writer]; !asked && e.signs() {
++			_, known := e.onList(r.Writer)
++			gone[r.Writer] = !known
++		}
++		return gone[r.Writer] && r.remote() && r.observed() && !r.Alone
++	}
+ 	for p, r := range e.recs {
+-		if !r.Alone || !holdsObjects(p) {
++		if !r.Alone && !ofWhoLeft(r) || !holdsObjects(p) {
+ 			continue
+ 		}
+ 		repo, f := objectFile(p)
+-		if alone[repo] == nil {
+-			alone[repo] = map[string]bool{}
++		if lone[repo] == nil {
++			lone[repo] = map[string]bool{}
+ 		}
+-		alone[repo][f] = true
++		lone[repo][f] = r.Alone || lone[repo][f]
+ 	}
+-	if len(alone) == 0 {
++	if len(lone) == 0 {
+ 		return
+ 	}
+ 	from := map[string][]string{}
+-	for p, it := range out.items {
+-		if r := e.recs[p]; it.unstable || it.st.Kind != kindFile || !inGit(p) || r.observed() && unchanged(it.st, r.Local) {
+-			continue
+-		}
++	note := func(p string) {
+ 		repo, f := objectFile(p)
+ 		if f == "" {
+ 			repo = e.repoIn(p)
+ 		}
+-		if alone[repo] != nil && (f == p || f == "" && e.namesObjects(repo, p)) { // what git packs or fetches is whole without them
++		if lone[repo] != nil && (f == p || f == "" && e.namesObjects(repo, p)) { // what git packs or fetches is whole without them
+ 			from[repo] = append(from[repo], p)
+ 		}
+ 	}
++	for p, it := range out.items {
++		if r := e.recs[p]; it.unstable || it.st.Kind != kindFile || !inGit(p) || r.observed() && unchanged(it.st, r.Local) {
++			continue
++		}
++		note(p)
++	}
++	for _, c := range e.pending { // an earlier look saw them, and they did not go yet: the hub can have lost the objects since (D-1738)
++		if c.op == contract.OpPut && inGit(c.path) && out.items[c.path] == nil {
++			note(c.path)
++		}
++	}
+ 	for repo, files := range from {
+-		led := ledTo{goes: alone[repo]}
++		led := ledTo{goes: map[string]bool{}}
++		for f, alone := range lone[repo] {
++			if alone {
++				led.goes[f] = true
++			}
++		}
+ 		var err error
+-		if led.files, err = lookTwice(func() (map[string]bool, error) { return e.newLeadsTo(repo, led.goes, files) }); err != nil {
++		if len(led.goes) == 0 {
++		} else if led.files, err = lookTwice(func() (map[string]bool, error) { return e.newLeadsTo(repo, led.goes, files) }); err != nil {
+ 			e.log.Warn("what leads to the objects that are on this device alone cannot be read, so all of them go up again", "path", repo, "err", err)
+ 			led.all = true
+ 		}
+ 		for p, r := range e.recs {
+-			if !r.Alone || !led.stays(p) {
++			theirs := ofWhoLeft(r)
++			if in, _ := objectFile(p); in != repo || !(r.Alone && led.stays(p)) && !theirs {
+ 				continue
+ 			}
+-			e.delRec(p)
++			if e.delRec(p); theirs {
++				e.onTop[p] = shownThere{base: contract.BaseVersion(r.Version)}
++			}
+ 			d, st, err := e.hashFile(e.localPath(p))
+ 			if err != nil {
+ 				e.markDirty(p) // the next look takes it along, or finds it gone
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index 5a13a5e9c..5c5976a90 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -437,9 +437,9 @@ func (e *engine) signedConflict(ctx context.Context, c change, it *conflictItem)
+ 		(!r.remote() || r.observed() && e.away(c.path, r.Local)) {
+ 		return c, conflictReal, k, nil // another folder or drive than before, or it was left out for a while: nobody knows that this comes after it
+ 	}
+-	if plan.Send && in.Entry != nil && in.Signed != nil && !plan.Wait && !(c.op == contract.OpMkdir && in.Entry.Kind == contract.EntryDir) {
++	if plan.Send && in.Entry != nil && in.Signed != nil && !plan.Wait && !isObject(c.path) && !(c.op == contract.OpMkdir && in.Entry.Kind == contract.EntryDir) {
+ 		// A machine that left signed it, and it may be nowhere else: signAgain keeps it first (state.md §18.8). A folder has no text, and
+-		// were it to wait, no file in it could go. What came here after it, by one who had seen it, needs no walk.
++		// were it to wait, no file in it could go. An object is the same everywhere. What came here after it, by one who had seen it, needs no walk.
+ 		if !before.wentOn(in.Signed) {
+ 			if plan.Wait, err = e.leftBy(in); err != nil {
+ 				return c, conflictOver, k, err
