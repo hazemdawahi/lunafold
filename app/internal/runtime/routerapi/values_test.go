@@ -99,3 +99,34 @@ func TestValuesRoutes(t *testing.T) {
 		t.Errorf("the lists went as %q, want %q", within, want)
 	}
 }
+
+// values.md §12.3, §12.1: the copies for the recovery code come a few at a time, and only the person's own command drops them.
+func TestTheCopiesForTheRecoveryCode(t *testing.T) {
+	mux, asked := http.NewServeMux(), []string{}
+	mux.HandleFunc("GET /v1/values/recovery", func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Query().Get("after"))
+		out := contract.RecoveryCopies{Copies: []contract.Signed{{Text: "one"}}, Next: `["spc_1","a b",".env"]`}
+		if len(asked) > 1 {
+			out = contract.RecoveryCopies{Copies: []contract.Signed{}}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("DELETE /v1/values/files", func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.RawQuery)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	c := newClient(t, mux)
+	first, err := c.RecoveryValues(t.Context(), "")
+	if err != nil || len(first.Copies) != 1 || first.Copies[0].Text != "one" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	if last, err := c.RecoveryValues(t.Context(), first.Next); err != nil || last.Next != "" || len(last.Copies) != 0 {
+		t.Errorf("%+v %v", last, err)
+	}
+	if err := errors.Join(c.ForgetValues(t.Context(), "spc_1", "", ""), c.ForgetValuesAll(t.Context(), "spc_1", "")); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"", first.Next, "root=&spaceId=spc_1", "recovery=1&root=&spaceId=spc_1"}; !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+}

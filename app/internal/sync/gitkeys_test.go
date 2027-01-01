@@ -12,6 +12,7 @@ func TestIsGitConfig(t *testing.T) {
 	for p, want := range map[string]bool{".git/config": true, "web/.git/config": true, "web/.git/modules/lib/config": true,
 		"web/.git/modules/a/b/modules/c/config": true, ".git/modules/prefs/config": true, "web/.git/modules/crossrefs/lib/config": true,
 		"web/.git/refs/heads/config": false, "web/.git/modules/lib/refs/heads/config": false, "web/.git/modules/lib/logs/refs/heads/config": false,
+		"web/.git/worktrees/w/modules/lib/config": true, "web/.git/worktrees/w/modules/lib/refs/heads/config": false,
 		"web/.git/worktrees/w/config": false, "web/.git/config.worktree": false,
 		"web/config": false, "config": false, "web/.git": false, "modules/x/config": false} {
 		if got := isGitConfig(p); got != want {
