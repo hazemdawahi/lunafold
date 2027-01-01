@@ -412,7 +412,7 @@ export async function noticesAtTheirPlace(page: Page, mock: MockClient): Promise
   await expect(serverRow(page)).toContainText("Git is busy in shop, so its changes wait. And 8 more.");
   // A file that is only there is no notice of the list: its line is among the files, on the machine's page and its project's.
   await expect(serverRow(page)).not.toContainText("a:b.txt");
-  await expect(machineRow(page, "Studio MacBook")).toContainText("Lunafold runs twice on Studio MacBook.");
+  await expect(machineRow(page, "Studio MacBook")).toContainText("Another computer had the same key as Studio MacBook.");
   // Two of them, a script and a tool that failed, bring the reason in the hub's own words: in the mock these name the code.
   const noCode = async () => expect((await page.getByRole("main").innerText()).replace(/The hub's words for it \((machine_setup_failed|tool_install_failed)\)\./g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
   await noCode();

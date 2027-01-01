@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,7 @@ const (
 	msgInstalled   = "Own machine installed and online."
 	msgUpdating    = "Updating the machine on %s to %s over SSH."
 	msgUpdated     = "Own machine updated to %s and online."
-	msgNotOnline   = "is not online after 2 minutes: the router shows it offline."
+	msgNotOnline   = "is not online after 2 minutes: your hub "
 	msgTodoLogs    = "The one thing to do: on the server, run `docker logs --tail 20 lunafold-machine` (`sudo docker logs ...` when your user may not use Docker) and fix what its last lines say. Most often the server cannot reach %s over HTTPS (port 443 out)."
 	msgTodoLine    = "The one thing to do: if the line you ran on the server stopped with an error, fix what it said and run the line again;"
 	msgSSHFailed   = "Installing on %s failed (exit %d)."
@@ -102,25 +103,55 @@ const (
 // space's earlier files are in the new folder, and nothing more lands in the old one. The agents' home stays where the
 // owner has signed in to Claude, also at the runner's next start and in the container of the next release (D-356).
 //
-// It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), and before it, because it needs a router that no laptop
-// has said hello to (the test router is one per test binary): Go takes the files by their names, so a file whose tests say
-// hello there has one that comes after this one's. LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
+// As people get it the server comes in by `add` and the owner's yes, and the rest is the same with commands.
+//
+// It runs with TestOwnServer (LUNAFOLD_TEST_OWN_SERVER=1), on a hub of its own that no laptop has said hello to.
+// LUNAFOLD_TEST_OWN_SERVER=late-paths runs it alone.
 func TestOwnServerLatePaths(t *testing.T) {
 	if v := os.Getenv("LUNAFOLD_TEST_OWN_SERVER"); v != "1" && v != "late-paths" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1 or late-paths; sh machine/test/run.sh --own-server runs this test")
 	}
-	w := newServerWorld(t)
-	first := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
-	next := w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
-	mac := w.newComputer(t)
-	setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
-	setup.plan()
-	setup.signIn()
-	wantOK(t, setup.finish(t), append(signedIn(serverAlias), msgWaiting, msgInstalled)...)
+	var w *serverWorld
+	var next release
+	var mac computer
+	var update func() // to next, and nobody is asked anything
+	if allAwake {
+		w = newServerWorld(t)
+		first := w.pack(t, firstVersion, w.publish(t, firstVersion, ""))
+		next = w.pack(t, nextVersion, w.publish(t, nextVersion, nextRunner(t)))
+		mac = w.newComputer(t)
+		setup := w.startSetup(t, mac, first, w.enrollmentCode(t), "init", "--machine", "own", "--own-host", "owner@"+serverAlias)
+		setup.plan()
+		setup.signIn()
+		wantOK(t, setup.finish(t), append(signedIn(serverAlias), msgWaiting, msgInstalled)...)
+		update = func() {
+			wantOK(t, w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias), fmt.Sprintf(msgUpdated, next.image))
+		}
+	} else {
+		// As people get it the server comes in by `add` and the owner's yes. His computer has said nothing to the hub but its list.
+		a := newAddWorld(t)
+		w, next = a.serverWorld, a.rel
+		a.use(t, a.pack(t, firstVersion, a.publish(t, firstVersion, "")))
+		a.dockerFor(t, "owner")
+		mac = a.newMac(t, w.r.ServerURL)
+		a.firstList(t, mac)
+		out, asked := a.add(t, mac, 0, "owner@build-box")
+		a.wantSaid(t, out, msgInHub)
+		if want := withYes(map[string]int{}); !maps.Equal(asked, want) {
+			t.Errorf("the add asked %v, want the yes alone: %v", asked, want)
+		}
+		a.usesList(t, mac)
+		update = func() {
+			a.use(t, next)
+			if out, asked := a.add(t, mac, 0, "owner@build-box"); len(asked) != 0 {
+				t.Errorf("the update asked %v:\n%s", asked, out)
+			}
+		}
+	}
 	w.waitOnline(t)
 	if got := w.runnerFile(t, "cat /data/state/welcome.json"); !strings.Contains(got, `"laptopPaths":null`) {
 		// Not a skip: a test that sent a laptop's hello first would hide this test for good.
-		t.Fatalf("the router knows a laptop's paths already, so this is no first setup; it must run before any test that sends a laptop's hello: %s", got)
+		t.Fatalf("the router knows a laptop's paths already, so this is no first setup: %s", got)
 	}
 
 	// The laptop's daemon is not up yet: the machine works in its own folder, and that syncs. The first session's lease
@@ -208,7 +239,7 @@ func TestOwnServerLatePaths(t *testing.T) {
 		}
 		w.noAgent(t, "after a restart")
 		// The next release replaces the container, and no question is asked.
-		wantOK(t, w.setup(t, mac, next, nil, "", "init", "--machine", "own", "--own-host", "owner@"+serverAlias), fmt.Sprintf(msgUpdated, next.image))
+		update()
 		w.waitOnline(t)
 		if got := w.container(t, "{{.Config.Image}}"); got != next.image {
 			t.Errorf("after the update the container runs %s, want %s", got, next.image)
@@ -285,9 +316,16 @@ func TestOwnServerLatePaths(t *testing.T) {
 //
 // It runs only when LUNAFOLD_TEST_OWN_SERVER=1 (sh machine/test/run.sh --own-server), on Docker Desktop or on the
 // Docker engine of a Linux computer.
+//
+// As people get it a server comes in by `npx lunafold add` and the owner's yes alone: ownServerOfAPerson (launchserver_test.go) plays the
+// same steps that way. What is below runs with all awake, every night.
 func TestOwnServer(t *testing.T) {
 	if os.Getenv("LUNAFOLD_TEST_OWN_SERVER") != "1" {
 		t.Skip("LUNAFOLD_TEST_OWN_SERVER is not 1; sh machine/test/run.sh --own-server runs this test")
+	}
+	if !allAwake {
+		ownServerOfAPerson(t)
+		return
 	}
 	began := time.Now()
 	w := newServerWorld(t)
@@ -563,51 +601,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 
 	// One of f's cases, here because it starts from a machine the router shows offline, which the step before left:
 	// after any other step the router goes on showing the machine for wsCloseGraceMs (20 s).
-	w.step(t, "f: a server that cannot reach the router, as root over SSH: setup says it is not online (D-339)", func(t *testing.T) {
-		w.wipeServer(t)
-		w.waitMachine(t, "offline")
-		w.fastSetupClock(t)
-		login := "root@" + serverAlias
-		// What a firewall that lets nothing out on 443 does to the server's containers. The pull is the daemon's own
-		// traffic and does not pass this chain.
-		const drop = "FORWARD -p tcp --dport 443 -j DROP"
-		t.Cleanup(func() {
-			_, _ = w.console(w.server, "root", "iptables -D "+drop)
-			_, _ = docker("start", w.routerEdge)
-		})
-
-		// First the router's name does not resolve on the server. The install itself works; setup waits for the machine
-		// to come online, and when it does not, says so and what to do instead of "installed" (K3, D-339).
-		mustDocker(t, "stop", "-t", "1", w.routerEdge)
-		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
-		t.Logf("setup printed:\n%s", res.Out)
-		// The router knows the deployment's one machine device from the steps before, so it shows it offline.
-		wantOK(t, res, fmt.Sprintf(msgInstalling, login, first.image), msgWaiting, "The machine on "+login+" "+msgNotOnline,
-			fmt.Sprintf(msgTodoLogs, w.r.ServerURL))
-		if strings.Contains(res.Out, "Own machine installed") {
-			t.Errorf("setup said the machine is installed although the router never saw it:\n%s", res.Out)
-		}
-		t.Logf("the router's name does not resolve, and the runner's log on the server says: %s", w.enrollmentFailure(t, true))
-		if m := w.machine(t); m.State != "offline" {
-			t.Errorf("the router shows a machine that cannot reach it as %q", m.State)
-		}
-
-		// Then the name resolves and the packets get no answer at all. The runner must give up by itself and say so.
-		w.mustConsole(t, w.server, "root", "iptables -I "+drop)
-		mustDocker(t, "start", w.routerEdge)
-		start := time.Now()
-		line := w.enrollmentFailure(t, false)
-		t.Logf("outbound 443 is dropped, and the runner gave up within %s and says: %s", time.Since(start).Round(time.Second), line)
-		if m := w.machine(t); m.State != "offline" {
-			t.Errorf("the router shows a machine whose packets are dropped as %q", m.State)
-		}
-
-		// Docker starts the runner again and again; once the router can be reached it enrolls by itself.
-		w.mustConsole(t, w.server, "root", "iptables -D "+drop)
-		start = time.Now()
-		w.waitReady(t, true)
-		t.Logf("the machine came online %s after the router could be reached again", time.Since(start).Round(time.Millisecond))
-	})
+	w.initUnreachable(t, first, "root@"+serverAlias, "offline", "shows it offline")
 
 	w.step(t, "e: the pasted line, as root on a terminal of the server", func(t *testing.T) {
 		w.wipeServer(t)
@@ -616,10 +610,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 		s := w.startSetup(t, w.newComputer(t), first, code, "init", "--machine", "own", "--own-one-liner")
 		s.expect(msgPressEnter, time.Minute)
 		line := pastedLine(t, s.printed())
-		want := `f=$(mktemp) && curl -fsSL https://` + releaseFilesHost + `/hazemdawahi/lunafold/v` + firstVersion + `/deploy/install.sh -o "$f" && if [ "$(sha256sum "$f" | cut -d' ' -f1)" = "` +
-			w.installerSHA256(t) + `" ]; then sh "$f" --router-url ` + w.r.ServerURL + ` --enroll-code ` + code.Code + ` --image '` + first.image +
-			`'; else echo "install.sh: checksum mismatch" >&2; fi; rm -f "$f"`
-		if line != want {
+		if want := w.initLine(t, first, code); line != want {
 			t.Fatalf("the line setup printed:\n%s\nwant (machine.md §6):\n%s", line, want)
 		}
 		if !strings.Contains(s.printed(), msgRunThis) {
@@ -671,62 +662,7 @@ echo "images=$(docker image ls --format '{{.Repository}}' | sort | paste -sd, -)
 	})
 
 	t.Run("f: what a stranger hits", func(t *testing.T) {
-		w.step(t, "no Docker on the server (known fault K4)", func(t *testing.T) {
-			login := "owner@" + bareAlias
-			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
-			t.Logf("setup printed:\n%s", res.Out)
-			wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, login, 1), hintSSHFailed, msgNoDocker)
-			if got := w.mustConsole(t, w.bare, "owner", "ls -d ~/.lunafold 2> /dev/null || echo nothing"); got != "nothing" {
-				t.Errorf("install.sh wrote on a server without Docker: %s", got)
-			}
-		})
-
-		w.step(t, "the pasted line: a changed installer, then no Docker: setup says it is not online (D-339)", func(t *testing.T) {
-			// No other runner is online: the router's one machine is this server's.
-			w.wipeServer(t)
-			w.waitMachine(t, "offline")
-			w.fastSetupClock(t)
-			code := w.enrollmentCode(t)
-			s := w.startSetup(t, w.newComputer(t), first, code, "init", "--machine", "own", "--own-one-liner")
-			s.expect(msgPressEnter, time.Minute)
-			line := pastedLine(t, s.printed())
-			path := "/hazemdawahi/lunafold/v" + firstVersion + "/deploy/install.sh"
-			installer, err := os.ReadFile(filepath.Join(w.repo, "deploy", "install.sh"))
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			// Someone changed the file on its way: the line says so and runs nothing of it.
-			w.files.put(path, append(slices.Clone(installer), "echo changed on the way\n"...))
-			defer w.files.put(path, installer)
-			out := w.paste(t, "root@"+bareAlias, line, msgChecksum)
-			w.files.put(path, installer)
-			if strings.Contains(out, "changed on the way") || strings.Contains(out, msgSignIn) {
-				t.Errorf("the line ran a changed installer:\n%s", out)
-			}
-
-			// No Docker: install.sh says so before it asks how Claude signs in.
-			out = w.paste(t, "root@"+bareAlias, line, msgNoDocker)
-			if strings.Contains(out, msgSignIn) {
-				t.Errorf("install.sh asked for the credential on a server without Docker:\n%s", out)
-			}
-			// After the owner's Enter setup asks the router, which has seen no machine: it says so and what to do (D-339).
-			s.typeText("\n")
-			res := s.finish(t)
-			t.Logf("setup printed:\n%s", res.Out)
-			wantOK(t, res, msgWaiting, "The machine "+msgNotOnline, msgTodoLine)
-			if strings.Contains(res.Out, "Own machine installed") {
-				t.Errorf("setup said the machine is installed although the pasted line failed:\n%s", res.Out)
-			}
-		})
-
-		w.step(t, "a key the server does not know", func(t *testing.T) {
-			login := "owner@" + otherKeyAlias
-			res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
-			t.Logf("setup printed:\n%s", res.Out)
-			// ssh's own failure, which setup tells from a failure of the installer.
-			wantSSHFailure(t, res, fmt.Sprintf(msgSSHConnect, login), fmt.Sprintf(hintSSHConnect, login), "Permission denied (publickey)")
-		})
+		w.initStrangers(t, first, bareAlias, otherKeyAlias)
 
 		// The default user of the big clouds' images: sudo without a password, not in the docker group (K2, D-338). Claude's
 		// sign-in goes through sudo too.
@@ -941,6 +877,119 @@ func signedIn(server string) []string {
 		return []string{fmt.Sprintf(msgSignedIn, server)}
 	}
 	return nil
+}
+
+// initUnreachable is `init` for a server that cannot reach the hub, in both positions. state is what the hub says of its server
+// before, and shows what setup makes of that.
+func (w *serverWorld) initUnreachable(t *testing.T, first release, login, state, shows string) {
+	w.step(t, "f: a server that cannot reach the router, as root over SSH: setup says it is not online (D-339)", func(t *testing.T) {
+		w.wipeServer(t)
+		w.waitMachine(t, state)
+		w.fastSetupClock(t)
+		// What a firewall that lets nothing out on 443 does to the server's containers. The pull is the daemon's own
+		// traffic and does not pass this chain.
+		const drop = "FORWARD -p tcp --dport 443 -j DROP"
+		t.Cleanup(func() {
+			_, _ = w.console(w.server, "root", "iptables -D "+drop)
+			_, _ = docker("start", w.routerEdge)
+		})
+
+		// First the router's name does not resolve on the server. The install itself works; setup waits for the machine
+		// to come online, and when it does not, says so and what to do instead of "installed" (K3, D-339).
+		mustDocker(t, "stop", "-t", "1", w.routerEdge)
+		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
+		t.Logf("setup printed:\n%s", res.Out)
+		wantOK(t, res, fmt.Sprintf(msgInstalling, login, first.image), msgWaiting, "The machine on "+login+" "+msgNotOnline+shows+".",
+			fmt.Sprintf(msgTodoLogs, w.r.ServerURL))
+		if strings.Contains(res.Out, "Own machine installed") {
+			t.Errorf("setup said the machine is installed although the router never saw it:\n%s", res.Out)
+		}
+		t.Logf("the router's name does not resolve, and the runner's log on the server says: %s", w.enrollmentFailure(t, true))
+		if m := w.machine(t); m.State != state {
+			t.Errorf("the router shows a machine that cannot reach it as %q", m.State)
+		}
+
+		// Then the name resolves and the packets get no answer at all. The runner must give up by itself and say so.
+		w.mustConsole(t, w.server, "root", "iptables -I "+drop)
+		mustDocker(t, "start", w.routerEdge)
+		start := time.Now()
+		line := w.enrollmentFailure(t, false)
+		t.Logf("outbound 443 is dropped, and the runner gave up within %s and says: %s", time.Since(start).Round(time.Second), line)
+		if m := w.machine(t); m.State != state {
+			t.Errorf("the router shows a machine whose packets are dropped as %q", m.State)
+		}
+
+		// Docker starts the runner again and again; once the router can be reached it enrolls by itself.
+		w.mustConsole(t, w.server, "root", "iptables -D "+drop)
+		start = time.Now()
+		if allAwake {
+			w.waitReady(t, true)
+		} else { // as people get it, it comes in and then waits for the yes
+			w.waitMachine(t, "ready")
+		}
+		t.Logf("the machine came online %s after the router could be reached again", time.Since(start).Round(time.Millisecond))
+	})
+}
+
+// initStrangers is what `init` says to a stranger, in both positions: bare is a server without Docker, and stranger one that does
+// not know this computer's key.
+func (w *serverWorld) initStrangers(t *testing.T, first release, bare, stranger string) {
+	w.step(t, "no Docker on the server (known fault K4)", func(t *testing.T) {
+		login := "owner@" + bare
+		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
+		t.Logf("setup printed:\n%s", res.Out)
+		wantSSHFailure(t, res, fmt.Sprintf(msgSSHFailed, login, 1), hintSSHFailed, msgNoDocker)
+		if got := w.mustConsole(t, w.bare, "owner", "ls -d ~/.lunafold 2> /dev/null || echo nothing"); got != "nothing" {
+			t.Errorf("install.sh wrote on a server without Docker: %s", got)
+		}
+	})
+
+	w.step(t, "the pasted line: a changed installer, then no Docker: setup says it is not online (D-339)", func(t *testing.T) {
+		// No other runner is online: the router's one machine is this server's.
+		w.wipeServer(t)
+		w.waitMachine(t, "offline")
+		w.fastSetupClock(t)
+		code := w.enrollmentCode(t)
+		s := w.startSetup(t, w.newComputer(t), first, code, "init", "--machine", "own", "--own-one-liner")
+		s.expect(msgPressEnter, time.Minute)
+		line := pastedLine(t, s.printed())
+		path := "/hazemdawahi/lunafold/v" + firstVersion + "/deploy/install.sh"
+		installer, err := os.ReadFile(filepath.Join(w.repo, "deploy", "install.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Someone changed the file on its way: the line says so and runs nothing of it.
+		w.files.put(path, append(slices.Clone(installer), "echo changed on the way\n"...))
+		defer w.files.put(path, installer)
+		out := w.paste(t, "root@"+bare, line, msgChecksum)
+		w.files.put(path, installer)
+		if strings.Contains(out, "changed on the way") || strings.Contains(out, msgSignIn) {
+			t.Errorf("the line ran a changed installer:\n%s", out)
+		}
+
+		// No Docker: install.sh says so before it asks how Claude signs in.
+		out = w.paste(t, "root@"+bare, line, msgNoDocker)
+		if strings.Contains(out, msgSignIn) {
+			t.Errorf("install.sh asked for the credential on a server without Docker:\n%s", out)
+		}
+		// After the owner's Enter setup asks the router, which has seen no machine: it says so and what to do (D-339).
+		s.typeText("\n")
+		res := s.finish(t)
+		t.Logf("setup printed:\n%s", res.Out)
+		wantOK(t, res, msgWaiting, "The machine "+msgNotOnline+"shows it offline.", msgTodoLine)
+		if strings.Contains(res.Out, "Own machine installed") {
+			t.Errorf("setup said the machine is installed although the pasted line failed:\n%s", res.Out)
+		}
+	})
+
+	w.step(t, "a key the server does not know", func(t *testing.T) {
+		login := "owner@" + stranger
+		res := w.setup(t, w.newComputer(t), first, w.enrollmentCode(t), withKey(), "init", "--machine", "own", "--own-host", login)
+		t.Logf("setup printed:\n%s", res.Out)
+		// ssh's own failure, which setup tells from a failure of the installer.
+		wantSSHFailure(t, res, fmt.Sprintf(msgSSHConnect, login), fmt.Sprintf(hintSSHConnect, login), "Permission denied (publickey)")
+	})
 }
 
 // withKey is an API key for setup's question about Claude, which nobody asks without sessions of our own.
