@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "mac 1: set  e  echo H4sICDPQN2sCA21hYy1oYW5nLnNoAJVWXVPbOBR9z68463U", "os": "macos-26-intel", "run": "set +e; echo H4sICDPQN2sCA21hYy1oYW5nLnNoAJVWXVPbOBR9z68463UxoXHiBNrZxg0dZspumVJgN7T70EBH2CLxkEjGkglM0/++98pOSPq105fEku6Xjs490u+YiSScCDVumwleFnIs76GvYaWxZh8vTZZKXD2A/2k408bCyESr1OBaF9BKOltaK3RJs/t9SJFM3CQyBYG80ONCzDhqZg30XGGe2QmtzIUlS11al8Wtt2A07ETYKjJ/cHGmBXkn1eNkIpTSFlcSUqUybSEzUGIm0yr2nG3sRMI8GCtnMOLBLBMIlbqlgisca0kLqmGkxVMZI0kh8jx2e8u4/i562MUenuF5jFSTA2Y6pa+5mmqRYmsLV4UUNzHMVMoc3WdspmSDDB0GYYJQo2Nnece03Uy7kykrCyWmHfOgEiwW+AyZTDS8fw6H74/P0fNiyPvMohfjS4Nq2nCIMbtJswJhXoWlbGye68Li3enwfOD5u15jPWPIv+1pRp+e3/WwwLigWoPLc5oPsF/FYfzI4d42qmIcB/rwt+e0hSlefmXVbNES4ZvYKUKFybytkrxsItGEbIt5dTpki/mnO1kYqrbQaZnYDzTItHLeqbAST5+86T95138ypKk0MzecMb1GOHH5qFYrMsrQbXoN2ul2k8BSA78boxj4hI8eLEHo+KrtF1xaDDFYRTfNGN+CkRBb7aBbj2w2k8TDwW40q2eKUsG79NXI9+qZO8LJ1+jtb3UZi1TedVQ5nWIL+cD/rQEiXTaVuMloLozg52S6ZrWFj7SxbazVhZCaoEl/UwufTw4XjmM1k2oiAdn1D6LGTGRFFqj58+bg5K/ht8DCV3DtCb+AuCYu/agUQ8zL6bDEvUaepa2cf4wVtjVPqBFbkpFqJXo24zaqeRRmCMzIoTtaTNKstNl0tOCzzGZiLKtPUVwFK4e76n+BpOQO6Ya9KHLbqPb59/ujc9rqsqeo8yoOJHgRRRGfwprnXuX5PyDVAFHc16eHQ5ycnuPw5DVLGyejXW/DlIx9nqm0JN5xEHQjhMammnMpfVboRBqTqfG/fNRDMcunNFj2D1OQ3dsrHm4yALfEkzVpod6QtyQwe1HTHfuq/NsNP5KHTYWpeBHXUB4QJvAqbns/LOQRr+4fEY0mkrQr7O5FaDr0lsi/WIN9N/4JmSs4HYwfDk8Yx7dHx8fcu0yfijxf84YVy9/oaEIjc/kLactCIaon5oLEjytJBv6rGFeD79M15p5KMECEi7rDrlw3PecJAq6qkg/65z1BboaEi24hP/Eo/1rYDXWmOMpbIi9Y9rzLMAzx58HR8WhxyTt5HH5ysjHW/Y9R+OJip08GuVBZ4m0S+Fn0eCA9AuALa34t5+E1X3mN7VpbagKwFfGlKurg/Dt7c1eTv13mDvYFXdkptWinvSNIi6klzU4fnU7gRHhqVqwhy0rr6YjofiEfBE26ZMelaoEU0SzPl+Xhu1IQfDQXo290lhtfzG8QfM4Lusrgdynx8y9BlScYKcoTB2uY7EURk4N5jiZ1zpwVlhunWG8cf69qHN6dZzojv0Nn2fG+uqfqMAvci2JMtZ/RHdjz+Ox6uBL06iFZCdjCXY28FuBTwzHfn6/Tvr4WaZ+Sa0joibFqN75Id+pOW7GD4jp2nB0Mh4x1IdNf8mMasR/paJ7/ou/w7dFZ0Fzn6gSe0u6GhZNlQ5wrWJz5CcSPqSm9gUqzpiHL4IapuECpsltOsCTrbmPj0RItHy1R4z8+kiroVgoAAA== | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh '^(TestKeptFilesOnAFullDisk|TestSignedInWaitsWhenNothingCanBeKept)$' 2 150 10", "shell": "bash"}, {"name": "mac 2: set  e  echo H4sICDPQN2sCA21hYy1oYW5nLnNoAJVWXVPbOBR9z68463U", "os": "macos-26-intel", "run": "set +e; echo H4sICDPQN2sCA21hYy1oYW5nLnNoAJVWXVPbOBR9z68463UxoXHiBNrZxg0dZspumVJgN7T70EBH2CLxkEjGkglM0/++98pOSPq105fEku6Xjs490u+YiSScCDVumwleFnIs76GvYaWxZh8vTZZKXD2A/2k408bCyESr1OBaF9BKOltaK3RJs/t9SJFM3CQyBYG80ONCzDhqZg30XGGe2QmtzIUlS11al8Wtt2A07ETYKjJ/cHGmBXkn1eNkIpTSFlcSUqUybSEzUGIm0yr2nG3sRMI8GCtnMOLBLBMIlbqlgisca0kLqmGkxVMZI0kh8jx2e8u4/i562MUenuF5jFSTA2Y6pa+5mmqRYmsLV4UUNzHMVMoc3WdspmSDDB0GYYJQo2Nnece03Uy7kykrCyWmHfOgEiwW+AyZTDS8fw6H74/P0fNiyPvMohfjS4Nq2nCIMbtJswJhXoWlbGye68Li3enwfOD5u15jPWPIv+1pRp+e3/WwwLigWoPLc5oPsF/FYfzI4d42qmIcB/rwt+e0hSlefmXVbNES4ZvYKUKFybytkrxsItGEbIt5dTpki/mnO1kYqrbQaZnYDzTItHLeqbAST5+86T95138ypKk0MzecMb1GOHH5qFYrMsrQbXoN2ul2k8BSA78boxj4hI8eLEHo+KrtF1xaDDFYRTfNGN+CkRBb7aBbj2w2k8TDwW40q2eKUsG79NXI9+qZO8LJ1+jtb3UZi1TedVQ5nWIL+cD/rQEiXTaVuMloLozg52S6ZrWFj7SxbazVhZCaoEl/UwufTw4XjmM1k2oiAdn1D6LGTGRFFqj58+bg5K/ht8DCV3DtCb+AuCYu/agUQ8zL6bDEvUaepa2cf4wVtjVPqBFbkpFqJXo24zaqeRRmCMzIoTtaTNKstNl0tOCzzGZiLKtPUVwFK4e76n+BpOQO6Ya9KHLbqPb59/ujc9rqsqeo8yoOJHgRRRGfwprnXuX5PyDVAFHc16eHQ5ycnuPw5DVLGyejXW/DlIx9nqm0JN5xEHQjhMammnMpfVboRBqTqfG/fNRDMcunNFj2D1OQ3dsrHm4yALfEkzVpod6QtyQwe1HTHfuq/NsNP5KHTYWpeBHXUB4QJvAqbns/LOQRr+4fEY0mkrQr7O5FaDr0lsi/WIN9N/4JmSs4HYwfDk8Yx7dHx8fcu0yfijxf84YVy9/oaEIjc/kLactCIaon5oLEjytJBv6rGFeD79M15p5KMECEi7rDrlw3PecJAq6qkg/65z1BboaEi24hP/Eo/1rYDXWmOMpbIi9Y9rzLMAzx58HR8WhxyTt5HH5ysjHW/Y9R+OJip08GuVBZ4m0S+Fn0eCA9AuALa34t5+E1X3mN7VpbagKwFfGlKurg/Dt7c1eTv13mDvYFXdkptWinvSNIi6klzU4fnU7gRHhqVqwhy0rr6YjofiEfBE26ZMelaoEU0SzPl+Xhu1IQfDQXo290lhtfzG8QfM4Lusrgdynx8y9BlScYKcoTB2uY7EURk4N5jiZ1zpwVlhunWG8cf69qHN6dZzojv0Nn2fG+uqfqMAvci2JMtZ/RHdjz+Ox6uBL06iFZCdjCXY28FuBTwzHfn6/Tvr4WaZ+Sa0joibFqN75Id+pOW7GD4jp2nB0Mh4x1IdNf8mMasR/paJ7/ou/w7dFZ0Fzn6gSe0u6GhZNlQ5wrWJz5CcSPqSm9gUqzpiHL4IapuECpsltOsCTrbmPj0RItHy1R4z8+kiroVgoAAA== | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 'Kept|Keep|Line|Clock|Seen|Unseen|Days|DeletesOf|Database|Restore|Counted|Replaced|Emptied|Signed(Lines|Say)|Status|Truth|Lost' 4 420 1", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
