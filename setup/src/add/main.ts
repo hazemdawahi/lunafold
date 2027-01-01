@@ -1,5 +1,5 @@
 // `npx lunafold add <[user@]host>` (machine.md §6.7): the run of run.ts on setup's own screen.
-import { pathsFor, sessionsOn } from "../context.ts";
+import { awakeOn, pathsFor, sessionsOn } from "../context.ts";
 import { aborted, SetupError } from "../errors.ts";
 import type { Io } from "../io/types.ts";
 import { cleanPath, pathOf, withPath } from "../lib/clean-path.ts";
@@ -12,7 +12,7 @@ import { run } from "./run.ts";
 
 /** `argv`: what stands after `add`. Answers the exit status. */
 export async function runAdd(argv: readonly string[], deps: MainDeps): Promise<number> {
-  const options = parseAdd(argv, sessionsOn({ io: { sys: process } }));
+  const options = parseAdd(argv, sessionsOn({ io: { sys: process } }), awakeOn({ io: { sys: process } }));
   if ("text" in options) {
     if (options.status === 0) process.stdout.write(forHere(options.text));
     else deps.write(forHere(options.text));
@@ -41,6 +41,7 @@ export async function runAdd(argv: readonly string[], deps: MainDeps): Promise<n
     // Its waits go on meanwhile: sudo asks for a password only at first.
     ssh: (call) => (call.terminal === true ? io.keys.lend(() => all.ssh(call), true) : all.ssh(call)),
     login: (...how) => io.keys.lend(() => all.login(...how)),
+    trust: (asks) => io.keys.lend(() => all.trust(asks)),
   };
   try {
     return await run(options, alone);

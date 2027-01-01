@@ -18,7 +18,7 @@ func checkPrivate(dir, file string) error {
 		if err != nil {
 			return err
 		}
-		why := ""
+		why, rights := "", false
 		sys, _ := st.Sys().(*syscall.Stat_t)
 		switch {
 		case st.Mode()&os.ModeSymlink != 0:
@@ -28,10 +28,10 @@ func checkPrivate(dir, file string) error {
 		case sys == nil || int(sys.Uid) != os.Getuid():
 			why = "belongs to another user"
 		case st.Mode().Perm()&0o077 != 0:
-			why = fmt.Sprintf("can be opened by other users (mode %04o)", st.Mode().Perm())
+			why, rights = fmt.Sprintf("can be opened by other users (mode %04o)", st.Mode().Perm()), true
 		}
 		if why != "" {
-			return &ExposedError{Path: p, Why: why}
+			return &ExposedError{Path: p, Why: why, Rights: rights}
 		}
 	}
 	return nil
