@@ -45,6 +45,12 @@ function PageRow<T>({ icon, name, href, list, words, instead }: { icon: LucideIc
   return <RackRow slot="settings-page" icon={icon} name={name} line={line} href={href} />;
 }
 
+/** Only where the hub has file apps: it is not asked for them where they sleep (contracts/launch.md). */
+function FileAppsRow() {
+  const apps = useKept("app-passwords", () => authApi.appPasswords());
+  return <PageRow icon={KeyRound} name="File apps" href="#/settings/file-apps" list={apps} words={(d) => appsInShort(d.appPasswords)} instead="Your files in Finder and other apps" />;
+}
+
 /** The way to the hub's page, where its own numbers are. */
 function HubRow() {
   const status = useStore(app, (s) => s.status);
@@ -68,7 +74,7 @@ export function SettingsScreen({ ours }: { ours?: SettingsParts }) {
   // The same answers open the three pages at once.
   const passkeys = useKept("passkeys", () => authApi.passkeys());
   const browsers = useKept("web-sessions", () => authApi.webSessions());
-  const apps = useKept("app-passwords", () => authApi.appPasswords());
+  const fileApps = useStore(app, (s) => s.status?.awake?.includes("file_apps") === true);
   return (
     <Page slot="settings-screen" title="Settings" backHref="#/" className={PARTS}>
       {ours ? <ours.Start /> : null}
@@ -76,7 +82,7 @@ export function SettingsScreen({ ours }: { ours?: SettingsParts }) {
         <Rack className="-my-1">
           <PageRow icon={Fingerprint} name="Passkeys" href="#/settings/passkeys" list={passkeys} words={(d) => passkeysInShort(d.passkeys, me?.passkeyId ?? null)} instead="Your face, your fingerprint or your screen lock" />
           <PageRow icon={Globe} name="Signed-in browsers" href="#/settings/browsers" list={browsers} words={(d) => browsersInShort(d.webSessions)} instead="Sign out one that you do not use any more" />
-          <PageRow icon={KeyRound} name="File apps" href="#/settings/file-apps" list={apps} words={(d) => appsInShort(d.appPasswords)} instead="Your files in Finder and other apps" />
+          {fileApps ? <FileAppsRow /> : null}
         </Rack>
       </Section>
       {/* What it has to say depends on this browser, and comes a moment later: nothing over it moves for that. */}
