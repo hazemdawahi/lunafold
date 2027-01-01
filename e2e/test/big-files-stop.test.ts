@@ -118,8 +118,8 @@ describe.skipIf(!on)("stop, pause and remove with big files", () => {
     expect(await only(), "and names nothing that the computer has too").toEqual([file(4)]);
     const key = join(laptop.home, ".lunafold", "secrets", "data", machineId);
     expect(existsSync(key)).toBe(true);
+    await laptop.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", MACHINE_NAME);
     await phone.stepUp();
-    await phone.removeDevice(machineId);
     await waitForLine(phone, spaceId(), file(4), "the list says where it was", (l) => l?.wasOn === MACHINE_NAME && l.on.length === 0, MOVE_MS);
     await waitFor("the computer's half of the key is gone", () => (existsSync(key) ? undefined : true), { timeoutMs: MOVE_MS });
     expect((await phone.web("POST", "/v1/data/forget", { spaceId: spaceId(), path: file(1) }, [409])).status, "a file that is there stays on the list").toBe(409);
