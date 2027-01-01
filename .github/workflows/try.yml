@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e cat   app/internal/runtime/cli/proof_c_test.go  E pac", "os": "ubuntu-24.04", "run": "set +e\ncat > app/internal/runtime/cli/proof_c_test.go <<'E'\npackage cli\n\nimport (\n\t\"context\"\n\tunhtml \"html\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n\t\"github.com/hazemdawahi/lunafold/app/internal/contract\"\n\t\"github.com/hazemdawahi/lunafold/app/internal/runtime/config\"\n\t\"github.com/hazemdawahi/lunafold/app/internal/runtime/control\"\n\t\"github.com/hazemdawahi/lunafold/app/internal/signing/signtest\"\n)\n\ntype proofBackend struct{ deafBackend }\n\nfunc (b *proofBackend) Status(context.Context) contract.DaemonStatus { return contract.DaemonStatus{} }\n\n// A click on the icon's line: the page is all that the person sees of it.\nfunc TestProofClickSaysWhyItFailed(t *testing.T) {\n\tsources := yesSources\n\tyesSources = map[contract.WaitingKind]func(context.Context, *Env, *signingDisk, *yesAsker) (bool, error){contract.WaitsDeletes: askDeletes}\n\tt.Cleanup(func() { yesSources = sources })\n\tbin := t.TempDir()\n\tif err := os.WriteFile(filepath.Join(bin, \"xdg-open\"), []byte(\"#!/bin/sh\\nexit 0\\n\"), 0o755); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tt.Setenv(\"PATH\", bin+\":\"+os.Getenv(\"PATH\"))\n\tfor _, locked := range []bool{false, true} {\n\t\tr, _ := valuesRig(t, contract.KindComputer)\n\t\tt.Setenv(\"HOME\", r.home)\n\t\tl, err := control.Listen(config.PathsIn(filepath.Join(r.home, \".lunafold\")).Socket)\n\t\tif err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n\t\tbe := &proofBackend{deafBackend{deletesBackend{held: []contract.HeldDeletes{{Text: contract.HeldDeletesText{SpaceID: signtest.SpaceID, Count: 60, SHA256: strings.Repeat(\"a\", 64)}}}}}}\n\t\tgo func() { _ = (&control.Server{Backend: be}).Serve(t.Context(), l) }()\n\t\tif locked {\n\t\t\t_ = r.secrets.Delete(t.Context(), contract.KeychainDeviceToken)\n\t\t}\n\t\tpage, titles := reader{make(chan string, 1)}, make(chan string, 1)\n\t\tgo func() {\n\t\t\tfor range 300 {\n\t\t\t\tfiles, _ := filepath.Glob(filepath.Join(r.home, \"lunafold-page-*\", \"lunafold.html\"))\n\t\t\t\tif len(files) > 0 {\n\t\t\t\t\traw, _ := os.ReadFile(files[0])\n\t\t\t\t\tif _, at, ok := strings.Cut(string(raw), \"url=\"); ok {\n\t\t\t\t\t\tat, _, _ = strings.Cut(at, `\"`)\n\t\t\t\t\t\ttitles <- \"opened\"\n\t\t\t\t\t\t_, _ = page.open(t.Context(), unhtml.UnescapeString(at))\n\t\t\t\t\t\treturn\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\ttime.Sleep(10 * time.Millisecond)\n\t\t\t}\n\t\t\ttitles <- \"no page\"\n\t\t\tpage.said <- \"\"\n\t\t}()\n\t\te, _, _ := r.env(\"\")\n\t\te.Environ = append(e.Environ, \"DISPLAY=:0\")\n\t\tfailed := e.askClicked(t.Context())\n\t\tif failed == nil {\n\t\t\tt.Fatal(\"it did not fail\")\n\t\t}\n\t\topened, got := <-titles, <-page.said\n\t\tif locked && opened != \"opened\" {\n\t\t\tt.Errorf(\"RED: a click whose list cannot be opened shows nothing at all; only the log has %q\", failed)\n\t\t}\n\t\tif !locked && !strings.HasPrefix(got, \"The files changed\") {\n\t\t\tt.Errorf(\"RED: after his answer failed the page's last sentence is %q (it shows One moment, You can close it); only the log has %q\", got, failed)\n\t\t}\n\t}\n}\nE\nsed -i 's/\\*signingDisk/*signing.Disk/; s/\\*yesAsker/*yes.Asker/; s#^\\t\"github.com/hazemdawahi/lunafold/app/internal/signing/signtest\"#\\t\"github.com/hazemdawahi/lunafold/app/internal/runtime/yes\"\\n\\t\"github.com/hazemdawahi/lunafold/app/internal/signing\"\\n\\t\"github.com/hazemdawahi/lunafold/app/internal/signing/signtest\"#' app/internal/runtime/cli/proof_c_test.go\nrun() { (cd app && go test -count=1 -run '^TestProof|^TestThePageSaysHowACommandEnded$|Yes|Click|Icon' ./internal/runtime/cli) 2>&1 | grep -v '^time=' | tail -30 | cut -c1-500; return ${PIPESTATUS[0]}; }\necho \"== before\"; run; was=$?\npython3 - <<'E'\np = \"app/internal/runtime/cli/yes.go\"\ns = open(p).read()\na = s[s.index(\"func (e *Env) askClicked(\"):s.index(\"\tasked, err := page.askAll(ctx, d, a)\")]\nb = '''func (e *Env) askClicked(ctx context.Context) (err error) {\n\tcfg := yes.Config{Dir: signing.Dir(e.paths().StateDir), Page: true, Clicked: true, Getenv: e.getenv}\n\td, err := e.openList(ctx)\n\tif err != nil { // else the click does nothing that he can see\n\t\ta := yes.Open(cfg)\n\t\tdefer a.Close()\n\t\tsaid := message(err)\n\t\t_, _ = a.Show(ctx, yes.Screen{Title: strings.ToUpper(said[:1]) + said[1:], Buttons: []string{\"OK\"}})\n\t\treturn err\n\t}\n\tcfg.Book, cfg.Fresh = d, d.Fresh\n\ta := yes.Open(cfg)\n\tpage := *e\n\tpage.Stdout, page.asker = tells{a}, a // the page is where the person looks\n\tdefer func() { page.endYes(err) }()\n'''\nopen(p, \"w\").write(s.replace(a, b))\nE\ngit diff --stat; gofmt -l app/internal/runtime/cli\necho \"== after\"; run; now=$?\necho \"before $was after $now\"; [ $was -ne 0 ] && [ $now -eq 0 ]", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}

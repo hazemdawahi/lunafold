@@ -3,7 +3,7 @@
 // agents ever work on one session at a time, did every cut reply go on, did a session bounce, is every session at rest,
 // and in the permission mode that was picked?
 //
-// The work: four sessions get messages, a person edits files, a phone saves files, both write the same files, and a
+// The work: four sessions get messages, a person edits files, another computer saves files, both write the same files, and a
 // program rewrites four files all the time. The faults: the hub, the laptop or the machine killed; the laptop or the
 // machine frozen, the laptop asleep; the network of one side cut, slow, stalled, half open or reset again and again; the
 // sessions moved by picks, now and at the end of the reply, in both directions.
@@ -23,6 +23,7 @@ import { groupsOf, killLaptop, signalGroups } from "../chaos/lib/power-faults.ts
 import { machineUp, makeWorld, summary, type World } from "../chaos/lib/power-world.ts";
 import { startProxy, type FaultProxy } from "../chaos/lib/proxy.ts";
 import { epochsWithTwoRunners } from "../chaos/lib/sessions-checks.ts";
+import { Elsewhere } from "../src/elsewhere.ts";
 import { harnessEnv } from "../src/paths.ts";
 import type { CanonicalEvent } from "../src/phone.ts";
 import { findTranscript, messageCopies, renderMap } from "../src/scenario.ts";
@@ -115,6 +116,8 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
   }));
   const name = (sid: string) => `session ${sids.indexOf(sid)}`;
 
+  const third = await Elsewhere.add(s, "Study");
+
   /** Every message that the hub took: its label, which the beacon and the conversation carry. */
   const messages = new Map<string, { sid: string; label: string }>();
 
@@ -133,7 +136,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
     const program = busyProgram(join(space, `busy/r${round}`));
     const written = new Written(finds, on);
     const person = () => written.person({ name: "person", space, dirs: ["hand", "proj/h"], r: stream(`round ${round} person`), awake: () => atTheLaptop });
-    const phone = () => written.phone(s.dav, stream(`round ${round} phone`));
+    const elsewhere = () => written.elsewhere(third, stream(`round ${round} phone`));
     const asks = async (sid: string, k: number) => {
       const r = stream(`round ${round} messages ${k}`);
       for (let i = 0; on(); i++) {
@@ -210,7 +213,7 @@ it.skipIf(stack === null)(`the storm, seed ${SEED}`, { timeout: 120_000 + ROUNDS
     };
     const lane = (which: string) => strikeAll(t0, faults.filter((x) => x.lane === which), strikes[which]!);
     const looking = looks();
-    await Promise.all([person(), phone(), ...sids.map(asks), ...Object.keys(LANES).map(lane)]);
+    await Promise.all([person(), elsewhere(), ...sids.map(asks), ...Object.keys(LANES).map(lane)]);
 
     // ---- Everything is well again: all come to rest ----
     program.kill("SIGKILL");
