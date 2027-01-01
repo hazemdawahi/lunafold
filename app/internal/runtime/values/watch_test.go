@@ -3,7 +3,6 @@ package values
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,8 +19,6 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 )
 
 // ForgetValues is the router's: names and copies go, and the version of a copy goes on without a list naming it.
@@ -31,9 +28,28 @@ func (h from) ForgetValues(_ context.Context, spaceID, root, name string) error 
 	if h.err != nil {
 		return h.err
 	}
+	for at := range h.texts {
+		if at.SpaceID == spaceID && at.Root == root && (name == "" || at.Name == name) && at.to != contract.ToRecovery {
+			delete(h.texts, at)
+		}
+	}
 	h.files = slices.DeleteFunc(h.files, func(f contract.ValuesFile) bool {
 		return f.SpaceID == spaceID && f.Root == root && (name == "" || f.Name == name)
 	})
+	return nil
+}
+
+func (h from) ForgetValuesAll(ctx context.Context, spaceID, root string) error {
+	if err := h.ForgetValues(ctx, spaceID, root, ""); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for at := range h.texts {
+		if at.SpaceID == spaceID && at.Root == root {
+			delete(h.texts, at)
+		}
+	}
 	return nil
 }
 
@@ -52,13 +68,6 @@ func (c *counted) call(what string) error {
 		return c.before(what)
 	}
 	return nil
-}
-
-func (c *counted) Devices(ctx context.Context) ([]contract.Device, error) {
-	if err := c.call("devices"); err != nil {
-		return nil, err
-	}
-	return c.from.Devices(ctx)
 }
 
 func (c *counted) Values(ctx context.Context) (contract.ValuesView, error) {
@@ -88,9 +97,9 @@ func (c *counted) PutValuesFile(ctx context.Context, req contract.PutValuesFileR
 	}
 	var stale []contract.CopyResult
 	req.Copies = slices.DeleteFunc(slices.Clone(req.Copies), func(s contract.SealedCopy) bool {
-		at := c.hidden[copyOf{req.ValuesFileRef, s.To}]
+		at := c.hidden[copyOf{req.ValuesFileRef, textOf(s.Signed).To}]
 		if s.Replaces != at && at > 0 {
-			stale = append(stale, contract.CopyResult{To: s.To, Status: contract.CopyStale, Version: at})
+			stale = append(stale, contract.CopyResult{To: textOf(s.Signed).To, Status: contract.CopyStale, Version: at})
 		}
 		return s.Replaces != at && at > 0
 	})
@@ -98,7 +107,7 @@ func (c *counted) PutValuesFile(ctx context.Context, req contract.PutValuesFileR
 		return contract.PutValuesFileResponse{Copies: stale}, nil
 	}
 	for i, s := range req.Copies {
-		if at := (copyOf{req.ValuesFileRef, s.To}); c.hidden[at] > 0 {
+		if at := (copyOf{req.ValuesFileRef, textOf(s.Signed).To}); c.hidden[at] > 0 {
 			req.Copies[i].Replaces = 0
 			delete(c.hidden, at)
 		}
@@ -124,6 +133,10 @@ func (c *counted) ForgetValues(ctx context.Context, spaceID, root, name string) 
 	return c.from.ForgetValues(ctx, spaceID, root, name)
 }
 
+func (c *counted) ForgetValuesAll(ctx context.Context, spaceID, root string) error {
+	return errors.Join(c.ForgetValues(ctx, spaceID, root, ""), c.from.ForgetValuesAll(ctx, spaceID, root))
+}
+
 // desk is a computer whose daemon runs, on a clock of its own.
 type desk struct {
 	*laptop
@@ -135,9 +148,9 @@ type desk struct {
 	secrets  []string
 }
 
-func newDesk(t *testing.T, h *hub, id string, trusts ...*server) *desk {
+func newDesk(t *testing.T, h *hub, id string, servers ...*server) *desk {
 	t.Helper()
-	d := &desk{laptop: newLaptop(t, h, id, trusts...), clock: fakes.NewClock(time.Now().Add(time.Hour))}
+	d := &desk{laptop: newLaptop(t, h, id, servers...), clock: fakes.NewClock(time.Now().Add(time.Hour))}
 	d.hub, h.now = &counted{from: from{h, id}}, d.clock.Now
 	d.API, d.Now = d.hub, d.clock.Now
 	d.Secrets = func(values []string) { d.secrets = values }
@@ -156,13 +169,12 @@ func newDesk(t *testing.T, h *hub, id string, trusts ...*server) *desk {
 
 // restart is a new process on the same disk.
 func (d *desk) restart() {
-	d.Computer = &Computer{API: d.API, Dir: d.Dir, DeploymentID: d.DeploymentID, DeviceID: d.DeviceID, Now: d.Now, Check: d.Check, Signed: d.Signed, Secrets: d.Secrets}
+	d.Computer = &Computer{API: d.API, Book: d.Book, Dir: d.Dir, DeploymentID: d.DeploymentID, DeviceID: d.DeviceID, Now: d.Now, Secrets: d.Secrets}
 	d.w = NewWatch(d.Computer, func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: spc, Path: d.space, Name: "dev"}} },
 		d.clock, slog.New(slog.NewTextHandler(&d.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	d.w.Projects = func(context.Context) ([]contract.Project, error) {
 		return slices.Clone(d.projects), d.hub.call("projects")
 	}
-	d.w.pins = stampOf(filepath.Join(d.Dir, pinsFile)) // as Run does first
 }
 
 func listed(root string) contract.Project {
@@ -200,6 +212,7 @@ func symlink(t *testing.T, target, link string) bool {
 
 // welcome is what the daemon does after one.
 func (d *desk) welcome(t *testing.T) {
+	d.clock.Advance(time.Millisecond) // two computers never look in the very same one
 	d.w.Changed()
 	<-d.w.wake
 	d.w.failed, d.w.rest, d.w.take = 0, 0, true
@@ -234,7 +247,7 @@ func TestANewFileInTheMomentOfTheLastLook(t *testing.T) {
 	d.edit(t, "shop/.env", "KEY=s3cret-one\n")
 	d.ticks(t, 4)
 	d.welcome(t)
-	d.asked(t, "the first look", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "the first look", "projects", "values", "put shop/.env")
 	shop := filepath.Join(d.space, "shop")
 	before, err := os.Stat(shop)
 	if err != nil {
@@ -245,7 +258,89 @@ func TestANewFileInTheMomentOfTheLastLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.ticks(t, 2)
-	d.asked(t, "a file of the same moment", "projects", "values", "devices", "put shop/.env.local")
+	d.asked(t, "a file of the same moment", "projects", "values", "put shop/.env.local")
+}
+
+// D-1765: what comes while a look is on its way is one for the next look, whatever time it has itself. A file that was moved here keeps
+// its old one, and the clock of a disk can lag some milliseconds behind the computer's.
+func TestAFileThatComesDuringALook(t *testing.T) {
+	for _, c := range []struct {
+		name, file string
+		old        time.Duration
+		more       string // another file that comes with it
+	}{
+		{"written in that moment", "shop/.env.local", 4 * time.Millisecond, ""},
+		{"moved here", "shop/.env.local", 30 * 24 * time.Hour, ""},
+		{"with a repository that the hub does not list yet", "news/.env", 30 * 24 * time.Hour, "news/.git/HEAD"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHub()
+			s := newServer(t, h, "dev_box")
+			h.allow("*", "*")
+			s.mkdir(t, filepath.Dir(c.file))
+			d := newDesk(t, h, "dev_mac", s)
+			d.edit(t, "shop/.env", "KEY=s3cret-one\n")
+			d.ticks(t, 4)
+			d.hub.before = func(call string) error {
+				if call != "values" {
+					return nil
+				}
+				d.hub.before = nil // the look has read the folders by now
+				if c.more != "" {
+					d.edit(t, c.more, "ref: refs/heads/main\n")
+				}
+				d.write(t, c.file, "C=s3cret-c\n")
+				at := d.clock.Now().Add(-c.old)
+				return os.Chtimes(filepath.Join(d.space, c.file), at, at)
+			}
+			d.welcome(t)
+			d.ticks(t, 4)
+			s.ask(t)
+			s.has(t, "the file of that moment", c.file, "C=s3cret-c\n")
+			d.hub.calls = nil
+			d.ticks(t, tenMinutes)
+			d.asked(t, "and then nothing")
+		})
+	}
+}
+
+// The same in a folder that only this look finds: it is known for the next one.
+func TestAFileThatComesIntoAFolderBelowDuringALook(t *testing.T) {
+	h := newHub()
+	s := newServer(t, h, "dev_box")
+	h.allow("*", "*")
+	s.mkdir(t, "shop/api")
+	d := newDesk(t, h, "dev_mac", s)
+	d.edit(t, "shop/api/.env", "KEY=s3cret-one\n")
+	d.ticks(t, 4)
+	d.hub.before = func(call string) error {
+		if call != "values" {
+			return nil
+		}
+		d.hub.before = nil
+		d.write(t, "shop/api/.env.local", "C=s3cret-c\n")
+		at := d.clock.Now().Add(-30 * 24 * time.Hour)
+		return os.Chtimes(filepath.Join(d.space, "shop/api/.env.local"), at, at)
+	}
+	d.welcome(t)
+	d.ticks(t, 4)
+	s.ask(t)
+	s.has(t, "the file of that moment", "shop/api/.env.local", "C=s3cret-c\n")
+}
+
+// What a rule file leaves out in a folder that only the look finds costs one more look, and no line says that it waits.
+func TestAFileThatIsLeftOutInAFolderBelow(t *testing.T) {
+	d := newDesk(t, newHub(), "dev_mac")
+	d.edit(t, "shop/.lunafoldignore", ".env.test\n")
+	d.edit(t, "shop/api/.env", "KEY=s3cret-one\n")
+	d.edit(t, "shop/api/.env.test", "KEY=s3cret-test\n")
+	d.ticks(t, 4)
+	d.welcome(t)
+	d.asked(t, "the first look", "projects", "values", "put shop/api/.env")
+	d.says(t, "after the first look", "")
+	d.ticks(t, tenMinutes)
+	d.asked(t, "one more look", "projects", "values")
+	d.says(t, "at rest", "")
 }
 
 // values.md §4.5: at a welcome, and when a file changed and stands still; and no request without a reason.
@@ -258,7 +353,7 @@ func TestAComputerSendsByItself(t *testing.T) {
 	d.ticks(t, 4)
 	d.asked(t, "before any welcome")
 	d.welcome(t)
-	d.asked(t, "the first look", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "the first look", "projects", "values", "put shop/.env")
 	s.ask(t)
 	s.has(t, "after the first look", "shop/.env", "KEY=s3cret-one\n")
 	d.ticks(t, tenMinutes)
@@ -274,7 +369,7 @@ func TestAComputerSendsByItself(t *testing.T) {
 		t.Errorf("a new value is kept out of chats before it is sent: %q", d.secrets)
 	}
 	d.ticks(t, 1)
-	d.asked(t, "and stands still", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "and stands still", "projects", "values", "put shop/.env")
 	s.ask(t)
 	s.has(t, "after an edit", "shop/.env", "KEY=s3cret-two\n")
 
@@ -282,7 +377,7 @@ func TestAComputerSendsByItself(t *testing.T) {
 	d.ticks(t, 1)
 	d.asked(t, "a file that went just now")
 	d.ticks(t, tenMinutes)
-	d.asked(t, "a file that is gone", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "a file that is gone", "projects", "values", "put shop/.env")
 	if last := h.puts[len(h.puts)-1]; len(last.Names)+len(last.Copies) > 0 {
 		t.Errorf("a file that is gone goes with %+v", last)
 	}
@@ -295,17 +390,17 @@ func TestAComputerSendsByItself(t *testing.T) {
 	d.asked(t, "in a folder that nothing says anything about")
 	d.edit(t, "shop/.env.local", "C=s3cret-c\n")
 	d.ticks(t, 2)
-	d.asked(t, "beside the others", "projects", "values", "devices", "put shop/.env.local", "put shop/api/.env")
+	d.asked(t, "beside the others", "projects", "values", "put shop/.env.local", "put shop/api/.env")
 	d.edit(t, "shop/api/.dev.vars", "D=s3cret-d\n")
 	d.ticks(t, 2)
-	d.asked(t, "in a folder with one", "projects", "values", "devices", "put shop/api/.dev.vars")
+	d.asked(t, "in a folder with one", "projects", "values", "put shop/api/.dev.vars")
 	d.edit(t, "shop/readme.md", "x")
 	d.ticks(t, 4)
 	d.asked(t, "another file")
 	d.edit(t, "shop/.lunafoldignore", ".env.test\n")
 	d.edit(t, "shop/.env.test", "E=s3cret-e\n")
 	d.ticks(t, tenMinutes)
-	d.asked(t, "a file that the owner leaves out: one look", "projects", "values", "devices")
+	d.asked(t, "a file that the owner leaves out: one look", "projects", "values")
 }
 
 // A computer without environment files asks for its projects alone.
@@ -330,12 +425,12 @@ func TestAFileThatIsBeingWritten(t *testing.T) {
 	d.ticks(t, 2)
 	d.edit(t, "shop/.env", "")
 	d.welcome(t)
-	d.asked(t, "an empty file waits", "projects", "values", "devices", "put shop/.env.old")
+	d.asked(t, "an empty file waits", "projects", "values", "put shop/.env.old")
 	d.ticks(t, 4)
 	d.asked(t, "and it is no reason to ask")
 	d.edit(t, "shop/.env", "A=s3cret-half\n")
 	d.welcome(t)
-	d.asked(t, "half a file at a welcome", "projects", "values", "devices")
+	d.asked(t, "half a file at a welcome", "projects", "values")
 	for i := range 6 {
 		d.clock.Advance(time.Second)
 		d.edit(t, "shop/.env", "A=s3cret-half\nB=s3cret-"+fmt.Sprint(i)+"\n")
@@ -344,11 +439,11 @@ func TestAFileThatIsBeingWritten(t *testing.T) {
 	}
 	d.asked(t, "while it is written")
 	d.ticks(t, 2)
-	d.asked(t, "when it stands still", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "when it stands still", "projects", "values", "put shop/.env")
 	d.edit(t, "shop/.env", "")
 	d.welcome(t)
 	d.ticks(t, 4)
-	d.asked(t, "emptied", "projects", "values", "devices")
+	d.asked(t, "emptied", "projects", "values")
 
 	// A time ahead of the clock says nothing: then it counts how long the file was seen like that.
 	d.edit(t, "shop/.env", "A=s3cret-later\n")
@@ -359,7 +454,7 @@ func TestAFileThatIsBeingWritten(t *testing.T) {
 	d.w.tick(t.Context())
 	d.asked(t, "from tomorrow")
 	d.ticks(t, 1)
-	d.asked(t, "from tomorrow, a look later", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "from tomorrow, a look later", "projects", "values", "put shop/.env")
 }
 
 // A file that is replaced while it is read, by one with an older time, goes out with the next look.
@@ -426,7 +521,7 @@ func TestTheFilesGoBeforeASession(t *testing.T) {
 		t.Errorf("nothing changed, and the hub was asked %q", got)
 	}
 	d.edit(t, "shop/.env", "A=s3cret-2\n")
-	if got := flush(ctx); !slices.Equal(got, []string{"projects", "values", "devices", "put shop/.env"}) {
+	if got := flush(ctx); !slices.Equal(got, []string{"projects", "values", "put shop/.env"}) {
 		t.Errorf("after an edit the hub was asked %q", got)
 	}
 	s.ask(t)
@@ -449,13 +544,15 @@ func TestTwoComputersDoNotSendInCircles(t *testing.T) {
 	s := newServer(t, h, "dev_box")
 	h.allow("*", "*")
 	a, b := newDesk(t, h, "dev_a", s), newDesk(t, h, "dev_b", s)
+	a.clock, a.Now = b.clock, b.Now
+	a.restart()
 	both := func(f func(*desk)) { f(a); f(b) }
 	b.edit(t, "shop/.env", "A=s3cret-b\n")
 	b.ticks(t, 4)
 	a.edit(t, "shop/.env", "A=s3cret-a\n")
 	both(func(d *desk) { d.ticks(t, 2); d.welcome(t) })
-	a.asked(t, "the first one", "projects", "values", "devices", "put shop/.env")
-	b.asked(t, "the second one", "projects", "values", "devices")
+	a.asked(t, "the first one", "projects", "values", "put shop/.env")
+	b.asked(t, "the second one", "projects", "values", "copy", "have", "values")
 	quiet := func(what string) {
 		t.Helper()
 		for range tenMinutes {
@@ -466,9 +563,9 @@ func TestTwoComputersDoNotSendInCircles(t *testing.T) {
 	quiet("ten minutes later")
 	b.edit(t, "shop/.env", "A=s3cret-b2\n")
 	b.ticks(t, 1)
-	b.asked(t, "it changed its file", "projects", "values", "devices", "put shop/.env")
+	b.asked(t, "it changed its file", "projects", "values", "put shop/.env")
 	both(func(d *desk) { d.welcome(t) })
-	both(func(d *desk) { d.asked(t, "both are told", "projects", "values", "devices") })
+	both(func(d *desk) { d.asked(t, "both are told", "projects", "values") })
 	quiet("ten minutes after that")
 	s.ask(t)
 	s.has(t, "at the end", "shop/.env", "A=s3cret-b2\n")
@@ -519,7 +616,7 @@ func TestAHubThatIsAway(t *testing.T) {
 	h.err = nil
 	d.hub.calls = nil
 	d.welcome(t)
-	d.asked(t, "it is back", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "it is back", "projects", "values", "put shop/.env")
 	d.ticks(t, tenMinutes)
 	d.asked(t, "and all is there")
 
@@ -533,7 +630,7 @@ func TestAHubThatIsAway(t *testing.T) {
 		return nil
 	}
 	d.ticks(t, tenMinutes)
-	d.asked(t, "one is refused", "projects", "values", "devices", "put shop/.env.a", "put shop/.env.b")
+	d.asked(t, "one is refused", "projects", "values", "put shop/.env.a", "put shop/.env.b")
 }
 
 // Another program keeps an environment file, or a rule file that says which ones may go, from being read. Nothing on the
@@ -601,7 +698,7 @@ func TestAStopInTheMiddleOfASend(t *testing.T) {
 	d.hub.calls = nil
 	d.restart()
 	d.welcome(t)
-	d.asked(t, "the next start sends the other one alone", "projects", "values", "devices", "put blog/.env")
+	d.asked(t, "the next start sends the other one alone", "projects", "values", "put blog/.env")
 	s.ask(t)
 	s.has(t, "at the end", "shop/.env", "A=s3cret-shop\n")
 	s.has(t, "at the end", "blog/.env", "A=s3cret-blog\n")
@@ -613,7 +710,7 @@ func TestAStopInTheMiddleOfASend(t *testing.T) {
 	d.restart()
 	d.welcome(t)
 	d.welcome(t)
-	d.asked(t, "without its record", "projects", "values", "devices", "projects", "values", "devices")
+	d.asked(t, "without its record", "projects", "values", "projects", "values")
 }
 
 // `values send` and the daemon at the same moment, on one state folder: no text of either goes out twice or gets lost.
@@ -713,10 +810,10 @@ func TestWhatTheDaemonLeavesOut(t *testing.T) {
 	d.ticks(t, 2)
 	d.welcome(t)
 	d.ticks(t, tenMinutes)
-	want := []string{"put notes/.env", "put notes/deep/.env", "put notes/new/.env", "put shop/.env", "put shop/bank/.env", "put shop/web/.env"}
+	want := []string{"put /.env", "put loose/.env", "put notes/.env", "put notes/deep/.env", "put notes/new/.env", "put shop/.env", "put shop/bank/.env", "put shop/web/.env"}
 	got := slices.Sorted(slices.Values(d.hub.calls))
 	got = slices.DeleteFunc(got, func(c string) bool { return !strings.HasPrefix(c, "put ") })
-	if !slices.Equal(got, want) || len(d.hub.calls) != len(want)+3 {
+	if !slices.Equal(got, want) || len(d.hub.calls) != len(want)+4 { // two looks: the first one does not know of loose
 		t.Errorf("asked %q, want %q", d.hub.calls, want)
 	}
 	// The link becomes a file, and the file shrinks.
@@ -725,7 +822,58 @@ func TestWhatTheDaemonLeavesOut(t *testing.T) {
 	d.edit(t, "shop/.env.large", "A=s3cret-large\n")
 	d.hub.calls = nil
 	d.ticks(t, 2)
-	d.asked(t, "both can go now", "projects", "values", "devices", "put shop/.env.large", "put shop/.env.link")
+	d.asked(t, "both can go now", "projects", "values", "put shop/.env.large", "put shop/.env.link")
+}
+
+// An environment file whose values go to no other machine has its name, the reason and a way out in `lunafold status`, and no line once it
+// goes. No value is in a line.
+func TestTheStatusNamesAValuesFileThatStays(t *testing.T) {
+	h := newHub()
+	d := newDesk(t, h, "dev_mac", newServer(t, h, "dev_box"))
+	h.allow("*", "*")
+	stay := func() (out []string) {
+		for _, l := range d.w.Lines() {
+			if strings.Contains(l, "The values of ") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	d.edit(t, "shop/.env", "A=s3cret-one\n")
+	d.edit(t, "shop/.env.local", "A\x00=\x00s3cret-two\n") // UTF-16, as an old editor on a PC saves it
+	d.edit(t, "shop/.env.test", "")
+	d.ticks(t, 2)
+	d.welcome(t)
+	want := []string{"The values of shop/.env.local stay on this computer, since the file is no plain text. Save it as text in UTF-8, then they go."}
+	if got := stay(); !slices.Equal(got, want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		d.edit(t, "shop/.env."+name, "A=s3cret-"+strings.Repeat("x", contract.ValueFileMaxBytes))
+	}
+	d.ticks(t, 2)
+	if got := stay(); len(got) != contract.FlushPendingMax+1 || got[len(got)-1] != "The values of 2 more files stay here too. More: lunafold values send" {
+		t.Fatalf("five files: %q", got)
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		d.remove(t, "shop/.env."+name)
+	}
+	d.edit(t, "shop/.env.local", "A=s3cret-two\n")
+	d.ticks(t, 3)
+	if got := stay(); len(got) != 0 || !slices.Contains(d.hub.calls, "put shop/.env.local") {
+		t.Fatalf("after it was saved as text: %q, the hub was asked %q", got, d.hub.calls)
+	}
+	if os.Geteuid() <= 0 {
+		return // a mode keeps nobody from reading a file here
+	}
+	if err := os.Chmod(filepath.Join(d.space, "shop/.env"), 0); err != nil {
+		t.Fatal(err)
+	}
+	d.edit(t, "shop/.env.local", "A=s3cret-three\n")
+	d.ticks(t, 2)
+	if got := stay(); len(got) != 1 || !strings.HasPrefix(got[0], "The values of shop/.env stay on this computer, since Lunafold cannot read the file. Give") {
+		t.Fatalf("a file that nobody may read: %q", got)
+	}
 }
 
 // A repository that was cloned a moment ago: its first session can need the values before the hub lists it.
@@ -739,10 +887,10 @@ func TestARepositoryThatIsNewHere(t *testing.T) {
 	d.asked(t, "a new repository", "projects")
 	d.edit(t, "blog/.env", "A=s3cret-1\n")
 	d.ticks(t, 2)
-	d.asked(t, "and its file", "projects", "values", "devices", "put blog/.env")
+	d.asked(t, "and its file", "projects", "values", "put blog/.env")
 	d.projects = append(d.projects, listed("blog"))
 	d.welcome(t)
-	d.asked(t, "the hub lists it now", "projects", "values", "devices")
+	d.asked(t, "the hub lists it now", "projects", "values")
 	d.write(t, "plain/readme.md", "x")
 	d.ticks(t, tenMinutes)
 	d.asked(t, "a new folder that is no repository")
@@ -768,10 +916,10 @@ func TestAProjectThatIsGone(t *testing.T) {
 	move(d.space, aside) // a disk that is not plugged in
 	d.projects = nil
 	d.welcome(t)
-	d.asked(t, "the space is not here", "projects", "values", "devices")
+	d.asked(t, "the space is not here", "projects", "values")
 	move(aside, d.space)
 	d.welcome(t)
-	d.asked(t, "the folder is here", "projects", "values", "devices")
+	d.asked(t, "the folder is here", "projects", "values")
 
 	d.projects = []contract.Project{listed("shop")}
 	d.welcome(t)
@@ -780,10 +928,10 @@ func TestAProjectThatIsGone(t *testing.T) {
 	d.ticks(t, 1)
 	d.asked(t, "the folder went just now")
 	d.ticks(t, 1)
-	d.asked(t, "the hub still lists it", "projects", "values", "devices")
+	d.asked(t, "the hub still lists it", "projects", "values")
 	d.projects[0].State = contract.ProjectMissing
 	d.welcome(t)
-	d.asked(t, "all three, just now", "projects", "values", "devices")
+	d.asked(t, "all three, just now", "projects", "values")
 	const day = contract.ValuesForgetAfterMs / contract.ValuesLookIntervalMs
 	d.ticks(t, day-1)
 	d.asked(t, "a day is not over")
@@ -791,17 +939,17 @@ func TestAProjectThatIsGone(t *testing.T) {
 	d.welcome(t)
 	d.hub.calls = nil
 	d.ticks(t, 1)
-	d.asked(t, "all three for a day", "projects", "values", "devices", "forget shop/.env")
+	d.asked(t, "all three for a day", "projects", "values", "forget shop/.env")
 	d.welcome(t)
 	d.ticks(t, day)
-	d.asked(t, "once", "projects", "values", "devices")
+	d.asked(t, "once", "projects", "values")
 
 	// It comes back: its next copy goes on above a version that no list names any more.
 	d.write(t, "shop/.git/HEAD", "x")
 	d.edit(t, "shop/.env", "A=s3cret-2\n")
 	d.projects[0].State = contract.ProjectPresent
 	d.ticks(t, 2)
-	d.asked(t, "it is back", "projects", "values", "devices", "put shop/.env", "values", "put shop/.env")
+	d.asked(t, "it is back", "projects", "values", "put shop/.env", "values", "put shop/.env")
 	if got := h.version("dev_box"); got != 2 {
 		t.Errorf("version %d, want 2", got)
 	}
@@ -831,7 +979,7 @@ func TestARouterThatCannotForgetYet(t *testing.T) {
 	d.clock.Advance(time.Minute)
 	d.hub.calls = nil
 	d.welcome(t)
-	d.asked(t, "a day later", "projects", "values", "devices", "forget shop/.env", "put blog/.env")
+	d.asked(t, "a day later", "projects", "values", "forget shop/.env", "put blog/.env")
 	if err := d.Forget(t.Context(), contract.ValuesProject{SpaceID: spc, Root: "blog"}); !errors.Is(err, ErrOldHub) {
 		t.Errorf("values forget: %v", err)
 	}
@@ -847,7 +995,7 @@ func TestAnotherComputersFileStays(t *testing.T) {
 	d.edit(t, "shop/.env", "A=s3cret-1\n")
 	d.ticks(t, 2)
 	d.welcome(t)
-	d.asked(t, "a project that is not here", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "a project that is not here", "projects", "values", "put shop/.env")
 }
 
 // values.md §4.4: the names of a computer that was removed go over to one that has the file, once. Else the hub waits for ever
@@ -857,19 +1005,20 @@ func TestTheNamesOfARemovedComputer(t *testing.T) {
 	h.devices = []contract.Device{{DeviceID: "dev_old", Kind: contract.DeviceLaptop}}
 	h.files = []contract.ValuesFile{{ValuesFileRef: fileRef("shop", ".env"), Names: []string{"A"}, By: "dev_old"}}
 	d := newDesk(t, h, "dev_new")
+	h.files[0].Copies = []contract.ValuesCopy{{To: contract.ToRecovery, Version: 1, SealKey: &h.code[1], By: "dev_old", At: d.clock.Now().Add(time.Hour).UnixMilli()}}
 	d.edit(t, "shop/.env", "A=s3cret-1\n")
 	d.ticks(t, 2)
 	d.welcome(t)
-	d.asked(t, "the other one is there", "projects", "values", "devices")
+	d.asked(t, "the other one is there", "projects", "values")
 	at := int64(1)
 	h.devices[0].RevokedAt = &at
 	d.welcome(t)
-	d.asked(t, "it was removed", "projects", "values", "devices", "put shop/.env")
+	d.asked(t, "it was removed", "projects", "values", "put shop/.env")
 	if f := h.files[0]; f.By != "dev_new" || !slices.Equal(f.Names, []string{"A"}) {
 		t.Errorf("the names are of %s: %q", f.By, f.Names)
 	}
 	d.welcome(t)
-	d.asked(t, "after that", "projects", "values", "devices")
+	d.asked(t, "after that", "projects", "values")
 }
 
 // `values forget`: a project that was merged into the one around it goes with that one from then on.
@@ -940,8 +1089,8 @@ func TestADayWith40Projects(t *testing.T) {
 	}
 	d.ticks(t, 2)
 	d.welcome(t)
-	if n := len(d.hub.calls); n != 43 || d.hub.rows != 160 {
-		t.Errorf("the first look: %d requests, %d rows, want 43 and 160", n, d.hub.rows)
+	if n := len(d.hub.calls); n != 42 || d.hub.rows != 200 {
+		t.Errorf("the first look: %d requests, %d rows, want 42 and 200", n, d.hub.rows)
 	}
 	d.hub.calls, d.hub.rows = nil, 0
 	day := 24 * 60 * 60 * 1000 / contract.ValuesLookIntervalMs
@@ -955,157 +1104,9 @@ func TestADayWith40Projects(t *testing.T) {
 		d.ticks(t, 1)
 	}
 	t.Logf("a day: %d requests, %d rows", len(d.hub.calls), d.hub.rows)
-	if n := len(d.hub.calls); n > 73 || d.hub.rows > 40 {
-		t.Errorf("a day: %d requests, %d rows, want at most 73 and 40", n, d.hub.rows)
+	if n := len(d.hub.calls); n > 73 || d.hub.rows > 50 {
+		t.Errorf("a day: %d requests, %d rows, want at most 73 and 50", n, d.hub.rows)
 	}
-}
-
-const hubURL = "https://hub.example.com"
-
-// signed is a yes of the owner's passkey for a project ("*": all) on a server (nil: all) with this key.
-func signed(t *testing.T, k ownertest.Passkey, root string, device *string, id, key string, edits ...func(*ownertest.Ceremony)) contract.ValuesYes {
-	t.Helper()
-	s := contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: trustDep, PasskeyID: k.ID, DeviceID: device,
-		Keys: []contract.YesKey{{DeviceID: id, SealKey: key}}, At: 1, Nonce: strings.Repeat("A", 43)}
-	if root != "*" {
-		s.Project = &contract.ValuesProject{SpaceID: spc, Root: root}
-	}
-	y := k.Yes(t, trustDep, hubURL, 1, append([]func(*ownertest.Ceremony){func(c *ownertest.Ceremony) { c.Statement = s.Text() }}, edits...)...)
-	return contract.ValuesYes{YesID: "yes_1", Statement: y.Statement, ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}
-}
-
-// values.md §3.3: without a pin, the key that a checked yes names counts, for its projects alone.
-func TestAYesVouchesForAKey(t *testing.T) {
-	mine, other := ownertest.New(t, "psk_1"), ownertest.New(t, "psk_2")
-	box := "dev_box"
-	for name, tc := range map[string]struct {
-		yes  func(key string) contract.ValuesYes
-		want []string // the projects that go out
-	}{
-		"a project on this server": {func(k string) contract.ValuesYes { return signed(t, mine, "shop", &box, box, k) }, []string{"shop"}},
-		"every server":             {func(k string) contract.ValuesYes { return signed(t, mine, "shop", nil, box, k) }, []string{"shop"}},
-		// The page never asks for one, so its text would be somebody else's.
-		"every project": {func(k string) contract.ValuesYes { return signed(t, mine, "*", nil, box, k) }, nil},
-		"not signed": {func(k string) contract.ValuesYes {
-			y := signed(t, mine, "shop", nil, box, k)
-			y.ClientDataJSON, y.AuthenticatorData, y.Signature = "", "", ""
-			return y
-		}, nil},
-		"a passkey this computer does not know": {func(k string) contract.ValuesYes { return signed(t, other, "shop", nil, box, k) }, nil},
-		"which says it is the known one": {func(k string) contract.ValuesYes {
-			return signed(t, ownertest.Passkey{ID: "psk_1", Key: other.Key}, "shop", nil, box, k)
-		}, nil},
-		"another hub": {func(k string) contract.ValuesYes {
-			return signed(t, mine, "shop", nil, box, k, func(c *ownertest.Ceremony) {
-				c.Statement = strings.Replace(c.Statement, trustDep, "dep_01m1kd33y8hkhye7qrcdejqwkt", 1)
-			})
-		}, nil},
-		"another site": {func(k string) contract.ValuesYes {
-			return signed(t, mine, "shop", nil, box, k, func(c *ownertest.Ceremony) { c.Origin = "https://other.example.com" })
-		}, nil},
-		"a passkey of another site": {func(k string) contract.ValuesYes {
-			return signed(t, mine, "shop", nil, box, k, func(c *ownertest.Ceremony) { c.RPID = "other.example.com" })
-		}, nil},
-		"a statement changed later": {func(k string) contract.ValuesYes {
-			y := signed(t, mine, "blog", nil, box, k)
-			y.Statement = strings.Replace(y.Statement, `"blog"`, `"shop"`, 1)
-			return y
-		}, nil},
-		"one byte of the signature": {func(k string) contract.ValuesYes {
-			y := signed(t, mine, "shop", nil, box, k)
-			raw, err := base64.RawURLEncoding.DecodeString(y.Signature)
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw[len(raw)-1] ^= 1
-			y.Signature = base64.RawURLEncoding.EncodeToString(raw)
-			return y
-		}, nil},
-		"another key than the hub's":                 {func(string) contract.ValuesYes { return signed(t, mine, "shop", nil, box, newKey(t)) }, nil},
-		"for every server, which does not name this": {func(k string) contract.ValuesYes { return signed(t, mine, "shop", nil, "dev_else", k) }, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHub()
-			s := newServer(t, h, box)
-			d := newDesk(t, h, "dev_mac")
-			rec := owner.Open(t.TempDir(), hubURL, "", slog.New(slog.DiscardHandler))
-			rec.Apply(trustDep, ownertest.Proof(nil, mine.Public(t)))
-			d.Check = func(y contract.ValuesYes) error {
-				s, err := contract.ParseValuesYesStatement(y.Statement)
-				if err != nil {
-					return err
-				}
-				return rec.Check(y.Statement, s.PasskeyID, y.ClientDataJSON, y.AuthenticatorData, y.Signature)
-			}
-			d.projects = append(d.projects, listed("blog"))
-			d.write(t, "blog/.git/HEAD", "x")
-			d.edit(t, "shop/.env", "A=s3cret-1\n")
-			d.edit(t, "blog/.env", "A=s3cret-1\n")
-			d.ticks(t, 2)
-			h.yeses = []contract.ValuesYes{tc.yes(s.PublicKey())}
-			d.welcome(t)
-			var got []string
-			for at := range h.sealed {
-				got = append(got, at.Root)
-			}
-			if slices.Sort(got); !slices.Equal(got, tc.want) {
-				t.Errorf("sealed for %q, want %q", got, tc.want)
-			}
-			// `lunafold doctor` names a server that a yes alone vouches for.
-			var signed []MachineReport
-			if tc.want != nil {
-				signed = []MachineReport{{box, box, KeySigned}}
-			}
-			if got, err := d.Doubtful(t.Context()); err != nil || !slices.Equal(got, signed) {
-				t.Errorf("doubtful %+v %v, want %+v", got, err, signed)
-			}
-
-			// The key that this computer read over SSH is another one: no yes changes that.
-			clear(h.sealed)
-			h.files = nil
-			d.w.Changed()
-			if err := d.savePins(pins{Version: 1, DeploymentID: trustDep, Keys: []pin{{SealKey: newKey(t), DeviceID: box, Name: "box"}}}); err != nil {
-				t.Fatal(err)
-			}
-			d.welcome(t)
-			d.welcome(t)
-			if len(h.sealed) != 0 {
-				t.Errorf("sealed %d files for a key that is not the pinned one", len(h.sealed))
-			}
-			if n := strings.Count(d.logs.String(), "has another key"); n != 1 {
-				t.Errorf("said %d times", n)
-			}
-			if got, err := d.Doubtful(t.Context()); err != nil || !slices.Equal(got, []MachineReport{{box, box, KeyChanged}}) {
-				t.Errorf("doubtful %+v %v", got, err)
-			}
-		})
-	}
-}
-
-// A key read over SSH while the daemon runs: nobody tells it, so it looks.
-func TestAPinWhileTheDaemonRuns(t *testing.T) {
-	h := newHub()
-	s := newServer(t, h, "dev_box")
-	d := newDesk(t, h, "dev_mac")
-	d.edit(t, "shop/.env", "A=s3cret-1\n")
-	d.ticks(t, 2)
-	d.welcome(t)
-	d.asked(t, "no key is known: the names alone", "projects", "values", "devices", "put shop/.env")
-	if len(h.sealed) != 0 {
-		t.Error("sealed for a key that only the hub names")
-	}
-	command := *d.Computer
-	if _, err := command.Trust(t.Context(), s.PublicKey()); err != nil {
-		t.Fatal(err)
-	}
-	d.hub.calls = nil
-	d.ticks(t, 1)
-	d.asked(t, "after the pin", "projects", "values", "devices", "put shop/.env")
-	if len(h.sealed) != 1 {
-		t.Errorf("%d copies", len(h.sealed))
-	}
-	d.ticks(t, tenMinutes)
-	d.asked(t, "later")
 }
 
 // A project's values are kept out before the hub lists the project: with the first text of it that goes up, from any folder in
@@ -1133,7 +1134,7 @@ func TestLearn(t *testing.T) {
 	}
 	d.welcome(t)
 	beside.Wait()
-	d.asked(t, "learning asks nobody, the look asks as ever", "projects", "values", "devices")
+	d.asked(t, "learning asks nobody, the look asks as ever", "projects", "values")
 	if !slices.Contains(d.secrets, "s3cret-deep") {
 		t.Errorf("the values of the folder's project: %q", d.secrets)
 	}

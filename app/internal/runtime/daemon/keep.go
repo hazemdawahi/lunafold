@@ -49,6 +49,7 @@ func (d *Daemon) keepHere() *node.KeepConfig {
 		}
 		d.list.wake()
 		d.jobs.Changed()
+		d.values.Changed() // what was edited while the folder was private goes at once
 	}}
 }
 
@@ -192,8 +193,15 @@ func (b *backend) KeepProject(ctx context.Context, r contract.LocalProjectReques
 	return b.d.Node.Keeps().Keep(ctx, r.SpaceID, r.Path)
 }
 
-// SyncAgain is POST /v1/projects/sync-again, after the person's yes.
+// SyncAgain is POST /v1/projects/sync-again, with the person's yes.
 func (b *backend) SyncAgain(ctx context.Context, r contract.LocalProjectRequest) error {
+	said, err := b.d.allowed(ctx, contract.HereAsk{Kind: contract.HereSyncAgain, SpaceID: r.SpaceID, Path: r.Path}, r.Yes)
+	if err != nil {
+		return err
+	}
+	if said != nil {
+		r.Path = said.Path // the folder that he saw
+	}
 	return b.d.Node.Keeps().SyncAgain(ctx, r.SpaceID, r.Path)
 }
 

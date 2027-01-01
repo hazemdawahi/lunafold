@@ -573,3 +573,47 @@ func TestSynced(t *testing.T) {
 		t.Error("a folder outside")
 	}
 }
+
+// The folders without git that hold an environment file: the upper one with all below it, and the space's own folder for itself alone.
+func TestPlaces(t *testing.T) {
+	space, dir := tree(t, map[string]string{".env": "A=1\n", "tools/.env": "A=1\n", "tools/sub/.env": "A=1\n", "clients/acme/.dev.vars": "A=1\n", "clients/b/readme": "x",
+		"clients/shop/.git/HEAD": "x", "clients/shop/.env": "A=1\n", "tree/.git": "gitdir: x\n", "tree/web/.env": "A=1\n", "private/.env": "A=1\n",
+		"out/.env": "A=1\n", ".gitignore": "out/\n", "only/.env.example": "A=\n", "node_modules/a/.env": "A=1\n", "named/.env": "A=1\n", "named/.lunafoldignore": ".env\n",
+		"deep/.env/bin/readme": "x"})
+	all := func(folder string) bool { return folder == "private" }
+	if places, cut, err := Places(t.Context(), space, all); err != nil || cut || !slices.Equal(places, []string{"", "tools", "clients/acme"}) {
+		t.Errorf("places %q cut %v: %v", places, cut, err)
+	}
+	// One that is known is not entered, and the space's own folder only then not named.
+	known := func(folder string) bool { return folder == "private" || folder == "tools" || folder == "" }
+	if places, _, err := Places(t.Context(), space, known); err != nil || !slices.Equal(places, []string{"clients/acme"}) {
+		t.Errorf("places %q: %v", places, err)
+	}
+	if names, _, _ := find(t, space, ""); !slices.Equal(names, []string{".env"}) {
+		t.Errorf("the space's own folder has %q", names)
+	}
+	put(t, dir, ".git/HEAD", "x")
+	if places, _, err := Places(t.Context(), space, all); err != nil || len(places) != 0 {
+		t.Errorf("in a repository there are places %q: %v", places, err)
+	}
+	if names, _, _ := find(t, space, ""); !slices.Contains(names, "tools/sub/.env") {
+		t.Errorf("a repository has %q", names)
+	}
+}
+
+// A search ends at its limit and says so. A large folder does not hide the one beside it.
+func TestPlacesStopsAtItsLimit(t *testing.T) {
+	files := map[string]string{"z/.env": "A=1\n"}
+	for i := range 100 {
+		files[fmt.Sprintf("data/%03d", i)] = ""
+	}
+	space, _ := tree(t, files)
+	defer func(n int) { scanMax = n }(scanMax)
+	none := func(string) bool { return false }
+	for scanMax = 1; scanMax <= 210; scanMax++ {
+		places, cut, err := Places(t.Context(), space, none)
+		if err != nil || !cut && len(places) != 1 || scanMax > 20 && len(places) != 1 || scanMax < 50 && !cut || scanMax == 210 && cut {
+			t.Fatalf("with a limit of %d: %q cut %v: %v", scanMax, places, cut, err)
+		}
+	}
+}
