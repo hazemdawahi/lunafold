@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Folder } from "lucide-react";
 import { DOT, formatBytes, oneLine } from "../../lib/format.ts";
+import { app } from "../../state/app.ts";
 import { useMachines } from "../../state/machines.ts";
 import { placeOf } from "../../state/places.ts";
 import { projectAt, projectName, useListed, type ProjectView } from "../../state/projects.ts";
+import { useStore } from "../../state/store.ts";
 import { files } from "../../state/syncWords.ts";
 import { usePlacedWarnings } from "../../state/warnings.ts";
 import { EMPTY, OPEN_WITH, putWords } from "../../state/words.ts";
@@ -36,6 +38,8 @@ export function AllProjects() {
   const loaded = useProjectsLoaded();
   const projects = useListed();
   const machines = useMachines();
+  // A folder where an agent ran is known by its conversations (contracts/launch.md).
+  const conversations = useStore(app, (s) => s.status?.awake?.includes("agent_state") === true);
   // What the hub says of a folder that is no project here: no page of its own would show it.
   const placed = usePlacedWarnings(useNow());
   const warnings = loaded ? placed.filter(({ place: at }) => at.at === "project" && !projectAt(at.ns, at.path, projects)?.root) : [];
@@ -122,7 +126,7 @@ export function AllProjects() {
       </div>
       {found || !loaded ? null : (
         <p data-slot="what-is-a-project" className={cn(QUIET, "text-pretty")}>
-          Each git repository in your folder is a project, and so is each folder where your agent ran.
+          Each git repository in your folder is a project{conversations ? ", and so is each folder where your agent ran" : ""}.
         </p>
       )}
     </Page>
