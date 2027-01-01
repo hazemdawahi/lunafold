@@ -166,8 +166,9 @@ func newServer(t *testing.T, inner ...string) *server {
 			return nil
 		},
 		Keeper:  isKeeper,
+		Told:    func() string { return "" },
 		Refused: 3, Delays: []time.Duration{time.Millisecond}, Calm: time.Hour,
-		Leave: 200 * time.Millisecond, StopLimit: time.Minute, AskLimit: time.Minute,
+		Leave: 200 * time.Millisecond, StopLimit: time.Minute, AskLimit: time.Minute, Look: 5 * time.Millisecond,
 	}
 	t.Cleanup(func() {
 		for _, name := range []string{"inner", "keeper", "agents"} {
@@ -427,6 +428,31 @@ func TestARefusedServerStaysAndStartsNothing(t *testing.T) {
 	if a, n := s.asked.Load(), s.starts.Load(); a != 2 || n != 1 {
 		t.Fatalf("asked %d times, %d starts", a, n)
 	}
+}
+
+// A computer lets a refused server in, once while its jobs still stop and once later: each time it starts once more.
+func TestARefusedServerThatIsLetInStartsAgain(t *testing.T) {
+	s := newServer(t, "exits", "3")
+	var told atomic.Int32
+	s.o.Told = func() string { return strconv.Itoa(int(told.Load())) }
+	s.o.StopJobs = func(context.Context) error {
+		if s.asked.Add(1) == 1 {
+			told.Add(1)
+		}
+		return nil
+	}
+	s.run()
+	for n := int32(2); n <= 3; n++ {
+		s.until(fmt.Sprintf("start %d is refused too", n), func() bool { return s.asked.Load() == n })
+		time.Sleep(100 * time.Millisecond) // many looks
+		if starts := s.starts.Load(); starts != n {
+			t.Fatalf("%d starts, not %d", starts, n)
+		}
+		told.Add(1)
+	}
+	s.until("start 4", func() bool { return s.asked.Load() == 4 })
+	s.cancel()
+	s.ends(0)
 }
 
 func TestAProgramThatIsNotThere(t *testing.T) {
