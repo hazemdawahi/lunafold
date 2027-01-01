@@ -1,10 +1,11 @@
 // What the scripts for real machines share (docs/integration/real-machines.md): each one says what it will do and does
 // nothing without --yes, ends with one line that says whether the promise holds, and writes its numbers into one file.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { JobView } from "../../../contracts/ts/src/jobs.ts";
 import { HttpError } from "../../src/http.ts";
 import { REPO_ROOT } from "../../src/paths.ts";
 import { sleep } from "../../src/wait.ts";
@@ -79,6 +80,47 @@ export function linkedFolder(): { path: string; hub: string } {
   const { routerUrl, spaces } = JSON.parse(readFileSync(file, "utf8")) as { routerUrl: string; spaces: { path: string }[] };
   if (spaces.length !== 1) throw new Stopped("this computer needs exactly one linked folder");
   return { path: spaces[0]!.path, hub: routerUrl };
+}
+
+/** The `lunafold` that setup put on this computer. */
+export const lunafoldProgram = (): string => ["lunafold", "lunafold.exe"].map((n) => join(homedir(), ".lunafold", "bin", n)).find((p) => existsSync(p)) ?? "lunafold";
+
+export interface Machine { name: string; kind: "laptop" | "machine"; state: string; thisComputer: boolean }
+
+/** Runs a command of Lunafold, in the folder `cwd`. Its code is not 0 when it failed, and when it needed longer than `timeoutMs`. */
+export const lunafold = (args: string[], o: { cwd?: string; timeoutMs?: number } = {}): Promise<{ code: number; out: string; err: string }> =>
+  new Promise((resolve) => execFile(lunafoldProgram(), args, { cwd: o.cwd, timeout: o.timeoutMs ?? 120_000, windowsHide: true }, (err, out, more) => resolve({ code: err === null ? 0 : 1, out, err: more })));
+
+/** What a command of Lunafold prints. After a wake or on a bad line it is asked again for a minute. */
+export const says = (...args: string[]): Promise<string> =>
+  patiently(async () => {
+    const { code, out, err } = await lunafold(args);
+    if (code !== 0) throw new Error(`lunafold ${args[0]}: ${err.trim()}`);
+    return out;
+  });
+
+export const machines = async (): Promise<Machine[]> => (JSON.parse(await says("machines", "--json")) as { machines: Machine[] }).machines;
+export const jobs = async (): Promise<JobView[]> => (JSON.parse(await says("jobs", "--json")) as { jobs: JobView[] }).jobs;
+
+/** Stops the run unless each name is another machine of this kind, and it is on. A name that was not given is none. */
+export async function areOn(...named: (readonly [string | undefined, Machine["kind"]])[]): Promise<void> {
+  const all = await machines();
+  for (const [name, kind] of named) {
+    if (name === undefined) continue;
+    const it = all.find((m) => m.name === name);
+    if (it === undefined) throw new Stopped(`no machine is called ${name}. "lunafold machines" lists the names`);
+    if (it.kind !== kind || it.thisComputer) throw new Stopped(`${name} is ${it.thisComputer ? "this computer" : it.kind === "machine" ? "a server" : "a computer"}, and this needs ${kind === "machine" ? "a server" : "another computer"}`);
+    if (it.state !== "online") throw new Stopped(`${name} is not online`);
+  }
+}
+
+/** Looks every few seconds until `look` finds something, for at most `ms` in which this computer is awake. */
+export async function until<T>(ms: number, look: () => Promise<T | undefined> | T | undefined): Promise<T | undefined> {
+  for (let left = ms; ; left -= 2_000) {
+    const found = await look();
+    if (found !== undefined || left <= 0) return found;
+    await awake(2_000);
+  }
 }
 
 /**
