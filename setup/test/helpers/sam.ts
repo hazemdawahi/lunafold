@@ -32,3 +32,13 @@ export function sam(w = new World(), { cwd = "~/dev", seen = look() }: { cwd?: s
   w.firstLook = seen;
   return w;
 }
+
+/** Once, when the hub is there and this computer's key gets stored: the recovery code comes next. */
+export function atTheKey(w: World, act: () => void): void {
+  const set = w.keychain.set.bind(w.keychain);
+  w.keychain.set = (name, key) => {
+    w.keychain.set = set;
+    act();
+    return set(name, key);
+  };
+}
