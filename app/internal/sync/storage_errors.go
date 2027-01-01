@@ -15,15 +15,16 @@ import (
 // errorBodyMaxBytes bounds how much of an error body is read (files-api.md §1: JSON bodies ≤ 1 MiB).
 const errorBodyMaxBytes = 1 << 20
 
-// errorFromResponse maps a non-accepted HTTP answer to *contract.Error: the router's error body
-// verbatim (files-api.md §3.1), else the closest catalog code for the status (Cloudflare edge pages,
-// proxies). Retry-After (seconds or an HTTP date) fills RetryAfterMs when the body has none.
+// errorFromResponse maps a non-accepted HTTP answer to *contract.Error: the code of the router's
+// error body (files-api.md §3.1) with this program's own words, else the closest catalog code for
+// the status (Cloudflare edge pages, proxies). Retry-After (seconds or an HTTP date) fills
+// RetryAfterMs when the body has none.
 func errorFromResponse(resp *http.Response) *contract.Error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyMaxBytes))
 	var body contract.ErrorResponse
 	var e *contract.Error
 	if json.Unmarshal(raw, &body) == nil && body.Error.Code != "" {
-		e = contract.ErrorFromBody(body.Error, resp.StatusCode)
+		e = contract.HubError(body.Error, resp.StatusCode)
 		if e.RetryAfterMs == 0 {
 			if v, ok := e.Details["retryAfterMs"].(float64); ok && v > 0 {
 				e.RetryAfterMs = int64(v)
@@ -31,7 +32,7 @@ func errorFromResponse(resp *http.Response) *contract.Error {
 		}
 	} else {
 		code := codeForStatus(resp.StatusCode)
-		e = contract.NewError(code, fmt.Sprintf("HTTP %d from the router (%s)", resp.StatusCode, snippet(raw)))
+		e = contract.NewError(code, fmt.Sprintf("HTTP %d from the router", resp.StatusCode))
 		e.Status = resp.StatusCode
 	}
 	if e.RetryAfterMs == 0 {
@@ -82,15 +83,4 @@ func parseRetryAfter(v string, now time.Time) int64 {
 		}
 	}
 	return 0
-}
-
-func snippet(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if len(s) > 120 {
-		s = s[:120] + "…"
-	}
-	if s == "" {
-		return "empty body"
-	}
-	return s
 }

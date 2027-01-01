@@ -1,0 +1,90 @@
+diff -ru a/setup/src/steps/router-host.ts b/setup/src/steps/router-host.ts
+--- a/setup/src/steps/router-host.ts	2027-01-01 10:56:59
++++ b/setup/src/steps/router-host.ts	2027-01-01 10:56:59
+@@ -129,6 +129,15 @@
+     "make a new one beside it: `npx lunafold init --new`\nThe old hub and its computers stay as they are.",
+   );
+ 
++/** The same for a computer of that hub. */
++export const olderHere = (): SetupError =>
++  new SetupError(
++    "older_workspace",
++    "The hub in your Cloudflare account is from an older Lunafold and cannot be taken over. Your files stay where they are.",
++    "set up a new one: `npx lunafold uninstall` on each computer, then `npx lunafold init --new` on this one. Delete the old hub when you have looked at your files.",
++    { changedNothing: true },
++  );
++
+ /** The account has one hub already: this computer joins it in the same run (steps/start.ts). */
+ export class HubThere extends Error {
+   /** undefined: the one of this computer's record. */
+@@ -183,11 +192,12 @@
+ /** Setup makes no hub beside one that is there, or that may be there. */
+ export function noOtherHub(ctx: Ctx, { hubs, silent, filling }: Seen): void {
+   const [hub, ...more] = hubs;
+-  if (hub !== undefined) throw hubsThere(ctx, [hub, ...more]);
++  if (hub !== undefined && hubs.some((h) => !isOlder(h))) throw hubsThere(ctx, [hub, ...more]);
+   const maybe = silent.find((name) => OUR_NAME.test(name));
+   if (maybe !== undefined) throw nobodySays(maybe);
+   const [first] = filling;
+   if (first !== undefined) throw beingFilled(first);
++  if (hub !== undefined) throw olderHub(ctx, hub);
+ }
+ 
+ /** `drawn`: setup drew the name, and it was free then. The next run goes on with an upload of its own that ended late, or draws again. */
+@@ -296,6 +306,7 @@
+   const { workerName } = need(router, "hub");
+   const its = await ask(ctx, (cf) => cf.workerSettings(accountId, workerName));
+   if (its === null) return ask(ctx, (cf) => cf.workerExists(accountId, workerName));
++  if (ctx.state.done.trust === undefined && its.vars.LUNAFOLD_ORIGIN !== undefined && !its.vars.LUNAFOLD_HUB_VERSION) throw olderHere();
+   const bound = bucketOf(its);
+   // Nobody else draws the name of its bucket, nor its own one, unless `--worker-name` gave it.
+   if (bound !== null && bound === bucket?.name) return true;
+@@ -358,7 +369,8 @@
+     // Its name and address may have been chosen, by somebody else too. The name of its bucket was drawn, and without a
+     // bucket its own name was, unless `--worker-name` gave it.
+     const drawn = its?.vars.LUNAFOLD_STORAGE === "do" ? record.chosen === undefined : its !== null && bucketOf(its) === state.bucket?.name;
+-    if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && drawn) {
++    if (its?.vars.LUNAFOLD_ORIGIN !== undefined && !its.vars.LUNAFOLD_HUB_VERSION) forgetHub(ctx);
++    else if (its?.vars.LUNAFOLD_ORIGIN === `https://${record.host}` && drawn) {
+       // A run that was cut has uploaded it: this is the answer that it did not get.
+       record.deployedAt = io.clock.now();
+       uploadEnded(state, accountId, record.workerName);
+diff -ru a/setup/src/steps/start.ts b/setup/src/steps/start.ts
+--- a/setup/src/steps/start.ts	2027-01-01 10:56:59
++++ b/setup/src/steps/start.ts	2027-01-01 10:56:59
+@@ -32,7 +32,7 @@
+ import { ownMachine, serverSignIn } from "./own-machine.ts";
+ import { acquireLock, checkPlatform, clearLeft } from "./preflight.ts";
+ import { careForHub } from "./hub-care.ts";
+-import { forgetHub, HubThere, hubInAccount, hubOfThisComputer, onlyHub, routerHost } from "./router-host.ts";
++import { forgetHub, HubThere, hubInAccount, hubOfThisComputer, olderHere, onlyHub, routerHost } from "./router-host.ts";
+ import { storage } from "./storage.ts";
+ 
+ const COMMANDS: [string, string][] = [
+@@ -130,18 +130,17 @@
+ }
+ 
+ /** One from before the lists of machines is not moved over, and nothing of it changes (contracts/trust.md §20). */
+-async function olderWorkspace({ io, opts, paths, state }: Ctx): Promise<void> {
++async function olderWorkspace({ io, paths, state }: Ctx): Promise<void> {
+   const { done, joined } = state;
+   const here = done.passkey !== undefined || (joined !== undefined && done.launchd !== undefined);
+   if (state.bootstrap === undefined || done.trust !== undefined || !here) return;
+-  // After the uninstall that is named below.
+-  if (opts.newHub && (await io.fs.stat(paths.bin)) === null) return;
+-  throw new SetupError(
+-    "older_workspace",
+-    "The hub in your Cloudflare account is from an older Lunafold and cannot be taken over. Your files stay where they are.",
+-    "set up a new one: `npx lunafold uninstall` on each computer, then `npx lunafold init --new` on this one. Delete the old hub when you have looked at your files.",
+-    { changedNothing: true },
+-  );
++  // After the uninstall that is named there it is a new computer: the account says which hub there is now.
++  if ((await io.fs.stat(paths.bin)) === null) {
++    forgetHub({ state });
++    delete state.cloudflare;
++    return;
++  }
++  throw olderHere();
+ }
+ 
+ /** A new first list ends all that another computer or the code could still open, so that comes first (contracts/trust.md §16.4). */
