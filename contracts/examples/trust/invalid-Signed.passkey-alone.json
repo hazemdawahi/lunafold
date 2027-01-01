@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "key": 0,
+  "by": "dev_01kdq0000000000000000000bb",
+  "list": 2,
+  "with": "yes",
+  "text": "{\"at\":1798600000000,\"before\":\"034e6bf24e9379a34fee0b69d52720130e29034f5c392e22161cb18cfb1f7b51\",\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}},{\"day\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"files\":\"all\",\"id\":\"dev_01kdq0000000000000000000cc\",\"kind\":\"server\",\"name\":\"gpu-box\",\"seal\":\"BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM\",\"since\":1798600000000,\"values\":{\"only\":[{\"root\":\"work/api\",\"spaceId\":\"spc_01kdq0000000000000000000dd\"}]}}],\"n\":2,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}",
+  "yes": {
+    "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYXAtUjZwajJQa0xrbkNRTEJkZ0g4ME5paFB3dVpzRGpjV2J2TXFCem5GRSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDkxNTIiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+    "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAA",
+    "signature": "MEUCIERYJd8xd2jYNDGAFb1heiZd63cEub2e0g8ZdmN4HbT4AiEAyurv5uu0NpIEnb89AlBE5A_BtdPRe0HIJv9plaHOAOo"
+  }
+}
