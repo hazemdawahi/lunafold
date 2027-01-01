@@ -1,9 +1,11 @@
 // Device registry (files-api.md §12, stream.md §3, §7.6).
-import { DEFAULTS, type AgentAuthStatus, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
+import { DEFAULTS, type AgentAuthStatus, type Capability, type Device, type PathProfile, type Presence, type StorageWaiting } from "../../../contracts/ts/src/index.ts";
+import { SLEEPING_CAPABILITIES, type Awake } from "../../../contracts/ts/src/launch.ts";
 import type { ValuesApart } from "../../../contracts/ts/src/values.ts";
 import { newId } from "../lib/ids.ts";
 import type { Db } from "./db.ts";
 import type { SocketInfo } from "./hub.ts";
+import { waitsForYes } from "./whole-folder.ts";
 import { showReport, type Report, type SyncReport } from "./reports.ts";
 
 export interface StoredDevice {
@@ -76,6 +78,8 @@ export interface StoredDevice {
   addedVia?: "ssh" | "line";
   addedBy?: string;
   address?: string;
+  /** Machine: the person's yes to the whole folder there, and the computer that it came from (whole-folder.md §1). */
+  wholeFolder?: { at: number; by: string };
 }
 
 export class Devices {
@@ -86,12 +90,22 @@ export class Devices {
   constructor(
     private readonly db: Db,
     private readonly kept: (deviceId: string) => SocketInfo | null = () => null,
+    private readonly awake: Awake = () => true,
   ) {}
+
+  /** Without the capabilities of what sleeps, which a device of another version names (launch.md §3). */
+  known(capabilities: string[]): string[] {
+    return capabilities.filter((c) => {
+      const feature = SLEEPING_CAPABILITIES[c as Capability];
+      return feature === undefined || this.awake(feature);
+    });
+  }
 
   private loadAll(): void {
     if (this.loaded) return;
     for (const row of this.db.all<{ data: string }>("SELECT data FROM device")) {
       const d = JSON.parse(row.data) as StoredDevice;
+      d.capabilities = this.known(d.capabilities);
       this.takeKept(d, this.kept(d.deviceId));
       this.cache.set(d.deviceId, d);
     }
@@ -187,8 +201,8 @@ export class Devices {
 
   /** The servers that said how their files in a space stand, and the projects that each has; null: all (server-projects.md §6). */
   serversOf(ns: string): { deviceId: string; projects: string[] | null }[] {
-    return this.active().flatMap(({ kind, deviceId, sync }) => {
-      const said = kind === "machine" ? sync?.namespaces.find((n) => n.ns === ns) : undefined;
+    return this.active().flatMap(({ kind, deviceId, sync, wholeFolder }) => {
+      const said = kind === "machine" && wholeFolder !== undefined ? sync?.namespaces.find((n) => n.ns === ns) : undefined;
       return said === undefined ? [] : [{ deviceId, projects: said.projects ?? null }];
     });
   }
@@ -240,6 +254,7 @@ export class Devices {
     if (d.sealKey !== undefined) view.sealKey = d.sealKey;
     if (d.addedBy !== undefined) view.addedBy = d.addedBy as Device["deviceId"];
     if (d.addedVia !== undefined) view.addedVia = d.addedVia;
+    if (d.revokedAt === null && waitsForYes(d)) view.waitsForYes = d.address === undefined ? {} : { address: d.address };
     return view;
   }
 }

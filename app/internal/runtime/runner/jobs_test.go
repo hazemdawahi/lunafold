@@ -23,11 +23,13 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/jobs/store"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/engine"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/jobhost"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
 // jobsOf are the jobs of a server whose data folder is data. Its helper and its keepers are this test's own program (TestMain).
@@ -88,11 +90,16 @@ func (s jobsOf) jobs() []contract.Job {
 	return all
 }
 
-// lastJobs is the last list that the router got, nil without one.
-func lastJobs(r *fakews.Router) (l []contract.JobRef) {
+// lastJobs is the last list that the server signed, nil without one. The status itself names no job any more.
+func lastJobs(t *testing.T, r *fakews.Router, c *callertest.Caller) (l []contract.JobRef) {
 	for _, m := range fakews.OfType[*contract.DeviceStatusMsg](r) {
 		if m.Status.Jobs != nil {
-			l = m.Status.Jobs
+			t.Error("a list of jobs that nobody signed")
+		}
+		if m.Status.Report != nil {
+			if jobs := c.Jobs(m.Status.Report); jobs != nil {
+				l = jobs
+			}
 		}
 	}
 	return l
@@ -100,16 +107,14 @@ func lastJobs(r *fakews.Router) (l []contract.JobRef) {
 
 // answer is what the device says to the one question with this kind of answer. It is asked again when the connection ended
 // meanwhile, as when the runner takes a new token.
-func answer[T any](t *testing.T, r *fakews.Router, m contract.Message) (out T) {
+func answer[T any](t *testing.T, r *fakews.Router, m contract.Message, is func(json.RawMessage, *T) bool) (out T) {
 	t.Helper()
 	before, got := len(fakews.OfType[*contract.AckMsg](r)), false
 	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); {
 		if r.Push(m) == nil {
 			r.WaitFor(5*time.Second, func([]contract.Message) bool {
 				for _, a := range fakews.OfType[*contract.AckMsg](r)[before:] {
-					if strings.Contains(string(a.Result), `"job"`) {
-						got = json.Unmarshal(a.Result, &out) == nil
-					}
+					got = got || is(a.Result, &out)
 				}
 				return got || !r.Connected()
 			})
@@ -128,11 +133,13 @@ func answer[T any](t *testing.T, r *fakews.Router, m contract.Message) (out T) {
 func TestAServersJobs(t *testing.T) {
 	g := newRig(t, nil)
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
-		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "demo", DavName: "demo"}}
+		w.Spaces = []contract.Space{{SpaceID: signtest.SpaceID, Name: "demo", DavName: "demo"}}
 	})
 	s := withJobs(t, g)
+	c := callertest.New(t, contract.KindServer, filepath.Join(g.data, "state"))
+	c.Serve(g.router.Handle, machineToken)
 	cancel, done := g.run(t)
-	eventually(t, "the empty list", func() bool { l := lastJobs(g.router); return l != nil && len(l) == 0 })
+	eventually(t, "the empty list", func() bool { l := lastJobs(t, g.router, c); return l != nil && len(l) == 0 })
 	cancel()
 	<-done
 	j := s.start(filepath.Join(g.data, "work", "demo"), "while :; do echo "+machineToken+"; sleep 0.2; done")
@@ -140,15 +147,18 @@ func TestAServersJobs(t *testing.T) {
 	named := func(what string, ok func(r contract.JobRef) bool) {
 		t.Helper()
 		if !g.router.WaitFor(40*time.Second, func([]contract.Message) bool {
-			l := lastJobs(g.router)
+			l := lastJobs(t, g.router, c)
 			return len(l) == 1 && l[0].JobID == j.JobID && ok(l[0])
 		}) {
-			t.Fatalf("%s: %+v", what, lastJobs(g.router))
+			t.Fatalf("%s: %+v", what, lastJobs(t, g.router, c))
 		}
 	}
-	named("the runner behind it", func(r contract.JobRef) bool { return r.SpaceID == "spc_1" && r.EndedAt == nil })
+	named("the runner behind it", func(r contract.JobRef) bool { return r.SpaceID == signtest.SpaceID && r.EndedAt == nil })
 	tail := int64(1000)
-	got := answer[contract.JobReadResult](t, g.router, &contract.JobReadMsg{JobID: j.JobID, For: contract.JobForOwner, Tail: &tail})
+	got := answer[contract.JobReadResult](t, g.router, &contract.JobReadMsg{JobID: j.JobID, For: contract.JobForOwner, Tail: &tail},
+		func(ack json.RawMessage, r *contract.JobReadResult) bool { // what a page reads is not signed
+			return strings.Contains(string(ack), `"job"`) && json.Unmarshal(ack, r) == nil
+		})
 	if !strings.Contains(got.Text, "[redacted]") || strings.Contains(got.Text, machineToken) {
 		t.Errorf("%q", got.Text)
 	}
@@ -160,15 +170,22 @@ func TestAServersJobs(t *testing.T) {
 		t.Fatalf("behind the runner: %+v", now)
 	}
 	g.run(t)
-	stopped := answer[contract.JobStopResult](t, g.router, &contract.JobStopMsg{JobID: j.JobID, For: contract.JobForOwner})
+	stop := c.Stop(j.JobID)
+	stopped := answer(t, g.router, stop, func(ack json.RawMessage, r *contract.JobStopResult) bool {
+		return c.Read(ack, contract.OfStop, j.JobID, stop.Ask, r)
+	})
 	if stopped.Job.EndedAt == nil || stopped.Job.StoppedBy != contract.JobStopperOwner {
 		t.Errorf("%+v", stopped.Job)
 	}
 	named("its end", func(r contract.JobRef) bool { return r.EndedAt != nil })
 	// This runner's list named the job only a moment ago, so its end goes behind the list with the end.
 	g.router.WaitFor(40*time.Second, func([]contract.Message) bool { return len(fakews.OfType[*contract.JobEndedMsg](g.router)) > 0 })
-	if ends := fakews.OfType[*contract.JobEndedMsg](g.router); len(ends) != 1 || ends[0].JobID != j.JobID || strings.Contains(ends[0].Text, machineToken) {
-		t.Errorf("%d ends", len(ends))
+	ends := fakews.OfType[*contract.JobEndedMsg](g.router)
+	if len(ends) != 1 || ends[0].JobID != j.JobID || ends[0].Text != "" {
+		t.Fatalf("%d ends", len(ends))
+	}
+	if end, ok := c.End(ends[0]); !ok || end.Text == "" || strings.Contains(end.Text, machineToken) {
+		t.Errorf("signed: %v, %q", ok, end.Text)
 	}
 }
 
@@ -207,8 +224,10 @@ func TestAStopEndsTheJobs(t *testing.T) {
 func TestAStopEndsAJobThatHasJustBegun(t *testing.T) {
 	p := newPowerRig(t)
 	s := withJobs(t, p.rig)
+	c := callertest.New(t, contract.KindServer, filepath.Join(p.data, "state"))
+	c.Serve(p.router.Handle, machineToken)
 	p.start()
-	eventually(t, "the first look, without a job", func() bool { return lastJobs(p.router) != nil })
+	eventually(t, "the first look, without a job", func() bool { return lastJobs(t, p.router, c) != nil })
 	last := filepath.Join(p.dir, "last.txt")
 	s.start(p.dir, `npm() { trap "echo saved > `+last+`; exit 0" TERM; while :; do sleep 0.1; done; }; npm run train`)
 	p.order(contract.OffOrder{Step: contract.OffSave, LeftOK: contract.LeftAny, EndPrograms: true})
@@ -253,8 +272,14 @@ func TestEndOfTheJobs(t *testing.T) {
 	var ends []string
 	r := &runner{log: slog.New(slog.DiscardHandler)}
 	r.jobs = jobhost.New(jobhost.Options{Store: fake, Send: func() { r.jobs.List() }, Spaces: func() []contract.LocalSpace { return []contract.LocalSpace{{SpaceID: "spc_1", Path: "/work/a"}} },
-		Tell: func(_ context.Context, m *contract.JobEndedMsg) error {
-			ends = append(ends, m.JobID+" "+m.Text)
+		Book: signtest.New(t, contract.KindComputer, contract.KindServer).M[1],
+		Tell: func(_ context.Context, m *contract.JobEndedSignedMsg) error {
+			var said contract.ReportText
+			if err := json.Unmarshal([]byte(m.Signed.Text), &said); err != nil || said.End == nil {
+				t.Errorf("%q, %v", m.Signed.Text, err)
+				return nil
+			}
+			ends = append(ends, m.JobID+" "+said.End.Text)
 			return nil
 		}})
 	if !r.jobsBusy() {
