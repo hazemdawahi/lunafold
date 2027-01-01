@@ -30,6 +30,7 @@ type fullHub struct {
 	budget, reserve int64
 	used            int64
 	old             bool // a router from before D-805: it tells no room
+	refuses         bool // it tells its room, and stores nothing: its own database is full
 	// On a used-up day (until resetAt by clk) uploads that can wait are refused, with dayNow all others too.
 	clk      contract.Clock
 	resetAt  time.Time
@@ -96,7 +97,7 @@ func (h *fullHub) store(ctx context.Context, st *fakes.Storage, blobs []contract
 		if err := h.day(ctx); err != nil {
 			return err
 		}
-		if h.used >= limit {
+		if h.used >= limit || h.refuses {
 			return noRoom()
 		}
 		if _, there := st.Blob(b.SHA256); !there {

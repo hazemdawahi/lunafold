@@ -1,0 +1,43 @@
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index aa724127f..07cc02ed5 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -853,8 +853,9 @@ func (e *engine) oldHalf(c checked) bool {
+ }
+ 
+ // askHalf asks the hub for one half of a database, a file or its signed delete, and checks it. nil: nothing there counts. not: it shows an
+-// entry that does not count, or one that is older than what this device knows.
+-func (e *engine) askHalf(ctx context.Context, p string) (half *applyItem, not bool, err error) {
++// entry that does not count, or one that is older than what this device knows. db is K of the database that comes, which speaks for its -wal too:
++// of the two halves here one can have a newer K than the other, when only the delete of the -wal found its hub empty (signedConflict).
++func (e *engine) askHalf(ctx context.Context, p string, db known) (half *applyItem, not bool, err error) {
+ 	en, gone, err := e.indexNow(ctx, p)
+ 	if err != nil || en == nil && gone == nil {
+ 		return nil, false, err
+@@ -871,7 +872,7 @@ func (e *engine) askHalf(ctx context.Context, p string) (half *applyItem, not bo
+ 	}
+ 	c := e.checkIn(it.incoming())
+ 	beside := k.unseen(c) // neither saw the other: K stays
+-	if c.Why != "" || c.K.Stamp < k.Stamp && !beside || en != nil && en.Kind != contract.EntryFile || e.oldHalf(c) {
++	if c.Why != "" || c.K.Stamp < k.Stamp && !beside && !belongs(db, c.K) || en != nil && en.Kind != contract.EntryFile || e.oldHalf(c) {
+ 		return nil, en != nil && en.Kind == contract.EntryFile, nil
+ 	}
+ 	r := e.recs[p]
+@@ -912,7 +913,7 @@ func (e *engine) pairSigned(ctx context.Context, s *dbSet) (whole bool, err erro
+ 				return false, err
+ 			}
+ 		}
+-		x, not, err := e.askHalf(ctx, s.db)
++		x, not, err := e.askHalf(ctx, s.db, known{})
+ 		switch {
+ 		case err != nil:
+ 			return false, err
+@@ -931,7 +932,7 @@ func (e *engine) pairSigned(ctx context.Context, s *dbSet) (whole bool, err erro
+ 		}
+ 		s.x = x
+ 	} else if s.wal == nil && (s.x.refetch || s.x.entry != nil && s.x.entry.Wal || e.comesLater(wal) || e.noted[wal] || kw.is() && !kw.Gone) {
+-		if s.wal, there.not, err = e.askHalf(ctx, wal); err != nil {
++		if s.wal, there.not, err = e.askHalf(ctx, wal, s.x.k); err != nil {
+ 			return false, err
+ 		}
+ 		if s.asked = true; s.wal != nil {

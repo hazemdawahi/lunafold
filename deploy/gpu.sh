@@ -85,6 +85,14 @@ wait_for() {
   done
 }
 
+# Whether this version installs a driver or the toolkit, or changes Docker's settings (contracts/launch.md): only in a test. A
+# card that works in containers already needs none of it.
+driver_awake() {
+  [ "${LUNAFOLD_TEST_HOOKS:-}" = 1 ] || return 1
+  case ",${LUNAFOLD_AWAKE:-}," in *,all,* | *,gpu_driver,*) return 0 ;; esac
+  return 1
+}
+
 # --- The end: one state and its line --------------------------------------------------------------------------------
 
 # STATE [REASON [DETAIL]]: every run ends here.
@@ -117,12 +125,23 @@ forget_restart() {
 # in has a character that sed would take for its own.
 line() {
   key=${gpu_reason:-$gpu_state}
-  case $key:$gpu_needs in found:driver*) key=found_driver ;; found:toolkit) key=found_toolkit ;; esac
+  case $key:$gpu_needs in
+    found:driver*) key=found_driver ;;
+    found:toolkit) if driver_awake; then key=found_toolkit; fi ;;
+  esac
   case $key in restart) key=restart_$gpu_restart ;; in_use) key=ready ;; esac
   cards=$gpu_card each='' and='' runs=''
   if [ "${gpu_count:-1}" -gt 1 ]; then cards="$gpu_count x $gpu_card" each=' each'; fi
   if [ "$gpu_needs" = 'driver toolkit' ]; then and=" and NVIDIA's Container Toolkit"; fi
   if [ -n "$gpu_cuda" ]; then runs=", driver $gpu_driver, runs CUDA $gpu_cuda and older"; fi
+  if [ "$key" = system_unsupported ] && ! driver_awake; then
+    echo "Found on $server: $cards, without a driver that works. Lunafold uses a card once its driver works, and this version installs none."
+    return
+  fi
+  if [ "$key" = toolkit_unsupported ] && ! driver_awake; then
+    echo "Found on $server: $cards. Its driver works, but containers cannot use it yet, and this version changes nothing for that. NVIDIA's guide does: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
+    return
+  fi
   sed -n "s|^$key: ||p" << 'LINES' | sed -e "s|{name}|$server|g" -e "s|{card}|$cards|" -e "s|{toolkit}|$and|" \
     -e "s|{memory}|${gpu_memory_mb:+, $(((gpu_memory_mb + 1023) / 1024)) GB$each}|" -e "s|{runs}|$runs|" \
     -e "s|{busy}|${busy:+ Other programs use it now.}|" -e "s|{seen}|$gpu_seen|" -e "s|{kernel}|$gpu_kernel|" \
@@ -782,13 +801,17 @@ nvidia() {
       ;;
   esac
   if [ -z "$ours" ] && [ -n "$trace" ]; then finish unavailable driver_broken "$answer"; fi
-  [ -n "$ours" ] || refuse
+  if [ -z "$ours" ]; then
+    driver_awake || finish unavailable system_unsupported
+    refuse
+  fi
   # an update of Ubuntu's can bring and start a kernel without Lunafold's driver: then it is installed again
   lost=''
   if [ "$own_in" = yes ] && [ "$own_asked" != "$boot" ] && ! has_module "$running" nvidia; then
     has_module "$(next_kernel)" nvidia || lost=1
   fi
   if [ -z "$ours" ] || [ "$own_in" != yes ] || [ -n "$lost" ]; then
+    driver_awake || finish unavailable system_unsupported
     [ "$command" = setup ] || promise driver
     install_driver
   elif [ "$command" = look ]; then
@@ -806,7 +829,7 @@ nvidia() {
   if [ "$started" = 2 ] || { [ -n "$own_asked" ] && [ "$own_asked" != "$boot" ]; }; then
     finish unavailable driver_failed "$why"
   fi
-  toolkit # its packages now, so that the restart brings up all of it; if they do not come, the next setup tries again
+  ! driver_awake || toolkit # its packages now, so that the restart brings up all of it; if they do not come, the next setup tries again
   restart
 }
 
@@ -953,11 +976,16 @@ give_to_docker() {
     note
   fi
   find_docker
-  [ "$own_toolkit" != no ] || toolkit || install_failed
+  [ "$own_toolkit" != no ] || ! driver_awake || toolkit || install_failed
   for mode in nvidia-cdi nvidia-runtime; do # first what is there already, with no change
     if docker_lists "$mode"; then small_run "$mode"; fi
   done
   [ -z "$other" ] || finish unavailable docker_unsupported "$other"
+  # All below changes the server: its toolkit, or how Docker is set up. Its own toolkit can be a little late at a start.
+  if ! driver_awake; then
+    if have nvidia-ctk && wait_for docker_lists nvidia-cdi; then small_run nvidia-cdi; fi
+    finish unavailable toolkit_unsupported
+  fi
   if ! have nvidia-ctk && ! ubuntu; then finish unavailable toolkit_unsupported; fi
   toolkit || install_failed
   # writes /var/run/cdi/nvidia.yaml, from which Docker 28.2 and newer lists the GPU by itself

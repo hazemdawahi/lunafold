@@ -1,0 +1,97 @@
+diff --git a/app/internal/sync/localfs_unix.go b/app/internal/sync/localfs_unix.go
+index 800747ca9..699418b8e 100644
+--- a/app/internal/sync/localfs_unix.go
++++ b/app/internal/sync/localfs_unix.go
+@@ -355,9 +355,11 @@ func (l *localFS) writeTemp(rel, tmp string, exec bool, mtimeMs int64, write fun
+ 		}
+ 		f = os.NewFile(uintptr(fd), tmp)
+ 	}
++	trOut("TMP make %s for %s in %s", tmp, rel, l.root)
+ 	cleanup := func(err error) {
+ 		if !stays(err) {
+-			_ = unix.Unlinkat(pfd, tmp, 0)
++			uerr := unix.Unlinkat(pfd, tmp, 0)
++			trOut("TMP clean %s for %s: %v, %v", tmp, rel, err, uerr)
+ 			return
+ 		}
+ 		_ = unix.UtimesNanoAt(pfd, tmp, nil, unix.AT_SYMLINK_NOFOLLOW) // it can have the file's own time by now: downloadPartKeepS begins here
+@@ -379,7 +381,9 @@ func (l *localFS) writeTemp(rel, tmp string, exec bool, mtimeMs int64, write fun
+ 		ts := unix.NsecToTimespec(time.UnixMilli(mtimeMs).UnixNano())
+ 		_ = unix.UtimesNanoAt(pfd, tmp, []unix.Timespec{ts, ts}, unix.AT_SYMLINK_NOFOLLOW)
+ 	}
+-	return l.replace(pfd, tmp, rel, check, func() { cleanup(nil) })
++	st, rerr := l.replace(pfd, tmp, rel, check, func() { cleanup(nil) })
++	trOut("TMP placed %s for %s: %v", tmp, rel, rerr)
++	return st, rerr
+ }
+ 
+ // writeSymlink creates or replaces rel with a symlink to target (temp name + rename).
+diff --git a/app/internal/sync/scan.go b/app/internal/sync/scan.go
+index 129803621..376826437 100644
+--- a/app/internal/sync/scan.go
++++ b/app/internal/sync/scan.go
+@@ -724,6 +724,9 @@ func (e *engine) dropStaleTemp(fd dirHandle, name, rel string, st localStat) {
+ 		}
+ 		return
+ 	}
++	if strings.HasPrefix(name, tmpPrefix) && len(name) == len(tmpPrefix)+16 {
++		trOut("TMP scan of %s finds %s: mtime %s, ctime %s, born %s", e.fs.root, rel, time.Unix(0, st.MtimeNs).Format("05.000000"), time.Unix(0, st.CtimeNs).Format("05.000000"), e.s.born.Format("05.000000"))
++	}
+ 	if !strings.HasPrefix(name, tmpPrefix) || st.Kind == kindDir || st.MtimeNs >= e.s.born.UnixNano() && !isPart(name) {
+ 		return
+ 	}
+diff --git a/app/internal/sync/signed_in.go b/app/internal/sync/signed_in.go
+index aa724127f..ee258ff48 100644
+--- a/app/internal/sync/signed_in.go
++++ b/app/internal/sync/signed_in.go
+@@ -871,6 +871,7 @@ func (e *engine) askHalf(ctx context.Context, p string) (half *applyItem, not bo
+ 	}
+ 	c := e.checkIn(it.incoming())
+ 	beside := k.unseen(c) // neither saw the other: K stays
++	trOut("TR %s askHalf %s: K %+v, hub %+v %s, beside %v", e.book.Me(), p, k, c.K, c.Why, beside)
+ 	if c.Why != "" || c.K.Stamp < k.Stamp && !beside || en != nil && en.Kind != contract.EntryFile || e.oldHalf(c) {
+ 		return nil, en != nil && en.Kind == contract.EntryFile, nil
+ 	}
+@@ -987,6 +988,7 @@ const ruleHalf = "half"
+ // halfWaits has the database at db stay as it is here, with its -wal, and names it. What came is not kept: both halves are asked for again
+ // (askHalves), after a pause that grows up to the full rescan interval, and at once with a full rescan.
+ func (e *engine) halfWaits(db, why string) {
++	trOut("TR %s halfWaits %s: %s", e.book.Me(), db, why)
+ 	now := e.clock().Now()
+ 	w := e.dbs.waits[db]
+ 	if !w.half {
+diff --git a/app/internal/sync/signed_out.go b/app/internal/sync/signed_out.go
+index 5a13a5e9c..61750531c 100644
+--- a/app/internal/sync/signed_out.go
++++ b/app/internal/sync/signed_out.go
+@@ -355,6 +355,13 @@ const (
+ func (e *engine) signedConflict(ctx context.Context, c change, it *conflictItem) (out change, do conflictDo, k known, err error) {
+ 	delete(e.onTop, c.path)
+ 	in := incoming{Path: c.path}
++	if strings.HasPrefix(c.path, "shop/") {
++		k0, _ := e.stamps.at(c.path)
++		defer func() {
++			k1, _ := e.stamps.at(c.path)
++			trOut("TR %s 409 %s %s: hub has %v, do %v, K before %+v, K after %+v, of the hub %+v", e.book.Me(), c.op, c.path, in.Entry != nil, do, k0, k1, k)
++		}()
++	}
+ 	if it.Current == nil && it.Gone == nil && c.op == contract.OpDelete { // nothing signed says that it is gone there
+ 		if it.Current, it.Gone, err = e.indexNow(ctx, c.path); err != nil {
+ 			return c, conflictOver, k, err
+diff --git a/app/internal/sync/zz_trace.go b/app/internal/sync/zz_trace.go
+new file mode 100644
+index 000000000..4b60bfdc6
+--- /dev/null
++++ b/app/internal/sync/zz_trace.go
+@@ -0,0 +1,11 @@
++package sync
++
++import (
++	"fmt"
++	"os"
++	"time"
++)
++
++func trOut(f string, a ...any) {
++	fmt.Fprintln(os.Stderr, time.Now().Format("05.000000"), fmt.Sprintf(f, a...))
++}
