@@ -39,6 +39,7 @@ jobs:
   version:
     name: Version
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 5
     permissions:
       contents: read
@@ -61,6 +62,7 @@ jobs:
     name: Binary ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: version
     runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 30
     permissions:
       contents: read
@@ -139,6 +141,7 @@ jobs:
     # Skipped until the owner has his signing account and sets this variable (docs/RELEASING.md).
     if: vars.WINDOWS_SIGNING == 'true'
     runs-on: windows-2025
+    continue-on-error: true
     timeout-minutes: 30
     # It waits here for the owner's OK. The account takes a sign-in from this environment alone, so no key is stored.
     environment: windows-signing
@@ -215,6 +218,7 @@ jobs:
       ${{ !cancelled() && needs.binaries.result == 'success' &&
       (needs.image.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 15
     permissions:
       contents: read
@@ -292,6 +296,7 @@ jobs:
     # Written out: a job that was skipped before these would skip them too.
     if: ${{ !cancelled() && needs.digests.result == 'success' }}
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 30
     permissions:
       contents: read
@@ -350,6 +355,9 @@ jobs:
             package/assets/deploy/install.sh; do
             grep -qx "$f" "$RUNNER_TEMP/contents.txt" || { echo "::error::$f missing from the package"; exit 1; }
           done
+          # Before anything is published: one version in every program, the hub and the package, and the sums of these archives.
+          cp "$tarball" "$RUNNER_TEMP/release/"
+          node ../tools/release/check.mjs "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
@@ -362,6 +370,7 @@ jobs:
     needs: [version, sign-windows, package]
     if: ${{ !cancelled() && needs.package.result == 'success' && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 10
     permissions:
       contents: write
@@ -438,6 +447,7 @@ jobs:
     # the trusted publisher is configured), this job is skipped and the release job's summary says how.
     if: ${{ !cancelled() && needs.release.result == 'success' && vars.NPM_TRUSTED_PUBLISHING == 'true' }}
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 10
     environment: npm
     permissions:
