@@ -1,0 +1,149 @@
+package sync
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/contract"
+)
+
+// puts nothing away: no text of before is in kept/files of d, and no line says so.
+func (d *device) putsNothingAway() {
+	d.t.Helper()
+	if got := d.keptIn(); len(got) > 0 {
+		d.t.Errorf("%s put %v into kept/files", d.name, got)
+	}
+	if s := d.signedLine(reasonReplaced); s != "" {
+		d.t.Errorf("%s says %q", d.name, s)
+	}
+}
+
+// A person goes on and commits while a command runs elsewhere. That machine was shown each step, so what it had before is no text that
+// somebody may not have known: nothing is put away, and nobody reads a line about it (state.md §18.5).
+func TestTheStepsThatWaitedForACommandWereShown(t *testing.T) {
+	needsGit(t)
+	for _, kind := range []contract.DeviceKind{contract.DeviceLaptop, contract.DeviceMachine} {
+		for _, how := range []string{"one at a time", "all at once", "a restart between", "the last one at the end"} {
+			t.Run(string(kind)+", "+how, func(t *testing.T) {
+				t.Parallel()
+				r, a, b, cmd := jobPair(t, kind)
+				a.write("proj/train.py", "one\n")
+				a.write("proj/old.py", "old\n")
+				a.gitIn("proj", "init", "-q", "-b", "main")
+				a.commitIn("proj", "base")
+				r.settle()
+				cmd.begin("proj")
+				id := ""
+				for i := range 3 {
+					a.write("proj/train.py", fmt.Sprintf("edit %d\n", i))
+					switch i {
+					case 0:
+						a.remove("proj/old.py")
+					case 1:
+						a.write("proj/old.py", "new\n")
+					}
+					id = a.commitIn("proj", fmt.Sprint("edit ", i))
+					a.flush()
+					switch {
+					case how == "all at once", how == "the last one at the end" && i == 2:
+					case how == "a restart between" && i == 1:
+						b.apply()
+						b.restart()
+					default:
+						b.apply()
+					}
+				}
+				if how == "all at once" {
+					b.apply()
+				}
+				b.mustRead("proj/train.py", "one\n")
+				cmd.end("proj")
+				b.apply()
+				r.settleAll()
+				same(t, "", a, b)
+				b.mustRead("proj/train.py", "edit 2\n")
+				b.mustRead("proj/old.py", "new\n")
+				if got := b.gitIn("proj", "rev-parse", "main"); got != id {
+					t.Errorf("main is %s, want %s", got, id)
+				}
+				b.putsNothingAway()
+				a.putsNothingAway()
+			})
+		}
+	}
+}
+
+// The same for what waits for another reason: git works there, and a database.
+func TestTheStepsThatWaitedWereShown(t *testing.T) {
+	needsGit(t)
+	t.Run("git works there", func(t *testing.T) {
+		t.Parallel()
+		r, a, b, _ := jobPair(t, contract.DeviceLaptop)
+		a.write("proj/a.txt", "one\n")
+		a.gitIn("proj", "init", "-q", "-b", "main")
+		a.commitIn("proj", "base")
+		r.settle()
+		b.write("proj/.git/index.lock", "")
+		for i := range 3 {
+			a.write("proj/a.txt", fmt.Sprintf("edit %d\n", i))
+			a.commitIn("proj", fmt.Sprint("edit ", i))
+			a.flush()
+			b.apply()
+		}
+		b.remove("proj/.git/index.lock")
+		r.settleAll()
+		same(t, "", a, b)
+		b.putsNothingAway()
+	})
+	t.Run("a database", func(t *testing.T) {
+		t.Parallel()
+		r, a, b, cmd := jobPair(t, contract.DeviceMachine)
+		a.putDB("run/x.db", "rows", "more")
+		r.settle()
+		cmd.begin("run")
+		for i := range 3 {
+			a.putDB("run/x.db", fmt.Sprint("rows ", i), fmt.Sprint("more ", i))
+			a.flush()
+			b.apply()
+		}
+		b.holdsDB("run/x.db", "rows", "more")
+		cmd.end("run")
+		b.apply()
+		r.settleAll()
+		b.holdsDB("run/x.db", "rows 2", "more 2")
+		b.putsNothingAway()
+	})
+}
+
+// A step that the hub kept back is hidden also when the others waited for a command: what is here is put away first.
+func TestAHiddenStepStaysHiddenBehindACommand(t *testing.T) {
+	t.Parallel()
+	c := newCluster(t)
+	a, b := c.device("Mac", contract.DeviceLaptop, withFiles(map[string]string{"work/a": "one"})), c.device("Runs", contract.DeviceMachine)
+	a.flush()
+	cmd := runs(b)
+	b.apply()
+	hidden := c.base.Copy() // what the person's computer is shown from now on has nothing of the server
+	a.on(hidden)
+	b.write("work/a", "of the server")
+	b.flush()
+	cmd.begin("work")
+	time.Sleep(time.Until(time.UnixMilli(b.knows("work/a").Stamp + 1)))
+	for _, text := range []string{"first", "second", "third"} {
+		a.write("work/a", text)
+		a.flush()
+		if text == "first" {
+			continue // the server never hears of it
+		}
+		brings(t, hidden, c.base, "work/a")
+		b.apply()
+	}
+	b.mustRead("work/a", "of the server")
+	cmd.end("work")
+	rounds(2, b)
+	b.mustRead("work/a", "third")
+	if got := b.keptIn(); got["of the server"] != 1 {
+		t.Errorf("kept/files has %v", got)
+	}
+}
