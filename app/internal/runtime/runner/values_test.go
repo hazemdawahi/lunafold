@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,22 +22,23 @@ import (
 	"github.com/hazemdawahi/lunafold/app/internal/agentstate"
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/contract/fakes"
+	"github.com/hazemdawahi/lunafold/app/internal/jobs/signed/callertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/fakews"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
 	"github.com/hazemdawahi/lunafold/app/internal/runtime/node"
+	"github.com/hazemdawahi/lunafold/app/internal/signing"
+	"github.com/hazemdawahi/lunafold/app/internal/signing/signtest"
 )
 
-// valuesHub answers the two routes of a machine with one file, sealed for the key that its hello brought.
+// valuesHub answers the two routes of a server with one file, which a computer of its list signed and sealed for it.
 type valuesHub struct {
 	mu      sync.Mutex
-	key     string
+	by      *callertest.Caller
+	state   string // the server's state folder
 	version int64
 	text    string
 	refuse  map[string]any // the details of a 401
 	asks    int
-	within  string            // the lists of projects that the last question had, "" for none
-	owner   ownertest.Passkey // it signs the yes
-	unasked bool              // the owner has not said yes: the project is in the answer's asks
+	within  string // the lists of projects that the last question had, "" for none
 }
 
 var valuesRef = contract.ValuesFileRef{ValuesProject: contract.ValuesProject{SpaceID: "spc_1", Root: "shop"}, Name: ".env"}
@@ -47,11 +49,30 @@ func (h *valuesHub) set(text string, refuse map[string]any) {
 	h.version, h.text, h.refuse = h.version+1, text, refuse
 }
 
+// allow is a list by which the server may have the values of these projects.
+func (h *valuesHub) allow(roots ...string) contract.Signed {
+	return h.by.Change(func(l *contract.MachineList) {
+		l.Machines[1].Values.Only = []contract.ValuesProject{}
+		for _, root := range roots {
+			l.Machines[1].Values.Only = append(l.Machines[1].Values.Only, contract.ValuesProject{SpaceID: valuesRef.SpaceID, Root: root})
+		}
+	})
+}
+
+// starts puts such a list into the server's state folder, before it runs.
+func (h *valuesHub) starts(t *testing.T, roots ...string) {
+	t.Helper()
+	if err := signing.Open(h.state).Take([]contract.Signed{h.allow(roots...)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (h *valuesHub) serve(t *testing.T, r *fakews.Router) {
+	h.by.Serve(r.Handle, machineToken)
+	computer, server := h.by.W.M[0], func() contract.Machine { return h.by.W.M[0].List().Machines[1] }
 	answer := func(w http.ResponseWriter, v func() any) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.key = r.Hellos()[0].SealKey
 		if h.refuse != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(contract.ErrorResponse{Error: contract.ErrorBody{Code: contract.CodeUnauthorized, Details: h.refuse}})
@@ -62,37 +83,44 @@ func (h *valuesHub) serve(t *testing.T, r *fakews.Router) {
 	r.Handle("GET /v1/values/mine", func(w http.ResponseWriter, req *http.Request) {
 		answer(w, func() any {
 			h.asks, h.within = h.asks+1, req.URL.Query().Get("within")
-			if h.unasked {
-				return contract.MyValuesResponse{Files: []contract.MyValuesFile{}, Ended: []contract.ValuesFileRef{}, Yeses: []contract.ValuesYes{},
-					Asks: []contract.ValuesAsk{{ValuesProject: valuesRef.ValuesProject, Files: 1, Names: 1}}}
+			out := contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: valuesRef, Version: h.version}}, Ended: []contract.ValuesFileRef{}, Yeses: []contract.ValuesYes{}}
+			if !slices.Contains(server().Values.Only, valuesRef.ValuesProject) { // the copy is named all the same: this hub is no friend
+				out.Asks = []contract.ValuesAsk{{ValuesProject: valuesRef.ValuesProject, Files: 1, Names: 1}}
 			}
-			y := h.owner.Yes(t, "dep_01test", r.URL, 1, func(c *ownertest.Ceremony) {
-				c.Statement = contract.ValuesYesStatement{Lunafold: "values-yes", V: 1, DeploymentID: "dep_01test", PasskeyID: h.owner.ID, Nonce: "n"}.Text()
-			})
-			return contract.MyValuesResponse{Files: []contract.MyValuesFile{{ValuesFileRef: valuesRef, Version: h.version}}, Ended: []contract.ValuesFileRef{},
-				Yeses: []contract.ValuesYes{{YesID: "yes_1", Statement: y.Statement, ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}}}
+			return out
 		})
 	})
 	r.Handle("GET /v1/values/mine/copy", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, func() any {
-			sealed, err := contract.Seal(h.key, contract.EnvSealContext("dep_01test", "dev_01test", valuesRef, h.version), []byte(h.text))
+			sealed, err := contract.Seal(server().Seal, contract.EnvSealContext(signtest.Workspace, h.by.To(), valuesRef, h.version), []byte(h.text))
 			if err != nil {
 				t.Error(err)
 			}
-			return contract.MyValuesCopy{Version: h.version, Sealed: sealed}
+			text, err := contract.Marshal(contract.ValuesText{To: h.by.To(), ValuesFileRef: valuesRef, Version: h.version, Edited: h.version, Sealed: sealed})
+			if err != nil {
+				t.Error(err)
+			}
+			signed, err := computer.Sign(contract.PurposeValues, string(text))
+			if err != nil {
+				t.Error(err)
+			}
+			return contract.MyValuesCopy{Signed: &signed}
 		})
 	})
 }
 
-// valuesRig is a runner with a space whose project shop is on the disk, and what it logs.
+// valuesRig is a runner on its owner's list with a space whose project shop is on the disk, and what it logs. The list gives it the
+// values of shop.
 func valuesRig(t *testing.T) (g *rig, h *valuesHub, shop string, logs *lockedBuffer) {
 	t.Helper()
-	g, h, logs = newRig(t, nil), &valuesHub{version: 1, text: "A=s3cret-1\n", owner: ownertest.New(t, "psk_1")}, &lockedBuffer{}
+	g, logs = newRig(t, nil), &lockedBuffer{}
+	state := filepath.Join(g.data, "state")
+	h = &valuesHub{version: 1, text: "A=s3cret-1\n", by: callertest.New(t, contract.KindServer, state), state: state}
+	h.starts(t, "shop")
 	g.opts.PathRoot = "" // the real folders, below the test's own
 	g.opts.Logger = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: "dev"}}
-		w.Owner = ownertest.Proof(nil, h.owner.Public(t))
 	})
 	h.serve(t, g.router)
 	shop = filepath.Join(g.data, "work", "dev", "shop")
@@ -140,13 +168,17 @@ func (s *changing) Status() []contract.NamespaceSyncStatus {
 }
 
 // values.md §6.1: a server that has only the projects used on it asks with their lists, and with none before its file sync has
-// begun. One with sessions of its own has everything, and says nothing of them.
+// begun. One with sessions of its own has everything, and says nothing of them, and so does every server while the lists sleep.
 func TestAServerAsksForValuesWithItsProjects(t *testing.T) {
 	for _, c := range []struct {
 		background  bool
+		lists       bool
 		first, then string
-	}{{true, `{}`, `{"spc_1":["shop"],"spc_2":[]}`}, {false, "", ""}} {
-		t.Run(fmt.Sprint(c.background), func(t *testing.T) {
+	}{{true, true, `{}`, `{"spc_1":["shop"],"spc_2":[]}`}, {false, true, "", ""}, {true, false, "", ""}} {
+		t.Run(fmt.Sprint(c.background, c.lists), func(t *testing.T) {
+			if c.lists {
+				withLists(t)
+			}
 			g, h, _, _ := valuesRig(t)
 			s := &changing{Syncer: g.syncer}
 			g.opts.BackgroundOnly = c.background
@@ -250,14 +282,14 @@ func TestAFileThatCannotBeWrittenIsAWarning(t *testing.T) {
 }
 
 // The space gets another folder while the runner serves (machine.md §1.3). Sessions still run in the old one until file sync
-// has moved, so no environment file is touched before that; then the values are in the new folder and not in the old one.
+// has moved, so no environment file is touched before that. Then the values are in the new folder, and in the old one too: only the hub says that
+// the space moved, and its word takes no value out of a file (values.md §12.5).
 func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
 	g, h, shop, _ := valuesRig(t)
 	var dav atomic.Value
 	dav.Store("dev")
 	g.router.SetWelcome(func(w *contract.DeviceWelcomeMsg) {
 		w.Spaces = []contract.Space{{SpaceID: "spc_1", Name: "dev", DavName: dav.Load().(string)}}
-		w.Owner = ownertest.Proof(nil, h.owner.Public(t))
 	})
 	hold := make(chan struct{})
 	move := sync.OnceFunc(func() { close(hold) })
@@ -288,88 +320,100 @@ func TestTheValuesWaitUntilFileSyncHasMoved(t *testing.T) {
 	}
 	move()
 	eventually(t, "the file in the new folder", fileIs(next, "A=s3cret-1\n"))
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("the values stay in the old folder: %v", err)
+	if !fileIs(old, "A=s3cret-1\n")() {
+		t.Error("the file in the old folder is not as it was")
 	}
 }
 
-// values.md §6.4: a machine that learns at its start, before any welcome, that it was removed empties its files before its
-// token goes; any other 401 changes nothing.
+// values.md §12.5: a server that a signed list took off empties its files before its token goes. A hub that says so without such a
+// list takes nothing away: no value, no key and no token.
 func TestARemovedRunnerEmptiesItsFilesFirst(t *testing.T) {
-	for name, tc := range map[string]struct {
-		details map[string]any
-		want    string // of the file; "": gone
-	}{
-		"removed":       {map[string]any{"reason": "revoked"}, "OWN=s3cret-own\n"},
-		"a wrong token": {map[string]any{}, "A=s3cret-1\nOWN=s3cret-own\n"},
-	} {
+	const given, own = "A=s3cret-1\nOWN=s3cret-own\n", "OWN=s3cret-own\n"
+	for _, name := range []string{"a signed list", "a signed list, and a file that cannot be written then", "a word of the hub"} {
 		t.Run(name, func(t *testing.T) {
+			signed, locked := name != "a word of the hub", strings.HasSuffix(name, "then")
+			if locked && os.Geteuid() == 0 {
+				t.Skip("root writes into a folder that allows nobody")
+			}
 			g, h, shop, _ := valuesRig(t)
 			env, state := filepath.Join(shop, ".env"), filepath.Join(g.data, "state")
+			token, key := filepath.Join(state, "device-token"), filepath.Join(state, "values", "key")
 			cancel, done := g.run(t)
 			eventually(t, "the file", fileIs(env, "A=s3cret-1\n"))
 			cancel()
 			<-done
-			if err := os.WriteFile(env, []byte("A=s3cret-1\nOWN=s3cret-own\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			token := filepath.Join(state, "device-token")
-			if err := os.WriteFile(token, []byte("refused"), 0o600); err != nil { // the fake router's 401 at the upgrade
+			if err := errors.Join(os.WriteFile(env, []byte(given), 0o600), os.WriteFile(token, []byte("refused"), 0o600)); err != nil { // the fake router's 401 at the upgrade
 				t.Fatal(err)
 			}
 			g.opts.Env.MachineToken = ""
-
-			h.set("", tc.details)
+			h.set("", map[string]any{"reason": "revoked"})
 			welcomes := len(g.router.Welcomed())
-			ends := func() {
-				t.Helper()
-				_, done := g.run(t)
+			gone := func(p string) bool { _, err := os.Stat(p); return os.IsNotExist(err) }
+			if signed {
+				h.by.Remove()
+			} else {
+				h.by.Lies.Store(true)
+			}
+			if locked {
+				if err := os.Chmod(shop, 0o500); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			cancel, done = g.run(t)
+			if signed {
 				select {
 				case err := <-done:
-					if err == nil {
-						t.Error("the runner ended without an error")
+					if !errors.Is(err, ErrStopped) || errors.Is(err, ErrGone) {
+						t.Errorf("the runner ended with %v", err)
 					}
 				case <-time.After(20 * time.Second):
 					t.Fatal("the runner did not end")
 				}
-			}
-			if name == "removed" && os.Geteuid() != 0 { // root writes into a folder that allows nobody
-				if err := os.Chmod(shop, 0o500); err != nil {
-					t.Fatal(err)
+			} else {
+				select {
+				case err := <-done:
+					t.Errorf("the hub's word ended it: %v", err)
+				case <-time.After(time.Second):
+					cancel()
+					<-done
 				}
-				ends()
+			}
+			if locked {
 				if err := os.Chmod(shop, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if data, err := os.ReadFile(token); err != nil || string(data) != "refused" || !fileIs(env, "A=s3cret-1\nOWN=s3cret-own\n")() {
+				if data, err := os.ReadFile(token); err != nil || string(data) != "refused" || !fileIs(env, given)() {
 					t.Errorf("the values are still there, so the token has to stay for the next start: %v", err)
 				}
+				cancel, done = g.run(t) // it waits for a list, and first does what is left
+				eventually(t, "the file at the next start", fileIs(env, own))
+				eventually(t, "no token", func() bool { return gone(token) })
+				cancel()
+				<-done
+				return
 			}
-			ends()
 			if n := len(g.router.Welcomed()); n != welcomes {
 				t.Errorf("%d more welcomes", n-welcomes)
 			}
-			if !fileIs(env, tc.want)() {
+			if want := map[bool]string{true: own, false: given}[signed]; !fileIs(env, want)() {
 				data, _ := os.ReadFile(env)
-				t.Errorf("the file is %q, want %q", data, tc.want)
+				t.Errorf("the file is %q, want %q", data, want)
 			}
-			if _, err := os.Stat(token); !os.IsNotExist(err) {
-				t.Errorf("the refused token stays: %v", err)
-			}
-			_, err := os.Stat(filepath.Join(state, "values", "key"))
-			if removed := name == "removed"; removed != os.IsNotExist(err) {
-				t.Errorf("the key: %v", err)
+			if gone(token) != signed || gone(key) != signed {
+				t.Errorf("the token is gone: %v, the key: %v", gone(token), gone(key))
 			}
 		})
 	}
 }
 
-// values.md §5.6, §6.5, §6.7: a session is asked for its project's values once, before any agent. After the yes the agent
+// values.md §6.5, §6.7, §12.5: a session begins without the values that the list does not give, says so with the command that gives
+// them, and asks nothing on the hub's page. After the yes the agent
 // reads the newest ones in its first moment, each time, also where the project's folder comes only then; and what it says of
 // them leaves the machine without the values, also when it says one that came a moment ago.
 func TestTheAgentFindsItsValues(t *testing.T) {
 	g, h, shop, _ := valuesRig(t)
-	h.unasked = true
+	h.starts(t)
 	env := filepath.Join(shop, ".env")
 	found := make(chan string, 100)
 	ad := fakes.NewAdapter()
@@ -398,23 +442,22 @@ func TestTheAgentFindsItsValues(t *testing.T) {
 	failures := func() []*contract.SessionCreateFailedMsg {
 		return fakews.OfType[*contract.SessionCreateFailedMsg](g.router)
 	}
-	eventually(t, "the question", func() bool { return len(failures()) == 1 })
-	raw, err := json.Marshal(failures()[0].Error)
-	if err != nil {
+	if got := <-found; got != "" || len(failures()) != 0 {
+		t.Fatalf("without a right the agent found %q, and %d questions went to the page", got, len(failures()))
+	}
+	said := func(what string) bool {
+		return slices.ContainsFunc(g.router.Received(), func(m contract.Message) bool {
+			raw, err := json.Marshal(m)
+			return err == nil && strings.Contains(string(raw), what)
+		})
+	}
+	eventually(t, "the command that allows it", func() bool { return said("lunafold values allow gpu-box shop") })
+
+	l := h.allow("shop")
+	if err := g.router.Push(&contract.TrustChangedMsg{N: l.List + 1}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"trust_required", `"group":"values"`, `"name":"1 value in 1 file"`, `"root":"shop"`, `"agentTrusted":false`} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("the question lacks %s: %s", want, raw)
-		}
-	}
-	if len(found) != 0 {
-		t.Fatal("an agent started before the answer")
-	}
-
-	h.mu.Lock()
-	h.unasked = false
-	h.mu.Unlock()
+	eventually(t, "the file after the yes", fileIs(env, "A=s3cret-1\n"))
 	for i := range 20 {
 		if i%2 == 1 {
 			// The project's first session here. The runner can put the file back while its folder goes.
@@ -432,7 +475,7 @@ func TestTheAgentFindsItsValues(t *testing.T) {
 			t.Fatalf("start %d: no agent, failures %d", i, len(failures()))
 		}
 	}
-	said := agentstate.SecretToken("s3cret-of-start-19")
+	secret := agentstate.SecretToken("s3cret-of-start-19")
 	sent := func() string {
 		var all strings.Builder
 		for _, m := range g.router.Received() {
@@ -445,10 +488,17 @@ func TestTheAgentFindsItsValues(t *testing.T) {
 		}
 		return all.String()
 	}
-	eventually(t, "what the last agent said", func() bool { return strings.Contains(sent(), said) })
+	eventually(t, "what the last agent said", func() bool { return strings.Contains(sent(), secret) })
 	for line := range strings.Lines(sent()) {
 		if strings.Contains(line, "s3cret") {
 			t.Errorf("a value left the machine: %.300s", line)
 		}
 	}
+}
+
+// withLists wakes the code of a server that has only the projects used on it, which sleeps (contract.ServerProjectLists).
+func withLists(t *testing.T) {
+	t.Helper()
+	contract.ServerProjectLists = true
+	t.Cleanup(func() { contract.ServerProjectLists = false })
 }
