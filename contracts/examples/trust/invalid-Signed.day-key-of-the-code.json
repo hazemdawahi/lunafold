@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "key": 0,
+  "by": "recovery",
+  "list": 2,
+  "chain": "6a9f91ea98f63e42",
+  "with": "day",
+  "text": "{\"host\":\"lunafold.example.com\",\"at\":1798600000000,\"nonce\":\"BgYGBgYGBgYGBgYGBgYGBg\"}",
+  "sig": "0P0HxtNqbpEi8xoX5VB6S_32wdo0NqQ_nyCg2GB2WmTQr1zJZgC7Ypm6Lwv1QN7ZyWU1pK4RMigAjJg76xMaBQ"
+}

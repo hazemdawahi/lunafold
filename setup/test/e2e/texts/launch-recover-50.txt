@@ -1,0 +1,39 @@
+
+  ☾ Lunafold 0.4.0
+
+  ! This takes your hub back: every other
+    computer, server and browser has to be
+    connected again. Jobs that run on your
+    servers stop.
+    Do you have another computer in this
+    workspace, or your recovery code? Use that
+    instead: `npx lunafold`. Without them your
+    .env values are lost.
+  ✓ This Mac: macOS 26.1, Apple silicon
+  ✓ Your folder: ~/my-workspace, a new folder,
+    unless you have a workspace already. Put
+    your projects in it.
+
+  ◔ 1 of 2  Cloudflare
+    Your hub runs in your own account there.
+    Your browser opens now: sign in, then choose
+    Allow.
+  ✓ Signed in: Sam's Account.
+  ✓ Found your hub: dev, made on
+    Owners-MacBook-Pro on Jan 15.
+
+  ◑ 2 of 2  Your recovery code
+    It opens in your browser now. Save it, then
+    confirm.
+  ✓ Your recovery code is saved. This computer
+    is in your list of machines.
+
+  ○ ◔ ◑ ●  Full moon: setup is done.
+  Added here: a program in the background and
+  one line in ~/.zprofile.
+  `npx lunafold uninstall` removes them.
+  Your other computers can run commands here.
+  In a new terminal window: `lunafold status`
+  Your files download in the background.
+  Next: work in ~/my-workspace as always. It
+  syncs by itself.
