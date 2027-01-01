@@ -153,6 +153,16 @@ type IndexPage struct {
 	AsOfSeq    int64   `json:"asOfSeq"`
 	Entries    []Entry `json:"entries"`
 	NextCursor *string `json:"nextCursor"`
+	// Gone are the signed deletes of the paths that the page covers and that have no entry, in the order of the paths
+	// (state.md §18.6). A path that is in neither says nothing.
+	Gone []SignedGone `json:"gone,omitempty"`
+}
+
+// SignedGone is all that is left of a deleted path: its signed delete (files-api.md §8.10). An item of details.conflicts of a
+// 409 has one as "gone".
+type SignedGone struct {
+	Path   string       `json:"path"`
+	Signed ChangeSigned `json:"signed"`
 }
 
 // EntriesPage is GET /v1/ns/{ns}/entries (entries without chunks).
@@ -451,6 +461,27 @@ type Device struct {
 	FileSync *DeviceSync `json:"fileSync,omitempty"`
 	// KeptHere is how many folders this computer keeps that the router never had (keep-here.md §5).
 	KeptHere *int `json:"keptHere,omitempty"`
+	// WaitsForYes is of a server without the person's yes to the whole folder: it gets nothing (whole-folder.md §1).
+	WaitsForYes *WaitsForYes `json:"waitsForYes,omitempty"`
+}
+
+// WaitsForYes is Device.WaitsForYes.
+type WaitsForYes struct {
+	// Address is for `npx lunafold add`; empty where no computer added the server over SSH, and for a server's token.
+	Address string `json:"address,omitempty"`
+}
+
+// NoRoom is a folder that is larger than MachineSpaceMaxPercent of the free room of a server's disk.
+type NoRoom struct {
+	SpaceBytes int64 `json:"spaceBytes"`
+	FreeBytes  int64 `json:"freeBytes"`
+}
+
+// ServerGets is all folders together, as the router has them: without private projects, which it never gets.
+type ServerGets struct {
+	// Projects are those that are there, without worktrees and without the linked folder itself.
+	Projects int64 `json:"projects"`
+	Bytes    int64 `json:"bytes"`
 }
 
 // DeviceSyncState is DeviceSync.State. A reader takes one that it does not know as DeviceUnknown.
@@ -500,6 +531,8 @@ type DeviceSync struct {
 	Problems     []DeviceSyncProblem `json:"problems,omitempty"`
 	ProblemCount *int64              `json:"problemCount,omitempty"`
 	AgentFiles   []DeviceAgentFiles  `json:"agentFiles,omitempty"`
+	// NoRoom: the server took nothing of the folder, since it does not fit (whole-folder.md §3).
+	NoRoom *NoRoom `json:"noRoom,omitempty"`
 }
 
 // DevicesResponse is GET /v1/devices.
@@ -557,6 +590,8 @@ type CreateEnrollmentCodeRequest struct {
 	Via      AddVia `json:"via,omitempty"`
 	// Address is what the owner typed for ssh; only with AddViaSSH.
 	Address string `json:"address,omitempty"`
+	// WholeFolder: the person said yes to the whole folder on that server (whole-folder.md §1); only with AddViaSSH.
+	WholeFolder bool `json:"wholeFolder,omitempty"`
 }
 
 // EnrollmentCodeResponse answers CreateEnrollmentCodeRequest, and is what `lunafold add --code` prints (machine.md §6.7).
@@ -649,6 +684,8 @@ type AddHubAnswer struct {
 	Server *AddHubServer `json:"server,omitempty"`
 	// Servers is every server that the hub has, in the order of DeploymentStatus.Machines.
 	Servers []AddHubServer `json:"servers,omitempty"`
+	// Folder is DeploymentStatus.Folder: what a server gets.
+	Folder *ServerGets `json:"folder,omitempty"`
 }
 
 // AddHubServer is a server in an AddHubAnswer.
@@ -662,6 +699,8 @@ type AddHubServer struct {
 	NoPlan NoPlan `json:"noPlan,omitempty"`
 	// GPU is of a server with one.
 	GPU *GPUReport `json:"gpu,omitempty"`
+	// WaitsForYes: it has not the person's yes to the whole folder yet (Device.WaitsForYes).
+	WaitsForYes bool `json:"waitsForYes,omitempty"`
 }
 
 // The codes of an AddFailure that the program makes itself; any other is the hub's own.
@@ -867,8 +906,14 @@ type DeploymentStatus struct {
 	Ports *PortsStatus `json:"ports,omitzero"`
 	// AgentSessions says that the router runs sessions of our own (config.md §3). False: off, or an older router.
 	AgentSessions bool `json:"agentSessions,omitempty"`
+	// Awake is what a test woke beside sessions of our own; nil in this version (launch.md §2). Only the page follows it.
+	Awake []Feature `json:"awake,omitempty"`
+	// List is the number of the newest signed list of machines (trust.md §3); 0 while the hub has none. Only the page follows it.
+	List int64 `json:"list,omitempty"`
 	// Jobs are what waits or runs on the devices, or ended lately (jobs.md §10).
 	Jobs []JobView `json:"jobs,omitempty"`
+	// Folder is what a server gets with the person's yes. Nil: a hub from before, which asks for none (whole-folder.md §1).
+	Folder *ServerGets `json:"folder,omitempty"`
 }
 
 // Server is the state of the own server with this device id: from Machines, else Machine, which is all that there is of a

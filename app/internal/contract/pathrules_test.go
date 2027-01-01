@@ -463,3 +463,27 @@ func TestNeedsDiskKeyEveryCodePoint(t *testing.T) {
 		}
 	}
 }
+
+// The repository of a submodule has what a .git has, and no name by which git runs something counts as a branch there.
+func TestIsProtectedInGit(t *testing.T) {
+	for inner, want := range map[string]bool{
+		"HEAD": false, "index": false, "packed-refs": false, "ORIG_HEAD": false, "logs/HEAD": false, "refs/heads/main": false, "refs/remotes/origin/HEAD": false,
+		"refs/heads/configure": false, "objects/ab/cdef": false, "objects/pack/pack-1.pack": false, "objects/info/commit-graph": false, "lfs/objects/4d/7a/4d7a": false,
+		"config": true, "config.worktree": true, "commondir": true, "gitdir": true, "info/attributes": true, "rebase-merge/done": true, "shallow": true,
+		"refs/y/config": true, "refs/heads/fix/config": true, "refs/y/info/attributes": true, "refs/y/commondir": true, "refs/y/gitdir": true, "refs/y/hooks/pre-commit": true,
+		"logs/y/config": true, "objects/y/config": true, "objects/info/y/config": true, "refs/y/CONFIG~1.WOR": true,
+	} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != want {
+				t.Errorf("IsProtectedInGit(%q, %d) = %v", inner, f, got)
+			}
+		}
+	}
+	for inner, want := range map[string]RuleFold{"refs/y/Config": FoldSpace, "refs/y/con\uFB01g": FoldAPFS, "refs/y/con\u200Dfig": FoldWide} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != (f >= want) {
+				t.Errorf("IsProtectedInGit(%+q, %d) = %v", inner, f, got)
+			}
+		}
+	}
+}
