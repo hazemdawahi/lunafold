@@ -1,0 +1,12 @@
+{
+  "answer": {
+    "format": 1,
+    "key": 0,
+    "by": "dev_01kdq0000000000000000000bb",
+    "list": 7,
+    "chain": "1d3f9479e0934b37",
+    "with": "day",
+    "text": "{\"ask\":\"q7mXv0yJb2n4T8sLwE1cRg\",\"of\":\"read\",\"job\":\"job_01kdq0000000000000000000ff\",\"tail\":10000,\"at\":1798603605000,\"result\":{\"job\":{\"jobId\":\"job_01kdq0000000000000000000ff\",\"spaceId\":\"spc_01kdq0000000000000000000cc\",\"cwd\":\"work/search-model\",\"startedAt\":1798600004000,\"endedAt\":null,\"name\":\"python train.py\"},\"from\":0,\"to\":18,\"size\":18,\"text\":\"epoch 1 loss 0.41\\n\"}}",
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
