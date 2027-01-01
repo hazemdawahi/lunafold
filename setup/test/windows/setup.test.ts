@@ -37,6 +37,14 @@ describe("the first run", () => {
       w.text = first;
     }));
 
+  it("as people get it (launch.md)", () =>
+    saved("launch-first-pc", async (w) => {
+      new WindowsPc(w);
+      for (const name of ["LUNAFOLD_SESSIONS", "LUNAFOLD_TEST_HOOKS", "LUNAFOLD_AWAKE"]) delete w.env[name];
+      expect(await w.run()).toBe(0);
+      expect([w.prompt.asked, w.hooksInstalled]).toEqual([[], 0]);
+    }));
+
   it("takes the archive of the PC's own processor", async () => {
     const pc = pcOf();
     pc.arm();
@@ -107,7 +115,9 @@ describe("the first run", () => {
       if (wsl) pc.wsl();
       pc.w.firstLook = lookOnPc(look([...agents]));
       await pc.w.init();
-      expect(pc.w.out.filter((line) => line.includes("WSL"))).toHaveLength(said ? 1 : 0);
+      const lines = pc.w.out.filter((line) => line.includes("WSL"));
+      expect(lines).toHaveLength(said ? 1 : 0);
+      if (said) expect(lines[0]).toMatch(/Lunafold does not sync folders in WSL\. Are your projects there\? Move them to a folder on this PC's own drive, such as C:\\Users\\\S+\\dev\./);
     }
   });
 });
@@ -158,7 +168,7 @@ describe("a PC that cannot have it", () => {
     expect(pc.w.output()).toContain("(full) setup is done.");
   });
 
-  it("Smart App Control stops Cloudflare's tool: it says so, and names the way without it", async () => {
+  it("Smart App Control stops Cloudflare's tool: it says so, and what helps", async () => {
     const pc = pcOf();
     pc.w.toolStarts = false;
     expect(await stop(pc.w.init())).toMatchObject({ code: "cloudflare_tool_missing", why: "it does not start on this computer." });
@@ -166,7 +176,7 @@ describe("a PC that cannot have it", () => {
     expect(await stop(pc.w.init())).toMatchObject({
       code: "cloudflare_tool_missing",
       why: "Smart App Control of Windows is on and blocks a part of it.",
-      hint: expect.stringContaining("choose Add a computer: it shows a line to type here."),
+      hint: "set up Lunafold on another computer. This one can join when Smart App Control is off in Windows Security.",
     });
   });
 
@@ -286,11 +296,19 @@ describe("the uninstall", () => {
     expect([pc.runs, pc.w.fs.isDir(inside(PC_DIR))]).toEqual([false, false]);
     expect(pc.w.output()).toContain("npx wrangler delete --name");
     expect(pc.w.output()).not.toMatch(/CLOUDFLARE_ACCOUNT_ID=|stays in Windows Credential Manager/);
-    // Its key is gone, and the dashboard shows it all the same.
-    expect(pc.w.output()).toContain("Your hub still lists this PC. To end that, open your dashboard: Machines → ");
+    // Its key is gone, and it stands in the list all the same.
+    expect(pc.w.output()).toContain("Your hub still lists this PC. To end that, run this on another computer of yours: `lunafold remove ");
     expect(pc.w.output()).not.toContain("still lets");
     await pc.w.uninstall(["--purge"]);
     expect(pc.w.output()).toContain("There was nothing of Lunafold to remove on this computer.");
+  });
+
+  it("without --purge the key of the list stays, and with it this PC gets in again: the words say so", async () => {
+    const pc = yes(others(pcOf()));
+    await pc.w.init();
+    await pc.w.uninstall();
+    expect(pc.w.output()).toContain("Your hub still lets this computer in. To end that, run this on another computer of yours: `lunafold remove ");
+    expect(pc.w.output()).not.toContain("still lists");
   });
 
   it("without --purge it keeps only its own notes", async () => {
@@ -348,7 +366,7 @@ describe("the uninstall", () => {
     expect(await stop(pc.w.uninstall(["--purge"]))).toMatchObject({
       code: "program_runs",
       message: "lunafold.exe still runs, so it is still here.",
-      hint: expect.stringContaining("or sign out of Windows and in again."),
+      hint: expect.stringMatching(/^close every agent .*or sign out of Windows and in again\./),
     });
     expect(pc.w.t - before).toBeGreaterThan(DEFAULTS.setupProgramsEndMs / 2);
     // All else is gone.
@@ -368,7 +386,7 @@ describe("the uninstall", () => {
     expect(await stop(pc.w.uninstall(["--purge"]))).toMatchObject({
       code: "program_runs",
       message: "train.py still runs on this PC.",
-      hint: "wait for it, or stop it: lunafold stop job_1. Then run the same command again.",
+      hint: "wait for it, or stop it: `lunafold stop job_1`. Then run the same command again.",
     });
     expect([home(pc), pc.outsideFiles(), pc.runs]).toEqual(before);
     expect(pc.w.prompt.asked).toEqual([]);

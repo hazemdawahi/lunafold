@@ -193,12 +193,13 @@ type aServersAgent struct {
 }
 
 func newServersAgent(t *testing.T, r *rig) *aServersAgent {
-	a := &aServersAgent{t: t, r: r, docker: "docker", port: freePort(t), came: make(chan string, 8), after: make(chan struct{})}
+	a := &aServersAgent{t: t, r: r, docker: "docker", came: make(chan string, 8), after: make(chan struct{})}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.inside = l.Addr().(*net.TCPAddr).Port
+	a.port = freePort(t) // only now: before, it could be the one that the agent gets
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		a.came <- q.URL.Query().Get("code")
 		fmt.Fprint(w, "you can close this page")
@@ -233,7 +234,7 @@ func (a *aServersAgent) ssh(ctx context.Context, stdin io.Reader, stdout, stderr
 	}
 	e, _, _ := a.r.env("", "agent", "port", strconv.Itoa(a.inside))
 	e.Stdin, e.Stdout, e.Stderr = stdin, stdout, stderr
-	e.Environ = []string{"LUNAFOLD_PROVIDER=own", "LUNAFOLD_SESSIONS=on"}
+	e.Environ = []string{"LUNAFOLD_PROVIDER=own", "LUNAFOLD_TEST_HOOKS=1", "LUNAFOLD_SESSIONS=on"}
 	if code := Run(ctx, e); code != 0 {
 		return exitStatus(code)
 	}

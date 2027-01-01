@@ -55,6 +55,9 @@ type ProjectRestore struct {
 	Here    int64  // those of them on this disk
 	Left    int64  // bytes of the others
 	Used    int64  // ms: the newest change of a file in it
+	// Refused are the files and folders of the whole space that this disk can never hold (state.md §8.1). They are in no count,
+	// and only the project "" has them.
+	Refused []string
 }
 
 // RestoreTeller is implemented by a Syncer that counts what is back. listed is false until the index of every space was
