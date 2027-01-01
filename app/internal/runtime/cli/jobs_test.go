@@ -94,6 +94,13 @@ func TestJobsCommand(t *testing.T) {
 		!strings.HasSuffix(out, "a line\n(the last part of 35000 bytes: all of it, as it was printed, is in "+filepath.Join(dir, long, "out.log")+")\n") {
 		t.Errorf("a long output: %d\n…%s", code, out[max(0, len(out)-300):])
 	}
+	if code, out, _ = onServer(t, r, data, "jobs", "read", "make", "--from", "10"); code != 0 ||
+		!strings.HasSuffix(out, "a line\n(bytes 7 to 10010 of 35000; the next ones: lunafold jobs read "+long+" --from 10010)\n") {
+		t.Errorf("from a byte on: %d\n…%s", code, out[max(0, len(out)-300):])
+	}
+	if code, out, _ = onServer(t, r, data, "jobs", "read", long, "--from", "34993"); code != 0 || !strings.HasSuffix(out, "\na line\n(bytes 34993 to 35000 of 35000)\n") {
+		t.Errorf("the last bytes: %d\n…%s", code, out[max(0, len(out)-300):])
+	}
 	if code, out, _ = onServer(t, r, data, "jobs", "stop", "npm test"); code != 0 || !strings.HasPrefix(out, newer+": ended at ") {
 		t.Errorf("stop one that is over: %d\n%s", code, out)
 	}
@@ -110,11 +117,11 @@ func TestJobsCommand(t *testing.T) {
 		t.Errorf("stop by its name: %d\n%s", code, out)
 	}
 	for _, args := range [][]string{{"jobs", "read"}, {"jobs", "stop"}, {"jobs", "start", "x"}, {"jobs", "--json", "x"}, {"jobs", "npm test"}} {
-		if code, _, errOut := onServer(t, r, data, args...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold jobs [--json | read <id or name> | stop <id or name> | on | off]") {
+		if code, _, errOut := onServer(t, r, data, args...); code != exitUsage || !strings.Contains(errOut, "usage: lunafold jobs [--json | read <id or name> [--from <byte>] | stop <id or name> | on | off]") {
 			t.Errorf("%q: %d %s", args, code, errOut)
 		}
 	}
-	if _, _, errOut := r.run(t, "", "help"); !strings.Contains(errOut, "lunafold jobs [") || !strings.Contains(errOut, "lunafold run <machine>") || strings.Contains(errOut, "lunafold mcp") {
+	if _, _, errOut := r.run(t, "", "help", "--all"); !strings.Contains(errOut, "lunafold jobs [") || !strings.Contains(errOut, "lunafold run <machine>") || strings.Contains(errOut, "lunafold mcp") {
 		t.Errorf("the help names what a person types, and not the tool server:\n%s", errOut)
 	}
 }
