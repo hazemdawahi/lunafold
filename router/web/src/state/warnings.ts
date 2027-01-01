@@ -71,6 +71,8 @@ export const gitFolder = (path: string | null) => (path ? path.replace(/\/\.git(
 /** The server runs another image than the one setup recorded: the one security event that asks for something. */
 export const imageMismatch = (s: SeenWarning) => s.d.event === "machine_image_mismatch";
 export const diskFull = (s: SeenWarning) => s.d.rule === "disk_full";
+/** Changes that a machine did not take over; the two other reasons only say what it did (state.md §18.13). */
+export const notUsed = (s: SeenWarning) => s.w.code === "change_not_used" && s.d.reason !== "replaced" && s.d.reason !== "not_compared";
 
 /** A place that is gone (a session, a folder of a space that went) falls back to the machine, and that to the hub. */
 const project: Place = (s) => {
@@ -95,6 +97,7 @@ export const WARNING_PLACES: Record<WarningCode, Place> = {
   auth_failures_high: needs,
   app_password_exposed: needs,
   unsafe_path: (s) => (diskFull(s) ? needs(s) : machine()(s)),
+  change_not_used: (s) => (notUsed(s) ? needs(s) : machine()(s)),
   security_event: (s) => (imageMismatch(s) ? needs(s) : { at: "settings", page: "browsers" }),
 
   git_locked: machine(),
