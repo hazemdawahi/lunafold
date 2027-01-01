@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 38
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "mac 1: cd app   go test -c -o internal/sync/t.test ./internal/sync ", "os": "macos-26-intel", "run": "cd app && go test -c -o internal/sync/t.test ./internal/sync && cd internal/sync && chmod +x t.test; one() { n=$((n+1)); name=$1; t=$2; shift 2; if env A=1 \"$@\" ./t.test -test.v -test.run \"$t\" -test.timeout 15m > o.txt 2>&1; then grep -q -- \"--- PASS\" o.txt || { none=$((none+1)); echo \"NOTHING RAN $name\"; }; else red=$((red+1)); echo \"RED $name $* | $(grep -hE -- \"--- FAIL|seed [0-9]+|LOST|UNDONE|COPY|TEMP|MOVES|sides|SILENT|_test.go:[0-9]+:|^panic|DATA RACE\" o.txt | tr -s \" \" | head -6 | cut -c1-260 | tr \"\\n\" \" \")\"; echo \"::group::$name $*\"; tail -n 400 o.txt | cut -c1-600; echo \"::endgroup::\"; fi; }; s=470902179; n=0; red=0; none=0; SECONDS=0; while [ $SECONDS -lt 1200 ] && [ $red -lt 12 ]; do one storm '^TestStorm$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=30; one limits '^TestStormLimits$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=30; one holds '^TestStormHolds$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=30; one capitals '^TestStormCapitals$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=30; one ordinary '^TestOrdinaryStorm$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=20; one long '^TestStorm$' LUNAFOLD_SYNC_STORM_FROM=$s LUNAFOLD_SYNC_STORM_SEEDS=10 LUNAFOLD_SYNC_STORM_STEPS=300; s=$((s+1000)); done; echo \"SUM $n runs, $red red, $none said nothing\"; [ $red = 0 ]", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
