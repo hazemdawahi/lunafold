@@ -42,6 +42,8 @@ import { cn } from "@/lib/utils";
 export function FileViewer({ ns, path: asked, versions = false }: { ns: string; path: string; versions?: boolean }) {
   const caps = useStore(app, (s) => s.status?.caps ?? null);
   const phone = useLayout() === "phone";
+  /** Whether the page changes files: where that sleeps it shows them (contracts/launch.md). */
+  const awake = useStore(app, (s) => s.status?.awake?.includes("page_files") === true);
   const now = useNow();
   const file = useOpenFile(ns, asked);
   const { path, entry: there } = file;
@@ -87,21 +89,25 @@ export function FileViewer({ ns, path: asked, versions = false }: { ns: string; 
           Download
         </MenuRow>
       )}
-      <MenuRow icon={SquareArrowOutUpRight} opens onClick={() => setSheet("open")}>
-        Open in another app
-      </MenuRow>
-      <MenuRow icon={Upload} onClick={replace.choose}>
-        Replace with a new version
-      </MenuRow>
-      <MenuRow icon={FilePen} opens onClick={() => setSheet("move")}>
-        Rename or move
-      </MenuRow>
-      <MenuRow icon={Trash2} danger opens onClick={() => remove(there)}>
-        Delete
-      </MenuRow>
+      {awake ? (
+        <>
+          <MenuRow icon={SquareArrowOutUpRight} opens onClick={() => setSheet("open")}>
+            Open in another app
+          </MenuRow>
+          <MenuRow icon={Upload} onClick={replace.choose}>
+            Replace with a new version
+          </MenuRow>
+          <MenuRow icon={FilePen} opens onClick={() => setSheet("move")}>
+            Rename or move
+          </MenuRow>
+          <MenuRow icon={Trash2} danger opens onClick={() => remove(there)}>
+            Delete
+          </MenuRow>
+        </>
+      ) : null}
     </Menu>
   ) : null;
-  const edit = editable ? (
+  const edit = editable && awake ? (
     phone ? (
       <a href={href(["edit", ns], { path })} aria-label="Edit" className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), HEADER_ICON, "shrink-0 press")} {...onTheWay(warmEditor)}>
         <Pencil aria-hidden="true" strokeWidth={1.8} />
