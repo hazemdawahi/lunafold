@@ -4,11 +4,19 @@ package cli
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"time"
+
+	"github.com/hazemdawahi/lunafold/app/internal/runtime/tray"
 )
 
 const hasTray = false
 
-func runTray(context.Context, *Env, []string) error {
-	return errors.New("this lunafold was built without the tray (build with -tags lunafold_tray)")
+func runTray(ctx context.Context, e *Env, _ []string) error {
+	tray.Others = e.iconSays
+	tray.Follow(ctx, e.client(), func(m tray.Menu) {
+		b, _ := json.Marshal(m)
+		e.printf("%s\n", b)
+	}, 2*time.Second)
+	return nil
 }
