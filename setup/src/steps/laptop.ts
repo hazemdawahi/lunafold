@@ -1,7 +1,7 @@
 // The laptop side (config.md §1, §2, §7): Claude's ACP adapter, the device token through `lunafold keychain set`
 // (stdin), config.json, Claude Code hooks, the background program.
 import { join } from "node:path";
-import { type Ctx, type Made, persist, routerUrl, sessionsOn } from "../context.ts";
+import { awakeOn, type Ctx, type Made, persist, routerUrl, sessionsOn } from "../context.ts";
 import { AGENT_PROFILES, DEFAULTS } from "../contract.ts";
 import { SetupError } from "../errors.ts";
 import {
@@ -228,9 +228,30 @@ export async function writeConfig(ctx: Ctx): Promise<void> {
   await persist(ctx);
 }
 
-/** The hooks in the agent's settings. They need config.json, and do nothing until the background program runs. */
+/** Whether an earlier version put hooks here: setup's record, or the program's own word where a run was cut before that. */
+export async function hooksHere({ io, paths, state }: Ctx): Promise<boolean> {
+  if (state.done.hooks !== undefined) return true;
+  try {
+    return (JSON.parse((await io.fs.readText(paths.config)) ?? "") as { hooks?: { installed?: boolean } }).hooks?.installed === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The hooks in the agent's settings. They need config.json, and do nothing until the background program runs. While
+ * `agent_state` sleeps (launch.md §1) none are put there, and those of an earlier version go.
+ */
 export async function hooks(ctx: Ctx): Promise<boolean> {
   const { io, state, paths } = ctx;
+  if (!awakeOn(ctx)("agent_state")) {
+    if (await hooksHere(ctx)) {
+      ctx.session.toolNotes = await io.lunafold.hooksUninstall(paths.bin);
+      delete state.done.hooks;
+      await persist(ctx);
+    }
+    return true;
+  }
   try {
     // An agent's own settings file that is broken, or that another program holds, is no failure of setup.
     ctx.session.toolNotes = await making(ctx, "hooks", () => io.lunafold.hooksInstall(paths.bin));

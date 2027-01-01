@@ -46,7 +46,9 @@ type dataHand struct {
 	// wasOn and wasKnown are what On said at the last round. closedAt is since when something waits for the records of the big files
 	// (awaitRecords).
 	wasOn, wasKnown bool
-	closedAt        time.Time
+	// ordinary: no record of this device is one of a big file any more (allOrdinary).
+	ordinary bool
+	closedAt time.Time
 
 	// recMu guards the map recs, for those who ask from another goroutine: only setRec and delRec, init and resetTree write it.
 	recMu gosync.RWMutex

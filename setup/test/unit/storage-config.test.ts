@@ -24,7 +24,7 @@ const MACHINES: WorkerMachine[] = [
 ];
 
 /** What a hub says about itself: nothing of it depends on the storage. */
-const ABOUT = { workspace: "my notes", madeOn: "MacBook-Pro", installSha256: "d".repeat(64) };
+const ABOUT = { version: "1.2.3", workspace: "my notes", madeOn: "MacBook-Pro", installSha256: "d".repeat(64) };
 
 type Hub = Omit<WorkerConfigParams, "storage" | "ownStorage">;
 /** Every hub that buildWranglerConfig can write, but for its storage. */
@@ -55,7 +55,12 @@ describe("what wrangler.json says about the storage", () => {
     ["r2", "fd323196832d5cb1816772e64c5bb5db3248a837ecccbb417585af73097af7f0", "35fafbc4fd3a906f13a1f481d7b41ffaced065d4a69dc6d7c5bb171833eadffa"],
     ["s3", "7f8f3ba715be5d4ec42086055c792eaa0802ba3bfd7377d16b16b84105659661", "56973862ecbdaadaa695a738a71c6d6029f9dadf7d129243ad2854d568a3ac46"],
   ] as const)("%s without the own storage: the hash of before, so no hub is deployed again", (storage, first, all) => {
-    const hashes = HUBS.map((hub) => configSha256(withParts(hub, storage, false)));
+    const hashes = HUBS.map((hub) => {
+      const config = withParts(hub, storage, false);
+      // It changes with each version, and that is an upload anyway.
+      delete (config.vars as Record<string, string>).LUNAFOLD_HUB_VERSION;
+      return configSha256(config);
+    });
     expect(hashes[0]).toBe(first);
     expect(createHash("sha256").update(hashes.join("\n")).digest("hex")).toBe(all);
   });
