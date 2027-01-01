@@ -1,9 +1,11 @@
 package sync
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,11 +15,21 @@ import (
 )
 
 func (e *engine) deviceName() string {
+	if e.signs() {
+		if name := e.listName(e.book.Me()); name != goneName {
+			return name // the one that every machine makes such a name with
+		}
+	}
 	_, name := e.s.id.id()
 	return name
 }
 
+// deviceID is who this device is: with a Book by its list, and while that one does not say it, whose records these are. The welcome is
+// not signed.
 func (e *engine) deviceID() string {
+	if e.signs() {
+		return cmp.Or(e.book.Me(), e.meta.Device)
+	}
 	id, _ := e.s.id.id()
 	return id
 }
@@ -74,6 +86,10 @@ func (e *engine) conflictCopyLocal(p string) (string, error) {
 
 // setAside is conflictCopyLocal. leaves, if any, runs right before the rename of p to its copy, which an error of it prevents.
 func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, error) {
+	e.zz(p, "setAside")
+	if e.isStill(p) {
+		return "", errInUse // the command may have it open (state.md §8.4)
+	}
 	if cp, done, err := e.copySet(p); done {
 		return cp, err
 	}
@@ -93,7 +109,12 @@ func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, er
 		st, _ := e.lstatPath(q)
 		return st.Kind != kindNone
 	}
-	cp := conflictPath(p, e.deviceName(), at, taken)
+	cp, device, there := conflictPath(p, e.deviceName(), at, taken), e.deviceName(), false
+	if e.copyOf.is() {
+		if cp, device, there = e.signedCopy(p, e.copyOf); there {
+			return cp, nil
+		}
+	}
 	own, kept := e.meta.OwnRules[p]
 	if leaves != nil {
 		if err := leaves(p, cp); err != nil {
@@ -112,7 +133,7 @@ func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, er
 	if _, waits := e.meta.Reviews[p]; leaves != nil && !waits { // until another version is there (afterApply)
 		e.addReview(applyItem{path: p, op: contract.OpDelete, writer: e.deviceID()}, reviewRules)
 	}
-	e.noteConflictCopy(cp, p)
+	e.noteCopyFrom(cp, p, device)
 	e.paid(p)
 	e.noteAside(p, cp, false)
 	if r := e.recs[p]; r != nil && r.observed() {
@@ -121,6 +142,30 @@ func (e *engine) setAside(p string, leaves func(p, cp string) error) (string, er
 		e.setRec(p, &c)
 	}
 	return cp, nil
+}
+
+// errNameTaken ends a round of uploads: a folder has the capitals of the hub now, so the disk is looked at again.
+var errNameTaken = errors.New("sync: a folder has the name of the hub now")
+
+// takesName gives the folder here at p, or above it, the capitals of existing, which the hub has in its place. This disk takes the two for one, so they
+// are one folder, in which another device had something new when this one renamed it (state.md §5.3). Not a folder of refs: no branch is renamed. And
+// not by the hub's word alone (§18.5).
+func (e *engine) takesName(p, existing string) bool {
+	a, b := strings.Split(p, "/"), strings.Split(existing, "/")
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	if n == len(a) || n == len(b) {
+		return false
+	}
+	p, existing = strings.Join(a[:n+1], "/"), strings.Join(b[:n+1], "/")
+	st, err := e.lstatPath(p)
+	at, err2 := e.lstatPath(existing)
+	if err != nil || err2 != nil || inGit(p) || st.Kind != kindDir || at.Kind != kindDir || st.Ino != at.Ino || e.signs() && e.recs[existing] == nil {
+		return false
+	}
+	return !e.itself(existing) && e.fs.rename(e.localPath(p), e.localPath(existing)) == nil && e.itself(existing)
 }
 
 // keepLocalError: conflictCopyLocal left the local entry at path as it is (keepRule).
@@ -175,13 +220,76 @@ func (e *engine) diskName(p string) (space, local string, kind fileKind, collisi
 }
 
 // diskPath is the space spelling of the names the disk holds for p, past the names it holds under
-// another spelling ("ios/Runner" for "ioſ/Runner" on APFS); ok is false when p is not on the disk.
-func (e *engine) diskPath(p string) (string, bool) {
+// another spelling ("ios/Runner" for "ioſ/Runner" on APFS), and an error when p is not on the disk.
+func (e *engine) diskPath(p string) (string, error) {
 	if p == "" {
-		return "", true
+		return "", nil
 	}
 	space, _, kind, _, err := e.walkDisk(p, true)
-	return space, err == nil && kind != kindNone
+	if err == nil && kind == kindNone {
+		err = fs.ErrNotExist
+	}
+	return space, err
+}
+
+// folderNames is what this disk calls a folder (held), and the names in it. Each folder is read once while one phase is applied: on a PC every
+// delete would read all of it, and with many folders beside each other each of them would read the list of all.
+type folderNames struct {
+	held  string
+	names map[string]bool
+}
+
+// otherName is what this disk calls the entry that it opens at p, when that is not p: one that knows no capitals opens "Work/x" at
+// "work/x", and that is another path of the space (state.md §5.3). "": it is p, or nothing is there. err: the disk does not say it now.
+func (e *engine) otherName(p string) (string, error) {
+	if e.diskFold() == contract.FoldNone {
+		return "", nil
+	}
+	name := e.localPath(p)
+	cur, err := e.lstatPath(p)
+	if err != nil || cur.Kind == kindNone || !e.foldWide && !cur.Mounted && cur.Kind == kindFile && e.fs.spelledSo(name) {
+		return "", err
+	}
+	in, err := e.listOf(parentOf(p))
+	if err != nil {
+		return "", err
+	}
+	other := joinPath(in.held, baseOf(p))
+	if !in.names[baseOf(name)] {
+		if other, err = e.diskPath(p); err != nil {
+			return "", err
+		}
+	}
+	if other == p {
+		return "", nil
+	}
+	return other, nil
+}
+
+// listOf are the names in the folder dir. They are kept as long as listed is there.
+func (e *engine) listOf(dir string) (folderNames, error) {
+	if in, ok := e.listed[dir]; ok {
+		return in, nil
+	}
+	in := folderNames{names: map[string]bool{}}
+	if dir != "" {
+		up, err := e.listOf(parentOf(dir))
+		if err != nil {
+			return in, err
+		}
+		if in.held = joinPath(up.held, baseOf(dir)); !up.names[baseOf(e.localPath(dir))] {
+			if in.held, err = e.diskPath(dir); err != nil {
+				return in, err
+			}
+		}
+	}
+	for _, n := range e.dirNames(dir) {
+		in.names[n] = true
+	}
+	if e.listed != nil {
+		e.listed[dir] = in
+	}
+	return in, nil
 }
 
 // walkDisk is diskName; through goes on past a collision with the name the disk holds.
@@ -400,6 +508,8 @@ type conflictItem struct {
 	Authority string `json:"authorityDeviceId"`
 	// Data: the path has a big file (data-moves.md §4.5).
 	Data bool `json:"data"`
+	// Gone: there is no entry, and the last signed delete there is newer than what the change names (files-api.md §8.10).
+	Gone *contract.SignedGone `json:"gone"`
 }
 
 func conflictItems(err error) []conflictItem {

