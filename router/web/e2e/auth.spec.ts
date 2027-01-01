@@ -1,5 +1,5 @@
 import { ADMIN_REQUEST_ID, ADMIN_USER_CODE, SETUP_CODE } from "./mock/ids.ts";
-import { approveAndStepUp, connectionBreaks, lostAnswer, lostTwice, neverArrived, setsUp, setup, setupButton, signIn, unsureAnswer } from "./auth-cases.ts";
+import { approveAndStepUp, connectionBreaks, HOW_IN, knownHub, lostAnswer, madeForThisBrowser, noFlash, lostTwice, neverArrived, passkeyIsGone, setsUp, setup, setupButton, signIn, unsureAnswer } from "./auth-cases.ts";
 import { confirmStepUp, expect, onBothSides, openSignedIn, signInButton, signOut, test, unlockOf } from "./fixtures.ts";
 import { readsOnTheGround } from "./home-cases.ts";
 import { PHONE } from "./look.ts";
@@ -31,8 +31,8 @@ test.describe("setup link", () => {
       await setupButton(page).click();
       const said = page.getByRole("alert");
       await expect(said).toContainText("This code was used already, or it ran out.");
-      await expect(said).toContainText("Look at the terminal on your computer. It shows a new code, or the device that used this one.");
-      await expect(said.locator("code")).toHaveText("npx lunafold --recover");
+      await expect(said).toContainText(HOW_IN);
+      await expect(said).toContainText("Was that not you? Sign in, open Settings, Passkeys, and delete the one that you do not know.");
       // Another tap would change nothing.
       await expect(setupButton(page)).toHaveCount(0);
       await expect(said).not.toContainText("Your passkey may be there");
@@ -126,16 +126,40 @@ test.describe("setup link", () => {
     expect((await mock.state()).passkeys).toBe(1);
   });
 
+  test("the hub has a passkey: the sign-in with it comes first", async ({ page, mock }) => {
+    await knownHub(page, mock, "phone");
+  });
+
+  test("the hub has a passkey, this browser none: it makes one, and the two stand beside each other", async ({ page, mock }) => {
+    await madeForThisBrowser(page, mock);
+  });
+
+  test("a browser that is signed in sees its page at once, and the code stays unused", async ({ page, mock }) => {
+    await noFlash(page, mock);
+  });
+
   test("a damaged setup link is refused before any request", async ({ page, mock }) => {
     await page.goto("/setup#code=not-a-code");
     await expect(page.getByRole("alert")).toContainText("This setup link is damaged.");
     await expect(page.getByRole("alert")).toContainText("Scan the code again, or open the whole link.");
-    await expect(page.getByRole("alert").locator("code")).toHaveText("npx lunafold init");
+    await expect(page.getByRole("alert")).toContainText(HOW_IN);
     await expect(setupButton(page)).toHaveCount(0);
     // It can be a phone that is set up already.
     await expect(page.getByRole("button", { name: "Sign in on this device", exact: true })).toBeVisible();
     expect((await mock.log()).filter((r) => r.path.startsWith("/v1/auth/register"))).toEqual([]);
   });
+});
+
+test("a link for a hub with a passkey signs in with that, and its code stays unused", async ({ page, mock, authenticator }) => {
+  await page.goto(`/setup#code=${SETUP_CODE}&has=passkey`);
+  await signInButton(page).click();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
+  expect(await authenticator.calls()).toMatchObject({ get: 1, create: 0 });
+  expect((await mock.state()).setupCode).toBe(SETUP_CODE);
+  // Loaded again, it is the page, and no broken link.
+  await page.reload();
+  await expect(page.locator('[data-slot="workspace-screen"]')).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname === "/");
 });
 
 test("signs in with the passkey and signs out", async ({ page, mock, authenticator }) => {
@@ -154,6 +178,10 @@ test("signs in with the passkey and signs out", async ({ page, mock, authenticat
   // auth.md §8: every non-GET carries the CSRF header.
   expect(log.filter((r) => r.method !== "GET").every((r) => r.csrf === "1")).toBe(true);
   await expect.poll(async () => (await mock.state()).viewers).toBe(0);
+});
+
+test("a passkey that was removed says so", async ({ page, mock }) => {
+  await passkeyIsGone(page, mock);
 });
 
 test("an expired web session returns to the sign-in screen", async ({ page, mock }) => {
