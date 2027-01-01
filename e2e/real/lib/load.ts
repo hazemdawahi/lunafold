@@ -165,7 +165,7 @@ async function devices(hub: TestHub): Promise<{ laptop: Laptop; server: Runner }
   const binaries = await ensureBinaries(harnessEnv());
   const missing = missingNeeds(binaries);
   if (missing.length > 0) throw new Stopped(`the lunafold program cannot run in a test: ${missing.join("; ")}`);
-  const shared = { binaries, stubs: writeStubs(join(hub.dir, "stubs")), routerUrl: hub.origin, caFile: hub.caFile, env: { LUNAFOLD_SESSIONS: "on" } };
+  const shared = { binaries, stubs: writeStubs(join(hub.dir, "stubs")), routerUrl: hub.origin, caFile: hub.caFile, env: { LUNAFOLD_SESSIONS: "on", LUNAFOLD_AWAKE: "all" } };
   const laptop = new Laptop({ ...shared, dir: join(hub.dir, "l"), logFile: join(hub.dir, "laptop.log"), boot: hub.boot, deviceName: "test-laptop" });
   const server = new Runner({ ...shared, dir: join(hub.dir, "m"), logFile: join(hub.dir, "server.log"), machineToken: hub.serverToken, idleExitS: 86_400 });
   laptop.writeConfig();
