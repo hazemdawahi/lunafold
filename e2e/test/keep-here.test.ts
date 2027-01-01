@@ -4,7 +4,7 @@
 // The agents are played (src/typed.ts), and the server and its provider are stand-ins (provider-tools.ts).
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { Laptop } from "../src/instances.ts";
@@ -228,12 +228,11 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     expect(dirs(folder).map(tree), "each folder is as its own computer left it").toEqual(after);
     expect(await keeping.hub(folder)).toEqual(hub);
     expect(await keeping.hubBytes(folder)).toEqual(bytes);
-    // Not one request of a computer names the folder, and the new words are nowhere. The server goes on naming it in the list of its
-    // own projects (keep-here.md §1).
-    const token = readFileSync(join(s.runner!.data, "state", "device-token"), "utf8").trim();
-    const names = s.wire!.sent.slice(from).filter((x) => wordsIn(x.bytes, [folder, late]).length > 0);
-    expect(names.filter((x) => x.by !== `Bearer ${token}` || wordsIn(x.bytes, [late]).length > 0).map((x) => x.what)).toEqual([]);
-    expect(names.length, "the server's list is among what was looked through").toBeGreaterThan(0);
+    // Not one request names the folder, and the new words are nowhere. A server that has the whole folder sends no list of its own
+    // projects either (keep-here.md §1, whole-folder.md §1).
+    const names = (sent: NonNullable<typeof s.wire>["sent"]) => sent.filter((x) => wordsIn(x.bytes, [folder, late]).length > 0).map((x) => x.what);
+    expect(names(s.wire!.sent.slice(from))).toEqual([]);
+    expect(names(s.wire!.sent.slice(0, from)).length, "what was sent before names it, so it can be found").toBeGreaterThan(0);
     expect(find({ state: join(s.router.options.dir, "state"), logs: [join(s.logsDir, "router.log")], wire: s.wire! }, [late])).toEqual([]);
     expect(find({ state: join(s.router.options.dir, "state"), logs: [], wire: s.wire! }, [folder]).length, "the search finds what is there").toBeGreaterThan(0);
   }, 500_000);
@@ -261,10 +260,11 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     for (const l of [laptop, second]) await keeping.placed(l, folder, "all");
   }, 500_000);
 
-  it("kept from a page, and changed on both sides meanwhile: both files stay", async () => {
+  it("refused to a page, kept on the computer, and changed on both sides meanwhile: both files stay", async () => {
     const { laptop } = t.parts();
     const folder = await shared("both");
-    expect(await keeping.asked(laptop, folder)).toEqual({ state: "kept", hubCopy: true, others: true });
+    await keeping.refusedToPage(laptop, folder);
+    expect(await keeping.keep(laptop, folder)).toEqual({ state: "kept", hubCopy: true, others: true });
     await closedOn(folder, second);
     const [a, b] = dirs(folder) as [string, string, string];
     put(a, "a.md", "the first's own\n");
@@ -443,13 +443,11 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
   }, 400_000);
 
   it("a server that starts two days after Sync again goes on by itself", async () => {
-    const { s, phone, laptop, machineId } = t.parts();
+    const { s, laptop, server } = t.parts();
     const folder = await shared("days");
     await keeping.keep(laptop, folder);
     await closedOn(folder, second);
-    await phone.stepUp();
-    await phone.stopServer(machineId);
-    await t.power("the server is off", (p) => p.state === "off");
+    await server.turn(false);
     const [a, , c] = dirs(folder) as [string, string, string];
     put(a, "a.md", "written while it was off\n");
     await keeping.syncAgain(laptop, folder);
@@ -457,13 +455,42 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
     expect(marked(c), "the server has not heard of it").toEqual([MARKS[0]]);
     await s.router.later(48 * HOUR);
     for (const l of [laptop, second]) await l.waitConnected();
-    await phone.stepUp();
-    await phone.startServer(machineId);
-    await t.power("the server is on", (p) => p.state === "on");
+    await server.turn(true);
     await keeping.same(dirs(folder), (f) => f["a.md"] === sha256(Buffer.from("written while it was off\n")));
     await waitFor("the server's mark goes", () => (marked(c).length === 0 ? true : undefined), { timeoutMs: SYNC_MS });
     expect(copies(c)).toEqual([]);
   }, 500_000);
+
+  it("a server that is added while it is kept hears its name alone, and after Sync again it has the whole project, as one that was off", async () => {
+    const { s, laptop, server } = t.parts();
+    const inside = word("inside");
+    const folder = await keeping.makeShared(laptop, word("later"), { "a.md": "a, first\n", "gone.md": "a file that somebody deletes\n", [`${inside}.md`]: `${inside}\n` });
+    await level();
+    await keeping.same(dirs(folder), (f) => f[`${inside}.md`] !== undefined && f[".git/HEAD"] !== undefined);
+    await keeping.keep(laptop, folder);
+    await closedOn(folder, second);
+    await server.turn(false);
+    const [a, , c] = dirs(folder) as [string, string, string];
+    put(c, "server.md", "written on the server while the folder was kept\n");
+    const added = await s.addServer("late-box");
+    const root = added.runner.spaceRoot(s.space.davName);
+    put(laptop.spacePath, `${inside.replace("inside", "beside")}.txt`, "another file\n");
+    await waitFor("the new server has the other files", () => (existsSync(join(root, `${inside.replace("inside", "beside")}.txt`)) ? true : undefined), { timeoutMs: SYNC_MS });
+    await sleep(QUIET_MS);
+    expect(existsSync(join(root, folder)), "nothing of the folder is there").toBe(false);
+    // Not in its state either: the hub never told it what is in there.
+    const all = [root, added.runner.stateDir].flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => ({ e, path: join(e.parentPath, e.name) })));
+    expect(all.filter(({ e, path }) => path.includes(inside) || (e.isFile() && readFileSync(path).includes(inside))).map(({ path }) => path)).toEqual([]);
+
+    put(a, "a.md", "written while it was kept\n");
+    rmSync(join(a, "gone.md"));
+    await keeping.syncAgain(laptop, folder);
+    await server.turn(true);
+    const files = await keeping.same([...dirs(folder), join(root, folder)], (f) => f["gone.md"] === undefined && f["server.md"] !== undefined && f["a.md"] === sha256(Buffer.from("written while it was kept\n")));
+    expect(Object.keys(files)).toEqual(expect.arrayContaining([`${inside}.md`, ".git/HEAD"]));
+    expect(await keeping.hubBytes(folder)).toEqual(files);
+    expect([...dirs(folder), join(root, folder)].flatMap((dir) => [...copies(dir), ...marked(dir)])).toEqual([]);
+  }, 600_000);
 
   it("no agent was started on any of the three", () => {
     const { s } = t.parts();
@@ -472,8 +499,7 @@ describe.skipIf(gate.binaries === null)("a project that two computers and a serv
 });
 
 describe.skipIf(gate.binaries === null)("a computer that goes and comes back", () => {
-  // As at Cloudflare, the hub's address has no port.
-  const stack = useStack(() => startStack({ env, binaries: gate.binaries, sessions: "off", laptopFolder: "dev", routerVars: { LUNAFOLD_ORIGIN: "https://localhost", LUNAFOLD_MACHINE_PROVIDER: "none" } }));
+  const stack = useStack(() => startStack({ env, binaries: gate.binaries, sessions: "off", laptopFolder: "dev", routerVars: { LUNAFOLD_MACHINE_PROVIDER: "none" } }));
   const keeping = new Keeping(stack);
   let c: NewComputer;
   const [KEPT, OPEN] = [word("keeps"), word("syncs")];
@@ -481,10 +507,8 @@ describe.skipIf(gate.binaries === null)("a computer that goes and comes back", (
   const level = () => keeping.level([stack().laptop!.spacePath, c.spacePath]);
 
   async function joins(s: Stack): Promise<string> {
-    const run = c.join(`localhost/${(await s.phone.addComputer()).code}`);
-    const number = await run.number();
-    const asks = await waitFor("the card on the phone", async () => (await s.phone.joins()).find((j) => j.state === "asks"), { timeoutMs: 30_000 });
-    await s.phone.letIn(asks.requestId, number);
+    const run = c.join();
+    await run.letInBy(s.laptop!);
     const screen = await run.ok();
     await c.waitConnected();
     return screen;
@@ -512,7 +536,7 @@ describe.skipIf(gate.binaries === null)("a computer that goes and comes back", (
     await keeping.placed(c, `${KEPT}_folder`, "here");
     const before = tree(at(`${KEPT}_folder`));
     await stillKept(before);
-    await s.phone.removeDevice(c.deviceId!);
+    await s.laptop!.yesTo(/It gets nothing new, and nothing that it sends counts any more\./, "remove", "MacBook-Air");
     await joins(s);
     await stillKept(before);
   }, 500_000);
@@ -524,9 +548,13 @@ describe.skipIf(gate.binaries === null)("a computer that goes and comes back", (
     await c.leave(...more).ok();
     expect(existsSync(join(c.home, ".lunafold", "keep-here.json")), "the list").toBe(more.length === 0);
     expect(marked(join(folder, `${KEPT}_folder`))).toEqual([MARKS[0]]);
-    await joins(s);
-    if (more.length === 0) expect(c.spacePath).toBe(folder);
-    else {
+    if (more.length === 0) {
+      // Its keys are here, and it is still on the list: it comes back by itself (trust.md §10.2).
+      await c.join().ok();
+      await c.waitConnected();
+      expect(c.spacePath).toBe(folder);
+    } else {
+      await joins(s);
       // Nothing here knows the old folder any more, so a new one is linked. Its owner moves his project there.
       expect(c.spacePath).not.toBe(folder);
       await level();
