@@ -1,4 +1,4 @@
-import type { JobOutputResponse, JobStopResponse, JobView, Presence } from "../../src/contract.ts";
+import type { JobOutputResponse, JobView, Presence } from "../../src/contract.ts";
 import type { State } from "./state.ts";
 import { fail, ok, ulid, type ApiReq, type Out } from "./util.ts";
 
@@ -42,7 +42,7 @@ export function setJobs(st: State, { jobs, printed: texts, presence = {} }: Jobs
 
 const isThere = (st: State, deviceId: string) => st.devices.find((d) => d.deviceId === deviceId)?.presence === "online";
 
-export function jobsRoutes(st: State, r: ApiReq, tell: () => void): Out | null {
+export function jobsRoutes(st: State, r: ApiReq): Out | null {
   const [, deviceId, jobId, what] = /^\/v1\/devices\/([^/]+)\/jobs\/([^/]+)\/(output|stop)$/.exec(r.path) ?? [];
   if (!deviceId) return null;
   const job = st.status.jobs?.find((j) => j.jobId === jobId && j.deviceId === deviceId);
@@ -57,9 +57,5 @@ export function jobsRoutes(st: State, r: ApiReq, tell: () => void): Out | null {
     return ok({ job, from: bytes - tail, to: bytes, size: bytes, text: (text ?? "").slice(-tail || undefined), ...(there ? {} : { kept: true }) } satisfies JobOutputResponse, 200, { "Cache-Control": "no-store" });
   }
   if (what !== "stop" || r.method !== "POST") return null;
-  if (!isThere(st, deviceId)) return fail(503, "unavailable");
-  if (job.endedAt === null) Object.assign(job, { endedAt: Date.now(), stoppedBy: "owner", asOf: Date.now() });
-  delete job.waits;
-  tell();
-  return ok({ job } satisfies JobStopResponse);
+  return fail(403, "forbidden"); // only a computer signs a stop
 }

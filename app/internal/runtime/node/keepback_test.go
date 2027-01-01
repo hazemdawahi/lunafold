@@ -347,6 +347,14 @@ func TestAServerThatNeverCame(t *testing.T) {
 	if a, err := n.Keeps().Keep(t.Context(), "spc_1", "ml"); err != nil || a != (contract.KeepAnswer{State: contract.KeepKept, HubCopy: true}) {
 		t.Errorf("%+v %v", a, err)
 	}
+	// It comes, of which the hub says nothing: its copy stays there, and the answer has to say so.
+	h.mu.Lock()
+	h.adding = false
+	h.mu.Unlock()
+	eventually(t, "the answer knows the server", func() bool {
+		a, err := n.Keeps().Keep(t.Context(), "spc_1", "ml")
+		return err == nil && a.Others
+	})
 }
 
 // This computer was taken away with --purge and set up again, so it has another id. The folder that it kept comes back with its own mark

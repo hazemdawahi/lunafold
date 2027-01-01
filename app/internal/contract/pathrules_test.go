@@ -65,6 +65,11 @@ func TestPathRulesOfAgents(t *testing.T) {
 			}
 		}
 	}
+	if IsForceIncluded(".mcp.json", false) || IsForceIncluded(".mcp.json", true) || HoldsForceIncluded(".codex") {
+		t.Error("what git ignores syncs in the launch")
+	}
+	IgnoredAgentFiles = true
+	defer func() { IgnoredAgentFiles = false }()
 	for p, want := range map[string][2]bool{ // itself, folded
 		"CLAUDE.md": {true, true}, "a/CLAUDE.local.md": {true, true}, ".mcp.json": {true, true}, "AGENTS.md": {true, true}, "app/GEMINI.md": {true, true}, "agents.md": {false, true}, ".claude": {true, true}, "a/.claude/b/c": {true, true},
 		"a/.codex/hooks.json": {true, true}, ".codex": {false, false}, ".codex/sessions/x": {false, false}, "opencode.json": {false, false},
@@ -459,6 +464,30 @@ func TestNeedsDiskKeyEveryCodePoint(t *testing.T) {
 			holdsASCII := strings.ContainsFunc(k, func(c rune) bool { return c < utf8.RuneSelf })
 			if (k == "" || holdsASCII && !baseAndMarks) != NeedsDiskKey(s, f) {
 				t.Errorf("U+%04X: DiskKey(%d) = %+q, NeedsDiskKey %v", r, f, k, NeedsDiskKey(s, f))
+			}
+		}
+	}
+}
+
+// The repository of a submodule has what a .git has, and no name by which git runs something counts as a branch there.
+func TestIsProtectedInGit(t *testing.T) {
+	for inner, want := range map[string]bool{
+		"HEAD": false, "index": false, "packed-refs": false, "ORIG_HEAD": false, "logs/HEAD": false, "refs/heads/main": false, "refs/remotes/origin/HEAD": false,
+		"refs/heads/configure": false, "objects/ab/cdef": false, "objects/pack/pack-1.pack": false, "objects/info/commit-graph": false, "lfs/objects/4d/7a/4d7a": false,
+		"config": true, "config.worktree": true, "commondir": true, "gitdir": true, "info/attributes": true, "rebase-merge/done": true, "shallow": true,
+		"refs/y/config": true, "refs/heads/fix/config": true, "refs/y/info/attributes": true, "refs/y/commondir": true, "refs/y/gitdir": true, "refs/y/hooks/pre-commit": true,
+		"logs/y/config": true, "objects/y/config": true, "objects/info/y/config": true, "refs/y/CONFIG~1.WOR": true,
+	} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != want {
+				t.Errorf("IsProtectedInGit(%q, %d) = %v", inner, f, got)
+			}
+		}
+	}
+	for inner, want := range map[string]RuleFold{"refs/y/Config": FoldSpace, "refs/y/con\uFB01g": FoldAPFS, "refs/y/con\u200Dfig": FoldWide} {
+		for _, f := range []RuleFold{FoldNone, FoldSpace, FoldAPFS, FoldWide} {
+			if got := IsProtectedInGit(inner, f); got != (f >= want) {
+				t.Errorf("IsProtectedInGit(%+q, %d) = %v", inner, f, got)
 			}
 		}
 	}
