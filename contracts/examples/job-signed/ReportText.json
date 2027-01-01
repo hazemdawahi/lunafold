@@ -1,0 +1,14 @@
+{
+  "at": 1798603600000,
+  "os": "linux",
+  "hardware": {
+    "cpus": 32,
+    "gpus": [
+      {
+        "model": "NVIDIA H100",
+        "vramBytes": 85899345920
+      }
+    ]
+  },
+  "jobs": []
+}
