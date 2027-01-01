@@ -111,23 +111,48 @@ func TestWorkflowsAgreeOnTheImageDigest(t *testing.T) {
 		if !strings.Contains(text, "write-release-digests") {
 			continue
 		}
-		// proof.yml builds a package of its own for a test on clean machines. It can publish nothing.
-		if name != "proof.yml" {
+		// These two build a package of their own for a test on clean machines, and can publish nothing.
+		if name != "proof.yml" && name != "launch-windows.yml" {
 			t.Errorf("%s writes release-digests.json; release.yml is its only writer", name)
 			continue
 		}
 		for _, no := range []string{"npm publish", "gh release", "id-token", ": write", "secrets.", "docker push", "--push"} {
 			if strings.Contains(text, no) {
-				t.Errorf("proof.yml has %q; only release.yml and image.yml publish", no)
+				t.Errorf("%s has %q; only release.yml and image.yml publish", name, no)
 			}
 		}
 		if !strings.Contains(text, "contents: read") {
-			t.Error("proof.yml does not say that it only reads the repository")
+			t.Errorf("%s does not say that it only reads the repository", name)
 		}
 	}
 }
 
-// The published index carries the image's own description: the image holds no Claude Code (DECISIONS.md D-110).
+// A release runs run.sh on a machine with nothing but a checkout, and no pull request does: every folder whose packages run.sh
+// asks for is installed there before it.
+func TestTheReleaseInstallsWhatItsImageTestsNeed(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(machineDir, "test", "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs := regexp.MustCompile(`(?m)^for need in (.+); do$`).FindSubmatch(script)
+	if needs == nil {
+		t.Fatal("machine/test/run.sh does not say which packages it needs")
+	}
+	image := workflowLines(t, "image.yml")
+	steps := strings.Join(blockScalar(t, image, "Install what the image tests need", "run"), "\n")
+	for _, need := range strings.Fields(string(needs[1])) {
+		folder, _, _ := strings.Cut(need, "/node_modules/")
+		if !strings.Contains(steps, "(cd "+folder+" && npm ci ") {
+			t.Errorf("run.sh needs %s, and image.yml does not install the packages of %s", need, folder)
+		}
+	}
+	text := code(image)
+	if strings.Index(text, "- name: Install what the image tests need") > strings.Index(text, "run: sh machine/test/run.sh") {
+		t.Error("image.yml installs the packages after the tests that need them")
+	}
+}
+
+// The published index carries the image's own description, which a visitor of the package reads.
 func TestIndexDescriptionIsTheImages(t *testing.T) {
 	dockerfile, err := os.ReadFile(filepath.Join(machineDir, "Dockerfile"))
 	if err != nil {

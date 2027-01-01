@@ -2,7 +2,7 @@
 // goes to the server in which a session starts, and the session does not wait for it; a command that starts there does wait,
 // and begins by itself once it is there. A checkpoint that a job writes again and again comes home once while the job runs,
 // and the last one when it is over. What is deleted on the server stays on the computer; what is deleted on the computer
-// waits in the server's trash. A computer of an earlier release sees nothing of all that. The files have holes: 40 GB of
+// waits in the server's trash. A computer on which this way sleeps sees nothing of all that. The files have holes: 40 GB of
 // them take some megabytes, and each device is told that its disk is large.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULTS } from "../../contracts/ts/src/index.ts";
 import { bigFiles, DataWay, GIB, lookNow, MIB, noise, SaidDisk, setAside, waitForLine, writeBig, writeOld, wrongWith, type BigFile } from "../src/big-files.ts";
-import { releaseBinaries } from "../src/binaries.ts";
 import type { Laptop } from "../src/instances.ts";
 import { ended, listed, run, runs, starts } from "../src/job.ts";
 import { harnessEnv } from "../src/paths.ts";
@@ -23,10 +22,7 @@ import { sleep, waitFor } from "../src/wait.ts";
 
 const env = harnessEnv();
 const gate = await scenarioGate(env);
-/** The release before big files. */
-const OLDER = "v0.1.3";
 const on = gate.binaries !== null;
-const older = on ? await releaseBinaries(env, OLDER) : null;
 /** A look comes dataLookAfterEventMs after a change, and what then still changes waits dataSettleMs more. */
 const MOVE_MS = 8 * 60_000;
 const SYNC_MS = 60_000;
@@ -252,9 +248,10 @@ describe.skipIf(!on)("big files", () => {
     expect(setAside(runner.data, "keep").filter((p) => wrongWith(p, checkpoint(10)) === null), "the server keeps it for historyRetentionDays").not.toEqual([]);
   }, 3 * MOVE_MS);
 
-  it.skipIf(older === null)("a computer of an earlier release sees nothing of it", async () => {
+  // The program that people get (data-moves.md §2.1). One from before the signatures is in no such workspace (trust.md §20).
+  it("a computer on which this way sleeps sees nothing of it", async () => {
     const { s, laptop, phone, spaceId } = parts();
-    const other = await s.addLaptop("e2e-old-laptop", { binaries: older!, env: {} });
+    const other = await s.addLaptop("e2e-old-laptop", { env: { LUNAFOLD_BIG_FILES: "" } });
     const own = noise("a file of the old computer", 3 * MIB);
     await step("it gets the project without its big files", "data-moves.md §2", () =>
       waitFor("the code is there", () => (existsSync(join(other.spacePath, PROJECT, "train.py")) ? true : undefined), { timeoutMs: SYNC_MS }));

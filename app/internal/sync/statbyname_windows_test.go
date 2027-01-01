@@ -3,6 +3,7 @@ package sync
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -12,14 +13,41 @@ import (
 )
 
 // A program saves by putting a new file in the place of the last one while somebody looks at that one without a pause. Windows
-// refuses no save beside a look by the name, and many beside one that opens the file.
+// refuses no save beside a look by the name, and many beside one that opens the file. A name can also have no file for a moment (goes):
+// a look that opens what it does not see meets the new file, so statAt opens nothing then. What Windows refuses all the same is its own:
+// on ARM 1 to 3 of 3,000 such saves in one play of four, and the last row says how many it refuses when nobody looks.
 func TestWindowsALookRefusesNoSave(t *testing.T) {
 	const saves = 3000
+	opensWhatItMisses := func(d dirHandle, name string) (localStat, error) {
+		if st, ok := statByName(d, name); ok && st.Kind != kindNone {
+			return st, nil
+		}
+		// The new file comes between the two steps. Without this wait that was so in one of 3,000 saves, or in none.
+		for range 1_000 {
+			if st, ok := statByName(d, name); !ok || st.Kind != kindNone {
+				break
+			}
+		}
+		return statOpened(d, name)
+	}
+	inTheList := func(d dirHandle, name string) (localStat, error) { // a list without the name makes a delete (D-1200): the status says how often
+		names, err := readDirNames(d)
+		if err != nil || !slices.Contains(names, name) {
+			return localStat{}, err
+		}
+		return localStat{Kind: kindFile}, nil
+	}
+	var opens atomic.Int64 // how often statAt opened the file to see what it is
+	look := openToStat
+	openToStat = func(d dirHandle, name string) (localStat, error) { opens.Add(1); return look(d, name) }
+	t.Cleanup(func() { openToStat = look })
 	for _, way := range []struct {
-		name    string
-		look    func(d dirHandle, name string) (localStat, error)
-		refuses bool
-	}{{"by its name", statAt, false}, {"opened", statOpened, true}} {
+		name          string
+		look          func(d dirHandle, name string) (localStat, error) // nil: nobody looks
+		goes, refuses bool
+	}{{"by its name", statAt, false, false}, {"opened", statOpened, false, true},
+		{"by its name, which goes and comes", statAt, true, false}, {"opened when it is not there", opensWhatItMisses, true, true},
+		{"in the list of its folder", inTheList, false, false}, {"nobody looks, and it goes and comes", nil, true, false}, {"nobody looks at all", nil, false, false}} {
 		t.Run(way.name, func(t *testing.T) {
 			dir := t.TempDir()
 			file := filepath.Join(dir, "best.bin")
@@ -35,11 +63,11 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 				t.Fatal("Windows does not say what a file is by its name alone")
 			}
 			var over atomic.Bool
-			var looks, gone atomic.Int64
+			var looks, gone, unsaid atomic.Int64
 			var lookers gosync.WaitGroup
 			for range 2 {
 				lookers.Go(func() {
-					for !over.Load() {
+					for way.look != nil && !over.Load() {
 						st, err := way.look(d, "best.bin")
 						if err != nil {
 							t.Errorf("a look says %+v, %v", st, err)
@@ -48,13 +76,28 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 						if looks.Add(1); st.Kind == kindNone {
 							gone.Add(1)
 						}
+						if _, ok := statByName(d, "best.bin"); !ok { // here statAt opens it
+							unsaid.Add(1)
+						}
 					}
 				})
 			}
-			refused, last := 0, error(nil)
-			for i := range saves {
-				if err := os.WriteFile(file+".tmp", []byte(strings.Repeat("x", i)), 0o644); err != nil {
+			refused, last, done, before := 0, error(nil), 0, opens.Load()
+			for i := 0; i < saves || way.refuses && refused == 0 && i < 10*saves; i++ { // whether a save meets an open look is chance
+				done = i + 1
+				if err := os.WriteFile(file+".tmp", []byte(strings.Repeat("x", i%saves)), 0o644); err != nil {
 					t.Fatal(err)
+				}
+				if way.goes {
+					if err := os.WriteFile(file+".first", nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(file+".first", file); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if err := os.Rename(file+".tmp", file); err != nil {
 					refused, last = refused+1, err
@@ -62,9 +105,14 @@ func TestWindowsALookRefusesNoSave(t *testing.T) {
 			}
 			over.Store(true)
 			lookers.Wait()
-			t.Logf("STATUS %s: %d of %d saves were refused beside %d looks, of which %d saw no file, the last one with %v", way.name, refused, saves, looks.Load(), gone.Load(), last)
-			if way.refuses != (refused > 0) {
-				t.Errorf("%d of %d saves were refused", refused, saves)
+			opened := opens.Load() - before
+			t.Logf("STATUS %s: %d of %d saves were refused beside %d looks, of which %d saw no file and %d opened it, the last one with %v; by the name Windows said nothing %d times",
+				way.name, refused, done, looks.Load(), gone.Load(), opened, last, unsaid.Load())
+			switch {
+			case opened > 0:
+				t.Errorf("a look opened the file %d times", opened)
+			case way.refuses && refused == 0, !way.refuses && !way.goes && refused > 0:
+				t.Errorf("%d of %d saves were refused", refused, done)
 			}
 		})
 	}
