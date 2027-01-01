@@ -1,12 +1,13 @@
 // The options of `npx lunafold add <[user@]host>` (machine.md §6.7). They are its own: args.ts of setup never sees them.
 import { parseArgs } from "node:util";
+import type { Awake } from "../contract.ts";
 import { DEFAULTS, MACHINE_IMAGE_REF, SERVER_ADDRESS } from "./io.ts";
 
 export interface AddOptions {
   /** As ssh takes it, and as the owner typed it: `[user@]host`, or a name of his ssh configuration. */
   address: string;
   name?: string;
-  /** Agrees to what the server gets, without the question. */
+  /** Agrees to what changes on the server, without the question. The folder has a question of its own (trust.md §17). */
   yes: boolean;
   /** The agents get an API key, and no sign-in opens. */
   key: boolean;
@@ -18,19 +19,17 @@ export interface AddOptions {
   image?: string;
 }
 
-const WAYS = `Two ways to add a server to your hub:
+const WAYS = `Adds a server over SSH, from a computer of your workspace:
 
   npx lunafold add user@server
-  Over SSH, from this computer.
 
-  Or without SSH: on your dashboard, Connect a machine, then No SSH?
-  It shows one line to paste on the server.
+It asks you once before the server gets your folder.
 `;
 
 export const USAGE = `${WAYS}
 Options:
   --name <name>    what the server is called (default: the name in its address)
-  --yes            agree to what changes on the server, without a question
+  --yes            agree to what changes on the server, not to the folder
   --gpu            set up the server's GPU, also after a no
   --no-gpu         leave the server's GPU alone
   --verbose        show what the other programs say
@@ -42,9 +41,9 @@ const NAME = new RegExp(`^[A-Za-z0-9_-](?:[A-Za-z0-9 _-]{0,${DEFAULTS.deviceName
 
 /**
  * What stands after `add`. Without options there is a text to print and the status to end with. `--key` is there only with
- * `sessions` of our own, and stands in no help.
+ * `sessions` of our own, and stands in no help. `--gpu` is there only while `gpu_driver` is `awake` (launch.md §7).
  */
-export function parseAdd(argv: readonly string[], sessions: boolean): AddOptions | { text: string; status: 0 | 2 } {
+export function parseAdd(argv: readonly string[], sessions: boolean, awake: Awake = () => true): AddOptions | { text: string; status: 0 | 2 } {
   const wrong = (why: string) => ({ text: `${why}\n`, status: 2 as const });
   const inConfig = (what: string, line: string) => wrong(`${what} goes into ~/.ssh/config, as ${line} line under the server's Host line.`);
   let parsed;
@@ -56,7 +55,7 @@ export function parseAdd(argv: readonly string[], sessions: boolean): AddOptions
         name: { type: "string" },
         yes: { type: "boolean", short: "y" },
         ...((sessions ? { key: { type: "boolean" } } : {}) as { key: { type: "boolean" } }),
-        gpu: { type: "boolean" },
+        ...((awake("gpu_driver") ? { gpu: { type: "boolean" } } : {}) as { gpu: { type: "boolean" } }),
         "no-gpu": { type: "boolean" },
         verbose: { type: "boolean" },
         dev: { type: "string" },
@@ -74,7 +73,7 @@ export function parseAdd(argv: readonly string[], sessions: boolean): AddOptions
   const no = parsed.values["no-gpu"] === true;
   const gpu = no ? false : parsed.values.gpu;
   const [typed, ...more] = parsed.positionals;
-  if (help) return { text: USAGE, status: 0 };
+  if (help) return { text: awake("gpu_driver") ? USAGE : USAGE.replace(/^ {2}--gpu .*\n/m, ""), status: 0 };
   if (typed === undefined) return { text: WAYS, status: 2 };
   // Not repeated: it can be a key.
   if (more.length > 0) return wrong(key ? "--key takes no value: the key is pasted later, or stands in the environment." : "Add one server at a time.");

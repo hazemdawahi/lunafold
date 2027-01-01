@@ -1,0 +1,18 @@
+{
+  "token": "lfd_ScUhsnm97F3N8EVAtl4Rp1dBQAfwIu1pf5wHWUO8T5g",
+  "device": {
+    "deviceId": "dev_01kdq0000000000000000000cc",
+    "kind": "laptop",
+    "name": "MacBook Air",
+    "primary": false,
+    "createdAt": 1797431437000,
+    "lastSeenAt": null,
+    "presence": "offline",
+    "appVersion": "0.2.0",
+    "os": "darwin",
+    "arch": "arm64",
+    "agents": [],
+    "claudeCodeVersion": null,
+    "revokedAt": null
+  }
+}

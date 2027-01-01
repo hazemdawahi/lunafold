@@ -28,6 +28,7 @@ import (
 var (
 	ErrRefused = errors.New("runner: the hub did not let this server in")
 	ErrExpired = errors.New("runner: the hour of this server's code is over")
+	errListed  = errors.New("runner: the list names this server, so it needs no code")
 )
 
 // The states of a Who (machine.md §6.5).
@@ -105,6 +106,8 @@ type Enrollment struct {
 	Hostname string
 	// Enroll asks the hub once (routerapi's EnrollServer).
 	Enroll func(ctx context.Context, code, claim, hostname string) (routerapi.EnrollAnswer, error)
+	// Listed tells whether the owner's list names this server by now: then its key gets it a token, and a code does not. nil: never.
+	Listed func() bool
 	// Clock is contract.SystemClock when nil, and without a Log nothing is logged.
 	Clock contract.Clock
 	Log   *slog.Logger
@@ -112,7 +115,7 @@ type Enrollment struct {
 	write func(path string, data []byte, mode os.FileMode) error // config.WriteFileAtomic (tests fail it)
 }
 
-// Run asks until the hub lets this server in or refuses the code for good (ErrRefused, ErrExpired). After anything else, also
+// Run asks until the hub lets this server in or refuses the code for good (ErrRefused, ErrExpired), or a list names it. After anything else, also
 // after no answer, it asks again with the same claim: only the hub ends a code, never this server's clock. Another error is
 // that of ctx or of Dir, and the next start goes on from there.
 func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollResponse, error) {
@@ -146,6 +149,9 @@ func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollRespo
 	}
 	pause, told := int64(contract.ReconnectBaseMs), ""
 	for {
+		if e.Listed != nil && e.Listed() {
+			return none, errListed
+		}
 		var wait int64 // ms
 		ans, err := e.Enroll(ctx, code, claim, deviceName(e.Hostname))
 		if ans.Server != nil {
@@ -181,7 +187,7 @@ func (e *Enrollment) Run(ctx context.Context, code string) (contract.EnrollRespo
 		case ctx.Err() != nil:
 			return none, ctx.Err()
 		default:
-			if text := err.Error(); text != told {
+			if text := slog.AnyValue(err).Resolve().String(); text != told { // with the cause
 				log.Warn("enrollment failed; asking again", "error", text)
 				told = text
 			}
