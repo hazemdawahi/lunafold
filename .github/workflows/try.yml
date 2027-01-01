@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; for i in 1 2 3 4 5 6 7 8 9 10; do TRACE=work/\\* /tmp/s.test -test.v -test.run '^TestAHubThatGoesBackAgainAndAgain$' > /tmp/b.log 2>&1; echo round $i; grep -a -E '^ +--- FAIL' /tmp/b.log || echo green; if [ ! -s /tmp/all.log ]; then for n in $(grep -a -E '^ +--- FAIL' /tmp/b.log | sed -E 's/.*Again\\/([0-9]+) .*/\\1/' | head -2); do { echo \"=== story $n\"; grep -a -v 'level=\\|=== \\|TRACE' /tmp/b.log | grep -a -A45 \"^ *--- FAIL: .*Again/$n \" | cut -c1-500; echo --- traces; grep -a \"^TRACE.*Again$n[0-9]*/0\" /tmp/b.log | grep -a \"Again$n[0-9]\\{6,\\}/0\" | cut -c1-900 | tail -90; } >> /tmp/all.log; done; fi; done; head -c 90000 /tmp/all.log; exit 0", "shell": "bash"}, {"name": "linux 2: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; for s in 3003015 3004374 3001935 3001002 3002698 3003475 3003855 4; do TRACE=\\* LUNAFOLD_TEST_SEED=$s LUNAFOLD_TEST_SEEDS=1 /tmp/s.test -test.v -test.count=12 -test.run '^TestStormSigned$' > /tmp/$s.log 2>&1; echo $s red $(grep -a -c -E '^ +--- FAIL' /tmp/$s.log); [ $(grep -a -c -E '^ +--- FAIL' /tmp/$s.log) = 0 ] || { for i in $(seq 1 20); do TRACE=\\* LUNAFOLD_TEST_SEED=$s LUNAFOLD_TEST_SEEDS=1 /tmp/s.test -test.v -test.run '^TestStormSigned$' > /tmp/$s.log 2>&1 || { echo \"=== RED $s after $i\"; grep -a -v 'level=' /tmp/$s.log | grep -a -v '^=== \\|TRACE' | cut -c1-900 | head -150; echo \"--- traces\"; grep -a TRACE /tmp/$s.log | cut -c1-900 | tail -200; break; }; done; }; done; exit 0", "shell": "bash"}, {"name": "linux 3: set  e  cd app   go test -c -o /tmp/s.test ./internal/sync  ", "os": "ubuntu-24.04", "run": "set +e; cd app && go test -c -o /tmp/s.test ./internal/sync || exit 2; cd internal/sync; /tmp/s.test -test.count=2 -test.run '^(TestTheHubForgotADelete|TestANewDatabaseAgainstAnOlderPair|TestAPullBeforeTheNewConnection|TestTheHubGoesBackTwice|TestAttack.*|TestMeet.*)$' 2>&1 | grep -a -v level= | tail -60; echo ==== pairs; TRACE=shop/\\* /tmp/s.test -test.v -test.run '^TestSignedPairs$/^the_hub_shows_older_ones_of_both$' 2>&1 | grep -a -v level= | cut -c1-700 | tail -60; echo ==== without; NO_D6=1 /tmp/s.test -test.run '^TestSignedPairs$' 2>&1 | grep -a -v level= | cut -c1-400 | tail; cd ../..; go vet ./internal/sync ./internal/runtime/cli ./internal/runtime/runner; GOOS=windows go vet ./internal/sync ./internal/runtime/cli ./internal/runtime/runner; exit 0", "shell": "bash"}, {"name": "linux 4: cd app   go test -count 1 -timeout 25m ./internal/runtime/ru", "os": "ubuntu-24.04", "run": "cd app && go test -count=1 -timeout 25m ./internal/runtime/runner ./internal/runtime/cli 2>&1 | grep -v level= | grep -E '^(---|ok|FAIL|panic)|^ +--- FAIL|_test.go' | cut -c1-400 | tail -60; exit 0", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
