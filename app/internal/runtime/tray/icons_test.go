@@ -288,15 +288,15 @@ func TestIconAndTooltip(t *testing.T) {
 		m          Menu
 		icon, text string
 	}{
-		{MenuFor(nil, control.ErrDaemonDown), "stopped", "Lunafold\nDaemon not running"},
-		{MenuFor(nil, os.ErrDeadlineExceeded), "stopped", "Lunafold\nDaemon not answering"},
+		{MenuFor(nil, control.ErrDaemonDown), "stopped", "Lunafold\nLunafold is not running\nTo start it, type: lunafold daemon start"},
+		{MenuFor(nil, os.ErrDeadlineExceeded), "stopped", "Lunafold\nLunafold does not answer\nIt tries again. To see why, type: lunafold doctor"},
 		{status(true), "connected", "Lunafold\nConnected"},
 		{status(true, contract.SyncSyncing), "syncing", "Lunafold (syncing)\nConnected"},
 		{status(true, contract.SyncPaused, contract.SyncSyncing), "syncing", "Lunafold (syncing)\nConnected\nC:\\dev is paused."},
 		{status(true, contract.SyncPaused), "paused", "Lunafold (paused)\nConnected\nPaused."},
 		{status(true, contract.SyncError), "connected", "Lunafold\nConnected\nSyncing stopped: your hub is full."},
-		{status(false, contract.SyncPaused), "offline", "Lunafold\nOffline\nPaused."},
-		{status(false, contract.SyncSyncing), "offline", "Lunafold\nOffline"},
+		{status(false, contract.SyncPaused), "offline", "Lunafold\nNot connected\nPaused."},
+		{status(false, contract.SyncSyncing), "offline", "Lunafold\nNot connected"},
 	} {
 		if icon, text := iconName(c.m), tooltip(c.m); icon != c.icon || text != c.text {
 			t.Errorf("%+v: %s, %q", c.m, icon, text)
