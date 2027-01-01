@@ -23,8 +23,8 @@ func (e *engine) holdGuard(conf contract.GuardConfirmation, batch []change) {
 			return
 		}
 	}
-	e.meta.Guards = append(e.meta.Guards, heldGuard{ConfirmationID: conf.ConfirmationID, Reason: string(conf.Reason),
-		DeleteCount: conf.DeleteCount, Paths: paths, CreatedAt: conf.CreatedAt})
+	g := heldGuard{ConfirmationID: conf.ConfirmationID, Reason: string(conf.Reason), DeleteCount: conf.DeleteCount, ChangeCount: conf.ChangeCount, Paths: paths, CreatedAt: conf.CreatedAt}
+	e.meta.Guards = append(e.meta.Guards, g)
 	e.metaDirty = true
 	e.log.Warn("mass delete held for confirmation", "confirmationId", conf.ConfirmationID, "deleteCount", conf.DeleteCount)
 }
@@ -105,11 +105,65 @@ func (e *engine) guardResolved(ctx context.Context, msg contract.GuardResolvedMs
 		e.pending = slices.DeleteFunc(e.pending, func(c change) bool { return held[c.path] }) // the router commits them
 		e.behindNew = true
 		e.paid(g.Paths...)
+		if e.signs() {
+			e.markDirty(g.Paths...) // what the feed does not show signed goes again
+		}
 		return
 	}
+	var dropped map[string]localStat
+	if g.Reason == string(contract.GuardMassChange) && msg.Decision == string(contract.GuardRejected) {
+		dropped = e.dropChanges(g.Paths)
+	}
 	for _, p := range g.Paths {
+		if _, ok := dropped[p]; ok {
+			continue
+		}
 		e.restoreTree(p, nil)
 		e.markDirty(p)
 	}
 	e.log.Info("mass delete not confirmed; restoring the files", "confirmationId", g.ConfirmationID, "decision", msg.Decision)
+}
+
+// dropChanges has the hub's versions replace what is here at the paths, whose changes the person did not want (state.md §9). What is here
+// goes into kept/files first. Where that does not work nothing is replaced, and the changes ask once more. It returns those that go.
+func (e *engine) dropChanges(paths []string) map[string]localStat {
+	stats, names := map[string]localStat{}, []string{}
+	for _, p := range paths {
+		r := e.recs[p]
+		if !r.remote() || !r.observed() || r.Kind == contract.EntryDir || inGit(p) {
+			continue
+		}
+		if cur, err := e.lstatPath(p); err == nil && (cur.Kind == kindFile || cur.Kind == kindSymlink) && !e.asSynced(p, cur, r) {
+			stats[p], names = cur, append(names, e.localPath(p))
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if err := e.keepFirst(names...); err != nil {
+		e.log.Warn("what is here could not be kept, so it stays in place", "files", len(names), "err", err)
+		return nil
+	}
+	for p, cur := range stats {
+		// What is here counts as an older version from now on, which the hub's replaces: an edit after this is another one, and stays.
+		r, err := *e.recs[p], error(nil)
+		if cur.Kind == kindSymlink {
+			r.Target, err = e.fs.readlink(e.localPath(p))
+			r.ContentID = contract.SymlinkContentID(r.Target)
+		} else {
+			var d Digest
+			d, _, err = e.hashFile(e.localPath(p))
+			r.ContentID, r.Exec = d.ContentID, cur.exec()
+		}
+		if err != nil {
+			delete(stats, p) // it asks once more
+			continue
+		}
+		r.Kind, r.Local, r.Behind = entryKindOf(cur.Kind), cur, true
+		e.setRec(p, &r)
+		e.refetch[p] = false
+	}
+	e.pending = slices.DeleteFunc(e.pending, func(c change) bool { _, back := stats[c.path]; return back })
+	e.signal()
+	return stats
 }
