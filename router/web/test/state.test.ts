@@ -158,6 +158,14 @@ describe("setup and approval links (auth.md §3, §4.1)", () => {
     expect(calls).toEqual([[null, "", "/setup"]]);
   });
 
+  it("reads that the hub has a passkey already, and no other word", () => {
+    const { calls, h } = hist();
+    expect(captureSetupLink({ pathname: "/setup", hash: `#code=${code}&has=passkey` }, h)).toEqual({ code, malformed: false, hasPasskey: true });
+    expect(captureSetupLink({ pathname: "/setup", hash: `#code=${code}&has=<b>` }, h)).toEqual({ code, malformed: false });
+    expect(captureSetupLink({ pathname: "/setup", hash: "#code=lfs_short&has=passkey" }, h)).toEqual({ code: null, malformed: true });
+    expect(calls).toEqual([[null, "", "/setup"], [null, "", "/setup"], [null, "", "/setup"]]);
+  });
+
   it("flags malformed codes, still clearing the fragment", () => {
     const { calls, h } = hist();
     expect(captureSetupLink({ pathname: "/setup", hash: "#code=lfs_short" }, h)).toEqual({ code: null, malformed: true });
