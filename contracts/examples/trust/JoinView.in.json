@@ -1,0 +1,57 @@
+{
+  "state": "in",
+  "expiresAt": 1798600600000,
+  "deviceId": "dev_01kdq0000000000000000000ee",
+  "on": [
+    "MacBook Air"
+  ],
+  "steps": {
+    "commit": {
+      "name": "My-PC",
+      "day": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+      "seal": "BJiC9fUS1_IbT0fhk8C7aE3sZv0ZzCuJgKdckz5TBSaNWNmsTOw4XepbJJlZmnGSAF3ImLeGe5hOP4LHijNEmvM",
+      "commit": "055f8ca73c8ecf25e2fe87e75b238e5a792d29e43f383923abc2f01e925478c6"
+    },
+    "answer": {
+      "list": {
+        "format": 1,
+        "key": 0,
+        "by": "recovery",
+        "list": 1,
+        "with": "recovery",
+        "text": "{\"at\":1798500000000,\"machines\":[{\"day\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"folders\":{\"spc_01kdq0000000000000000000dd\":\"/Users/ana/dev\"},\"id\":\"dev_01kdq0000000000000000000bb\",\"kind\":\"computer\",\"name\":\"MacBook Air\",\"seal\":\"BPeRESyATkfower9rJGfVyMnHQlhCRdpnTlxS941983sgJVy5pdItoIH8Mp6enbfqbLF35dRXMREpHhJSGjArh8\",\"since\":1798500000000,\"values\":{\"all\":true},\"yes\":{\"id\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"key\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcxA-wws8z1fargjpNTSu8USjWUDPa7uhKgz3y9XWWmTYLIyZ6dPEX5JFupsnmCya6o7B25SxnER5WULA6yKqMg\",\"kind\":\"passkey\"}}],\"n\":1,\"recovery\":{\"seal\":\"BI8x4vI8C5o3xIemRNxh-UcPIM5YWkfs4mg4q2D-l5e4YovfGEiUQVJy-rGaAYTYBYA_ysA5OwrjA5bppWWh1gk\",\"sign\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"spaces\":[{\"id\":\"spc_01kdq0000000000000000000dd\",\"name\":\"dev\"}]}",
+        "sig": "fUJeT-XHoYEGdXB2alDhMgDDO9BRvnfbFyBKHAQXyg-pN3RsVWNgoAhCHN8nuXgaVvzxlLPvfb2K6wIzc_1MBA"
+      },
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+    },
+    "open": {
+      "nonce": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+    },
+    "ready": {
+      "ready": {
+        "format": 1,
+        "key": 0,
+        "by": "jrq_01kdq0000000000000000000ee",
+        "list": 0,
+        "with": "day",
+        "text": "{\"yes\":{\"kind\":\"password\",\"key\":\"jffz0ftnjOS3fYZ4Qbto6YURCw3SphdcJU6F9koisCg\"},\"folders\":{\"spc_01kdq0000000000000000000dd\":\"C:\\\\Users\\\\Ana\\\\dev\"}}",
+        "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    }
+  },
+  "answeredBy": "dev_01kdq0000000000000000000cc",
+  "space": {
+    "spaceId": "spc_01kdq0000000000000000000dd",
+    "name": "dev",
+    "davName": "dev",
+    "caseInsensitive": true,
+    "createdAt": 1797000000000,
+    "headSeq": 43,
+    "trackedFiles": 1200,
+    "totalBytes": 734003200
+  },
+  "place": "dev",
+  "plan": "free",
+  "madeOn": "MacBook Air",
+  "madeAt": 1798500000000
+}

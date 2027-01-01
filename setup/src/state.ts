@@ -22,6 +22,12 @@ export interface SetupState {
   folder?: { path: string; name: string; caseInsensitive: boolean; made?: true; named?: true; id?: string };
   /** The folder that this computer had in the hub it left: `join` takes it again while it is that very folder (D-725). */
   hadFolder?: { path: string; id?: string; deploymentId: string };
+  /** The hub was taken back with `--recover`, and its new first list of machines is not there yet. */
+  listAnew?: true;
+  /** This computer has a hub and asked to come in anew (join/run.ts): the program may have its new key and token already. */
+  comesIn?: true;
+  /** Another computer sent the first list of this hub, and the person was told so. */
+  taken?: true;
   /**
    * What the person picked to stay on this computer only (keep-here.md §9), by its paths in that folder. The program's own list
    * has it from right before the program starts for the first time, and then it is gone from here.
@@ -98,7 +104,8 @@ export interface SetupState {
   servers?: KnownServer[];
   /** The credential setup gave the machine; Claude's own sign-in takes it out of the server's settings (machine.md §6). */
   credential?: { kind: CredentialKind; setAt: number };
-  binary?: { version: string; sha256: string; source: "release" | "dev"; installedAt: number };
+  /** `arch`: its processor, for a disk that was copied to a computer with another one. */
+  binary?: { version: string; sha256: string; source: "release" | "dev"; arch?: string; installedAt: number };
   /**
    * The ACP adapter versions a running daemon may use (agents.md §2.1): the one setup last started it with and those of
    * the binaries installed since, which launchd may have started; `binary`: the SHA-256 of the last of them. Absent
@@ -137,7 +144,10 @@ export interface SetupState {
     config?: number;
     hooks?: number;
     launchd?: number;
+    /** Of run/phone.ts, which no run reaches: the page of the hub asks for its passkey itself. */
     passkey?: number;
+    /** This computer was in its workspace's list of machines (contracts/trust.md §14, §15). */
+    trust?: number;
   };
 }
 
@@ -160,11 +170,10 @@ export function uploadEnded(state: SetupState, accountId: string, name: string):
 
 /**
  * This computer was set up to its end: a run of today only looks after it. One that was cut between the dashboard and the
- * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does. One that joined waited for
- * no passkey of its own, only for its key.
+ * program, or that `uninstall` left with its hub, is not: its next run ends as a first one does.
  */
-export const isSetUp = ({ bootstrap, done, joined }: SetupState): boolean =>
-  bootstrap !== undefined && (joined === undefined ? done.passkey : done.keychain) !== undefined && done.launchd !== undefined;
+export const isSetUp = ({ bootstrap, done }: SetupState): boolean =>
+  bootstrap !== undefined && done.trust !== undefined && done.launchd !== undefined;
 
 export async function loadState(fs: Fs, path: string): Promise<SetupState> {
   const text = await fs.readText(path);

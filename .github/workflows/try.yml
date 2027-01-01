@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  echo H4sICC1oN2sCA3Jlc3QtZTJlLnNoAI1U207bQBB991eM0oi", "os": "ubuntu-24.04", "run": "set +e; echo H4sICC1oN2sCA3Jlc3QtZTJlLnNoAI1U207bQBB991eM0oi0VGvHoReV4LSoBAkpAjWBpyQNa3scL7F3Le+aBDV97Q/w2n5D/4kv6TgXCqgJfbNnz5w9czn7AnLUhmEDbR3DwaQFB7K1D0oi6JjnCCoCEyPkagqXJfSyjATCvkmTmoYr5QPlNh+xlMkHkUhQExMla4TFH/CEjqyUT7BMcqQKcZSqsKAzx854MOFjZIkKJvaVVpLuLAzmz8I0miJ7FjVFn/mFSEJogWPSzMlyzGwzM9Bo7bgwn8M3MFwkwN7UHwOagDNhwG3CdysIS+VWpHIw+Q0ICS40YK8JoQIjUiTFwNhEJAnjEYn3GnXYq9fBfqLPF9LJEn4zzcU4NixQ1GkhteEJCWBTYWIWYqYhiHOViiIt5U9IBGkP8dqRBeEWund2wM+RT0oF1FsRQR8qVbcC3mIMw2Y5AOpRLCIqhFpF9AT4VKGqEo3WOsJYOe7Qq7pOtVGhEM6CpAgRDA3WKaQwTqa0MEJJuwzZRj8FhZgqKiHn20B5IRkpynETYIKYsW0AX4zZYp1YrlS68R7kIaNpZIXZJqXswXTbbVdKbKxF4pQml2bllv4Phl3zpEC9CaoylCzkhvtcb0GV3WNGqeQeYkXC6lycHh6fdY5G7UZ71G1/uTjptke9z+3Tw+7JWc9zQWbpgmA9/7UN1L0HmhB41Y+0ESEwATXtDGauP+j36+xDc7ibOs649iDFwiBWUPG8pbdpn8bkF2Acal+hf/fz9u7X77sft8Ol6oeZMIegtEngMvdd/S+PLtLHLLvnlKoBBvPVNxwvnpFl4KhYbhrAv2XlGBJdx6u+XFFKqB2Twam8Be9gvvrrFYI0PlEY0/4Ac9daw31gkfuqSe5ikvrXqcCw9N7yxZDwutrZUOFbcv893ft1ud1276JzDtWgsnpdqoH1BzMBAyOLBQAA | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh one test/secrets.test.ts", "shell": "bash"}, {"name": "linux 2: set  e  echo H4sICC1oN2sCA3Jlc3QtZTJlLnNoAI1U207bQBB991eM0oi", "os": "ubuntu-24.04", "run": "set +e; echo H4sICC1oN2sCA3Jlc3QtZTJlLnNoAI1U207bQBB991eM0oi0VGvHoReV4LSoBAkpAjWBpyQNa3scL7F3Le+aBDV97Q/w2n5D/4kv6TgXCqgJfbNnz5w9czn7AnLUhmEDbR3DwaQFB7K1D0oi6JjnCCoCEyPkagqXJfSyjATCvkmTmoYr5QPlNh+xlMkHkUhQExMla4TFH/CEjqyUT7BMcqQKcZSqsKAzx854MOFjZIkKJvaVVpLuLAzmz8I0miJ7FjVFn/mFSEJogWPSzMlyzGwzM9Bo7bgwn8M3MFwkwN7UHwOagDNhwG3CdysIS+VWpHIw+Q0ICS40YK8JoQIjUiTFwNhEJAnjEYn3GnXYq9fBfqLPF9LJEn4zzcU4NixQ1GkhteEJCWBTYWIWYqYhiHOViiIt5U9IBGkP8dqRBeEWund2wM+RT0oF1FsRQR8qVbcC3mIMw2Y5AOpRLCIqhFpF9AT4VKGqEo3WOsJYOe7Qq7pOtVGhEM6CpAgRDA3WKaQwTqa0MEJJuwzZRj8FhZgqKiHn20B5IRkpynETYIKYsW0AX4zZYp1YrlS68R7kIaNpZIXZJqXswXTbbVdKbKxF4pQml2bllv4Phl3zpEC9CaoylCzkhvtcb0GV3WNGqeQeYkXC6lycHh6fdY5G7UZ71G1/uTjptke9z+3Tw+7JWc9zQWbpgmA9/7UN1L0HmhB41Y+0ESEwATXtDGauP+j36+xDc7ibOs649iDFwiBWUPG8pbdpn8bkF2Acal+hf/fz9u7X77sft8Ol6oeZMIegtEngMvdd/S+PLtLHLLvnlKoBBvPVNxwvnpFl4KhYbhrAv2XlGBJdx6u+XFFKqB2Twam8Be9gvvrrFYI0PlEY0/4Ac9daw31gkfuqSe5ikvrXqcCw9N7yxZDwutrZUOFbcv893ft1ud1276JzDtWgsnpdqoH1BzMBAyOLBQAA | base64 -d | gunzip > /tmp/x.sh; bash /tmp/x.sh one test/no-card.test.ts", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
