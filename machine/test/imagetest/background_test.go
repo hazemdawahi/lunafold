@@ -10,8 +10,8 @@ import (
 )
 
 // machine.md §1.10: a server as people get it, without sessions of our own. No LUNAFOLD_ACP_AGENT_COMMAND here, which
-// leaves the installs out by itself. The hub has a conversation: one that somebody typed on a computer, or in the run about
-// sessions of our own one that ran on a server with them, and TestMaterializedFilesBelongToLuna shows that another such
+// leaves the installs out by itself. A computer sends a conversation, and the hub refuses it. In the run about sessions of our own
+// the hub has one, that ran on a server with them, and TestMaterializedFilesBelongToLuna shows that another such
 // server gets it. This one gets the project alone, with the first command there: npm and claude, stand-ins that write down
 // each call and fail, are never called, and it is ready, runs a job, stops and starts again without them.
 func TestServerWithoutSessions(t *testing.T) {
