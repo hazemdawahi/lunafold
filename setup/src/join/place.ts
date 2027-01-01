@@ -6,6 +6,7 @@ import { NEW_FOLDER } from "../constants.ts";
 import { type Ctx, persist } from "../context.ts";
 import { DEFAULTS, type FirstLook, type FolderRefusal } from "../contract.ts";
 import { SetupError } from "../errors.ts";
+import { underAgent } from "../io/agents.ts";
 import type { Fs } from "../io/types.ts";
 import { tilde } from "../lib/shell-path.ts";
 import { onWindows } from "../lib/windows.ts";
@@ -143,7 +144,8 @@ export async function takePlace(ctx: Ctx): Promise<Taken> {
     return taken;
   };
 
-  const before = state.folder ?? (state.hadFolder?.deploymentId === deploymentId ? state.hadFolder : undefined);
+  const before = state.folder ?? state.hadFolder;
+  const ofThis = state.folder !== undefined || before === undefined || state.hadFolder?.deploymentId === deploymentId;
   const still = await isStill(io.fs, before);
   if (opts.folder !== undefined) {
     const named = absolute(ctx, opts.folder);
@@ -155,8 +157,15 @@ export async function takePlace(ctx: Ctx): Promise<Taken> {
     return only(named);
   }
   // The folder of a run that was cut may be still to come.
-  if (before !== undefined && (still || (state.folder !== undefined && (await inTheWay(io.fs, before.path)) === null))) return only(before.path);
+  if (before !== undefined && ofThis && (still || (state.folder !== undefined && (await inTheWay(io.fs, before.path)) === null))) return only(before.path);
   delete state.folder;
+  if (before !== undefined && !ofThis && still) {
+    // Of another hub, which may be deleted: only the person knows whether its files belong into this one.
+    const it = tilde(home, before.path);
+    const person = io.prompt.interactive && underAgent(io.sys.env) === undefined;
+    if (person && (await io.prompt.confirm(`Use ${it} again, the folder that was linked here before? Nothing in it is deleted, and files that differ are kept twice.`, true))) return only(before.path);
+    io.out.info(`${it} is not linked any more. It stays as it is.`);
+  }
 
   const place = safePlace(state.joined?.place ?? null);
   const byName = join(home, folderName(spaceName));
