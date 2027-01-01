@@ -52,6 +52,7 @@ export function authInput(request: Request): AuthInput {
     cookie: h.get("Cookie"),
     origin: h.get("Origin"),
     csrf: h.get("Lunafold-Request"),
+    ...(h.get("Lunafold-Claim") === null ? {} : { joinClaim: h.get("Lunafold-Claim")! }),
     ip: h.get("CF-Connecting-IP"),
     ...networkOf(request),
     userAgent: h.get("User-Agent"),
@@ -68,6 +69,8 @@ export async function handleApi(request: Request, env: Env, ctx: ExecutionContex
   const length = contentLengthOf(request.headers);
   const call: ApiCall = { method, path: url.pathname, query, auth: authInput(request), contentLength: length, ...fromWorker(env) };
   if (request.headers.get(UPLOAD_HEADER) === UPLOAD_HEADER_WAIT) call.canWait = true;
+  const seen = request.headers.get("If-None-Match");
+  if (seen !== null) call.headers = { "If-None-Match": seen };
   const bytesRoute = isBlobPut(method, url.pathname) || isBlobBatch(method, url.pathname);
   if (!bytesRoute && method !== "GET" && method !== "HEAD") Object.assign(call, await jsonBody(request, url.pathname, length));
   let reply: ApiReply;
