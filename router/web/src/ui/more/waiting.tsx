@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Page } from "../shared/Page.tsx";
 import { BONE, QUIET_TEXT, SkeletonRack } from "../shared/RackWaiting.tsx";
 import { Shape, Waiting } from "../shared/Skeletons.tsx";
@@ -27,6 +27,16 @@ const Sentence = () => (
   </div>
 );
 
+/** Rows on their way, under the title over them. */
+const TitledRows = (rows: Pick<ComponentProps<typeof SkeletonRack>, "rows" | "plain" | "dated">) => (
+  <div className="flex flex-col gap-1.5">
+    <Shape>
+      <Title />
+    </Shape>
+    <SkeletonRack {...rows} className="-my-1" />
+  </div>
+);
+
 const BOX = "rounded-2xl bg-(--bone)";
 
 /** With sessions of our own, over the rest of Settings: what a new one starts with, and its mode. */
@@ -49,12 +59,7 @@ export function SettingsWaiting({ children }: { children?: ReactNode }) {
   return (
     <Page slot="screen-waiting" title="Settings" backHref="#/" className={PARTS}>
       {children}
-      <div className="flex flex-col gap-1.5">
-        <Shape>
-          <Title />
-        </Shape>
-        <SkeletonRack rows={3} plain className="-my-1" />
-      </div>
+      <TitledRows rows={3} plain />
     </Page>
   );
 }
@@ -65,7 +70,7 @@ export function PasskeysLead() {
 }
 
 /** What a file app asks for, and the button that makes a password for one. */
-function FileAppsComing() {
+function FileAppsComing({ children }: { children?: ReactNode }) {
   return (
     <Waiting className="flex flex-col gap-3">
       <Title />
@@ -75,16 +80,21 @@ function FileAppsComing() {
         <Skeleton className={cn(BOX, "h-[60px]")} />
       </div>
       <Skeleton className="h-12 rounded-full bg-(--bone) sm:w-48 md:h-11" />
+      {children}
     </Waiting>
   );
 }
 
-/** A page of Settings: the passkeys, the browsers, the file apps, the agents and one of them. */
-export function SettingsListWaiting({ title, back = "#/settings" }: { title: string; back?: string }) {
+/**
+ * A page of Settings: the passkeys, the browsers, the file apps, the agents and one of them. The code of File apps gives the
+ * room of its last line (`children`): its list stands under that.
+ */
+export function SettingsListWaiting({ title, back = "#/settings", children }: { title: string; back?: string; children?: ReactNode }) {
   return (
     <Page slot="screen-waiting" title={title} backHref={back} className={PARTS}>
       {title === "Passkeys" ? <PasskeysLead /> : null}
-      {title === "File apps" ? <FileAppsComing /> : <SkeletonRack rows={2} dated />}
+      {title === "File apps" ? <FileAppsComing>{children}</FileAppsComing> : <SkeletonRack rows={2} dated />}
+      {children ? <TitledRows rows={2} dated /> : null}
     </Page>
   );
 }
