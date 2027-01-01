@@ -24,6 +24,9 @@ type Options struct {
 	StopJobs func(ctx context.Context) error
 	// Keeper says whether a child that Run did not start is a job's keeper, which nothing here may end.
 	Keeper func(pid int) bool
+	// Told changes each time that a computer of the owner's says over SSH whom this server follows (trust.md §17). A server that
+	// the router refused starts again then.
+	Told func() string
 
 	Refused   int             // the inner one's status when the router refused this server for good
 	Delays    []time.Duration // before each new start while a job runs, at least one; the last one repeats
@@ -31,6 +34,7 @@ type Options struct {
 	Leave     time.Duration   // what is left of the agents has so long to end by itself, all of it together
 	StopLimit time.Duration   // the longest StopJobs may take, after a stop signal in all
 	AskLimit  time.Duration   // the longest Running may take
+	Look      time.Duration   // between two looks at Told
 	Log       *slog.Logger    // nil: none
 }
 
@@ -72,11 +76,13 @@ type run struct {
 	inner int            // the inner process, 0 while none runs
 	busy  atomic.Int32   // how many of Running and StopJobs run: they wait for children of their own
 	short int            // how many inner ones in a row ended before Calm
+	told  string         // what Told said before the inner one started
 	until time.Time      // when StopLimit is over after a stop signal, zero before one
 }
 
 // work runs the inner process once. After ctx it asks the inner one and the jobs to stop, at the same time.
 func (r *run) work(ctx context.Context) (status int, err error) {
+	r.told = r.Told()
 	c := r.Work()
 	if err := c.Start(); err != nil {
 		return 0, err
@@ -105,7 +111,7 @@ func (r *run) work(ctx context.Context) (status int, err error) {
 func (r *run) again(ctx context.Context, status int, ran time.Duration) bool {
 	r.clear(ctx)
 	if status == r.Refused {
-		r.Log.Warn("the router refused this server for good: its jobs stop and nothing starts again")
+		r.Log.Warn("the router refused this server for good: its jobs stop, and nothing starts again until a computer of yours lets it in")
 		for ctx.Err() == nil {
 			err := r.within(ctx, time.Now().Add(r.StopLimit), r.StopJobs)
 			if err == nil {
@@ -115,8 +121,11 @@ func (r *run) again(ctx context.Context, status int, ran time.Duration) bool {
 			r.Log.Warn("the jobs were not all stopped", "error", err, "asksAgainIn", delay)
 			r.pause(ctx, delay)
 		}
-		r.wait(ctx, nil) // to end would make Docker start it all again
-		return false
+		// To end would make Docker start it all again.
+		for ctx.Err() == nil && r.Told() == r.told {
+			r.pause(ctx, r.Look)
+		}
+		return ctx.Err() == nil
 	}
 	if !r.runs(ctx) {
 		return false

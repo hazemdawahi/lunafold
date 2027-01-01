@@ -1,0 +1,58 @@
+# One run of some tests on a copy of unfinished work. Only on branches test/try-*. No secrets: it only reads the repository.
+name: try
+on:
+  push:
+    branches: ["test/try-*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GOTOOLCHAIN: local
+  WRANGLER_SEND_METRICS: "false"
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name": "linux 1: set  e  o pipefail  sudo apt-get update -qq  /dev/null  sudo", "os": "ubuntu-24.04", "run": "set +e +o pipefail; sudo apt-get update -qq >/dev/null; sudo apt-get install -y -qq zsh fish >/dev/null 2>&1; cd app; go vet ./internal/...; a=$?; GOOS=windows go vet ./internal/runtime/... ./internal/jobs/... ./internal/sync ./internal/contract; b=$?; go test -count=1 ./internal/runtime/statustext ./internal/jobs/store ./internal/jobs/tools ./internal/jobs/signed ./internal/runtime/jobhost ./internal/runtime/starts ./internal/runtime/cli ./internal/runtime/joining ./internal/sync ./internal/contract -run 'TestShellWord|TestNoShellRunsAName|TestTheCommandsOfTheHistory|TestAClickSaysWhyItFailed|TestALineToTypeRunsNothingOfAName|TestAnOldOutputStaysMasked|TestARecordThatKnowsNonsense|TestAnOutputStaysMaskedAfterANewPassword|TestACallerThatIsRemovedWhileTheFilesAreKept|TestStopOfACommandOnThisComputer|TestTheLid|TestALateYesSaysHowItGoesOn|TestAPrivateFolderWaitsForItsResults|TestRemoveAsStatusSaysIt|TestEveryRuleIsInTheContract|TestNobodyClosesAComputer|TestAJobWhoseResultsWait|TestAStopThatDoesNotCheckOut|TestAStartThatDoesNotCheckOut|TestTheWordsOfResults|TestJobsLooksForTheResults|Example|Schema|Conform' -v > /tmp/o 2>&1; c=$?; grep -vE '^ *(=== |--- PASS|PASS)' /tmp/o | tail -170; grep -c -- '--- PASS' /tmp/o; echo vet $a $b tests $c; exit $((a+b+c))", "shell": "bash"}, {"name": "linux 2: set  e  o pipefail  cd router/web  npm ci  /dev/null 2 1  np", "os": "ubuntu-24.04", "run": "set +e +o pipefail; cd router/web; npm ci >/dev/null 2>&1; npm run typecheck > /tmp/b 2>&1; b=$?; tail -20 /tmp/b; npx vitest run > /tmp/c 2>&1; c=$?; tail -70 /tmp/c; npm run build > /tmp/d 2>&1; d=$?; tail -14 /tmp/d; echo types $b tests $c build $d; exit $((b+c+d))", "shell": "bash"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: cp -n .github/try-workflows/* .github/workflows/ || true; rm -rf .github/try-workflows
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.go.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          node-version: 22.22.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.node.outcome != 'success'
+        timeout-minutes: 6
+        with:
+          node-version: 22.22.1
+      - run: ${{ matrix.run }}
