@@ -475,7 +475,7 @@ describe("the words for a PC", () => {
       expect(problem?.what).toMatch(/\.$/);
       expect(problem?.fix).toBeTruthy();
     }
-    const all = JSON.stringify([said, win32.keyStays(true), win32.tokenPlace, win32.thisComputer]);
+    const all = JSON.stringify([said, win32.keyStays(true, true), win32.tokenPlace, win32.thisComputer]);
     expect(all).not.toMatch(/\bMac\b|Keychain|launchd|\u2014/);
   });
 });
