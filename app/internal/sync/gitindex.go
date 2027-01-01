@@ -28,6 +28,26 @@ type gitIndex struct {
 	submodules []string
 	// skipped are the .gitignore files that git reads from the index when the disk has none, as they are spelled.
 	skipped []string
+	// items are its files, for listGitIndex alone.
+	items []gitItem
+	// whole: it has the id of the whole tree. A commit, a checkout and a reset write that, and each change of what is staged takes it out.
+	whole bool
+}
+
+// gitItem is a file of an index: its name in the repository as it is spelled, its object in raw bytes, its mode and the stage of a merge
+// that is open. aside: git does not look at the file on the disk, or has no text of it yet (skip-worktree, assume-unchanged, intent-to-add).
+// mtimeMs is the file's own time where somebody gave it to git, 0 when git did not note it.
+type gitItem struct {
+	name, id string
+	mode     uint32
+	stage    uint16
+	aside    bool
+	mtimeMs  int64
+}
+
+// listGitIndex is parseGitIndex with items.
+func listGitIndex(b []byte) *gitIndex {
+	return readGitIndex(b, func(name string) string { return name }, true)
 }
 
 func (x *gitIndex) tracks(rel string) bool {
@@ -76,7 +96,9 @@ func GitTracksIn(file, root, folder string) (tracks bool, unclear []string) {
 
 // parseGitIndex reads an index of version 2 to 4 with SHA-1 or SHA-256 ids (https://git-scm.com/docs/index-format). It
 // returns nil when the file does not add up to the byte or keeps entries elsewhere: nobody knows then what git tracks.
-func parseGitIndex(b []byte, key func(string) string) *gitIndex {
+func parseGitIndex(b []byte, key func(string) string) *gitIndex { return readGitIndex(b, key, false) }
+
+func readGitIndex(b []byte, key func(string) string, list bool) *gitIndex {
 	sum1 := func(b []byte) []byte { s := sha1.Sum(b); return s[:] }
 	sum256 := func(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
 	for _, h := range []struct {
@@ -89,7 +111,7 @@ func parseGitIndex(b []byte, key func(string) string) *gitIndex {
 		}
 		// With index.skipHash git writes zeros: the entries alone have to add up then, as they do below.
 		if bytes.Equal(b[n:], make([]byte, h.size)) || bytes.Equal(b[n:], h.sum(b[:n])) {
-			if x := indexEntries(b[:n], h.size, key); x != nil {
+			if x := indexEntries(b[:n], h.size, key, list); x != nil {
 				return x
 			}
 		}
@@ -98,7 +120,7 @@ func parseGitIndex(b []byte, key func(string) string) *gitIndex {
 }
 
 // indexEntries reads what is before the checksum of an index whose ids have idSize bytes.
-func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
+func indexEntries(b []byte, idSize int, key func(string) string, list bool) *gitIndex {
 	version, count := binary.BigEndian.Uint32(b[4:]), binary.BigEndian.Uint32(b[8:])
 	fixed := 40 + idSize + 2 // times, device, inode, mode, ids and size; the object; the flags
 	if version < 2 || version > 4 || int64(count) > int64(len(b)/fixed) {
@@ -113,12 +135,13 @@ func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
 		}
 		mode, flags := binary.BigEndian.Uint32(b[off+24:]), binary.BigEndian.Uint16(b[off+fixed-2:])
 		off += fixed
-		skipped := false
+		id, skipped, aside := b[start+40:start+40+idSize], false, flags&0x8000 != 0
 		if flags&0x4000 != 0 {
 			if off += 2; version < 3 || off > len(b) {
 				return nil
 			}
 			skipped = b[off-2]&0x40 != 0
+			aside = aside || b[off-2]&0x60 != 0
 		}
 		front := ""
 		if version == 4 {
@@ -147,6 +170,10 @@ func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
 		switch mode & 0o170000 {
 		case 0o100000, 0o120000:
 			x.files[key(name)] = struct{}{}
+			if list {
+				x.items = append(x.items, gitItem{name, string(id), mode, flags >> 12 & 3, aside,
+					int64(binary.BigEndian.Uint32(b[start+8:]))*1000 + int64(binary.BigEndian.Uint32(b[start+12:]))/1_000_000})
+			}
 			if skipped && path.Base(name) == ".gitignore" {
 				x.skipped = append(x.skipped, name)
 			}
@@ -167,6 +194,7 @@ func indexEntries(b []byte, idSize int, key func(string) string) *gitIndex {
 		if off+8 > len(b) || string(b[off:off+4]) != "sdir" && (b[off] < 'A' || b[off] > 'Z') {
 			return nil
 		}
+		x.whole = x.whole || string(b[off:off+4]) == "TREE" && off+10 <= len(b) && b[off+8] == 0 && b[off+9] != '-'
 		off += 8 + int(binary.BigEndian.Uint32(b[off+4:]))
 	}
 	if off != len(b) {
@@ -198,6 +226,11 @@ type lfsLine struct {
 // parseLFSLines reads the lines about filter in the .gitattributes of folder dir (a key). macros are what the [attr] lines of
 // its repository say about filter; git takes such lines only from the top folder and from info/attributes, where top is set.
 func parseLFSLines(data []byte, dir string, top bool, macros map[string]bool, key func(string) string) []lfsLine {
+	return parseFilterLines(data, dir, top, macros, key, func(filter string) bool { return filter == "lfs" })
+}
+
+// parseFilterLines is parseLFSLines for the filters that is names.
+func parseFilterLines(data []byte, dir string, top bool, macros map[string]bool, key func(string) string, is func(filter string) bool) []lfsLine {
 	var out []lfsLine
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -216,7 +249,7 @@ func parseLFSLines(data []byte, dir string, top bool, macros map[string]bool, ke
 			if v, ok := macros[a]; ok {
 				lfs, says = v, true
 			} else if name, value, _ := strings.Cut(strings.TrimLeft(a, "-!"), "="); name == "filter" {
-				lfs, says = a[0] == 'f' && value == "lfs", true
+				lfs, says = a[0] == 'f' && is(value), true
 			}
 		}
 		if name, ok := strings.CutPrefix(glob, "[attr]"); ok {

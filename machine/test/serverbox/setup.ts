@@ -88,6 +88,8 @@ function makeIo(req: Request, calls: string[]): Io {
   (process.stdin as unknown as { _readableState: { highWaterMark: number } })._readableState.highWaterMark = 0;
   const router = (url: string) => routerClient((u, init) => fetch(u.startsWith(url) ? req.routerUrl + u.slice(url.length) : u, init), url, "lunafold-own-server-test");
   const real: Partial<Io> = {
+    // No agent is on this computer, whatever the one that runs the test has. Nothing else asks here for a program by its name.
+    exec: { run: never("a program"), which: async () => null, stopAll: async () => {} },
     fs: nodeFs(),
     ssh: ssh(nodeExec(req.env)),
     out: consoleOutput(process.stdout, process.stderr),
@@ -97,16 +99,13 @@ function makeIo(req: Request, calls: string[]): Io {
     router,
     lunafold: {
       keychainSetDeviceToken: never("lunafold keychain set"),
-      joinCheck: never("lunafold join-check"),
+      trust: never("lunafold trust"), // the hub of this test has no list of machines
+      waiting: never("lunafold yes"),
       keepHere: never("lunafold projects --keep-here"),
-      // It reads the server's key over SSH: the own-server test has a step of its own for that.
-      valuesTrust: async (_bin, host) => {
-        calls.push(`lunafold values trust --ssh ${host}`);
-        return true;
-      },
       hooksInstall: never("lunafold hooks install"),
       hooksUninstall: never("lunafold hooks uninstall"),
       running: () => cli.running(req.lunafold),
+      mayNotRead: async () => false, // the folder of this test is its own
       atHome: async () => false, // no server of this test is on the network of the person who runs it
       agentLogin: (_bin, host, ifNeeded) => cli.agentLogin(req.lunafold, host, ifNeeded),
       openDataWay: (_bin, script, server) => cli.openDataWay(req.lunafold, script, server),
@@ -116,11 +115,13 @@ function makeIo(req: Request, calls: string[]): Io {
       first: never("lunafold first-look"),
       size: never("lunafold first-look --size"),
       projects: never("lunafold first-look --projects"),
+      room: never("lunafold first-look --room"),
       // No device token is in this test's home, so uninstall cannot ask the hub what its server has at a provider.
       hub: async () => (req.argv[0] === "uninstall" ? "no_key" : router(req.routerUrl).status(req.adminToken)),
     },
     launchd: {
       isLoaded: async () => false,
+      runs: async () => false,
       bootout: async (label) => void calls.push(`launchd bootout ${label}`),
       bootstrap: never("launchctl bootstrap"),
     },
