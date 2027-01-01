@@ -186,6 +186,8 @@ func TestWhatLeavesARoundIsNamed(t *testing.T) {
 	a.write("gone.txt", "soon gone")
 	a.write("r/.git/HEAD", "ref: refs/heads/main\n")
 	a.write("r/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.write("r/"+objectPath(strings.Repeat("a", 40)), "a commit")
+	a.write("r/"+objectPath(strings.Repeat("b", 40)), "the next one")
 	a.write("state.json", `{"step": 1}`)
 	a.write("notes.md", "saved once")
 	a.onMissingCheck(func() {
@@ -405,6 +407,41 @@ func TestAFlushNamesAFileThatIsBeingWritten(t *testing.T) {
 	eventually(t, 20*time.Second, "nothing pending", func() bool { return len(a.s.PendingPaths(testNS)) == 0 })
 }
 
+// Whoever asks right after a flush hears of a file that changed while it went up, also when the engine has no time to answer and
+// nobody told of the change: a command that ends would say else that all of its files went.
+func TestABusyEngineNamesWhatChangedOnItsWay(t *testing.T) {
+	c := newCluster(t)
+	a := c.device("Alpha", contract.DeviceLaptop, onlyFlushes)
+	a.write("log.txt", "1")
+	n := 1
+	a.st.mu.Lock()
+	a.st.onAsk = func() error {
+		n++
+		return os.WriteFile(a.abs("log.txt"), []byte(strings.Repeat("x", n)), 0o644)
+	}
+	a.st.mu.Unlock()
+	busy := func(ask func()) {
+		t.Helper()
+		began, over, ended := make(chan bool), make(chan bool), make(chan error, 1)
+		go func() {
+			ended <- a.s.engine(testNS).call(testCtx(t), func(context.Context) error { close(began); <-over; return nil })
+		}()
+		<-began
+		ask()
+		close(over)
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.flush()
+	busy(func() { a.wantStays("log.txt") })
+	a.st.mu.Lock()
+	a.st.onAsk = nil
+	a.st.mu.Unlock()
+	a.flush()
+	busy(func() { a.wantStays() })
+}
+
 // A small file that a program holds open and goes on writing after it went up, a moment ago or long ago: macOS names it only
 // when it is closed, so nothing tells of it here.
 func TestTheSecondFlushSeesAnOpenFile(t *testing.T) {
@@ -491,6 +528,8 @@ func TestARoundKeepsWhatItDidNotLookAt(t *testing.T) {
 	a := c.device("Alpha", contract.DeviceLaptop)
 	a.write("r/.git/HEAD", "ref: refs/heads/main\n")
 	a.write("r/.git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	a.write("r/"+objectPath(strings.Repeat("a", 40)), "a commit")
+	a.write("r/"+objectPath(strings.Repeat("b", 40)), "the next one")
 	a.write("notes.md", "one")
 	a.flush()
 	first := c.mustEntry("notes.md")
@@ -807,7 +846,7 @@ func TestAHugeFileThatGrows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := f.Truncate(contract.MaxFileBytes - 1<<20); err != nil { // sparse: it takes no room
+	if err := f.Truncate(contract.MaxFileBytes - 64<<20); err != nil { // sparse: it takes no room, and grows for an hour before it is too large
 		t.Fatal(err)
 	}
 	var stop atomic.Bool
