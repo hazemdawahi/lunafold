@@ -36,6 +36,9 @@ func gitApplyPhase(it applyItem) int {
 	if it.op == contract.OpDelete && isGitHead(it.path) {
 		return applyRefs // before the branches: git makes no commit without a HEAD, and one without a branch would have no history
 	}
+	if _, inner, _ := gitDirOf(it.path); it.op != contract.OpDelete && isIndex(inner) {
+		return applyIndex // a linked worktree's too, though it goes up with the branch: the HEAD and the gitdir beside it say whose files it names (giveListed)
+	}
 	switch gitUploadPhase(it.path) {
 	case phaseRefs:
 		return applyRefs
@@ -55,7 +58,7 @@ func gitCore(p string) bool { _, inner, _ := gitDirOf(p); return inner == "HEAD"
 
 // gitParts are the folders around p in which git keeps something that goes or stays as a whole, from the outside in: the .git, the
 // repository of a submodule inside it (modules/<name>, which can have slashes in its name), and what git keeps about a linked worktree of
-// one of them (worktrees/<name>). Each has a HEAD.
+// one of them (worktrees/<name>), which has the repositories of its own submodules (inSubmodule). Each has a HEAD.
 func (e *engine) gitParts(p string) []string {
 	at, inner, _ := gitDirOf(p)
 	parts := []string{at}
@@ -75,11 +78,58 @@ func (e *engine) gitParts(p string) []string {
 				return parts
 			}
 		}
-		if parts = append(parts, part); kind == "worktrees" {
-			return parts
-		}
+		parts = append(parts, part)
 		at, inner = part, rest
 	}
+}
+
+// protects reports whether a change of p is protected on this computer (state.md §10.4); goes: it is a delete. In the repository of a
+// submodule, and in what git keeps about a linked worktree, the same is as in the .git around them, once its HEAD is on this disk (D-1206).
+// Until then nobody can tell what p is. While a ref in there waits for the owner because of its name, all but the objects waits with it: a
+// HEAD would name a branch that is not here. When such a repository goes, all of it waits (goesWhole), and what is left of one that went
+// goes without a question.
+func (e *engine) protects(p string, goes bool) bool {
+	if !contract.IsProtectedFold(p, e.ruleFold()) {
+		return false
+	}
+	parts := e.gitParts(p)
+	part := parts[len(parts)-1]
+	if goes && e.goesWhole(p) != "" {
+		return true
+	}
+	if len(parts) == 1 || part == p {
+		_, inner, _ := gitDirOf(p)
+		return !goes || !strings.HasPrefix(inner, "modules/") && !strings.HasPrefix(inner, "worktrees/")
+	}
+	inner := p[len(part)+1:]
+	if st, err := e.lstatPath(joinPath(part, "HEAD")); err != nil || st.Kind != kindFile {
+		return !goes || err != nil
+	} else if contract.IsProtectedInGit(inner, e.ruleFold()) {
+		return true
+	}
+	if strings.HasPrefix(inner, "objects/") {
+		return false
+	}
+	for q, r := range e.meta.Reviews {
+		if r.Kind == reviewProtected && strings.HasPrefix(q, part+"/refs/") && contract.IsProtectedInGit(q[len(part)+1:], e.ruleFold()) {
+			return true
+		}
+	}
+	return false
+}
+
+// goesWhole is the submodule or the linked worktree with p, the outermost one, that another device deletes: the delete of its HEAD is one of
+// the changes that are being applied, or waits for the owner. "": none. A server's delete of one waits as a whole, and is one question.
+func (e *engine) goesWhole(p string) string {
+	if !inGit(p) {
+		return ""
+	}
+	for _, part := range e.gitParts(p)[1:] {
+		if head := joinPath(part, "HEAD"); e.goes(head) || e.deleteHeld(head) {
+			return part
+		}
+	}
+	return ""
 }
 
 // hadHead reports whether the folder dir in a .git is a repository: here, at the router, or until the changes that are being applied.
@@ -95,16 +145,43 @@ func (e *engine) hadHead(dir string) bool {
 // repoIn is the repository that p is in: a .git, or that of a submodule inside one.
 func (e *engine) repoIn(p string) string {
 	parts := e.gitParts(p)
-	if last := parts[len(parts)-1]; len(parts) > 1 && baseOf(parentOf(last)) == "worktrees" {
-		return parts[len(parts)-2]
+	last := len(parts) - 1
+	if last > 0 && parentOf(parts[last]) == parts[last-1]+"/worktrees" {
+		last--
 	}
-	return parts[len(parts)-1]
+	return parts[last]
+}
+
+// inSubmodule reports whether inner, a path inside a .git, belongs to a submodule: it is in modules/<name>, or in
+// worktrees/<name>/modules/<name>, where a linked worktree has the repositories of its own ones.
+func inSubmodule(inner string) bool {
+	if rest, ok := strings.CutPrefix(inner, "worktrees/"); ok {
+		_, inner, _ = strings.Cut(rest, "/")
+	}
+	return strings.HasPrefix(inner, "modules/")
+}
+
+// repoPath is the repository that p is in (repoIn), and p inside it. What two devices commit at once is kept in a submodule's
+// repository as in the .git around it (state.md §12.3).
+func (e *engine) repoPath(p string) (g, inner string) {
+	g = e.repoIn(p)
+	return g, strings.TrimPrefix(strings.TrimPrefix(p, g), "/")
 }
 
 // indexLocked reports whether the .git directory g has an index.lock (a git command is running).
 func (e *engine) indexLocked(g string) bool {
 	st, err := e.lstatPath(joinPath(g, "index.lock"))
 	return err == nil && st.Kind != kindNone
+}
+
+// lockedRepo is the folder whose index.lock holds a change of p, inside a .git: the .git, or the submodule or the linked worktree in it
+// which has p.
+func (e *engine) lockedRepo(p string) string {
+	if g, inner, _ := gitDirOf(p); !inSubmodule(inner) && !strings.HasPrefix(inner, "worktrees/") || e.indexLocked(g) {
+		return g
+	}
+	parts := e.gitParts(p)
+	return parts[len(parts)-1]
 }
 
 // noteGitWait remembers since when g's changes wait for index.lock and warns git_locked after
@@ -133,6 +210,11 @@ func (e *engine) gitUnlocked(g string) {
 // entries of the stash. Any other file is put aside in .git/lunafold-conflicts/<UTC>/ (never synced),
 // with an index also what git was in the middle of.
 func (e *engine) gitLoser(ctx context.Context, c change) bool {
+	if e.isStill(c.path) { // once the command ended
+		e.waitStill(c.path, stillName{force: true})
+		e.putBack(c)
+		return false
+	}
 	if e.laptop() && isRuleFile(c.path) && e.ownRuleLeaves(c.path, "") != nil {
 		e.retryLater(c.path)
 		return false
@@ -142,7 +224,7 @@ func (e *engine) gitLoser(ctx context.Context, c change) bool {
 
 // gitLoses is gitLoser for a file of which the owner's lines do not count on.
 func (e *engine) gitLoses(ctx context.Context, c change) bool {
-	_, inner, _ := gitDirOf(c.path)
+	_, inner := e.repoPath(c.path)
 	if c.op == contract.OpPut && c.kind == contract.EntryFile && inner != "packed-refs" {
 		data, err := e.fs.readFile(c.name, 64<<20)
 		switch {
@@ -153,7 +235,7 @@ func (e *engine) gitLoses(ctx context.Context, c change) bool {
 		case strings.HasPrefix(inner, "refs/"), isHead(inner) && isObjectID(strings.TrimSpace(string(data))):
 			err = e.keepOwn(c.path)
 		default:
-			_, err = e.fs.writeFile(e.localPath(e.aside(c.path)), false, 0, func(w ioWriter) error { _, err := w.Write(data); return err }, nil)
+			err = e.putGitAside(c.path, data)
 			if isIndex(inner) {
 				_, more := e.endOperation(ctx, c, nil)
 				err = errors.Join(err, more)
@@ -215,7 +297,7 @@ func (e *engine) storedOwn(p string) gitOwn {
 // learnGitOwn reads the three from the config that the router has at p now, before this device's version takes its place.
 // news: they are others than those the version was read with here, so it is looked at again before it goes up.
 func (e *engine) learnGitOwn(ctx context.Context, p string) (news bool, err error) {
-	en, err := e.indexEntry(ctx, p)
+	en, _, err := e.hubNow(ctx, p)
 	if err != nil || en == nil || en.Kind != contract.EntryFile || en.Size > maxGitConfigBytes {
 		return false, err
 	}
@@ -408,6 +490,18 @@ func indexStaged(data []byte) bool {
 	return true
 }
 
+// dropsStaged reports whether the git index old has something staged and an entry that now, which takes its place, does not have. What
+// was staged can be that entry, and then it is in no index any more. An index that cannot be read says nothing.
+func dropsStaged(old, now []byte) (drops bool) {
+	if !indexStaged(old) {
+		return false
+	}
+	there := map[string]bool{}
+	eachIndexEntry(now, func(path, id []byte, _ uint32) { there[string(id)+string(path)] = true })
+	eachIndexEntry(old, func(path, id []byte, _ uint32) { drops = drops || !there[string(id)+string(path)] })
+	return drops
+}
+
 // eachIndexEntry calls fn for the entries of a SHA-1 git index (versions 2–4), up to one that is cut
 // off, and returns what follows the last one. path and id are fn's only until it returns.
 func eachIndexEntry(data []byte, fn func(path, id []byte, mode uint32)) (rest []byte) {
@@ -567,7 +661,9 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 	if !e.s.id.known() {
 		return kept // nothing is sent yet, and who this device is not known
 	}
-	packs, nameless, far, short := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	packs, nameless, far, short, here := map[string][][]byte{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	e.listed = map[string]folderNames{}
+	defer func() { e.listed = nil }()
 	note := func(g, p string, goes bool) {
 		if missed[g] == nil {
 			missed[g] = map[string]bool{}
@@ -605,8 +701,11 @@ func (e *engine) pruned(out *scanOut) map[string]bool {
 		if !pack && (own || !far[g]) && slices.ContainsFunc(packs[g], func(idx []byte) bool { return packHas(idx, id) }) {
 			continue
 		}
-		if st, err := e.lstatPath(joinPath(g, "HEAD")); err != nil || st.Kind != kindFile {
-			continue // the whole repository is gone
+		if head := joinPath(g, "HEAD"); !here[g] {
+			if st, err := e.lstatPath(head); err != nil || st.Kind != kindFile || !e.itself(head) {
+				continue // the whole repository is gone, or its folder has other capitals now (state.md §5.3)
+			}
+			here[g] = true
 		}
 		note(g, p, false)
 	}

@@ -37,6 +37,7 @@ const (
 	WhyLink       = "link"       // a symlink
 	WhyUnreadable = "unreadable" // no regular file, or it cannot be read
 	WhyTooMany    = "too_many"   // past ValueFilesPerProjectMax
+	WhyInner      = "inner"      // it goes as the file of a place inside this project (values.md §4.4)
 )
 
 // scanMax is how many files and folders Find looks at (tests lower it).
@@ -45,11 +46,20 @@ var scanMax = contract.ValueScanEntriesMax
 // ErrLeftOut: the file sync leaves the project's folder out, so no other device has it.
 var ErrLeftOut = errors.New("the file sync leaves this folder out (.gitignore or .lunafoldignore), so no machine has it")
 
+// Look is what the caller of Find knows; the zero value: nothing.
+type Look struct {
+	// Inner says whether a folder keeps its environment files for itself although it is no repository.
+	Inner func(folder string) bool
+	// Met are the environment files of the space as the file sync has them, nil before its first look.
+	Met []string
+}
+
 // Find looks through the project at root, a folder of the space, for its environment files (values.md §4.1): upper
-// folders first, at most ValueScanEntriesMax files and folders; cut says that there were more. It enters no folder that
-// the file sync leaves out, no symlink and no project inside this one: inner are those, as folders of the space. Names are
-// spelled as the disk spells them, in NFC.
-func Find(ctx context.Context, space *os.Root, root string) (found []Found, left []Left, inner []string, cut bool, err error) {
+// folders first, at most ValueScanEntriesMax files and folders. Further down it takes those that the file sync met; cut says that
+// nobody knows of these. It enters no folder that the file sync leaves out, no symlink and no project inside this one: inner are
+// those, as folders of the space. Of the space's own folder it takes only what lies right in it, unless that is a repository: a file
+// further down goes with a folder there (values.md §4.5). Names are spelled as the disk spells them, in NFC.
+func Find(ctx context.Context, space *os.Root, root string, know Look) (found []Found, left []Left, inner []string, cut bool, err error) {
 	disk, err := onDisk(space, root)
 	if err != nil {
 		return nil, nil, nil, false, err
@@ -61,28 +71,62 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 	type folder struct {
 		disk  string
 		rules lfsync.FolderRules // of the folder above
+		other bool               // its files go with a place inside the project
 	}
-	room := scanMax
-	for queue := []folder{{disk, rules}}; len(queue) > 0 && !cut; queue = queue[1:] {
+	// enter opens a folder that is no project inside this one, else dir is nil.
+	enter := func(at string) (dir *os.Root, git bool, err error) {
+		if dir, err = openPath(space, at); err != nil {
+			return nil, false, err
+		}
+		// Asked by its name: a list that is cut short may lack it, and then another project's files would be this one's.
+		_, err = dir.Lstat(".git")
+		if git = !errors.Is(err, fs.ErrNotExist); git && at != disk {
+			if dir.Close(); err == nil && !slices.Contains(inner, nfc(at)) {
+				inner = append(inner, nfc(at))
+			}
+			return nil, true, nil
+		}
+		return dir, git, nil
+	}
+	below := func(f folder, name string, in lfsync.FolderRules) (next folder, ok bool) {
+		at := join(f.disk, name)
+		return folder{at, in, f.other || know.Inner != nil && know.Inner(nfc(at))}, name != ".git" && !in.LeavesOut(nfc(at))
+	}
+	take := func(f folder, in lfsync.FolderRules, dir *os.Root, e os.DirEntry) {
+		p := nfc(join(f.disk, e.Name()))
+		if !contract.IsValuesFile(p) || lfsync.BuiltIn(p) || in.Names(p) {
+			return
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(p, nfc(disk)), "/")
+		if f.other { // nobody reads it for this project, and it does not count here
+			left = append(left, Left{name, WhyInner})
+			return
+		}
+		text, st, why := readText(dir, e)
+		if why == "" {
+			why = whyNot(space, f.disk, e.Name(), len(found))
+		}
+		if why != "" {
+			left = append(left, Left{name, why})
+			return
+		}
+		found = append(found, Found{Name: name, Text: text, Names: Parse(text).Names(), Stat: st})
+	}
+	top := folder{disk: disk, rules: rules}
+	room, seen, flat := scanMax, map[string]bool{}, false
+	for queue := []folder{top}; len(queue) > 0 && !cut; queue = queue[1:] {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, false, err
 		}
 		f := queue[0]
-		dir, err := openPath(space, f.disk)
-		if err != nil {
-			if f.disk == disk {
-				return nil, nil, nil, false, err
-			}
-			continue // gone, or a link by now
+		dir, git, err := enter(f.disk)
+		if err != nil && f.disk == disk {
+			return nil, nil, nil, false, err
 		}
-		// Asked by its name: a list that is cut short may lack it, and then another project's files would be this one's.
-		if _, err := dir.Lstat(".git"); f.disk != disk && !errors.Is(err, fs.ErrNotExist) {
-			dir.Close()
-			if err == nil {
-				inner = append(inner, nfc(f.disk))
-			}
-			continue
+		if dir == nil {
+			continue // another project, gone, or a link by now
 		}
+		flat = f.disk == "" && !git
 		entries, more := list(dir, room)
 		room, cut = room-len(entries), more
 		in, err := rulesIn(f.rules, dir, nfc(f.disk))
@@ -91,31 +135,51 @@ func Find(ctx context.Context, space *os.Root, root string) (found []Found, left
 			return nil, nil, nil, false, err
 		}
 		for _, e := range entries {
-			at := join(f.disk, e.Name())
-			p := nfc(at)
-			if e.IsDir() {
-				if e.Name() != ".git" && !in.LeavesOut(p) {
-					queue = append(queue, folder{at, in})
-				}
-				continue
+			if cut && know.Met != nil {
+				break // not all of its files are on this list
 			}
-			if !contract.IsValuesFile(p) || in.Names(p) {
-				continue
+			if !e.IsDir() {
+				take(f, in, dir, e)
+			} else if next, ok := below(f, e.Name(), in); ok && !flat {
+				queue = append(queue, next)
 			}
-			name := strings.TrimPrefix(strings.TrimPrefix(p, nfc(disk)), "/")
-			text, st, why := readText(dir, e)
-			if why == "" {
-				why = whyNot(space, f.disk, e.Name(), len(found))
-			}
-			if why != "" {
-				left = append(left, Left{name, why})
-				continue
-			}
-			found = append(found, Found{Name: name, Text: text, Names: Parse(text).Names(), Stat: st})
 		}
 		dir.Close()
+		seen[nfc(f.disk)] = !cut
 	}
-	return found, left, inner, cut, nil
+	if !cut || know.Met == nil {
+		return found, left, inner, cut, nil
+	}
+	for _, p := range know.Met { // in the folders that it did not come to
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, false, err
+		}
+		if dir := parent(p); seen[dir] || disk != "" && !strings.HasPrefix(p, nfc(disk)+"/") || flat && dir != "" {
+			continue
+		}
+		at, err := onDisk(space, p)
+		if err != nil {
+			continue // gone
+		}
+		for f, ok := top, true; ok; {
+			dir, _, err := enter(f.disk)
+			if err != nil || dir == nil {
+				break
+			}
+			in, err := rulesIn(f.rules, dir, nfc(f.disk))
+			name, _, further := strings.Cut(strings.TrimPrefix(at[len(f.disk):], "/"), "/")
+			if st, lerr := dir.Lstat(name); err == nil && !further && lerr == nil && !st.IsDir() {
+				take(f, in, dir, fs.FileInfoToDirEntry(st))
+			}
+			if dir.Close(); err != nil {
+				return nil, nil, nil, false, err
+			}
+			if f, ok = below(f, name, in); !further {
+				break
+			}
+		}
+	}
+	return found, left, inner, false, nil
 }
 
 // whyNot says why a file that can be read is left out all the same, "" when it is not. found is how many there are by now.

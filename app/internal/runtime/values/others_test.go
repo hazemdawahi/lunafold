@@ -3,11 +3,7 @@ package values
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
-	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,23 +14,20 @@ import (
 
 	"github.com/hazemdawahi/lunafold/app/internal/contract"
 	"github.com/hazemdawahi/lunafold/app/internal/envfile"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/internal/ownertest"
-	"github.com/hazemdawahi/lunafold/app/internal/runtime/owner"
 )
 
 // home is an owner with computers, whose daemons run on one clock.
 type home struct {
 	*hub
-	passkey ownertest.Passkey
-	first   *desk
+	first *desk
 }
 
 func newHome(t *testing.T) *home {
 	t.Helper()
-	return &home{hub: newHub(), passkey: ownertest.New(t, "psk_1")}
+	return &home{hub: newHub()}
 }
 
-// add is a computer that knows the owner's passkey, with the project shop on it and the owner's yes for its key.
+// add is a computer that joined the owner's others, with the project shop on it.
 func (o *home) add(t *testing.T, id, name string) *desk {
 	t.Helper()
 	d := newDesk(t, o.hub, id)
@@ -43,23 +36,12 @@ func (o *home) add(t *testing.T, id, name string) *desk {
 	}
 	d.clock, o.now = o.first.clock, o.first.clock.Now
 	d.Now = d.clock.Now
-	rec := owner.Open(t.TempDir(), hubURL, "", slog.New(slog.DiscardHandler))
-	rec.Apply(trustDep, ownertest.Proof(nil, o.passkey.Public(t)))
-	d.Signed = rec.Check
 	d.restart()
-	key, err := d.PublicKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	o.devices = append(o.devices, contract.Device{DeviceID: id, Kind: contract.DeviceLaptop, Name: name, SealKey: key})
-	o.computers = append(o.computers, contract.ValuesComputer{DeviceID: id, SealKey: &key, Yes: o.yes(t, id, key)})
+	i := slices.IndexFunc(o.devices, func(d contract.Device) bool { return d.DeviceID == id })
+	o.devices[i].Name = name
+	key := o.devices[i].SealKey
+	o.computers = append(o.computers, contract.ValuesComputer{DeviceID: id, SealKey: &key})
 	return d
-}
-
-// yes is the owner's yes to values for one computer with this key.
-func (o *home) yes(t *testing.T, id, key string) *contract.ComputerYes {
-	t.Helper()
-	return &contract.ComputerYes{ValuesYes: signed(t, o.passkey, "*", &id, id, key)}
 }
 
 // has reports whether the hub knows that a computer has a file.
@@ -123,7 +105,7 @@ func TestFromAComputerToAnother(t *testing.T) {
 	old.settled(t, "shop/web/.env.local", "KEY=s3cret-key\n")
 	young.write(t, "shop/web/page.ts", "x")
 	old.welcome(t)
-	if len(o.sealed) != 2 || o.file("shop", ".env").Copies[0].To != "dev_air" {
+	if len(o.sealed) != 4 || o.file("shop", ".env").Copies[1].To != "dev_air" {
 		t.Fatalf("the hub has %d copies: %+v", len(o.sealed), o.files)
 	}
 	if all := strings.Join(slices.Collect(func(yield func(string) bool) {
@@ -423,166 +405,26 @@ func TestAWrongClock(t *testing.T) {
 	}
 }
 
-// Values are sealed only for a key that this computer checked itself, whatever the hub lists.
-func TestSealsForAComputerOnlyAfterItsOwnCheck(t *testing.T) {
-	stranger := ownertest.New(t, "psk_1")
-	unknown := ownertest.New(t, "psk_9")
-	id := "dev_air"
-	again := func(o *home, y contract.ValuesYes) { o.computerOf(id).Yes = &contract.ComputerYes{ValuesYes: y} }
-	key := func(o *home) string { return *o.computerOf(id).SealKey }
-	joined := func(edit func(s *contract.JoinStatement, y *contract.ComputerYes)) func(t *testing.T, o *home, _ *desk) {
-		return func(t *testing.T, o *home, _ *desk) { o.computerOf(id).Yes = joinYes(t, o.passkey, id, key(o), edit) }
-	}
-	for name, tc := range map[string]struct {
-		edit    func(t *testing.T, o *home, old *desk)
-		refused bool
-	}{
-		"no yes":                 {edit: func(t *testing.T, o *home, _ *desk) { o.computerOf(id).Yes = nil }},
-		"apart":                  {edit: func(t *testing.T, o *home, _ *desk) { o.computerOf(id).Apart = contract.ValuesShared }},
-		"for every machine":      {edit: func(t *testing.T, o *home, _ *desk) { again(o, signed(t, o.passkey, "*", nil, id, key(o))) }},
-		"for a project":          {edit: func(t *testing.T, o *home, _ *desk) { again(o, signed(t, o.passkey, "shop", &id, id, key(o))) }},
-		"for another key":        {edit: func(t *testing.T, o *home, _ *desk) { again(o, signed(t, o.passkey, "*", &id, id, newKey(t))) }},
-		"a stranger's signature": {func(t *testing.T, o *home, _ *desk) { again(o, signed(t, stranger, "*", &id, id, key(o))) }, true},
-		"a passkey nobody knows": {func(t *testing.T, o *home, _ *desk) { again(o, signed(t, unknown, "*", &id, id, key(o))) }, true},
-		"a join of version 1":    {edit: joined(func(s *contract.JoinStatement, _ *contract.ComputerYes) { s.V, s.SealKey, s.NumberSha256 = 1, "", "" })},
-		"another join":           {edit: joined(func(s *contract.JoinStatement, _ *contract.ComputerYes) { s.RequestID = "jrq_mini" })},
-		"another number typed":   {edit: joined(func(s *contract.JoinStatement, _ *contract.ComputerYes) { s.Number = "483" })},
-		"a join without a claim": {edit: joined(func(_ *contract.JoinStatement, y *contract.ComputerYes) { y.Claim = "" })},
-		"a removed computer's id": {edit: func(t *testing.T, o *home, old *desk) {
-			old.savePins(pins{Version: 1, DeploymentID: trustDep, Removed: []string{id}})
-		}},
-		"a server whose key was read": {edit: func(t *testing.T, o *home, old *desk) {
-			old.savePins(pins{Version: 1, DeploymentID: trustDep, Keys: []pin{{SealKey: key(o), DeviceID: id}}})
-		}},
-		"a device that is a server": {edit: func(t *testing.T, o *home, _ *desk) {
-			o.devices[slices.IndexFunc(o.devices, func(d contract.Device) bool { return d.DeviceID == id })].Kind = contract.DeviceMachine
-		}},
-		"a computer that signs nothing": {edit: func(t *testing.T, o *home, old *desk) { old.Signed = nil; old.restart() }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			o := newHome(t)
-			old := o.add(t, "dev_pro", "MacBook-Pro")
-			o.add(t, id, "MacBook-Air")
-			old.settled(t, "shop/.env", "A=s3cret-1\n")
-			tc.edit(t, o, old)
-			for range 3 {
-				old.welcome(t)
-			}
-			if len(o.sealed) != 0 {
-				t.Errorf("%d copies went out", len(o.sealed))
-			}
-			var want []string
-			if tc.refused {
-				want = []string{"dev_pro " + id + " " + key(o)}
-			}
-			if !slices.Equal(o.refusals, want) {
-				t.Errorf("refused %q, want %q", o.refusals, want)
-			}
-		})
-	}
-}
-
-// joinYes is the owner's yes to the join of the computer id with this key, after edit changed it.
-func joinYes(t *testing.T, k ownertest.Passkey, id, key string, edit func(*contract.JoinStatement, *contract.ComputerYes)) *contract.ComputerYes {
-	t.Helper()
-	sum := func(s string) string { return sumOf([]byte(s)) }
-	yes := contract.ComputerYes{Claim: "jcl_1"}
-	s := contract.JoinStatement{Lunafold: "join", V: 2, DeploymentID: trustDep, Host: "hub.example.com", RequestID: "jrq_" + strings.TrimPrefix(id, "dev_"),
-		ClaimSha256: sum(yes.Claim), NumberSha256: sum(contract.JoinNumberText(yes.Claim, "482")), SealKey: key, Name: "MacBook-Air", Number: "482",
-		PasskeyID: k.ID, At: 1, Nonce: strings.Repeat("A", 43)}
-	edit(&s, &yes)
-	y := k.Yes(t, trustDep, hubURL, 1, func(c *ownertest.Ceremony) { c.Statement = s.Text() })
-	yes.ValuesYes = contract.ValuesYes{YesID: "yes_join", Statement: y.Statement, ClientDataJSON: y.ClientDataJSON, AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}
-	return &yes
-}
-
-// The yes to the join itself is enough.
-func TestTheYesToTheJoinCounts(t *testing.T) {
-	o := newHome(t)
-	old := o.add(t, "dev_pro", "MacBook-Pro")
-	young := o.add(t, "dev_air", "MacBook-Air")
-	c := o.computerOf("dev_air")
-	c.Yes = joinYes(t, o.passkey, "dev_air", *c.SealKey, func(*contract.JoinStatement, *contract.ComputerYes) {})
-	old.settled(t, "shop/.env", "A=s3cret-1\n")
-	old.welcome(t)
-	young.welcome(t)
-	young.has(t, "after the join", "shop/.env", "A=s3cret-1\n")
-}
-
-// A computer that the owner removed gets nothing any more, also when the hub lists it again: its yes is for the old id alone.
+// A computer that the owner removed gets nothing any more, whatever the router lists.
 func TestARemovedComputerGetsNothing(t *testing.T) {
 	o := newHome(t)
 	old := o.add(t, "dev_pro", "MacBook-Pro")
-	o.add(t, "dev_air", "MacBook-Air")
+	air := o.add(t, "dev_air", "MacBook-Air")
 	old.settled(t, "shop/.env", "A=s3cret-1\n")
 	old.welcome(t)
-	i := slices.IndexFunc(o.devices, func(d contract.Device) bool { return d.DeviceID == "dev_air" })
 	at := int64(1)
-	o.devices[i].RevokedAt = &at
-	air := *o.computerOf("dev_air")
-	o.computers = slices.DeleteFunc(o.computers, func(c contract.ValuesComputer) bool { return c.DeviceID == "dev_air" })
-	old.edit(t, "shop/.env", "A=s3cret-2\n")
-	old.ticks(t, 3)
-	old.restart()
-	for n, id := range []string{"dev_air", "dev_new"} {
-		clear(o.sealed)
-		o.files = nil
-		air.DeviceID, o.devices[i].DeviceID, o.devices[i].RevokedAt = id, id, nil
-		o.computers = append(o.computers[:1:1], air)
-		old.edit(t, "shop/.env", fmt.Sprintf("A=s3cret-again-%d\n", n))
-		old.ticks(t, 3)
-		old.welcome(t)
-		if len(o.sealed) != 0 {
-			t.Errorf("listed again as %s: %d copies for a removed computer", id, len(o.sealed))
-		}
-	}
-	// Joined anew, with his next yes, it is one of his computers again.
-	air.Yes = o.yes(t, "dev_new", *air.SealKey)
-	o.computers = append(o.computers[:1:1], air)
-	old.welcome(t)
-	if len(o.sealed) != 1 {
-		t.Errorf("after it joined anew: %d copies", len(o.sealed))
-	}
-}
-
-// The first key of a passkey that this computer checked counts for good.
-func TestTheOwnersKey(t *testing.T) {
-	o := newHome(t)
-	old := o.add(t, "dev_pro", "MacBook-Pro")
-	named := func(k ownertest.Passkey, key string) contract.OwnerKey {
-		mix := strings.Repeat("B", 43)
-		sum := sha256.Sum256([]byte(contract.OwnerKeyText(key, mix)))
-		s := contract.OwnerKeyStatement{Lunafold: "owner-key", V: 1, DeploymentID: trustDep, PasskeyID: k.ID, At: 1, Nonce: base64.RawURLEncoding.EncodeToString(sum[:])}
-		y := k.Yes(t, trustDep, hubURL, 1, func(c *ownertest.Ceremony) { c.Statement = s.Text() })
-		return contract.OwnerKey{PasskeyID: k.ID, SealKey: key, Mix: mix, Statement: y.Statement, ClientDataJSON: y.ClientDataJSON,
-			AuthenticatorData: y.AuthenticatorData, Signature: y.Signature}
-	}
-	old.settled(t, "shop/.env", "A=s3cret-1\n")
-	good, other := newKey(t), newKey(t)
-	changed := named(o.passkey, good)
-	changed.SealKey = other // another key than the one that was signed
-	for what, k := range map[string]contract.OwnerKey{"not signed for": changed, "a stranger's": named(ownertest.New(t, "psk_1"), good),
-		"an unknown passkey's": named(ownertest.New(t, "psk_9"), good)} {
-		o.ownerKeys = []contract.OwnerKey{k}
-		old.welcome(t)
-		if len(o.sealed) != 0 {
-			t.Fatalf("%s: %d copies", what, len(o.sealed))
-		}
-	}
-	o.ownerKeys = []contract.OwnerKey{named(o.passkey, good)}
-	old.welcome(t)
-	if o.sealed[copyOf{fileRef("shop", ".env"), "psk_1"}] == "" {
-		t.Fatal("no copy for the owner's key")
-	}
+	o.devices[1].RevokedAt = &at // and it stays in o.computers, the router's own list
 	clear(o.sealed)
-	o.ownerKeys = []contract.OwnerKey{named(o.passkey, other)}
 	old.edit(t, "shop/.env", "A=s3cret-2\n")
-	old.restart()
 	old.ticks(t, 3)
+	old.restart()
 	old.welcome(t)
-	if len(o.sealed) != 0 {
-		t.Error("a second key of the same passkey got a copy")
+	if got := o.sealedFor(); !slices.Equal(got, []string{contract.ToRecovery}) {
+		t.Errorf("copies for %q", got)
 	}
+	// It takes nothing either, and what it has stays.
+	air.welcome(t)
+	air.has(t, "after its removal", "shop/.env", "-")
 }
 
 // A stop between any two steps: the next start ends the same, and what was written once is no edit.
@@ -737,8 +579,7 @@ func TestApartUntilTheOwnersWord(t *testing.T) {
 	if hellos != 0 {
 		t.Errorf("%d more hellos", hellos)
 	}
-	command := *young.Computer // another process
-	if err := command.Want(t.Context()); err != nil {
+	if err := young.command().Want(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	young.ticks(t, 3)
@@ -771,8 +612,8 @@ func TestAFileThatChangesJustNow(t *testing.T) {
 	young.has(t, "a minute later", "shop/.env", "A=s3cret-1\n# From MacBook-Pro (Lunafold)\nB=s3cret-2\n")
 }
 
-// The file changes on the other computer between the list and the copy: that one is not the copy that the list named, and it
-// comes with the next look.
+// The file changes on the other computer between the list and the copy. The newer copy is taken at once: what is signed says
+// which version it is, not what the router said before.
 func TestANewerCopyMeanwhile(t *testing.T) {
 	o := newHome(t)
 	old := o.add(t, "dev_pro", "MacBook-Pro")
@@ -788,7 +629,11 @@ func TestANewerCopyMeanwhile(t *testing.T) {
 		return nil
 	}
 	young.welcome(t)
-	young.has(t, "at first", "shop/.env", "-")
+	young.has(t, "at first", "shop/.env", "A=s3cret-2\n")
 	young.ticks(t, 4)
+	young.welcome(t)
 	young.has(t, "with the next look", "shop/.env", "A=s3cret-2\n")
+	if n := strings.Count(strings.Join(young.hub.calls, " "), "copy"); n != 1 {
+		t.Errorf("it was fetched %d times", n)
+	}
 }

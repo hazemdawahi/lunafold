@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -64,7 +65,7 @@ func git(t *testing.T, dir string, args ...string) {
 
 func find(t *testing.T, space *os.Root, root string) (names []string, left map[string]string, cut bool) {
 	t.Helper()
-	found, out, _, cut, err := Find(context.Background(), space, root)
+	found, out, _, cut, err := Find(context.Background(), space, root, Look{})
 	if err != nil {
 		t.Fatalf("find %q: %v", root, err)
 	}
@@ -140,23 +141,23 @@ func TestFind(t *testing.T) {
 	if !maps.Equal(left, why) {
 		t.Errorf("left out %q, want %q", left, why)
 	}
-	if _, _, inner, _, _ := Find(context.Background(), space, "shop"); !slices.Equal(inner, []string{"shop/inner", "shop/worktree"}) {
+	if _, _, inner, _, _ := Find(context.Background(), space, "shop", Look{}); !slices.Equal(inner, []string{"shop/inner", "shop/worktree"}) {
 		t.Errorf("projects of their own in there: %q", inner)
 	}
 
 	// A project's folder that never syncs: no machine has it, and the owner hears it.
-	if _, _, _, _, err := Find(context.Background(), space, "shop/dist"); !errors.Is(err, ErrLeftOut) {
+	if _, _, _, _, err := Find(context.Background(), space, "shop/dist", Look{}); !errors.Is(err, ErrLeftOut) {
 		t.Errorf("a folder that is left out: %v", err)
 	}
-	if _, _, _, _, err := Find(context.Background(), space, "gone"); !errors.Is(err, os.ErrNotExist) {
+	if _, _, _, _, err := Find(context.Background(), space, "gone", Look{}); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("no such folder: %v", err)
 	}
-	if _, _, _, _, err := Find(context.Background(), space, "shop/linked"); err == nil {
+	if _, _, _, _, err := Find(context.Background(), space, "shop/linked", Look{}); err == nil {
 		t.Error("a link was taken for a project's folder")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, _, _, err := Find(ctx, space, "shop"); !errors.Is(err, context.Canceled) {
+	if _, _, _, _, err := Find(ctx, space, "shop", Look{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("after a cancel: %v", err)
 	}
 }
@@ -197,6 +198,69 @@ func TestFindStopsAtItsLimits(t *testing.T) {
 	for scanMax = 1; scanMax < 45; scanMax++ {
 		if names, _, _ := find(t, space, "r"); len(names) > 0 {
 			t.Fatalf("with a limit of %d the inner project's file is found: %q", scanMax, names)
+		}
+	}
+}
+
+// A place inside the folder keeps its files: they are named, and nobody reads them for this one.
+func TestFindLeavesAPlaceInside(t *testing.T) {
+	space, dir := tree(t, map[string]string{"tools/.env": "A=1\n", "tools/sub/.env": "A=1\n", "tools/sub/deep/.env.local": "A=1\n", "tools/other/.env": "A=1\n",
+		"tools/lib/.git/HEAD": "x", "tools/lib/.env": "A=1\n", "tools/sub/lib/.git/HEAD": "x", "tools/sub/lib/.env": "A=1\n", "tools/.env.swp": "A=1\n"})
+	link := os.Symlink(filepath.Join(dir, "tools/.env"), filepath.Join(dir, "tools/sub/.env.link")) == nil
+	found, left, inner, cut, err := Find(t.Context(), space, "tools", Look{Inner: func(folder string) bool { return folder == "tools/sub" }})
+	var names []string
+	for _, f := range found {
+		names = append(names, f.Name)
+	}
+	want := []Left{{"sub/.env", WhyInner}, {"sub/deep/.env.local", WhyInner}}
+	if link {
+		want = slices.Insert(want, 1, Left{"sub/.env.link", WhyInner})
+	}
+	if err != nil || cut || !slices.Equal(names, []string{".env", "other/.env"}) || !slices.Equal(left, want) || !slices.Equal(inner, []string{"tools/lib", "tools/sub/lib"}) {
+		t.Errorf("found %q, left out %q, repositories %q, cut %v: %v", names, left, inner, cut, err)
+	}
+	for i := range contract.ValueFilesPerProjectMax { // and they do not count
+		put(t, dir, fmt.Sprintf("tools/sub/%03d/.env", i), "A=1\n")
+	}
+	if found, _, _, _, err := Find(t.Context(), space, "tools", Look{Inner: func(folder string) bool { return folder == "tools/sub" }}); err != nil || len(found) != 2 {
+		t.Errorf("beside a place with many files %d are found: %v", len(found), err)
+	}
+}
+
+// Past the limit it takes the files that the file sync met, by the same rules, and none of them is missing.
+func TestFindGoesByWhatTheFileSyncMet(t *testing.T) {
+	files := map[string]string{"p/.env": "A=1\n", "p/z/app/.env": "A=1\n", "p/z/app/.env.local": "A=1\n", "p/.gitignore": "out/\n", "p/z/.lunafoldignore": "named/.env\n",
+		"p/out/.env": "A=1\n", "p/z/named/.env": "A=1\n", "p/z/lib/.git/HEAD": "x", "p/z/lib/web/.env": "A=1\n", "p/z/place/.env": "A=1\n", "q/.env": "A=1\n"}
+	for i := range 60 {
+		files[fmt.Sprintf("p/data/%02d", i)] = ""
+	}
+	space, dir := tree(t, files)
+	know := Look{Inner: func(folder string) bool { return folder == "p/z/place" }, Met: []string{"p/.env", "p/gone/.env", "p/out/.env", "p/z/app/.env", "p/z/app/.env.local", "p/z/gone",
+		"p/z/lib/web/.env", "p/z/named/.env", "p/z/place/.env", "q/.env"}}
+	all := []string{".env", "z/app/.env", "z/app/.env.local"}
+	defer func(n int) { scanMax = n }(scanMax)
+	for scanMax = 1; scanMax <= 90; scanMax++ {
+		found, left, _, cut, err := Find(t.Context(), space, "p", know)
+		var names []string
+		for _, f := range found {
+			names = append(names, f.Name)
+		}
+		slices.Sort(names)
+		if err != nil || cut || !slices.Equal(names, all) || !slices.Equal(left, []Left{{"z/place/.env", WhyInner}}) {
+			t.Fatalf("with a limit of %d: found %q, left out %q, cut %v: %v", scanMax, names, left, cut, err)
+		}
+	}
+	// Without its word the same search says that it did not see everything.
+	scanMax = 20
+	if names, _, cut := find(t, space, "p"); !cut || slices.Contains(names, "z/app/.env") {
+		t.Errorf("without the file sync: %q, cut %v", names, cut)
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 { // a rule file on the way that cannot be read says nothing about them
+		if err := os.Chmod(filepath.Join(dir, "p/z/.lunafoldignore"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if found, _, _, _, err := Find(t.Context(), space, "p", know); err == nil || found != nil {
+			t.Errorf("with rules that cannot be read: %d files, %v", len(found), err)
 		}
 	}
 }
@@ -518,7 +582,7 @@ func TestAnIgnoreFileThatCannotBeRead(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, at), 0); err != nil {
 			t.Fatal(err)
 		}
-		if found, _, _, _, err := Find(context.Background(), space, "shop"); err == nil || found != nil {
+		if found, _, _, _, err := Find(context.Background(), space, "shop", Look{}); err == nil || found != nil {
 			t.Errorf("%s: found %d files, %v", at, len(found), err)
 		}
 		for what, put := range map[string]func(name string) error{

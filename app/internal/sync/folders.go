@@ -39,6 +39,9 @@ func (r FolderRules) Names(p string) bool {
 	return lastMatch(r.f.lunafold, p, false) == 1 || keyed && lastMatch(r.f.lunafoldKey, k, false) == 1
 }
 
+// BuiltIn reports whether the built-in rules leave out the file p (state.md §10.2), as what an editor keeps beside one that is open.
+func BuiltIn(p string) bool { return lastMatch(builtinPatterns, p, false) > 0 }
+
 // Allowed reports whether these never-sync overrides (LocalSpace.NeverSyncOverrides) let the file p, or a folder above it,
 // sync from this computer.
 func Allowed(overrides []string, p string) bool { return newRules(overrides, true).overridden(p) }
